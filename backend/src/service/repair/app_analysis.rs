@@ -884,6 +884,21 @@ impl BackendService {
                 }
             }
         }
+        // `analyze_stick_files` waits for the whole batch before the bundle
+        // loop below begins. Announce its first track now, so a slow analysis
+        // does not leave the previous message in the UI.
+        if let Some((track_id, audio, _)) = queued.first()
+            && let Some(done) = updates
+                .iter()
+                .position(|update| update.track_id == *track_id)
+        {
+            on_event(SeekApplyEvent::Reading {
+                done,
+                total,
+                file: &audio.to_string_lossy(),
+                mb_per_s: None,
+            });
+        }
         let results = self.analyze_stick_files(
             queued
                 .iter()
@@ -907,8 +922,8 @@ impl BackendService {
         let mut redrawn = Vec::<String>::new();
         for (index, update) in updates.iter().enumerate() {
             // Announce this bundle before its I/O begins. Otherwise the
-            // footer keeps the preceding database-backup message while a
-            // large bundle is copied.
+            // footer keeps the previous message while a large bundle is
+            // copied.
             on_event(SeekApplyEvent::Reading {
                 done: index,
                 total,

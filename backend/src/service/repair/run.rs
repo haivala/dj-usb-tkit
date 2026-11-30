@@ -205,8 +205,11 @@ impl<'a> ApplyProgress<'a> {
     /// The fix's title is the preview row's, in the current language.
     fn start(&mut self, title: &Text) {
         let index = self.started_fixes.min(self.total_fixes - 1);
-        self.start = 70 + index * 24 / self.total_fixes;
-        self.end = 70 + (index + 1) * 24 / self.total_fixes;
+        // 70% belongs to the database backup and 71% to opening the staged
+        // copies. Start repair fixes at a later value so their phase event
+        // cannot be mistaken for the backup's final progress event.
+        self.start = 72 + index * 22 / self.total_fixes;
+        self.end = 72 + (index + 1) * 22 / self.total_fixes;
         self.started_fixes += 1;
         self.title = title.render();
         (self.emit)(
@@ -305,21 +308,21 @@ mod progress_tests {
             }
             progress.finish();
         }
-        assert_eq!(events[0].0, 70);
-        assert_eq!(events[2].0, 74);
-        assert_eq!(events[4].0, 79);
+        assert_eq!(events[0].0, 72);
+        assert_eq!(events[2].0, 76);
+        assert_eq!(events[4].0, 80);
         assert_eq!(
             events[5],
             (
-                81,
+                82,
                 crate::progress::with_detail(
                     "USB: Applying Repair PDB Header Compatibility Field",
                     "1/2"
                 )
             )
         );
-        assert_eq!(events[6].0, 84);
-        assert_eq!(events[7].0, 84);
+        assert_eq!(events[6].0, 85);
+        assert_eq!(events[7].0, 85);
         assert_eq!(events.last().unwrap().0, 94);
     }
 }
@@ -2082,7 +2085,7 @@ impl BackendService {
         let usb_root = session.usb_root().to_path_buf();
         let usb_root = usb_root.as_path();
 
-        progress.report(70, tr::repair_progress_open());
+        progress.report(71, tr::repair_progress_open());
         let mut pdb = match session
             .will_write(staging::DbKind::Pdb)
             .and_then(|()| StagedPdb::load(usb_root))
