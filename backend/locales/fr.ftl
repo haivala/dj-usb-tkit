@@ -1538,7 +1538,7 @@ library-error-rekordbox-query = Échec de la requête sur master.db : { $error 
 library-error-rekordbox-row = Erreur de ligne dans master.db : { $error }
 library-error-rekordbox-playlist-not-found = Playlist rekordbox introuvable : { $id }
 
-library-warning-duplicate-file = Même fichier à deux endroits : { $duplicate } est identique à { $kept }. La bibliothèque en garde un ; supprimez la copie en trop.
+library-warning-duplicate-file = Même fichier à deux endroits : la bibliothèque utilise { $kept }. { $duplicate } en est une copie identique et peut être supprimé sans risque.
 library-warning-source-folders-missing = { $count ->
     [one] { $count } dossier source
    *[other] { $count } dossiers sources

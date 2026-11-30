@@ -621,7 +621,7 @@ test("scan forwards selected BPM range to analyze_new_tracks", async ({ page }) 
 });
 
 test("a scan's own warnings (a file found in two folders) reach the event log", async ({ page }) => {
-  const message = "Same file in two places: /music/B/Song.mp3 is identical to /music/A/Song.mp3. The library keeps one; delete the extra copy.";
+  const message = "Same file in two places: the library uses /music/A/Song.mp3. /music/B/Song.mp3 is an identical copy and safe to delete.";
   await installScanAnalysisMock(page, {
     trackCount: 1,
     pieceDelayMs: 20,

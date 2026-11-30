@@ -2052,7 +2052,7 @@ library-error-rekordbox-row = master.db row error: { $error }
 library-error-rekordbox-playlist-not-found = rekordbox playlist not found: { $id }
 
 # Event Log warnings from a scan. $duplicate: the file left out. $kept: the identical file the library keeps.
-library-warning-duplicate-file = Same file in two places: { $duplicate } is identical to { $kept }. The library keeps one; delete the extra copy.
+library-warning-duplicate-file = Same file in two places: the library uses { $kept }. { $duplicate } is an identical copy and safe to delete.
 # $folders: the folders, comma-separated.
 library-warning-source-folders-missing = { $count ->
     [one] { $count } source folder

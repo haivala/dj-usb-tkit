@@ -5142,7 +5142,7 @@ fn repair_update_app_analysis_files_fills_an_empty_pvbr_once() {
     );
     assert!(repair.ok, "repair failed: {repair:?}");
     assert!(progress.contains(&(
-        70,
+        72,
         "USB: Applying Update Analysis Files From This App".to_string()
     )));
     assert!(progress.contains(&(
@@ -5154,7 +5154,7 @@ fn repair_update_app_analysis_files_fills_an_empty_pvbr_once() {
     let file_name = track_path.rsplit('/').next().expect("file name");
     assert!(
         progress.contains(&(
-            70,
+            72,
             backend::progress::with_detail(
                 format!("USB: Applying Update Analysis Files From This App — {file_name}"),
                 "1/1"

@@ -586,7 +586,7 @@ fn repair_apply_batches_local_writes_and_flushes_pdb_to_usb_once() {
     assert!(
         progress_messages
             .iter()
-            .any(|(percent, message)| *percent == 70
+            .any(|(percent, message)| *percent == 72
                 && message == "USB: Applying Repair PDB Header Compatibility Field")
     );
     assert_eq!(
