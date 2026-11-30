@@ -16,6 +16,7 @@ mod engine_export;
 mod export;
 pub mod export_helpers;
 mod export_log;
+mod external_import;
 pub(crate) mod format_compat;
 mod import_conflicts;
 pub(crate) mod key_notation;

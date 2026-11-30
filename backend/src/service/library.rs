@@ -407,7 +407,7 @@ pub(crate) fn browse_path_matches_root(file_path: &str, root: &str) -> bool {
 /// Whether a library row's length counts toward a "Total time": an analyzed
 /// track's, or a rekordbox library track's own.
 pub(super) fn library_length_known(track: &Track) -> bool {
-    track_has_core_analysis_for_source_status(track)
+    has_core_analysis(track)
         || (track.rekordbox_db_source && track.duration_ms.is_some_and(|d| d > 0))
 }
 

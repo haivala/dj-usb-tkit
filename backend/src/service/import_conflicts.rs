@@ -24,7 +24,7 @@ use crate::models::{
 
 use super::BackendService;
 use super::cues::load_track_cues;
-use super::key_notation::camelot_position;
+use super::key_notation::same_key_any_notation;
 use super::playlists::external_library_label;
 
 /// The library track's current values and where each came from.
@@ -122,13 +122,6 @@ pub(crate) fn same_bpm(a: f64, b: f64) -> bool {
     (a * 100.0).round() == (b * 100.0).round()
 }
 
-pub(crate) fn same_key(a: &str, b: &str) -> bool {
-    match (camelot_position(a), camelot_position(b)) {
-        (Some(a), Some(b)) => a == b,
-        _ => a.trim().eq_ignore_ascii_case(b.trim()),
-    }
-}
-
 /// Grid tolerance: the first beat may sit a whole number of beats apart and
 /// still be the same grid.
 const GRID_TOLERANCE_MS: f64 = 2.0;
@@ -189,7 +182,8 @@ pub(crate) fn differing_fields(
     };
     let key = match (local.key.as_deref(), external.key) {
         (Some(mine), Some(theirs)) if !mine.trim().is_empty() && !theirs.trim().is_empty() => {
-            from_elsewhere(local.key_source.as_deref(), source) && !same_key(mine, theirs)
+            from_elsewhere(local.key_source.as_deref(), source)
+                && !same_key_any_notation(mine, theirs)
         }
         _ => false,
     };
@@ -386,13 +380,6 @@ mod tests {
     fn bpm_compares_in_hundredths() {
         assert!(same_bpm(128.0, 128.004));
         assert!(!same_bpm(128.0, 128.01));
-    }
-
-    #[test]
-    fn key_spellings_of_the_same_key_match() {
-        assert!(same_key("Am", "8A"));
-        assert!(same_key("F#m", "Gbm"));
-        assert!(!same_key("Am", "C"));
     }
 
     #[test]

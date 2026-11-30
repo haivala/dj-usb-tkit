@@ -1,9 +1,10 @@
+use backend::cli_support::{sqlite_value_text, table_columns};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::path::PathBuf;
 
 use backend::pdb_reader::{parse_pdb, parse_pdb_track_debug_rows};
-use rusqlite::{Connection, types::ValueRef};
+use rusqlite::Connection;
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -153,7 +154,7 @@ fn dump_sqlite_table(conn: &Connection, table: &str) -> DumpTable {
         .query_map([], |row| {
             let mut map = BTreeMap::<String, String>::new();
             for (idx, column) in columns.iter().enumerate() {
-                map.insert(column.clone(), render_value_ref(row.get_ref(idx)?));
+                map.insert(column.clone(), sqlite_value_text(row.get_ref(idx)?));
             }
             Ok(map)
         })
@@ -634,7 +635,7 @@ fn matches_toggle_value(edb_value: &str, pdb_value: &str) -> bool {
 fn load_playlist_linked_edb_rows(
     conn: &Connection,
 ) -> Vec<(String, Vec<String>, BTreeMap<String, String>)> {
-    let columns = table_columns(conn, "content");
+    let columns = table_columns(conn, "content").expect("content columns");
     let select_columns = columns
         .iter()
         .map(|column| format!("c.\"{}\"", column.replace('"', "\"\"")))
@@ -670,25 +671,25 @@ fn load_playlist_linked_edb_rows(
         for (idx, column) in columns.iter().enumerate() {
             fields.insert(
                 column.clone(),
-                render_value_ref(row.get_ref(idx + 1).expect("content value")),
+                sqlite_value_text(row.get_ref(idx + 1).expect("content value")),
             );
         }
         let base = 1 + columns.len();
         fields.insert(
             "artist_name".to_string(),
-            render_value_ref(row.get_ref(base).expect("artist name")),
+            sqlite_value_text(row.get_ref(base).expect("artist name")),
         );
         fields.insert(
             "album_name".to_string(),
-            render_value_ref(row.get_ref(base + 1).expect("album name")),
+            sqlite_value_text(row.get_ref(base + 1).expect("album name")),
         );
         fields.insert(
             "image_path".to_string(),
-            render_value_ref(row.get_ref(base + 2).expect("image path")),
+            sqlite_value_text(row.get_ref(base + 2).expect("image path")),
         );
         fields.insert(
             "key_name".to_string(),
-            render_value_ref(row.get_ref(base + 3).expect("key name")),
+            sqlite_value_text(row.get_ref(base + 3).expect("key name")),
         );
         let key = normalize_key(fields.get("path").map(String::as_str).unwrap_or_default());
         let entry = by_key
@@ -704,29 +705,8 @@ fn load_playlist_linked_edb_rows(
         .collect()
 }
 
-fn table_columns(conn: &Connection, table: &str) -> Vec<String> {
-    let ident = format!("\"{}\"", table.replace('"', "\"\""));
-    let mut stmt = conn
-        .prepare(&format!("PRAGMA table_info({ident})"))
-        .expect("prepare table_info");
-    stmt.query_map([], |row| row.get::<_, String>(1))
-        .expect("query table_info")
-        .collect::<Result<Vec<_>, _>>()
-        .expect("collect table columns")
-}
-
 fn normalize_key(value: &str) -> String {
     value.trim().replace('\\', "/").to_lowercase()
-}
-
-fn render_value_ref(value: ValueRef<'_>) -> String {
-    match value {
-        ValueRef::Null => String::new(),
-        ValueRef::Integer(v) => v.to_string(),
-        ValueRef::Real(v) => v.to_string(),
-        ValueRef::Text(v) => String::from_utf8_lossy(v).into_owned(),
-        ValueRef::Blob(v) => format!("<blob:{} bytes>", v.len()),
-    }
 }
 
 fn build_pdb_field_mapping_status() -> Vec<PdbFieldMappingStatus> {

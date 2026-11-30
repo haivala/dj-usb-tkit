@@ -1,13 +1,9 @@
+use backend::cli_support::fail;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 
 use backend::pdb_reader::parse_pdb;
-
-fn fail(message: impl AsRef<str>) -> ! {
-    eprintln!("error: {}", message.as_ref());
-    std::process::exit(1);
-}
 
 fn main() {
     let args = env::args().collect::<Vec<_>>();

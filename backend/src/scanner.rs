@@ -437,7 +437,7 @@ fn find_mp4_box<R: Read + Seek>(
 /// name out of the tag it hands over, so this reads the file's ID3v2 tag
 /// itself.
 fn read_id3v2_user_date(path: &Path) -> Option<String> {
-    let ext = crate::audio_format::format_ext_from_path(&path.to_string_lossy())?;
+    let ext = format_ext_of(path)?;
     let mut file = File::open(path).ok()?;
     let options = ParseOptions::new().read_properties(false);
     let date = |tag: Option<&Id3v2Tag>| {

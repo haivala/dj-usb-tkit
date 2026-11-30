@@ -1,29 +1,9 @@
+use backend::cli_support::{default_data_dir, fail};
 use std::env;
 use std::path::PathBuf;
 
 use backend::commands::BackendCommands;
 use backend::models::{ExportToUsbRequest, InitializeUsbRequest};
-
-const APP_IDENTIFIER: &str = "art.chiph.djusbtkit";
-
-fn fail(message: impl AsRef<str>) -> ! {
-    eprintln!("error: {}", message.as_ref());
-    std::process::exit(1);
-}
-
-fn default_data_dir() -> PathBuf {
-    let home = env::var("HOME").unwrap_or_else(|_| fail("$HOME is not set"));
-    #[cfg(target_os = "macos")]
-    return PathBuf::from(home)
-        .join("Library")
-        .join("Application Support")
-        .join(APP_IDENTIFIER);
-    #[cfg(not(target_os = "macos"))]
-    PathBuf::from(home)
-        .join(".local")
-        .join("share")
-        .join(APP_IDENTIFIER)
-}
 
 fn resolve_data_dir(arg: Option<PathBuf>) -> PathBuf {
     let Some(path) = arg else {

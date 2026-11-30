@@ -635,32 +635,32 @@ fn parse_track_debug_row(row: &[u8]) -> Option<PdbTrackDebugRow> {
     let offsets = track_string_offsets(row);
 
     let mut fixed_fields = HashMap::<String, String>::new();
-    insert_u32_field(&mut fixed_fields, "header_flags_u32", read_u32_le(row, 0));
-    insert_u32_field(&mut fixed_fields, "content_link_u32", read_u32_le(row, 4));
-    insert_u32_field(&mut fixed_fields, "sample_rate_hz", read_u32_le(row, 8));
-    insert_u32_field(&mut fixed_fields, "file_size_bytes", read_u32_le(row, 16));
-    insert_u32_field(
+    insert_field(&mut fixed_fields, "header_flags_u32", read_u32_le(row, 0));
+    insert_field(&mut fixed_fields, "content_link_u32", read_u32_le(row, 4));
+    insert_field(&mut fixed_fields, "sample_rate_hz", read_u32_le(row, 8));
+    insert_field(&mut fixed_fields, "file_size_bytes", read_u32_le(row, 16));
+    insert_field(
         &mut fixed_fields,
         "master_content_id_u32",
         read_u32_le(row, 20),
     );
-    insert_u32_field(&mut fixed_fields, "master_db_id_u32", read_u32_le(row, 24));
-    insert_u32_field(&mut fixed_fields, "artwork_id", read_u32_le(row, 28));
-    insert_u32_field(&mut fixed_fields, "key_id", read_u32_le(row, 32));
-    insert_u32_field(&mut fixed_fields, "bitrate_kbps", read_u32_le(row, 48));
-    insert_u32_field(&mut fixed_fields, "track_number", read_u32_le(row, 52));
-    insert_u32_field(&mut fixed_fields, "tempo_x100", read_u32_le(row, 56));
-    insert_u32_field(&mut fixed_fields, "album_id", read_u32_le(row, 64));
-    insert_u32_field(&mut fixed_fields, "artist_id", read_u32_le(row, 68));
-    insert_u32_field(&mut fixed_fields, "track_id", read_u32_le(row, 72));
-    insert_u16_field(&mut fixed_fields, "release_year_u16", read_u16_le(row, 80));
-    insert_u16_field(&mut fixed_fields, "bit_depth_u16", read_u16_le(row, 82));
-    insert_u16_field(
+    insert_field(&mut fixed_fields, "master_db_id_u32", read_u32_le(row, 24));
+    insert_field(&mut fixed_fields, "artwork_id", read_u32_le(row, 28));
+    insert_field(&mut fixed_fields, "key_id", read_u32_le(row, 32));
+    insert_field(&mut fixed_fields, "bitrate_kbps", read_u32_le(row, 48));
+    insert_field(&mut fixed_fields, "track_number", read_u32_le(row, 52));
+    insert_field(&mut fixed_fields, "tempo_x100", read_u32_le(row, 56));
+    insert_field(&mut fixed_fields, "album_id", read_u32_le(row, 64));
+    insert_field(&mut fixed_fields, "artist_id", read_u32_le(row, 68));
+    insert_field(&mut fixed_fields, "track_id", read_u32_le(row, 72));
+    insert_field(&mut fixed_fields, "release_year_u16", read_u16_le(row, 80));
+    insert_field(&mut fixed_fields, "bit_depth_u16", read_u16_le(row, 82));
+    insert_field(
         &mut fixed_fields,
         "duration_seconds_u16",
         read_u16_le(row, 84),
     );
-    insert_u16_field(&mut fixed_fields, "file_type_u16", read_u16_le(row, 90));
+    insert_field(&mut fixed_fields, "file_type_u16", read_u16_le(row, 90));
     fixed_fields.insert("unknown_fixed_00_27_hex".to_string(), hex_slice(row, 0, 28));
     fixed_fields.insert(
         "unknown_fixed_36_51_hex".to_string(),
@@ -877,14 +877,7 @@ fn raw_track_string_slot_hex(row: &[u8], offsets: &[u16], index: usize) -> Strin
     }
 }
 
-fn insert_u32_field(map: &mut HashMap<String, String>, key: &str, value: Option<u32>) {
-    map.insert(
-        key.to_string(),
-        value.map(|v| v.to_string()).unwrap_or_default(),
-    );
-}
-
-fn insert_u16_field(map: &mut HashMap<String, String>, key: &str, value: Option<u16>) {
+fn insert_field(map: &mut HashMap<String, String>, key: &str, value: Option<impl ToString>) {
     map.insert(
         key.to_string(),
         value.map(|v| v.to_string()).unwrap_or_default(),

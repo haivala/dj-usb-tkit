@@ -185,8 +185,8 @@ fn parse_mp3_pvbr(bytes: &[u8]) -> Result<Vec<u8>, SeekIndexSkip> {
     // bounded so a damaged or wholly non-MP3 file cannot be searched through.
     if parse_mpeg1_layer3_frame(bytes, start).is_none() {
         let search_end = (start + MAX_LEADING_MP3_PREAMBLE).min(end);
-        if let Some(first_frame) = (start + 1..search_end)
-            .find(|&at| parse_mpeg1_layer3_frame(bytes, at).is_some())
+        if let Some(first_frame) =
+            (start + 1..search_end).find(|&at| parse_mpeg1_layer3_frame(bytes, at).is_some())
         {
             // The existing zero-frame exception below is deliberately more
             // restrictive: a zero preamble can be a wiped audio frame.

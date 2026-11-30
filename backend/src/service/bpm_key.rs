@@ -246,13 +246,18 @@ pub fn detect_bpm_key_stratum(
                     .map(|result| (result.bpm, result.bpm > 0.0))
             })
             .transpose()?
-            .and_then(|(raw, valid)| valid.then(|| audio.refine_bpm_with_coherence(raw, bpm_min, bpm_max)));
+            .and_then(|(raw, valid)| {
+                valid.then(|| audio.refine_bpm_with_coherence(raw, bpm_min, bpm_max))
+            });
         // A second estimate may disagree because it saw drums rather than
         // harmony. Let it replace the harmonic estimate only with a clear
         // beat-grid advantage; equal evidence keeps the established path.
         let bpm = match (harmonic, beat) {
             (Some((_harmonic, harmonic_score)), Some((beat, beat_score)))
-                if beat_score >= harmonic_score * 1.2 => Some(beat),
+                if beat_score >= harmonic_score * 1.2 =>
+            {
+                Some(beat)
+            }
             (Some((harmonic, _)), _) => Some(harmonic),
             (None, Some((beat, _))) => Some(beat),
             (None, None) => None,

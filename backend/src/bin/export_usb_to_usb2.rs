@@ -1,3 +1,4 @@
+use backend::cli_support::fail;
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -10,11 +11,6 @@ use backend::models::{
     InitializeUsbRequest, MovePlaylistTreeItemRequest, PlaylistTreeItem, PlaylistTreeKind,
     PlaylistTreePlacement,
 };
-
-fn fail(message: impl AsRef<str>) -> ! {
-    eprintln!("error: {}", message.as_ref());
-    std::process::exit(1);
-}
 
 fn cleanup_temp_data_dir(path: &Path) {
     if !path.exists() {

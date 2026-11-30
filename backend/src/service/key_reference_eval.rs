@@ -332,7 +332,10 @@ fn analysis_release_gate() {
         .map(PathBuf::from)
         .unwrap_or(default_path);
     if !path.is_file() {
-        eprintln!("analysis release gate: fixture is absent at {}", path.display());
+        eprintln!(
+            "analysis release gate: fixture is absent at {}",
+            path.display()
+        );
         return;
     }
 

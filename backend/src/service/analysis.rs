@@ -6,16 +6,16 @@ use super::anlz::{
 };
 use super::anlz_read::row_waveform_from_pwv4;
 use super::bpm_key::{
-    AnalysisEngine, AnalysisEngines, BEAT_PIECE_SECS, BpmKeyResult, DetectRequest,
-    DetectionAudio, KEY_WINDOW_SECS, OnsetAccumulator, beat_pieces, detect_bpm_key_stratum,
-    key_window, onset_envelope,
+    AnalysisEngine, AnalysisEngines, BEAT_PIECE_SECS, BpmKeyResult, DetectRequest, DetectionAudio,
+    KEY_WINDOW_SECS, OnsetAccumulator, beat_pieces, detect_bpm_key_stratum, key_window,
+    onset_envelope,
 };
 use super::export_helpers::{
     KeptAnalysis, LocalAnalysisResult, LocalTrackForAnalysis, stable_u32_hash,
 };
 use super::{
     BackendService, LibrarySources, SETTING_UI_BPM_ENGINE, SETTING_UI_KEY_ENGINE,
-    has_core_analysis_fields, track_has_core_analysis_for_source_status,
+    has_core_analysis, has_core_analysis_fields,
 };
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
@@ -624,8 +624,7 @@ impl BackendService {
                 continue;
             }
             let has_duration = track.duration_ms.map(|d| d > 0).unwrap_or(false);
-            let countable = track_has_core_analysis_for_source_status(track)
-                || (track.rekordbox_db_source && has_duration);
+            let countable = has_core_analysis(track) || (track.rekordbox_db_source && has_duration);
             if countable && let Some(d) = track.duration_ms {
                 total_ms += d;
                 known_count += 1;
@@ -652,9 +651,7 @@ impl BackendService {
             // too (what it brought along is kept). Not a file the scan
             // couldn't index (a browse-only row, `id == file_path`): there's
             // no track to analyze.
-            .filter(|track| {
-                !track_has_core_analysis_for_source_status(track) && track.id != track.file_path
-            })
+            .filter(|track| !has_core_analysis(*track) && track.id != track.file_path)
             .map(|track| track.id.clone())
             .collect())
     }
@@ -2116,10 +2113,7 @@ impl WindowTracker {
         }
         // A window is only eligible after it holds the requested audio. At a
         // bin boundary the waveform score represents this latest ring.
-        if self.bins.len() == self.width
-            && ring.len == ring.samples.len()
-            && self.sum > self.best
-        {
+        if self.bins.len() == self.width && ring.len == ring.samples.len() && self.sum > self.best {
             self.best = self.sum;
             let advanced = total_samples.saturating_sub(self.last_snapshot);
             if self.snapshot.len == 0 || advanced > self.snapshot.samples.len() {
@@ -2406,11 +2400,7 @@ impl WaveformAccumulator {
     /// end of the waveform and when a waveform bin closes. This lets analysis
     /// keep a short rolling audio window in step with the raw band levels,
     /// rather than decoding the file again after the waveform is complete.
-    fn push_with(
-        &mut self,
-        samples: &[f32],
-        mut on_sample: impl FnMut(f32, Option<(f32, f32)>),
-    ) {
+    fn push_with(&mut self, samples: &[f32], mut on_sample: impl FnMut(f32, Option<(f32, f32)>)) {
         for &v in samples {
             if self.pos >= self.total || self.levels.peak.len() >= self.bins {
                 return;

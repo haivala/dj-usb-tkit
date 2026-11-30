@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use image::{Rgb, RgbImage};
-use rusqlite::types::ValueRef;
 
 pub fn load_path_to_anlz_map(usb_root: &Path) -> Result<BTreeMap<String, String>, String> {
     let conn = crate::edb::open_rekordbox_db_for_tools(
@@ -19,24 +18,16 @@ pub fn load_path_to_anlz_map(usb_root: &Path) -> Result<BTreeMap<String, String>
     let mut rows = stmt.query([]).map_err(|e| format!("query content: {e}"))?;
     let mut out = BTreeMap::<String, String>::new();
     while let Ok(Some(row)) = rows.next() {
-        let path = render_value_ref(row.get_ref(0).map_err(|e| e.to_string())?);
-        let anlz = render_value_ref(row.get_ref(1).map_err(|e| e.to_string())?);
+        let path =
+            crate::cli_support::sqlite_value_text(row.get_ref(0).map_err(|e| e.to_string())?);
+        let anlz =
+            crate::cli_support::sqlite_value_text(row.get_ref(1).map_err(|e| e.to_string())?);
         if path.is_empty() || anlz.is_empty() {
             continue;
         }
         out.insert(path.to_ascii_lowercase(), anlz);
     }
     Ok(out)
-}
-
-pub fn render_value_ref(v: ValueRef<'_>) -> String {
-    match v {
-        ValueRef::Null => String::new(),
-        ValueRef::Integer(x) => x.to_string(),
-        ValueRef::Real(x) => x.to_string(),
-        ValueRef::Text(x) => String::from_utf8_lossy(x).to_string(),
-        ValueRef::Blob(x) => format!("<blob:{}>", x.len()),
-    }
 }
 
 pub fn resolve_ext(usb_root: &Path, analysis_path: &str, ext: &str) -> PathBuf {

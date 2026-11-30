@@ -24,8 +24,7 @@ use super::usb::staging;
 use super::usb::track_facts::{UsbTrackFact, UsbTrackFacts, UsbTrackIdentity};
 use super::usb::vendor_compat::{USB_ANALYSIS_PREFIX, USB_ARTWORK_PREFIX, USB_CONTENTS_PREFIX};
 use super::{
-    BackendService, SETTING_EXPORT_MASTER_DB_ID, export_prune_stale_setting,
-    has_core_analysis_fields, now,
+    BackendService, SETTING_EXPORT_MASTER_DB_ID, export_prune_stale_setting, has_core_analysis, now,
 };
 use crate::audio_format::{
     AudioFormat, export_extension, is_player_extension, same_format_extension,
@@ -889,14 +888,6 @@ fn export_identity_key(track: &ExportTrackData) -> std::borrow::Cow<'_, str> {
     }
 }
 
-fn has_required_analysis_fields(track: &ExportTrackData) -> bool {
-    has_core_analysis_fields(
-        track.waveform_peaks_path.as_deref(),
-        track.bpm,
-        track.duration_ms,
-    )
-}
-
 fn has_analysis_bundle(usb_root: &Path, track: &ExportTrackData) -> bool {
     track
         .waveform_peaks_path
@@ -906,7 +897,7 @@ fn has_analysis_bundle(usb_root: &Path, track: &ExportTrackData) -> bool {
 }
 
 fn has_required_analysis(usb_root: &Path, track: &ExportTrackData) -> bool {
-    has_required_analysis_fields(track) && has_analysis_bundle(usb_root, track)
+    has_core_analysis(track) && has_analysis_bundle(usb_root, track)
 }
 
 fn ensure_playlist_tracks_analysis_ready(
@@ -921,7 +912,7 @@ fn ensure_playlist_tracks_analysis_ready(
             continue;
         }
         missing += 1;
-        if has_required_analysis_fields(track) && !has_analysis_bundle(usb_root, track) {
+        if has_core_analysis(track) && !has_analysis_bundle(usb_root, track) {
             missing_analysis_bundle += 1;
         }
     }
@@ -3038,10 +3029,9 @@ mod tests {
         compute_playlist_usb_export_status, content_fingerprint_key,
         ensure_playlist_tracks_analysis_ready, estimate_export_new_bytes, estimate_playlist_copy,
         existing_usb_relative_if_file, existing_usb_relative_if_present, export_space_shortfall,
-        format_notice, has_required_analysis, has_required_analysis_fields,
-        insufficient_space_error, normalize_playlist_name_for_compare,
-        playlist_locks_reorder_on_export, refused_formats_error,
-        resolve_collision_free_media_target, usb_drive_label,
+        format_notice, has_core_analysis, has_required_analysis, insufficient_space_error,
+        normalize_playlist_name_for_compare, playlist_locks_reorder_on_export,
+        refused_formats_error, resolve_collision_free_media_target, usb_drive_label,
         usb_playlist_names_for_export_compare, usb_root_last_segment,
         validate_export_manifest_after_prune, validate_export_manifest_before_db_write,
     };
@@ -3128,15 +3118,15 @@ mod tests {
     fn required_analysis_still_requires_waveform_bpm_and_duration() {
         let mut track = make_track();
         track.waveform_peaks_path = None;
-        assert!(!has_required_analysis_fields(&track));
+        assert!(!has_core_analysis(&track));
 
         let mut track = make_track();
         track.bpm = None;
-        assert!(!has_required_analysis_fields(&track));
+        assert!(!has_core_analysis(&track));
 
         let mut track = make_track();
         track.duration_ms = None;
-        assert!(!has_required_analysis_fields(&track));
+        assert!(!has_core_analysis(&track));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use backend::cli_support::fail;
 use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
@@ -22,11 +23,6 @@ struct TrackProbeRow {
     usb_analysis_path_raw: Option<String>,
     playlist_ids: Vec<String>,
     playlist_names: Vec<String>,
-}
-
-fn fail(message: impl AsRef<str>) -> ! {
-    eprintln!("error: {}", message.as_ref());
-    std::process::exit(1);
 }
 
 fn main() {

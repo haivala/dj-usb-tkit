@@ -1,21 +1,9 @@
+use backend::cli_support::{default_data_dir, fail};
 use std::env;
 use std::path::PathBuf;
 
 use backend::commands::BackendCommands;
 use backend::models::RemoveUsbPlaylistRequest;
-
-fn fail(msg: impl AsRef<str>) -> ! {
-    eprintln!("error: {}", msg.as_ref());
-    std::process::exit(1);
-}
-
-fn default_data_dir() -> PathBuf {
-    let home = env::var("HOME").unwrap_or_else(|_| fail("$HOME not set"));
-    PathBuf::from(home)
-        .join(".local")
-        .join("share")
-        .join("art.chiph.djusbtkit")
-}
 
 fn main() {
     let args: Vec<String> = env::args().collect();

@@ -19,9 +19,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
 use crate::audio_encode::TranscodeFormat;
-use crate::audio_format::{
-    AudioFormat, UsbAudioFormat, format_ext_from_path, track_rekordbox_file_type,
-};
+use crate::audio_format::{AudioFormat, UsbAudioFormat, format_ext_of, track_rekordbox_file_type};
 use crate::edb::ExportTrackData;
 use crate::error::BackendResult;
 use crate::i18n::tr;
@@ -479,7 +477,7 @@ pub(crate) fn transcode_offset_for_usb_file(
     track_id: &str,
     usb_file: &Path,
 ) -> BackendResult<Option<u32>> {
-    let Some(format) = format_ext_from_path(&usb_file.to_string_lossy())
+    let Some(format) = format_ext_of(usb_file)
         .as_deref()
         .and_then(TranscodeFormat::parse)
     else {

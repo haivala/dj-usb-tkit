@@ -6,19 +6,13 @@
 //! importing its tracks the same way.
 
 use super::anlz::read_first_beat_from_anlz;
-use super::cues::{DEFAULT_HOTCUE_COLOR_ID, MAX_HOT_CUES, insert_track_cues, is_valid_color_id};
-use super::import_conflicts::{
-    ConflictedTrack, CueAction, DifferingFields, ExternalTrackData, LocalTrackData, cue_action,
-    differing_fields, import_conflicts, load_local_track_data, track_file_paths,
-};
-use super::library::{ImportedFileCopies, file_size, import_status_with_copies};
+use super::cues::{DEFAULT_HOTCUE_COLOR_ID, MAX_HOT_CUES, is_valid_color_id};
+use super::external_import::{ExternalSource, SourceArtwork, SourceExtras, SourceTrack};
 use super::usb::vendor_compat::DEFAULT_MASTER_DB_KEY;
 use super::wine_paths::{translate_wine_path, wine_prefix_of};
 use super::{
-    BackendService, annotate_imported_playlists, build_track_match_fingerprint,
-    external_playlist_key, no_importable_tracks_error, non_empty_db_value, now,
+    BackendService, annotate_imported_playlists, non_empty_db_value,
     rekordbox_db_analysis_file_candidates, resolve_rekordbox_db_resource_path,
-    save_imported_playlist, without_tracks_never_on_usb,
 };
 use crate::edb::table_exists;
 use crate::error::{BackendError, BackendResult};
@@ -30,7 +24,6 @@ use crate::models::{
     ImportExternalPlaylistRequest, ListExternalPlaylistsData, ListExternalPlaylistsRequest,
     ScanLibraryData, ScanRekordboxDbRequest, TrackCue, WarningEntry,
 };
-use crate::scanner::is_library_audio_file;
 use crate::service::usb::vendor_compat::{
     LEGACY_REKORDBOX_DB_ENV_KEY, REKORDBOX_DB_ENV_KEY, desktop_master_db_rel_path,
 };
@@ -518,278 +511,33 @@ fn load_rb_cues(conn: &Connection, content_id: &str) -> BackendResult<Vec<RbCue>
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
-/// Upserts `master.db` tracks into the local `tracks` table and tallies what
-/// happened. Shared by the whole-library import and the playlist import so
-/// both treat a track identically.
-struct RekordboxTrackImporter<'a> {
+/// rekordbox's `master.db` as an [`ExternalSource`]: tracks point at the
+/// desktop library's own ANLZ files for waveforms and its grid's first beat.
+struct RekordboxSource<'a> {
     master: &'a Connection,
-    /// Take cues, BPM, key and grid from rekordbox even over the track's own
-    /// values (the user chose rekordbox's in the conflict dialog).
-    force: bool,
-    has_cue_table: bool,
     master_path: PathBuf,
-    existing: HashMap<PathBuf, String>,
-    artwork_dir: PathBuf,
-    now: String,
-    indexed: usize,
-    updated: usize,
-    not_found: Vec<String>,
-    unsupported: usize,
+    has_cue_table: bool,
     anlz_null: usize,
     anlz_miss: usize,
     anlz_ok: usize,
     artwork_null: usize,
-    artwork_miss: usize,
-    artwork_ok: usize,
     sample_anlz: Option<String>,
     sample_img: Option<String>,
-    cue_tracks: usize,
-    /// Tracks whose own values differ from rekordbox's and were kept.
-    conflicts: Vec<ConflictedTrack>,
-    warnings: Vec<WarningEntry>,
-    /// Byte-identical copies of a file, handled like the folder scan does.
-    copies: ImportedFileCopies,
 }
 
-impl<'a> RekordboxTrackImporter<'a> {
-    fn new(
-        master: &'a Connection,
-        master_path: PathBuf,
-        tx: &Connection,
-        data_dir: &Path,
-    ) -> BackendResult<Self> {
-        // Load existing tracks by file_path for upsert logic
-        let existing = {
-            let mut stmt = tx.prepare("SELECT file_path, id FROM tracks")?;
-            stmt.query_map([], |row| {
-                Ok((
-                    PathBuf::from(row.get::<_, String>(0)?),
-                    row.get::<_, String>(1)?,
-                ))
-            })?
-            .filter_map(|r| r.ok())
-            .collect()
-        };
-        let artwork_dir = data_dir.join("analysis").join("artwork");
-        let _ = std::fs::create_dir_all(&artwork_dir);
-        Ok(Self {
+impl<'a> RekordboxSource<'a> {
+    fn new(master: &'a Connection, master_path: PathBuf) -> Self {
+        Self {
             master,
-            force: false,
-            has_cue_table: table_exists(master, "djmdCue"),
             master_path,
-            existing,
-            artwork_dir,
-            now: now(),
-            indexed: 0,
-            updated: 0,
-            not_found: Vec::new(),
-            unsupported: 0,
+            has_cue_table: table_exists(master, "djmdCue"),
             anlz_null: 0,
             anlz_miss: 0,
             anlz_ok: 0,
             artwork_null: 0,
-            artwork_miss: 0,
-            artwork_ok: 0,
             sample_anlz: None,
             sample_img: None,
-            cue_tracks: 0,
-            conflicts: Vec::new(),
-            warnings: Vec::new(),
-            copies: ImportedFileCopies::new("scan-rekordbox-db", "rekordbox_db_source"),
-        })
-    }
-
-    /// Insert or update one track; `None` when it was skipped (file missing
-    /// or not a supported audio file).
-    fn upsert(&mut self, tx: &Connection, t: &RbTrack) -> BackendResult<Option<String>> {
-        // A missing file is skipped and reported, never deleted: the drive it's
-        // on may just be unplugged, and deleting the track would take its
-        // cues, edits and places in every playlist with it.
-        if !t.file_path.exists() {
-            self.not_found
-                .push(t.file_path.to_string_lossy().into_owned());
-            return Ok(None);
         }
-
-        // Same rule as the folder scan (rekordbox also takes video files).
-        if !is_library_audio_file(&t.file_path) {
-            self.unsupported += 1;
-            return Ok(None);
-        }
-
-        let fingerprint = build_track_match_fingerprint(
-            &t.title,
-            &t.artist,
-            Some(t.album.as_str()).filter(|s| !s.is_empty()),
-        );
-
-        // Resolve (or generate) the track ID before any file writes
-        let existing_id = self.existing.get(&t.file_path).cloned();
-        let file_path = t.file_path.to_string_lossy();
-        match existing_id {
-            Some(_) => self.copies.met(&file_path),
-            // A copy of a library track's file: that track stands in for it.
-            None => {
-                if let Some(kept_id) = self.copies.kept_track_for(tx, &file_path)? {
-                    return Ok(Some(kept_id));
-                }
-            }
-        }
-        let format_ext = crate::audio_format::format_ext_of(&t.file_path);
-        let track_id = existing_id
-            .clone()
-            .unwrap_or_else(|| Uuid::now_v7().to_string());
-
-        let anlz_abs = self.resolve_anlz(t);
-        // rekordbox's tracks aren't analyzed locally, so its own beat grid is
-        // the only source of the cue editor's grid anchor.
-        let first_beat_ms = anlz_abs
-            .as_deref()
-            .and_then(read_rekordbox_first_beat)
-            .map(i64::from);
-        let waveform_path = anlz_abs.as_deref().and_then(Path::to_str);
-        let artwork_path = self.copy_artwork(t, &track_id);
-        let album = Some(&t.album).filter(|a| !a.is_empty());
-        let cues = self.load_cues(t)?;
-        let external = ExternalTrackData {
-            bpm: t.bpm,
-            key: t.tonality.as_deref(),
-            first_beat_ms,
-            cues: &cues,
-        };
-
-        let local = match existing_id {
-            Some(_) => load_local_track_data(tx, &track_id)?,
-            None => LocalTrackData::default(),
-        };
-        let differing = if self.force {
-            DifferingFields::default()
-        } else {
-            differing_fields(&local, &external, REKORDBOX_LIBRARY)
-        };
-        if differing.any() {
-            self.conflicts.push(ConflictedTrack {
-                track_id: track_id.clone(),
-                title: t.title.clone(),
-                artist: t.artist.clone(),
-                fields: differing,
-            });
-        }
-        // A value that conflicts is left out, so the track keeps its own.
-        let bpm = t.bpm.filter(|_| !differing.bpm);
-        let tonality = t.tonality.as_deref().filter(|_| !differing.key);
-        let first_beat_ms = first_beat_ms.filter(|_| !differing.grid);
-
-        if existing_id.is_some() {
-            tx.execute(
-                // A BPM / key this import fills in is marked as rekordbox's,
-                // so the first analysis keeps it (see `kept_analysis_values`).
-                // A value that differs from the track's own is left out above
-                // (the user is asked), unless forced.
-                // SET expressions see the row's old values.
-                r#"UPDATE tracks SET
-                    title = ?1, artist = ?2, album = ?3,
-                    genre = CASE WHEN genre_source = 'user' THEN genre ELSE COALESCE(?14, genre) END,
-                    bpm_analyzer = CASE WHEN ?4 IS NOT NULL
-                                         AND (?13 OR bpm IS NULL OR bpm_analyzer = 'rekordbox')
-                                        THEN 'rekordbox' ELSE bpm_analyzer END,
-                    bpm = CASE WHEN ?4 IS NOT NULL
-                                AND (?13 OR bpm IS NULL OR bpm_analyzer = 'rekordbox')
-                               THEN ?4 ELSE bpm END,
-                    tonality_source = CASE WHEN ?5 IS NOT NULL
-                                            AND (?13 OR tonality IS NULL OR tonality_source = 'rekordbox')
-                                           THEN 'rekordbox' ELSE tonality_source END,
-                    tonality = CASE WHEN ?5 IS NOT NULL
-                                     AND (?13 OR tonality IS NULL OR tonality_source = 'rekordbox')
-                                    THEN ?5 ELSE tonality END,
-                    first_beat_ms_source = CASE WHEN ?15 IS NOT NULL
-                                                 AND (?13 OR first_beat_ms IS NULL OR first_beat_ms_source = 'rekordbox')
-                                                THEN 'rekordbox' ELSE first_beat_ms_source END,
-                    first_beat_ms = CASE WHEN ?15 IS NOT NULL
-                                          AND (?13 OR first_beat_ms IS NULL OR first_beat_ms_source = 'rekordbox')
-                                         THEN ?15 ELSE first_beat_ms END,
-                    duration_ms = COALESCE(duration_ms, ?6),
-                    waveform_peaks_path = COALESCE(?7, waveform_peaks_path),
-                    artwork_path = COALESCE(?8, artwork_path),
-                    format_ext = COALESCE(format_ext, ?12),
-                    match_fingerprint = ?9,
-                    file_size_bytes = COALESCE(file_size_bytes, ?16),
-                    rekordbox_db_source = 1,
-                    updated_at = ?10
-                   WHERE id = ?11"#,
-                params![
-                    t.title,
-                    t.artist,
-                    album,
-                    bpm,
-                    tonality,
-                    t.duration_ms,
-                    waveform_path,
-                    artwork_path,
-                    fingerprint,
-                    self.now,
-                    track_id,
-                    format_ext,
-                    self.force,
-                    t.genre,
-                    first_beat_ms,
-                    file_size(&file_path),
-                ],
-            )?;
-            self.updated += 1;
-        } else {
-            tx.execute(
-                r#"INSERT INTO tracks (
-                    id, title, artist, album, bpm, tonality, file_path, format_ext,
-                    duration_ms, waveform_peaks_path, artwork_path, match_fingerprint,
-                    rekordbox_db_source, created_at, updated_at,
-                    bpm_analyzer, tonality_source, genre,
-                    first_beat_ms, first_beat_ms_source, file_size_bytes
-                   ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13,
-                     CASE WHEN ?5 IS NOT NULL THEN 'rekordbox' END,
-                     CASE WHEN ?6 IS NOT NULL THEN 'rekordbox' END, ?14,
-                     ?15, CASE WHEN ?15 IS NOT NULL THEN 'rekordbox' END, ?16)"#,
-                params![
-                    track_id,
-                    t.title,
-                    t.artist,
-                    album,
-                    t.bpm,
-                    t.tonality,
-                    file_path,
-                    format_ext,
-                    t.duration_ms,
-                    waveform_path,
-                    artwork_path,
-                    fingerprint,
-                    self.now,
-                    t.genre,
-                    first_beat_ms,
-                    file_size(&file_path),
-                ],
-            )?;
-            self.existing.insert(t.file_path.clone(), track_id.clone());
-            self.copies.added(&file_path);
-            self.indexed += 1;
-        }
-        match cue_action(&local, &external, self.force, differing) {
-            CueAction::Keep => {}
-            CueAction::AdoptSource => {
-                tx.execute(
-                    "UPDATE tracks SET cue_source = ?1 WHERE id = ?2",
-                    params![REKORDBOX_LIBRARY, track_id],
-                )?;
-            }
-            CueAction::Write => {
-                tx.execute(
-                    "DELETE FROM track_cues WHERE track_id = ?1",
-                    params![track_id],
-                )?;
-                insert_track_cues(tx, &track_id, &cues, REKORDBOX_LIBRARY)?;
-                self.cue_tracks += 1;
-            }
-        }
-        Ok(Some(track_id))
     }
 
     /// The track's cues in `djmdCue`.
@@ -805,7 +553,7 @@ impl<'a> RekordboxTrackImporter<'a> {
 
     /// Waveform: store the original ANLZ path in place - no copy, no conversion.
     /// PWV4 bytes are extracted later when the track is loaded for display.
-    fn resolve_anlz(&mut self, t: &RbTrack) -> Option<PathBuf> {
+    fn resolve_anlz(&mut self, t: &RbTrack, warnings: &mut Vec<WarningEntry>) -> Option<PathBuf> {
         let Some(anlz_rel) = t.anlz_path.as_deref().and_then(non_empty_db_value) else {
             self.anlz_null += 1;
             return None;
@@ -821,9 +569,9 @@ impl<'a> RekordboxTrackImporter<'a> {
             Some(anlz_abs)
         } else {
             self.anlz_miss += 1;
-            self.warnings.push(logging::log_text(
+            warnings.push(logging::log_text(
                 Level::Warn,
-                "scan-rekordbox-db",
+                Self::LOG_SOURCE,
                 "scan.rekordbox-db.anlz-not-found",
                 &tr::scan_warning_analysis_not_found(anlz_rel),
             ));
@@ -832,98 +580,104 @@ impl<'a> RekordboxTrackImporter<'a> {
     }
 
     /// Artwork from djmdContent.ImagePath.
-    fn copy_artwork(&mut self, t: &RbTrack, track_id: &str) -> Option<String> {
+    fn artwork(&mut self, t: &RbTrack, warnings: &mut Vec<WarningEntry>) -> SourceArtwork {
         let Some(img_rel) = t.image_path.as_deref().and_then(non_empty_db_value) else {
             self.artwork_null += 1;
-            return None;
+            return SourceArtwork::None;
         };
         if self.sample_img.is_none() {
             self.sample_img = Some(img_rel.to_string());
         }
-        let Some(src) =
-            resolve_rekordbox_db_resource_path(&self.master_path, img_rel, |p| p.is_file())
-        else {
-            self.artwork_miss += 1;
-            self.warnings.push(logging::log_text(
-                Level::Warn,
-                "scan-rekordbox-db",
-                "scan.rekordbox-db.artwork-not-found",
-                &tr::scan_warning_artwork_not_found(img_rel),
-            ));
-            return None;
-        };
-        let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("jpg");
-        let dest = self.artwork_dir.join(format!("{track_id}.{ext}"));
-        match std::fs::copy(&src, &dest) {
-            Ok(_) => {
-                self.artwork_ok += 1;
-                Some(dest.to_string_lossy().to_string())
-            }
-            Err(e) => {
-                self.artwork_miss += 1;
-                self.warnings.push(logging::log_text(
-                    Level::Error,
-                    "scan-rekordbox-db",
-                    "scan.rekordbox-db.artwork-copy-failed",
-                    &tr::scan_warning_artwork_copy_failed(src.display(), e),
+        match resolve_rekordbox_db_resource_path(&self.master_path, img_rel, |p| p.is_file()) {
+            Some(src) => SourceArtwork::File(src),
+            None => {
+                warnings.push(logging::log_text(
+                    Level::Warn,
+                    Self::LOG_SOURCE,
+                    "scan.rekordbox-db.artwork-not-found",
+                    &tr::scan_warning_artwork_not_found(img_rel),
                 ));
-                None
+                SourceArtwork::Missing
             }
         }
     }
+}
 
-    /// The summary log entries, appended after the per-track warnings.
-    fn finish_warnings(&mut self) -> Vec<WarningEntry> {
-        let mut note = |level, code: &str, text: Text| {
-            self.warnings
-                .push(logging::log_text(level, "scan-rekordbox-db", code, &text));
-        };
-        // Each skipped track's file, so the status line's "(see event log)" finds them.
-        for path in &self.not_found {
-            note(
-                Level::Warn,
-                "scan.rekordbox-db.file-not-found",
-                tr::scan_warning_track_file_not_found(path),
-            );
+impl ExternalSource for RekordboxSource<'_> {
+    type Track = RbTrack;
+    const LIBRARY: &'static str = REKORDBOX_LIBRARY;
+    const NAME: &'static str = "rekordbox";
+    const KIND: ExternalLibrary = ExternalLibrary::Rekordbox;
+    const SOURCE_FLAG: &'static str = "rekordbox_db_source";
+    const LOG_SOURCE: &'static str = "scan-rekordbox-db";
+    const CODE_PREFIX: &'static str = "scan.rekordbox-db";
+
+    fn track(t: &RbTrack) -> SourceTrack<'_> {
+        SourceTrack {
+            file_path: &t.file_path,
+            title: &t.title,
+            artist: &t.artist,
+            album: &t.album,
+            genre: t.genre.as_deref(),
+            bpm: t.bpm,
+            key: t.tonality.as_deref(),
+            duration_ms: t.duration_ms,
         }
-        if self.cue_tracks > 0 {
-            note(
-                Level::Info,
-                "scan.rekordbox-db.cues-imported",
-                tr::scan_note_cues_imported(self.cue_tracks),
-            );
+    }
+
+    fn extras(
+        &mut self,
+        t: &RbTrack,
+        warnings: &mut Vec<WarningEntry>,
+    ) -> BackendResult<SourceExtras> {
+        let anlz_abs = self.resolve_anlz(t, warnings);
+        // rekordbox's tracks aren't analyzed locally, so its own beat grid is
+        // the only source of the cue editor's grid anchor.
+        let first_beat_ms = anlz_abs
+            .as_deref()
+            .and_then(read_rekordbox_first_beat)
+            .map(i64::from);
+        let waveform_path = anlz_abs
+            .as_deref()
+            .and_then(Path::to_str)
+            .map(str::to_string);
+        let artwork = self.artwork(t, warnings);
+        Ok(SourceExtras {
+            first_beat_ms,
+            waveform_path,
+            sample_rate: None,
+            artwork,
+            cues: self.load_cues(t)?,
+        })
+    }
+
+    fn cues_imported_note(count: usize) -> Text {
+        tr::scan_note_cues_imported(count)
+    }
+
+    fn artwork_missing_note(count: usize) -> Text {
+        tr::scan_warning_artwork_missing(count)
+    }
+
+    fn done_status(indexed: usize, updated: usize, not_found: usize) -> Text {
+        match not_found {
+            0 => tr::library_import_done_rekordbox(indexed, updated),
+            count => tr::library_import_done_rekordbox_not_found(indexed, updated, count),
         }
-        if !self.conflicts.is_empty() {
-            note(
-                Level::Info,
-                "scan.rekordbox-db.cues-kept-local",
-                tr::scan_note_cues_kept_local(self.conflicts.len(), "rekordbox"),
-            );
-        }
-        if self.unsupported > 0 {
-            note(
-                Level::Info,
-                "scan.rekordbox-db.unsupported-skipped",
-                tr::scan_note_unsupported_skipped(self.unsupported),
-            );
-        }
+    }
+
+    fn summary(&self, artwork_ok: usize, warnings: &mut Vec<WarningEntry>) {
         if self.anlz_miss > 0 {
-            note(
+            warnings.push(logging::log_text(
                 Level::Warn,
+                Self::LOG_SOURCE,
                 "scan.rekordbox-db.anlz-miss-summary",
-                tr::scan_warning_analysis_missing(self.anlz_miss),
-            );
-        }
-        if self.artwork_miss > 0 {
-            note(
-                Level::Warn,
-                "scan.rekordbox-db.artwork-miss-summary",
-                tr::scan_warning_artwork_missing(self.artwork_miss),
-            );
+                &tr::scan_warning_analysis_missing(self.anlz_miss),
+            ));
         }
         // What the importer resolved: for a bug report, not the user.
         logging::debug(
-            "scan-rekordbox-db",
+            Self::LOG_SOURCE,
             format!(
                 "AnalysisDataPath sample: {:?}, ImagePath sample: {:?}; ANLZ paths: {} resolved, \
                  {} tracks without one; artwork: {} copied, {} tracks without one",
@@ -931,12 +685,10 @@ impl<'a> RekordboxTrackImporter<'a> {
                 self.sample_img,
                 self.anlz_ok,
                 self.anlz_null,
-                self.artwork_ok,
+                artwork_ok,
                 self.artwork_null
             ),
         );
-        self.warnings.append(&mut self.copies.warnings);
-        std::mem::take(&mut self.warnings)
     }
 }
 
@@ -944,45 +696,11 @@ impl BackendService {
     pub fn scan_rekordbox_db(&self, req: ScanRekordboxDbRequest) -> BackendResult<ScanLibraryData> {
         let (master_path, conn) = open_rekordbox_db(req.path.as_deref())?;
         let tracks = load_rekordbox_db_tracks(&conn, &master_path)?;
-
-        let mut db_conn = self.db.connect()?;
-        let tx = db_conn.transaction()?;
-        let mut importer =
-            RekordboxTrackImporter::new(&conn, master_path, &tx, &self.db.data_dir())?;
-        for t in &tracks {
-            importer.upsert(&tx, t)?;
-        }
-        let merged = importer.copies.merge(&tx, &self.db.data_dir())?;
-        tx.commit()?;
-
-        let warnings = importer.finish_warnings();
-        let status_text = import_status_with_copies(
-            match importer.not_found.len() {
-                0 => tr::library_import_done_rekordbox(importer.indexed, importer.updated),
-                count => tr::library_import_done_rekordbox_not_found(
-                    importer.indexed,
-                    importer.updated,
-                    count,
-                ),
-            },
-            importer.copies.found,
-        );
-        Ok(ScanLibraryData {
-            job_id: Uuid::now_v7().to_string(),
-            indexed: importer.indexed,
-            updated: importer.updated,
-            // A missing file's track is never removed (see `RekordboxTrackImporter::upsert`);
-            // only tracks merged into an identical copy's track are.
-            removed: merged.len(),
-            conflicts: import_conflicts(
-                ExternalLibrary::Rekordbox,
-                req.path.as_deref(),
-                &importer.conflicts,
-            ),
-            not_found: importer.not_found,
-            warnings,
-            status_text,
-        })
+        self.import_external_library(
+            RekordboxSource::new(&conn, master_path),
+            &tracks,
+            req.path.as_deref(),
+        )
     }
 
     pub fn list_rekordbox_playlists(
@@ -997,9 +715,7 @@ impl BackendService {
     }
 
     /// Import one rekordbox playlist or history session as a new local
-    /// playlist, importing its tracks like the whole-library import does.
-    /// Tracks the library leaves out (missing or unsupported files) are
-    /// skipped, and a track listed twice is added once.
+    /// playlist (see [`BackendService::import_external_playlist`]).
     pub fn import_rekordbox_playlist(
         &self,
         req: ImportExternalPlaylistRequest,
@@ -1016,118 +732,24 @@ impl BackendService {
             .filter(|t| wanted.contains(t.content_id.as_str()))
             .map(|t| (t.content_id.clone(), t))
             .collect();
-
-        let mut db_conn = self.db.connect()?;
-        let tx = db_conn.transaction()?;
-        let mut importer =
-            RekordboxTrackImporter::new(&conn, master_path, &tx, &self.db.data_dir())?;
-
-        let mut local_ids: Vec<String> = Vec::new();
-        let mut seen: HashSet<&str> = HashSet::new();
-        let mut duplicates = 0usize;
-        let mut deleted_in_rekordbox = 0usize;
-        for content_id in &entry_ids {
-            if !seen.insert(content_id.as_str()) {
-                duplicates += 1;
-                continue;
-            }
-            let Some(t) = tracks_by_id.get(content_id) else {
-                deleted_in_rekordbox += 1;
-                continue;
-            };
-            if let Some(track_id) = importer.upsert(&tx, t)? {
-                local_ids.push(track_id);
-            }
-        }
-
-        // A track merged into an identical copy's is placed as that track,
-        // and a track the playlist names twice that way is placed once.
-        let merged = importer.copies.merge(&tx, &self.db.data_dir())?;
-        let mut placed = HashSet::new();
-        let local_ids: Vec<String> = local_ids
-            .into_iter()
-            .map(|id| merged.get(&id).cloned().unwrap_or(id))
-            .filter(|id| placed.insert(id.clone()))
-            .collect();
-
-        // The tracks stay in the library; the playlist doesn't take them.
-        let (local_ids, never_on_usb) = without_tracks_never_on_usb(&tx, local_ids)?;
-        if local_ids.is_empty() {
-            // Dropping `tx` rolls back the (partial) track upserts too.
-            return Err(no_importable_tracks_error(&name, entry_ids.len()));
-        }
-        let key = external_playlist_key(REKORDBOX_LIBRARY, req.kind, &req.id);
-        let (playlist, updated_existing) =
-            save_imported_playlist(&tx, &key, &name, &folders, &local_ids)?;
-        tx.commit()?;
-
-        let mut warnings = importer.finish_warnings();
-        if duplicates > 0 {
-            warnings.push(logging::log_text(
-                Level::Info,
-                "scan-rekordbox-db",
-                "scan.rekordbox-db.playlist-duplicates-skipped",
-                &tr::scan_note_playlist_duplicates(duplicates, &name),
-            ));
-        }
-        if never_on_usb > 0 {
-            warnings.push(logging::log_text(
-                Level::Warn,
-                "scan-rekordbox-db",
-                "scan.rekordbox-db.playlist-tracks-unplayable",
-                &tr::scan_warning_playlist_tracks_unplayable(never_on_usb, &name),
-            ));
-        }
-        if deleted_in_rekordbox > 0 {
-            warnings.push(logging::log_text(
-                Level::Warn,
-                "scan-rekordbox-db",
-                "scan.rekordbox-db.playlist-tracks-deleted",
-                &tr::scan_warning_playlist_tracks_deleted(deleted_in_rekordbox, &name, "rekordbox"),
-            ));
-        }
-        Ok(ImportExternalPlaylistData {
-            playlist_id: playlist.id,
-            name: playlist.name,
-            updated_existing,
-            added: local_ids.len(),
-            skipped: entry_ids.len() - local_ids.len(),
-            indexed: importer.indexed,
-            conflicts: import_conflicts(
-                ExternalLibrary::Rekordbox,
-                req.path.as_deref(),
-                &importer.conflicts,
-            ),
-            not_found: importer.not_found,
-            warnings,
-        })
+        self.import_external_playlist(
+            RekordboxSource::new(&conn, master_path),
+            &req,
+            &name,
+            &folders,
+            &entry_ids,
+            &tracks_by_id,
+        )
     }
 
-    /// The conflict dialog's "Use rekordbox's": import these library tracks
-    /// again from rekordbox, taking its cues, BPM, key and grid over their own.
+    /// The conflict dialog's "Use rekordbox's".
     pub(crate) fn apply_rekordbox_track_data(
         &self,
         req: &ApplyExternalTrackDataRequest,
     ) -> BackendResult<ApplyExternalTrackDataData> {
         let (master_path, conn) = open_rekordbox_db(req.path.as_deref())?;
-        let mut db_conn = self.db.connect()?;
-        let tx = db_conn.transaction()?;
-        let wanted = track_file_paths(&tx, &req.track_ids)?;
-        let mut importer =
-            RekordboxTrackImporter::new(&conn, master_path, &tx, &self.db.data_dir())?;
-        importer.force = true;
-        let mut updated = 0;
-        for t in load_rekordbox_db_tracks(&conn, &importer.master_path)? {
-            if wanted.contains(&t.file_path) && importer.upsert(&tx, &t)?.is_some() {
-                updated += 1;
-            }
-        }
-        importer.copies.merge(&tx, &self.db.data_dir())?;
-        tx.commit()?;
-        Ok(ApplyExternalTrackDataData {
-            updated,
-            status_text: tr::import_conflicts_applied(updated, "rekordbox").render(),
-        })
+        let tracks = load_rekordbox_db_tracks(&conn, &master_path)?;
+        self.reimport_external_tracks(RekordboxSource::new(&conn, master_path), &tracks, req)
     }
 }
 

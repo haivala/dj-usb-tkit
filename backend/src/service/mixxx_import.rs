@@ -14,18 +14,10 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::cues::{KEY_OPTIONS, MAX_HOT_CUES, insert_track_cues, nearest_palette_color_id};
-use super::import_conflicts::{
-    ConflictedTrack, CueAction, DifferingFields, ExternalTrackData, LocalTrackData, cue_action,
-    differing_fields, import_conflicts, load_local_track_data, track_file_paths,
-};
+use super::cues::{KEY_OPTIONS, MAX_HOT_CUES, nearest_palette_color_id};
+use super::external_import::{ExternalSource, SourceArtwork, SourceExtras, SourceTrack};
 use super::key_notation::camelot_position;
-use super::library::{ImportedFileCopies, file_size, import_status_with_copies};
-use super::{
-    BackendService, annotate_imported_playlists, build_track_match_fingerprint,
-    external_playlist_key, has_tracks_flagged, no_importable_tracks_error, non_empty_db_value, now,
-    save_imported_playlist, without_tracks_never_on_usb,
-};
+use super::{BackendService, annotate_imported_playlists, has_tracks_flagged, non_empty_db_value};
 use crate::edb::{load_table_columns, table_exists};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
@@ -36,7 +28,6 @@ use crate::models::{
     ImportExternalPlaylistRequest, ListExternalPlaylistsData, ListExternalPlaylistsRequest,
     ScanLibraryData, ScanMixxxDbRequest, TrackCue, WarningEntry,
 };
-use crate::scanner::is_library_audio_file;
 
 pub(crate) const MIXXX_DB_ENV_KEY: &str = "DJUSBTKIT_MIXXX_DB_PATH";
 /// `playlists.import_source` prefix of playlists imported from Mixxx.
@@ -570,277 +561,18 @@ fn load_mixxx_playlist_entries(
     Ok((name.unwrap_or_default(), ids))
 }
 
-/// Upserts Mixxx tracks into the local `tracks` table (plus their cover file
-/// and hot cues) and tallies what happened. Shared by the whole-library import
-/// and the single-playlist import so both treat a track identically.
-struct MixxxTrackImporter<'a> {
+/// Mixxx's `mixxxdb.sqlite` as an [`ExternalSource`]: hot cues need the
+/// track's sample rate; waveforms are the app's own analysis.
+struct MixxxSource<'a> {
     mixxx: &'a Connection,
-    /// Take cues, BPM, key and grid from Mixxx even over the track's own
-    /// values (the user chose Mixxx's in the conflict dialog).
-    force: bool,
     has_cues_table: bool,
-    existing: HashMap<String, String>,
-    artwork_dir: PathBuf,
-    now: String,
-    indexed: usize,
-    updated: usize,
-    not_found: Vec<String>,
-    artwork_ok: usize,
-    artwork_miss: usize,
-    cue_tracks: usize,
-    /// Tracks whose own values differ from Mixxx's and were kept.
-    conflicts: Vec<ConflictedTrack>,
-    unsupported: usize,
-    warnings: Vec<WarningEntry>,
-    /// Byte-identical copies of a file, handled like the folder scan does.
-    copies: ImportedFileCopies,
 }
 
-impl<'a> MixxxTrackImporter<'a> {
-    fn new(mixxx: &'a Connection, tx: &Connection, data_dir: &Path) -> BackendResult<Self> {
-        let existing = {
-            let mut stmt = tx.prepare("SELECT file_path, id FROM tracks")?;
-            stmt.query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .filter_map(|r| r.ok())
-            .collect()
-        };
-        let artwork_dir = data_dir.join("analysis").join("artwork");
-        let _ = std::fs::create_dir_all(&artwork_dir);
-        Ok(Self {
+impl<'a> MixxxSource<'a> {
+    fn new(mixxx: &'a Connection) -> Self {
+        Self {
             mixxx,
-            force: false,
             has_cues_table: table_exists(mixxx, "cues"),
-            existing,
-            artwork_dir,
-            now: now(),
-            indexed: 0,
-            updated: 0,
-            not_found: Vec::new(),
-            artwork_ok: 0,
-            artwork_miss: 0,
-            cue_tracks: 0,
-            conflicts: Vec::new(),
-            unsupported: 0,
-            warnings: Vec::new(),
-            copies: ImportedFileCopies::new("scan-mixxx-db", "mixxx_db_source"),
-        })
-    }
-
-    /// Insert or update one track; `None` when it was skipped (file missing
-    /// or not a supported audio file).
-    fn upsert(&mut self, tx: &Connection, t: &MixxxTrack) -> BackendResult<Option<String>> {
-        // A missing file is skipped and reported, never deleted: the drive it's
-        // on may just be unplugged, and deleting the track would take its
-        // cues, edits and places in every playlist with it.
-        if !Path::new(&t.file_path).exists() {
-            self.not_found.push(t.file_path.clone());
-            return Ok(None);
-        }
-
-        // Same rule as the folder scan: Mixxx also plays tracker modules
-        // (.it/.xm/...) and videos, which the library leaves out.
-        if !is_library_audio_file(Path::new(&t.file_path)) {
-            self.unsupported += 1;
-            return Ok(None);
-        }
-
-        let fingerprint = build_track_match_fingerprint(
-            &t.title,
-            &t.artist,
-            Some(t.album.as_str()).filter(|s| !s.is_empty()),
-        );
-        let existing_id = self.existing.get(&t.file_path).cloned();
-        match existing_id {
-            Some(_) => self.copies.met(&t.file_path),
-            // A copy of a library track's file: that track stands in for it.
-            None => {
-                if let Some(kept_id) = self.copies.kept_track_for(tx, &t.file_path)? {
-                    return Ok(Some(kept_id));
-                }
-            }
-        }
-        let track_id = existing_id
-            .clone()
-            .unwrap_or_else(|| Uuid::now_v7().to_string());
-        let artwork_path = self.copy_cover(t, &track_id);
-        let album = Some(&t.album).filter(|a| !a.is_empty());
-        let format_ext = crate::audio_format::format_ext_from_path(&t.file_path);
-        let cues = self.load_cues(t)?;
-        let external = ExternalTrackData {
-            bpm: t.bpm,
-            key: t.key.as_deref(),
-            first_beat_ms: t.first_beat_ms.map(i64::from),
-            cues: &cues,
-        };
-
-        let local = match existing_id {
-            Some(_) => load_local_track_data(tx, &track_id)?,
-            None => LocalTrackData::default(),
-        };
-        let differing = if self.force {
-            DifferingFields::default()
-        } else {
-            differing_fields(&local, &external, MIXXX_LIBRARY)
-        };
-        if differing.any() {
-            self.conflicts.push(ConflictedTrack {
-                track_id: track_id.clone(),
-                title: t.title.clone(),
-                artist: t.artist.clone(),
-                fields: differing,
-            });
-        }
-        // A value that conflicts is left out, so the track keeps its own.
-        let bpm = t.bpm.filter(|_| !differing.bpm);
-        let key = t.key.as_deref().filter(|_| !differing.key);
-        let first_beat_ms = t.first_beat_ms.filter(|_| !differing.grid);
-
-        if existing_id.is_some() {
-            tx.execute(
-                // Mixxx's BPM / key / first beat replace the track's when it has
-                // none, when they still came from Mixxx (so a tempo corrected in
-                // Mixxx comes across), or when forced. A value that differs from
-                // the track's own is left out above (the user is asked). A value taken is
-                // marked as Mixxx's, so the first analysis keeps it (see
-                // `kept_analysis_values`).
-                // SET expressions see the row's old values.
-                r#"UPDATE tracks SET
-                    title = ?1, artist = ?2, album = ?3,
-                    genre = CASE WHEN genre_source = 'user' THEN genre ELSE COALESCE(?14, genre) END,
-                    bpm_analyzer = CASE WHEN ?4 IS NOT NULL
-                                         AND (?13 OR bpm IS NULL OR bpm_analyzer = 'mixxx')
-                                        THEN 'mixxx' ELSE bpm_analyzer END,
-                    bpm = CASE WHEN ?4 IS NOT NULL
-                                AND (?13 OR bpm IS NULL OR bpm_analyzer = 'mixxx')
-                               THEN ?4 ELSE bpm END,
-                    tonality_source = CASE WHEN ?5 IS NOT NULL
-                                            AND (?13 OR tonality IS NULL OR tonality_source = 'mixxx')
-                                           THEN 'mixxx' ELSE tonality_source END,
-                    tonality = CASE WHEN ?5 IS NOT NULL
-                                     AND (?13 OR tonality IS NULL OR tonality_source = 'mixxx')
-                                    THEN ?5 ELSE tonality END,
-                    first_beat_ms_source = CASE WHEN ?15 IS NOT NULL
-                                                 AND (?13 OR first_beat_ms IS NULL OR first_beat_ms_source = 'mixxx')
-                                                THEN 'mixxx' ELSE first_beat_ms_source END,
-                    first_beat_ms = CASE WHEN ?15 IS NOT NULL
-                                          AND (?13 OR first_beat_ms IS NULL OR first_beat_ms_source = 'mixxx')
-                                         THEN ?15 ELSE first_beat_ms END,
-                    duration_ms = COALESCE(duration_ms, ?6),
-                    sample_rate_hz = COALESCE(sample_rate_hz, ?7),
-                    artwork_path = COALESCE(?8, artwork_path),
-                    format_ext = COALESCE(format_ext, ?9),
-                    match_fingerprint = ?10,
-                    file_size_bytes = COALESCE(file_size_bytes, ?16),
-                    mixxx_db_source = 1,
-                    updated_at = ?11
-                   WHERE id = ?12"#,
-                params![
-                    t.title,
-                    t.artist,
-                    album,
-                    bpm,
-                    key,
-                    t.duration_ms,
-                    t.sample_rate,
-                    artwork_path,
-                    format_ext,
-                    fingerprint,
-                    self.now,
-                    track_id,
-                    self.force,
-                    t.genre,
-                    first_beat_ms,
-                    file_size(&t.file_path),
-                ],
-            )?;
-            self.updated += 1;
-        } else {
-            tx.execute(
-                r#"INSERT INTO tracks (
-                    id, title, artist, album, bpm, tonality, file_path, format_ext,
-                    duration_ms, sample_rate_hz, artwork_path, match_fingerprint,
-                    mixxx_db_source, created_at, updated_at,
-                    bpm_analyzer, tonality_source, genre,
-                    first_beat_ms, first_beat_ms_source, file_size_bytes
-                   ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13,
-                     CASE WHEN ?5 IS NOT NULL THEN 'mixxx' END,
-                     CASE WHEN ?6 IS NOT NULL THEN 'mixxx' END, ?14,
-                     ?15, CASE WHEN ?15 IS NOT NULL THEN 'mixxx' END, ?16)"#,
-                params![
-                    track_id,
-                    t.title,
-                    t.artist,
-                    album,
-                    t.bpm,
-                    t.key,
-                    t.file_path,
-                    format_ext,
-                    t.duration_ms,
-                    t.sample_rate,
-                    artwork_path,
-                    fingerprint,
-                    self.now,
-                    t.genre,
-                    t.first_beat_ms,
-                    file_size(&t.file_path),
-                ],
-            )?;
-            self.existing.insert(t.file_path.clone(), track_id.clone());
-            self.copies.added(&t.file_path);
-            self.indexed += 1;
-        }
-
-        match cue_action(&local, &external, self.force, differing) {
-            CueAction::Keep => {}
-            CueAction::AdoptSource => {
-                tx.execute(
-                    "UPDATE tracks SET cue_source = ?1 WHERE id = ?2",
-                    params![MIXXX_LIBRARY, track_id],
-                )?;
-            }
-            CueAction::Write => {
-                tx.execute(
-                    "DELETE FROM track_cues WHERE track_id = ?1",
-                    params![track_id],
-                )?;
-                insert_track_cues(tx, &track_id, &cues, MIXXX_LIBRARY)?;
-                self.cue_tracks += 1;
-            }
-        }
-        Ok(Some(track_id))
-    }
-
-    fn copy_cover(&mut self, t: &MixxxTrack, track_id: &str) -> Option<String> {
-        let location = t.cover_location.as_deref()?;
-        let Some(src) = resolve_mixxx_cover_file(&t.file_path, location) else {
-            self.artwork_miss += 1;
-            self.warnings.push(logging::log_text(
-                Level::Warn,
-                "scan-mixxx-db",
-                "scan.mixxx-db.artwork-not-found",
-                &tr::scan_warning_cover_not_found(location, &t.file_path),
-            ));
-            return None;
-        };
-        let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("jpg");
-        let dest = self.artwork_dir.join(format!("{track_id}.{ext}"));
-        match std::fs::copy(&src, &dest) {
-            Ok(_) => {
-                self.artwork_ok += 1;
-                Some(dest.to_string_lossy().to_string())
-            }
-            Err(e) => {
-                self.artwork_miss += 1;
-                self.warnings.push(logging::log_text(
-                    Level::Error,
-                    "scan-mixxx-db",
-                    "scan.mixxx-db.artwork-copy-failed",
-                    &tr::scan_warning_artwork_copy_failed(src.display(), e),
-                ));
-                None
-            }
         }
     }
 
@@ -854,57 +586,81 @@ impl<'a> MixxxTrackImporter<'a> {
             sample_rate,
         ))
     }
+}
 
-    /// The summary log entries, appended after the per-track warnings.
-    fn finish_warnings(&mut self) -> Vec<WarningEntry> {
-        let mut note = |level, code: &str, text: Text| {
-            self.warnings
-                .push(logging::log_text(level, "scan-mixxx-db", code, &text));
+impl ExternalSource for MixxxSource<'_> {
+    type Track = MixxxTrack;
+    const LIBRARY: &'static str = MIXXX_LIBRARY;
+    const NAME: &'static str = "Mixxx";
+    const KIND: ExternalLibrary = ExternalLibrary::Mixxx;
+    const SOURCE_FLAG: &'static str = "mixxx_db_source";
+    const LOG_SOURCE: &'static str = "scan-mixxx-db";
+    const CODE_PREFIX: &'static str = "scan.mixxx-db";
+
+    fn track(t: &MixxxTrack) -> SourceTrack<'_> {
+        SourceTrack {
+            file_path: Path::new(&t.file_path),
+            title: &t.title,
+            artist: &t.artist,
+            album: &t.album,
+            genre: t.genre.as_deref(),
+            bpm: t.bpm,
+            key: t.key.as_deref(),
+            duration_ms: t.duration_ms,
+        }
+    }
+
+    fn extras(
+        &mut self,
+        t: &MixxxTrack,
+        warnings: &mut Vec<WarningEntry>,
+    ) -> BackendResult<SourceExtras> {
+        let artwork = match t.cover_location.as_deref() {
+            None => SourceArtwork::None,
+            Some(location) => match resolve_mixxx_cover_file(&t.file_path, location) {
+                Some(src) => SourceArtwork::File(src),
+                None => {
+                    warnings.push(logging::log_text(
+                        Level::Warn,
+                        Self::LOG_SOURCE,
+                        "scan.mixxx-db.artwork-not-found",
+                        &tr::scan_warning_cover_not_found(location, &t.file_path),
+                    ));
+                    SourceArtwork::Missing
+                }
+            },
         };
-        // Each skipped track's file, so the status line's "(see event log)" finds them.
-        for path in &self.not_found {
-            note(
-                Level::Warn,
-                "scan.mixxx-db.file-not-found",
-                tr::scan_warning_track_file_not_found(path),
-            );
+        Ok(SourceExtras {
+            first_beat_ms: t.first_beat_ms.map(i64::from),
+            waveform_path: None,
+            sample_rate: t.sample_rate,
+            artwork,
+            cues: self.load_cues(t)?,
+        })
+    }
+
+    fn cues_imported_note(count: usize) -> Text {
+        tr::scan_note_hot_cues_imported(count)
+    }
+
+    fn artwork_missing_note(count: usize) -> Text {
+        tr::scan_warning_cover_missing(count)
+    }
+
+    fn done_status(indexed: usize, updated: usize, not_found: usize) -> Text {
+        match not_found {
+            0 => tr::library_import_done_mixxx(indexed, updated),
+            count => tr::library_import_done_mixxx_not_found(indexed, updated, count),
         }
-        if self.unsupported > 0 {
-            note(
-                Level::Info,
-                "scan.mixxx-db.unsupported-skipped",
-                tr::scan_note_unsupported_skipped(self.unsupported),
-            );
-        }
-        if self.cue_tracks > 0 {
-            note(
-                Level::Info,
-                "scan.mixxx-db.cues-imported",
-                tr::scan_note_hot_cues_imported(self.cue_tracks),
-            );
-        }
-        if !self.conflicts.is_empty() {
-            note(
-                Level::Info,
-                "scan.mixxx-db.cues-kept-local",
-                tr::scan_note_cues_kept_local(self.conflicts.len(), "Mixxx"),
-            );
-        }
-        if self.artwork_miss > 0 {
-            note(
-                Level::Warn,
-                "scan.mixxx-db.artwork-miss-summary",
-                tr::scan_warning_cover_missing(self.artwork_miss),
-            );
-        }
-        if self.artwork_ok > 0 {
+    }
+
+    fn summary(&self, artwork_ok: usize, _warnings: &mut Vec<WarningEntry>) {
+        if artwork_ok > 0 {
             logging::debug(
-                "scan-mixxx-db",
-                format!("cover files copied: {}", self.artwork_ok),
+                Self::LOG_SOURCE,
+                format!("cover files copied: {artwork_ok}"),
             );
         }
-        self.warnings.append(&mut self.copies.warnings);
-        std::mem::take(&mut self.warnings)
     }
 }
 
@@ -920,44 +676,7 @@ impl BackendService {
     pub fn scan_mixxx_db(&self, req: ScanMixxxDbRequest) -> BackendResult<ScanLibraryData> {
         let mixxx = open_mixxx_db(req.path.as_deref())?;
         let tracks = load_mixxx_tracks(&mixxx)?;
-
-        let mut db_conn = self.db.connect()?;
-        let tx = db_conn.transaction()?;
-        let mut importer = MixxxTrackImporter::new(&mixxx, &tx, &self.db.data_dir())?;
-        for t in &tracks {
-            importer.upsert(&tx, t)?;
-        }
-        let merged = importer.copies.merge(&tx, &self.db.data_dir())?;
-        tx.commit()?;
-
-        let warnings = importer.finish_warnings();
-        let status_text = import_status_with_copies(
-            match importer.not_found.len() {
-                0 => tr::library_import_done_mixxx(importer.indexed, importer.updated),
-                count => tr::library_import_done_mixxx_not_found(
-                    importer.indexed,
-                    importer.updated,
-                    count,
-                ),
-            },
-            importer.copies.found,
-        );
-        Ok(ScanLibraryData {
-            job_id: Uuid::now_v7().to_string(),
-            indexed: importer.indexed,
-            updated: importer.updated,
-            // A missing file's track is never removed (see `MixxxTrackImporter::upsert`);
-            // only tracks merged into an identical copy's track are.
-            removed: merged.len(),
-            conflicts: import_conflicts(
-                ExternalLibrary::Mixxx,
-                req.path.as_deref(),
-                &importer.conflicts,
-            ),
-            not_found: importer.not_found,
-            warnings,
-            status_text,
-        })
+        self.import_external_library(MixxxSource::new(&mixxx), &tracks, req.path.as_deref())
     }
 
     pub fn list_mixxx_playlists(
@@ -971,10 +690,8 @@ impl BackendService {
         Ok(ListExternalPlaylistsData { items })
     }
 
-    /// Import one Mixxx playlist, crate or set log as a new local playlist.
-    /// Its tracks are imported the same way the whole-library import does it
-    /// (metadata, cover, hot cues); tracks the library leaves out (missing or
-    /// unsupported files) are skipped, and a track listed twice is added once.
+    /// Import one Mixxx playlist, crate or set log as a new local playlist
+    /// (see [`BackendService::import_external_playlist`]).
     pub fn import_mixxx_playlist(
         &self,
         req: ImportExternalPlaylistRequest,
@@ -994,117 +711,24 @@ impl BackendService {
             .filter(|t| wanted.contains(&t.mixxx_id))
             .map(|t| (t.mixxx_id, t))
             .collect();
-
-        let mut db_conn = self.db.connect()?;
-        let tx = db_conn.transaction()?;
-        let mut importer = MixxxTrackImporter::new(&mixxx, &tx, &self.db.data_dir())?;
-
-        let mut local_ids: Vec<String> = Vec::new();
-        let mut seen_mixxx: HashSet<i64> = HashSet::new();
-        let mut duplicates = 0usize;
-        let mut deleted_in_mixxx = 0usize;
-        for mixxx_id in &entry_ids {
-            if !seen_mixxx.insert(*mixxx_id) {
-                duplicates += 1;
-                continue;
-            }
-            let Some(t) = tracks_by_id.get(mixxx_id) else {
-                // Removed from the Mixxx library (or its file flagged deleted).
-                deleted_in_mixxx += 1;
-                continue;
-            };
-            if let Some(track_id) = importer.upsert(&tx, t)? {
-                local_ids.push(track_id);
-            }
-        }
-
-        // A track merged into an identical copy's is placed as that track,
-        // and a track the playlist names twice that way is placed once.
-        let merged = importer.copies.merge(&tx, &self.db.data_dir())?;
-        let mut placed = HashSet::new();
-        let local_ids: Vec<String> = local_ids
-            .into_iter()
-            .map(|id| merged.get(&id).cloned().unwrap_or(id))
-            .filter(|id| placed.insert(id.clone()))
-            .collect();
-
-        // The tracks stay in the library; the playlist doesn't take them.
-        let (local_ids, never_on_usb) = without_tracks_never_on_usb(&tx, local_ids)?;
-        if local_ids.is_empty() {
-            // Dropping `tx` rolls back the (partial) track upserts too.
-            return Err(no_importable_tracks_error(&name, entry_ids.len()));
-        }
-        let key = external_playlist_key(MIXXX_LIBRARY, req.kind, &req.id);
-        let (playlist, updated_existing) =
-            save_imported_playlist(&tx, &key, &name, &[], &local_ids)?;
-        tx.commit()?;
-
-        let mut warnings = importer.finish_warnings();
-        if duplicates > 0 {
-            warnings.push(logging::log_text(
-                Level::Info,
-                "scan-mixxx-db",
-                "scan.mixxx-db.playlist-duplicates-skipped",
-                &tr::scan_note_playlist_duplicates(duplicates, &name),
-            ));
-        }
-        if never_on_usb > 0 {
-            warnings.push(logging::log_text(
-                Level::Warn,
-                "scan-mixxx-db",
-                "scan.mixxx-db.playlist-tracks-unplayable",
-                &tr::scan_warning_playlist_tracks_unplayable(never_on_usb, &name),
-            ));
-        }
-        if deleted_in_mixxx > 0 {
-            warnings.push(logging::log_text(
-                Level::Warn,
-                "scan-mixxx-db",
-                "scan.mixxx-db.playlist-tracks-deleted",
-                &tr::scan_warning_playlist_tracks_deleted(deleted_in_mixxx, &name, "Mixxx"),
-            ));
-        }
-        Ok(ImportExternalPlaylistData {
-            playlist_id: playlist.id,
-            name: playlist.name,
-            updated_existing,
-            added: local_ids.len(),
-            skipped: entry_ids.len() - local_ids.len(),
-            indexed: importer.indexed,
-            conflicts: import_conflicts(
-                ExternalLibrary::Mixxx,
-                req.path.as_deref(),
-                &importer.conflicts,
-            ),
-            not_found: importer.not_found,
-            warnings,
-        })
+        self.import_external_playlist(
+            MixxxSource::new(&mixxx),
+            &req,
+            &name,
+            &[],
+            &entry_ids,
+            &tracks_by_id,
+        )
     }
 
-    /// The conflict dialog's "Use Mixxx's": import these library tracks again
-    /// from Mixxx, taking its cues, BPM, key and grid over their own.
+    /// The conflict dialog's "Use Mixxx's".
     pub(crate) fn apply_mixxx_track_data(
         &self,
         req: &ApplyExternalTrackDataRequest,
     ) -> BackendResult<ApplyExternalTrackDataData> {
         let mixxx = open_mixxx_db(req.path.as_deref())?;
-        let mut db_conn = self.db.connect()?;
-        let tx = db_conn.transaction()?;
-        let wanted = track_file_paths(&tx, &req.track_ids)?;
-        let mut importer = MixxxTrackImporter::new(&mixxx, &tx, &self.db.data_dir())?;
-        importer.force = true;
-        let mut updated = 0;
-        for t in load_mixxx_tracks(&mixxx)? {
-            if wanted.contains(Path::new(&t.file_path)) && importer.upsert(&tx, &t)?.is_some() {
-                updated += 1;
-            }
-        }
-        importer.copies.merge(&tx, &self.db.data_dir())?;
-        tx.commit()?;
-        Ok(ApplyExternalTrackDataData {
-            updated,
-            status_text: tr::import_conflicts_applied(updated, "Mixxx").render(),
-        })
+        let tracks = load_mixxx_tracks(&mixxx)?;
+        self.reimport_external_tracks(MixxxSource::new(&mixxx), &tracks, req)
     }
 }
 

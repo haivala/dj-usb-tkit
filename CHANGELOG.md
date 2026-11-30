@@ -39,6 +39,7 @@
 
 ## Unreleased
 
+- **Improvement:** Importing from rekordbox and Mixxx now runs through one shared importer, so tracks, covers, cues, conflicts and imported playlists are handled the same way for both libraries.
 - **Improvement:** Diagnostics, repair progress, backup warnings and errors call the USB's databases the PDB and the eDB everywhere, instead of sometimes using their file names.
 - **Improvement:** The Event Log warning for the same file in two places now says which copy the library uses and which one is safe to delete, instead of asking you to delete "the extra copy".
 - **Improvement:** Send fix phase first to the UI so user knows the real phase rather than after the phase completes

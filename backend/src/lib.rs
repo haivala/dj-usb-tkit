@@ -1,5 +1,6 @@
 pub mod audio_encode;
 pub mod audio_format;
+pub mod cli_support;
 pub mod commands;
 pub mod db;
 pub mod edb;

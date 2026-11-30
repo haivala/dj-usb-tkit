@@ -20,60 +20,21 @@ pub async fn scan_rekordbox_db(
     state: State<'_, BackendCommands>,
     request: ScanRekordboxDbRequest,
 ) -> Result<ApiResponse<ScanLibraryData>, String> {
-    let job_id = Uuid::now_v7().to_string();
-    let identity = JobIdentity {
-        job_id: &job_id,
-        job_type: JobType::Scan,
-        stage: "scan_rekordbox_db",
-    };
-    emit_job_event(
+    run_library_scan_job(
         &app,
-        "job.started",
-        identity,
-        0,
-        1,
-        0,
-        tr::ui_library_import_rekordbox_starting().render(),
-    );
-    emit_job_event(
-        &app,
-        "job.progress",
-        identity,
-        0,
-        1,
-        30,
-        tr::job_scan_rekordbox_db_progress().render(),
-    );
-
-    let commands = state.inner().clone();
-    let response =
-        match tauri::async_runtime::spawn_blocking(move || commands.scan_rekordbox_db(request))
-            .await
-        {
-            Ok(resp) => resp,
-            Err(err) => ApiResponse::failure(
-                crate::error::BackendError::Internal(format!(
-                    "scan_rekordbox_db task failed: {err}"
-                ))
-                .into(),
-            ),
-        };
-    if response.ok {
-        let summary = response
-            .data
-            .as_ref()
-            .map(|d| tr::job_scan_rekordbox_db_completed_counts(d.indexed, d.updated).render())
-            .unwrap_or_else(|| tr::job_scan_rekordbox_db_completed().render());
-        emit_job_event(&app, "job.completed", identity, 1, 1, 100, summary);
-    } else {
-        emit_job_failed(
-            &app,
-            identity,
-            response.error.as_ref().map(|e| e.message.clone()),
-        );
-    }
-
-    Ok(response)
+        state.inner().clone(),
+        LibraryScanJob {
+            stage: "scan_rekordbox_db",
+            starting: tr::ui_library_import_rekordbox_starting().render(),
+            progress: tr::job_scan_rekordbox_db_progress().render(),
+            completed: tr::job_scan_rekordbox_db_completed().render(),
+            completed_counts: |d| {
+                tr::job_scan_rekordbox_db_completed_counts(d.indexed, d.updated).render()
+            },
+        },
+        move |commands| commands.scan_rekordbox_db(request),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -82,50 +43,67 @@ pub async fn scan_mixxx_db(
     state: State<'_, BackendCommands>,
     request: ScanMixxxDbRequest,
 ) -> Result<ApiResponse<ScanLibraryData>, String> {
+    run_library_scan_job(
+        &app,
+        state.inner().clone(),
+        LibraryScanJob {
+            stage: "scan_mixxx_db",
+            starting: tr::ui_library_import_mixxx_starting().render(),
+            progress: tr::job_scan_mixxx_db_progress().render(),
+            completed: tr::job_scan_mixxx_db_completed().render(),
+            completed_counts: |d| {
+                tr::job_scan_mixxx_db_completed_counts(d.indexed, d.updated).render()
+            },
+        },
+        move |commands| commands.scan_mixxx_db(request),
+    )
+    .await
+}
+
+/// The job lines of one external library's scan.
+struct LibraryScanJob {
+    stage: &'static str,
+    starting: String,
+    progress: String,
+    /// The completed line without counts, when the response has no data.
+    completed: String,
+    completed_counts: fn(&ScanLibraryData) -> String,
+}
+
+/// Runs an external library's scan as a job: started, progress, then
+/// completed or failed.
+async fn run_library_scan_job(
+    app: &AppHandle,
+    commands: BackendCommands,
+    job: LibraryScanJob,
+    scan: impl FnOnce(&BackendCommands) -> ApiResponse<ScanLibraryData> + Send + 'static,
+) -> Result<ApiResponse<ScanLibraryData>, String> {
     let job_id = Uuid::now_v7().to_string();
     let identity = JobIdentity {
         job_id: &job_id,
         job_type: JobType::Scan,
-        stage: "scan_mixxx_db",
+        stage: job.stage,
     };
-    emit_job_event(
-        &app,
-        "job.started",
-        identity,
-        0,
-        1,
-        0,
-        tr::ui_library_import_mixxx_starting().render(),
-    );
-    emit_job_event(
-        &app,
-        "job.progress",
-        identity,
-        0,
-        1,
-        30,
-        tr::job_scan_mixxx_db_progress().render(),
-    );
+    emit_job_event(app, "job.started", identity, 0, 1, 0, job.starting);
+    emit_job_event(app, "job.progress", identity, 0, 1, 30, job.progress);
 
-    let commands = state.inner().clone();
-    let response =
-        match tauri::async_runtime::spawn_blocking(move || commands.scan_mixxx_db(request)).await {
-            Ok(resp) => resp,
-            Err(err) => ApiResponse::failure(
-                crate::error::BackendError::Internal(format!("scan_mixxx_db task failed: {err}"))
-                    .into(),
-            ),
-        };
+    let response = match tauri::async_runtime::spawn_blocking(move || scan(&commands)).await {
+        Ok(resp) => resp,
+        Err(err) => ApiResponse::failure(
+            crate::error::BackendError::Internal(format!("{} task failed: {err}", job.stage))
+                .into(),
+        ),
+    };
     if response.ok {
         let summary = response
             .data
             .as_ref()
-            .map(|d| tr::job_scan_mixxx_db_completed_counts(d.indexed, d.updated).render())
-            .unwrap_or_else(|| tr::job_scan_mixxx_db_completed().render());
-        emit_job_event(&app, "job.completed", identity, 1, 1, 100, summary);
+            .map(job.completed_counts)
+            .unwrap_or(job.completed);
+        emit_job_event(app, "job.completed", identity, 1, 1, 100, summary);
     } else {
         emit_job_failed(
-            &app,
+            app,
             identity,
             response.error.as_ref().map(|e| e.message.clone()),
         );

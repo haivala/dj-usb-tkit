@@ -504,17 +504,17 @@ fn relocated_source_path_joins_segments_and_handles_root_only() {
 }
 
 #[test]
-fn track_has_core_analysis_for_source_status_requires_all_three_fields() {
+fn has_core_analysis_requires_all_three_fields() {
     let mut track = sample_track("t1", "/music/a.mp3");
-    assert!(!track_has_core_analysis_for_source_status(&track));
+    assert!(!has_core_analysis(&track));
 
     track.waveform_peaks_path = Some("/data/a.dat".to_string());
     track.bpm = Some(120.0);
     track.duration_ms = Some(200_000);
-    assert!(track_has_core_analysis_for_source_status(&track));
+    assert!(has_core_analysis(&track));
 
     track.bpm = Some(0.0);
-    assert!(!track_has_core_analysis_for_source_status(&track));
+    assert!(!has_core_analysis(&track));
 }
 
 #[test]

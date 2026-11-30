@@ -1,3 +1,4 @@
+use backend::cli_support;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::path::{Path, PathBuf};
@@ -238,20 +239,10 @@ fn is_allowed_to_differ(table: &str, column: &str) -> bool {
 }
 
 fn table_columns(conn: &Connection, table: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::<String>::new();
-    let ident = table_ident(table);
-    let mut stmt = match conn.prepare(&format!("PRAGMA table_info({ident})")) {
-        Ok(s) => s,
-        Err(_) => return out,
-    };
-    let rows = match stmt.query_map([], |r| r.get::<_, String>(1)) {
-        Ok(r) => r,
-        Err(_) => return out,
-    };
-    for row in rows.flatten() {
-        out.insert(row);
-    }
-    out
+    cli_support::table_columns(conn, table)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
 }
 
 fn table_count(conn: &Connection, table: &str) -> i64 {
@@ -336,13 +327,12 @@ fn load_rows(
     out
 }
 
+/// [`cli_support::sqlite_value_text`], with NULL shown so it differs from
+/// an empty string.
 fn value_to_string(v: &Value) -> String {
     match v {
         Value::Null => "NULL".to_string(),
-        Value::Integer(i) => i.to_string(),
-        Value::Real(f) => format!("{f}"),
-        Value::Text(s) => s.to_string(),
-        Value::Blob(b) => format!("<blob:{}>", b.len()),
+        v => cli_support::sqlite_value_text(v.into()),
     }
 }
 

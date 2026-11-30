@@ -277,11 +277,44 @@ pub(crate) fn has_core_analysis_fields(
     has_waveform_path && has_bpm && has_duration
 }
 
-pub(super) fn track_has_core_analysis_for_source_status(track: &Track) -> bool {
+/// A track row that carries the core analysis fields: the library's own and
+/// export's.
+pub(crate) trait CoreAnalysisFields {
+    fn waveform_peaks_path(&self) -> Option<&str>;
+    fn bpm(&self) -> Option<f64>;
+    fn duration_ms(&self) -> Option<u64>;
+}
+
+impl CoreAnalysisFields for Track {
+    fn waveform_peaks_path(&self) -> Option<&str> {
+        self.waveform_peaks_path.as_deref()
+    }
+    fn bpm(&self) -> Option<f64> {
+        self.bpm
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        self.duration_ms
+    }
+}
+
+impl CoreAnalysisFields for crate::edb::ExportTrackData {
+    fn waveform_peaks_path(&self) -> Option<&str> {
+        self.waveform_peaks_path.as_deref()
+    }
+    fn bpm(&self) -> Option<f64> {
+        self.bpm
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        self.duration_ms
+    }
+}
+
+/// [`has_core_analysis_fields`] for a track row.
+pub(crate) fn has_core_analysis(track: &impl CoreAnalysisFields) -> bool {
     has_core_analysis_fields(
-        track.waveform_peaks_path.as_deref(),
-        track.bpm,
-        track.duration_ms,
+        track.waveform_peaks_path(),
+        track.bpm(),
+        track.duration_ms(),
     )
 }
 
@@ -385,7 +418,7 @@ impl BackendService {
         // imported has its core analysis, switched on or not.
         let library_fully_analyzed = |libraries: ExternalLibraries| -> BackendResult<bool> {
             let tracks = self.compute_all_library_tracks(conn, &[], libraries)?;
-            Ok(!tracks.is_empty() && tracks.iter().all(track_has_core_analysis_for_source_status))
+            Ok(!tracks.is_empty() && tracks.iter().all(has_core_analysis))
         };
         let rekordbox_db_fully_analyzed = rekordbox_switchable
             && library_fully_analyzed(ExternalLibraries::from_flags(true, false))?;
@@ -795,7 +828,7 @@ pub(super) fn folder_fully_analyzed(root: &str, tracks: &[Track]) -> bool {
         .iter()
         .filter(|track| browse_path_matches_root(&track.file_path, root))
         .peekable();
-    under_root.peek().is_some() && under_root.all(track_has_core_analysis_for_source_status)
+    under_root.peek().is_some() && under_root.all(has_core_analysis)
 }
 
 pub(super) fn source_root_keys_equal(left: &str, right: &str) -> bool {

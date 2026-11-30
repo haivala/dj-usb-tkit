@@ -1,14 +1,9 @@
+use backend::cli_support::{fail, sqlite_value_text, table_columns};
 use std::env;
 use std::path::{Path, PathBuf};
 
 use backend::commands::BackendCommands;
 use backend::pdb_reader::parse_pdb;
-use rusqlite::{Connection, types::ValueRef};
-
-fn fail(message: impl AsRef<str>) -> ! {
-    eprintln!("error: {}", message.as_ref());
-    std::process::exit(1);
-}
 
 fn usage() -> ! {
     eprintln!(
@@ -47,28 +42,6 @@ fn resolve_edb_path(input: &Path) -> PathBuf {
         .join("exportLibrary.db")
 }
 
-fn table_columns(conn: &Connection, table: &str) -> Vec<String> {
-    let mut stmt = match conn.prepare(&format!("PRAGMA table_info({table})")) {
-        Ok(v) => v,
-        Err(_) => return Vec::new(),
-    };
-    let rows = match stmt.query_map([], |row| row.get::<_, String>(1)) {
-        Ok(v) => v,
-        Err(_) => return Vec::new(),
-    };
-    rows.filter_map(Result::ok).collect()
-}
-
-fn value_to_string(v: ValueRef<'_>) -> String {
-    match v {
-        ValueRef::Null => String::new(),
-        ValueRef::Integer(i) => i.to_string(),
-        ValueRef::Real(f) => f.to_string(),
-        ValueRef::Text(t) => String::from_utf8_lossy(t).to_string(),
-        ValueRef::Blob(b) => format!("<blob:{}>", b.len()),
-    }
-}
-
 fn list_app_playlists(input: &Path) {
     let data_dir = resolve_app_data_dir(input);
     let backend = BackendCommands::new(&data_dir)
@@ -99,7 +72,7 @@ fn list_edb_playlists(input: &Path) {
     let conn = backend::edb::open_rekordbox_db_for_tools(&edb_path)
         .unwrap_or_else(|err| fail(format!("open eDB failed: {err}")));
 
-    let cols = table_columns(&conn, "playlist");
+    let cols = table_columns(&conn, "playlist").unwrap_or_default();
     if cols.is_empty() {
         fail("playlist table missing or unreadable");
     }
@@ -158,11 +131,11 @@ fn list_edb_playlists(input: &Path) {
         .unwrap_or_else(|err| fail(format!("query failed: {err}")));
 
     while let Ok(Some(row)) = rows.next() {
-        let id = row.get_ref(0).map(value_to_string).unwrap_or_default();
-        let name = row.get_ref(1).map(value_to_string).unwrap_or_default();
-        let parent_id = row.get_ref(2).map(value_to_string).unwrap_or_default();
-        let sort_order = row.get_ref(3).map(value_to_string).unwrap_or_default();
-        let attribute = row.get_ref(4).map(value_to_string).unwrap_or_default();
+        let id = row.get_ref(0).map(sqlite_value_text).unwrap_or_default();
+        let name = row.get_ref(1).map(sqlite_value_text).unwrap_or_default();
+        let parent_id = row.get_ref(2).map(sqlite_value_text).unwrap_or_default();
+        let sort_order = row.get_ref(3).map(sqlite_value_text).unwrap_or_default();
+        let attribute = row.get_ref(4).map(sqlite_value_text).unwrap_or_default();
         println!(
             "playlist|db=edb|id={}|name={}|parent_id={}|sort_order={}|attribute={}",
             id, name, parent_id, sort_order, attribute

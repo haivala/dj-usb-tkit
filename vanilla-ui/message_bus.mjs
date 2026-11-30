@@ -1,14 +1,7 @@
 import { cloneTemplate } from "./ui_utils.mjs";
 
-function normalizeText(value) {
+function trimmed(value) {
   return String(value ?? "").trim();
-}
-
-function normalizeLevel(value) {
-  const raw = String(value || "").toLowerCase().trim();
-  if (raw === "error") return "error";
-  if (raw === "warn" || raw === "warning") return "warn";
-  return "info";
 }
 
 // A warning or error should never be visible only in the transient status bar — this
@@ -19,34 +12,19 @@ export function shouldPersistStatusToEventLog(level, isStartupPhase) {
   return level === "warn" || level === "error";
 }
 
-function normalizeSource(value) {
-  const raw = String(value || "").trim();
-  return raw || "ui";
-}
-
-function normalizeCode(value) {
-  const raw = String(value || "").trim();
-  return raw || null;
-}
-
-function normalizeTs(value) {
-  const ts = Number(value);
-  return Number.isFinite(ts) && ts > 0 ? ts : Date.now();
-}
-
 function normalizeStatus(status) {
   if (!status || typeof status !== "object") return null;
-  const text = normalizeText(status.text);
+  const text = trimmed(status.text);
   if (!text) return null;
-  return { text, warningText: normalizeText(status.warningText) };
+  return { text, warningText: trimmed(status.warningText) };
 }
 
 function normalizeEventLog(eventLog) {
   if (!eventLog || typeof eventLog !== "object") return null;
-  const text = normalizeText(eventLog.text);
+  const text = trimmed(eventLog.text);
   if (!text) return null;
-  const detailsText = normalizeText(eventLog.details);
-  const coalesceKey = normalizeText(eventLog.coalesceKey);
+  const detailsText = trimmed(eventLog.details);
+  const coalesceKey = trimmed(eventLog.coalesceKey);
   return {
     text,
     details: detailsText || null,
@@ -54,20 +32,18 @@ function normalizeEventLog(eventLog) {
   };
 }
 
+// Level, source, code and time pass through as given: the Event Log store
+// normalizes them (normalizeEventLogEntry), so there is one rule for each.
 function normalizeUiMessage(input = {}) {
   if (!input || typeof input !== "object") return null;
-  const level = normalizeLevel(input.level);
-  const source = normalizeSource(input.source);
-  const code = normalizeCode(input.code);
-  const ts = normalizeTs(input.ts);
   const status = normalizeStatus(input.status);
   const eventLog = normalizeEventLog(input.eventLog);
   if (!status && !eventLog) return null;
   return {
-    level,
-    source,
-    code,
-    ts,
+    level: input.level,
+    source: input.source,
+    code: input.code,
+    ts: input.ts,
     status,
     eventLog
   };

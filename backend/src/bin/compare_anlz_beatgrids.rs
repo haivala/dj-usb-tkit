@@ -72,7 +72,8 @@ enum Classification {
     Missing,
 }
 
-use backend::waveform_tools::{render_value_ref, resolve_ext};
+use backend::cli_support::sqlite_value_text;
+use backend::waveform_tools::resolve_ext;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -490,8 +491,8 @@ fn load_track_map(usb_root: &Path) -> Result<BTreeMap<i64, TrackInfo>, String> {
     let mut rows = stmt.query([]).map_err(|e| format!("query: {e}"))?;
     let mut out = BTreeMap::new();
     while let Ok(Some(row)) = rows.next() {
-        let path = render_value_ref(row.get_ref(0).map_err(|e| e.to_string())?);
-        let anlz = render_value_ref(row.get_ref(1).map_err(|e| e.to_string())?);
+        let path = sqlite_value_text(row.get_ref(0).map_err(|e| e.to_string())?);
+        let anlz = sqlite_value_text(row.get_ref(1).map_err(|e| e.to_string())?);
         let file_size: i64 = row.get(2).map_err(|e| e.to_string())?;
         if path.is_empty() || anlz.is_empty() || file_size == 0 {
             continue;
