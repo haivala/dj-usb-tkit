@@ -274,7 +274,7 @@ impl<'a> ApplyProgress<'a> {
             70,
             100,
             &crate::progress::bytes_speed(
-                tr::repair_progress_backup_file(copy.file).render(),
+                tr::repair_progress_backup_file(copy.database).render(),
                 copy.done_bytes,
                 copy.total_bytes,
                 copy.mb_per_s,

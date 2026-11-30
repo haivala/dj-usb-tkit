@@ -5167,7 +5167,7 @@ fn repair_update_app_analysis_files_fills_an_empty_pvbr_once() {
         progress.iter().any(|(percent, text)| *percent == 70
             && backend::progress::split(text)
                 == (
-                    "USB: Backing up databases before repair — export.pdb",
+                    "USB: Backing up databases before repair — PDB",
                     Some(
                         text.rsplit(backend::progress::DETAIL_SEPARATOR)
                             .next()

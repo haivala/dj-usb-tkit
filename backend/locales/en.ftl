@@ -369,7 +369,7 @@ backups-error-not-found = backup not found: { $backup }
 backups-note-written = Backup: { $file }
 # $error: the reason, from the OS.
 backups-warning-folder-failed = Backup skipped: could not create the backups folder: { $error }
-# $file: the database (export.pdb or exportLibrary.db).
+# $file: the database: PDB or eDB.
 backups-warning-copy-failed = Backup failed for { $file }: { $error }
 # Status lines when restoring or deleting a backup fails. $error: why it failed.
 backups-restore-failed = Restore failed: { $error }
@@ -827,14 +827,14 @@ diagnostics-check-artist-layout-ok = All artist names are where rekordbox puts t
 diagnostics-check-artist-layout-moved = { $count ->
     [one] { $count } artist row
    *[other] { $count } artist rows
-} with the name at a different offset than rekordbox uses; an Engine DJ player importing export.pdb shows the artist's tracks without an artist; run repair_pdb_artist_name_layout to fix
+} with the name at a different offset than rekordbox uses; an Engine DJ player importing the PDB shows the artist's tracks without an artist; run repair_pdb_artist_name_layout to fix
 diagnostics-check-bpm-key = BPM/key consistency
-diagnostics-check-bpm-key-ok = export.pdb and exportLibrary.db agree on BPM and key for every track
+diagnostics-check-bpm-key-ok = The PDB and the eDB agree on BPM and key for every track
 # $count: the audio files.
 diagnostics-check-bpm-key-mismatch = { $count ->
     [one] { $count } audio file
    *[other] { $count } audio files
-} whose rows in export.pdb and exportLibrary.db disagree on BPM or key -- CDJs may show a different BPM/key than the app; run the repair (fix_bpm_key_mismatch, which takes the BPM from the analysis file's beat grid) to fix. See Event Log for the list.
+} whose rows in the PDB and the eDB disagree on BPM or key -- CDJs may show a different BPM/key than the app; run the repair (fix_bpm_key_mismatch, which takes the BPM from the analysis file's beat grid) to fix. See Event Log for the list.
 diagnostics-check-shared-analysis = Shared analysis files
 diagnostics-check-shared-analysis-ok = every track has its own analysis file
 # $tracks: the tracks. $files: the analysis files they share.
@@ -847,16 +847,16 @@ diagnostics-check-shared-analysis-shared = { $tracks ->
 }, so players can show one track's waveform and beat grid for another; run the repair (update_app_analysis_files) to fix. See Event Log for the list.
 # The Engine DJ library's checks.
 diagnostics-check-engine-missing = Not on this USB
-diagnostics-check-engine-missing-detail = Only needed for Denon Prime / Numark Mixstream players. Turn on Settings → Export → "Write Engine DJ library" before using this USB in one; otherwise the player imports export.pdb itself and analyzes every track again
+diagnostics-check-engine-missing-detail = Only needed for Denon Prime / Numark Mixstream players. Turn on Settings → Export → "Write Engine DJ library" before using this USB in one; otherwise the player imports the PDB itself and analyzes every track again
 diagnostics-check-engine-upkeep = Kept up to date
 diagnostics-check-engine-upkeep-on = Rebuilt whenever this app changes the USB
 diagnostics-check-engine-upkeep-off = "Write Engine DJ library" is off, so changes this app makes to the USB don't reach Denon Prime / Numark Mixstream players. Preview Fixes can turn it on
-diagnostics-check-engine-sync = Matches export.pdb
+diagnostics-check-engine-sync = Matches the PDB
 # $pdb: the PDB's write counter.
-diagnostics-check-engine-sync-ok = Written for export.pdb #{ $pdb }
+diagnostics-check-engine-sync-ok = Written for PDB #{ $pdb }
 diagnostics-check-engine-sync-no-pdb = Written without a PDB: the USB has none for the player to import
 # $library: the counter the library was written for. $pdb: the PDB's. Either can be "?".
-diagnostics-check-engine-sync-behind = Written for export.pdb #{ $library }, the USB has #{ $pdb }. The player may import export.pdb again and analyze the tracks itself. Preview Fixes can rebuild it
+diagnostics-check-engine-sync-behind = Written for PDB #{ $library }, the USB has #{ $pdb }. The player may import the PDB again and analyze the tracks itself. Preview Fixes can rebuild it
 # The USB drive's partition layout and filesystem, compared with one MBR partition with FAT32.
 diagnostics-check-drive-layout = Partition layout
 diagnostics-check-drive-layout-ok = One MBR partition with FAT32, as players expect
@@ -983,7 +983,7 @@ diagnostics-warning-beat-grid-outdated = beat grid in an outdated format: { $pat
 diagnostics-warning-long-waveform = waveform stretched by analysis up to 0.6.6: { $path }
 diagnostics-warning-shared-analysis = shared analysis file: { $path } used by { $tracks }
 # $path: the track's USB path.
-diagnostics-warning-bpm-key-mismatch = BPM/key differs between export.pdb and exportLibrary.db: { $path }
+diagnostics-warning-bpm-key-mismatch = BPM/key differs between the PDB and the eDB: { $path }
 # $row: the PDB row, such as "track #12 (title)".
 diagnostics-warning-string-misalignment = misaligned string slot: { $row }
 # A track only a history session lists. $path: the track's file. $playlists: the sessions,
@@ -1088,7 +1088,7 @@ repair-fix-artist-layout = Repair Artist Name Layout
 repair-fix-artist-layout-description = Re-encode { $count ->
     [one] { $count } artist row
    *[other] { $count } artist rows
-} the way rekordbox writes artist rows: a plain ASCII name at offset 10, a UTF-16 name at the 4-byte aligned offset 12. Older versions of this app put every artist name at 12, which an Engine DJ player's own import of export.pdb reads as no artist.
+} the way rekordbox writes artist rows: a plain ASCII name at offset 10, a UTF-16 name at the 4-byte aligned offset 12. Older versions of this app put every artist name at 12, which an Engine DJ player's own import of the PDB reads as no artist.
 repair-fix-header = Repair PDB Header Compatibility Field
 # $current: the value in the file. $target: the value the repair writes.
 repair-fix-header-description = Patch only bytes 0x10..0x14 from { $current } to the built-in compatibility value { $target }.
@@ -1264,7 +1264,7 @@ repair-progress-parity = USB: Building parity guidance
 repair-progress-collect = USB: Collecting repair opportunities
 repair-progress-apply = USB: Applying selected fixes
 repair-progress-backup = USB: Backing up databases before repair
-# $file: the database file being copied.
+# $file: the database being copied: PDB or eDB.
 repair-progress-backup-file = USB: Backing up databases before repair — { $file }
 repair-progress-open = USB: Opening repair databases
 repair-progress-save = USB: Saving repaired databases
@@ -1654,8 +1654,8 @@ error-file-not-found = File not found: { $path }
 # $path: the audio file, here and in the next one.
 error-audio-file-not-found = audio file not found: { $path }
 error-audio-path-not-file = audio path is not a file: { $path }
-# The USB's eDB (exportLibrary.db is its file name on the stick).
-error-usb-edb-unreadable = USB library database (exportLibrary.db) not found or unreadable
+# The USB's eDB.
+error-usb-edb-unreadable = USB library database (eDB) not found or unreadable
 # $path: the track's analysis file as the USB lists it, here and in the next three.
 error-usb-analysis-path-not-found = USB analysis path not found: { $path }
 error-usb-analysis-unreadable = USB analysis bundle not readable: { $path }

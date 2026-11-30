@@ -73,9 +73,9 @@ pub(crate) fn backup_reason_path(backup_dir: &Path, timestamp: &str) -> PathBuf 
 /// is logged (Event Log and file) and returned for the command's warnings.
 /// A database file being copied into a backup, as `backup_usb_databases`
 /// reports it: a slow USB stick can take minutes on one.
-pub(crate) struct BackupCopy<'a> {
-    /// The database's file name.
-    pub file: &'a str,
+pub(crate) struct BackupCopy {
+    /// The database: "PDB" or "eDB".
+    pub database: &'static str,
     pub done_bytes: u64,
     pub total_bytes: u64,
     pub mb_per_s: Option<f64>,
@@ -122,10 +122,9 @@ pub(crate) fn backup_usb_databases(
             continue;
         }
         let dest = backup_dir.join(format!("{stem}_{timestamp}.{ext}"));
-        let file = format!("{stem}.{ext}");
         match copy_reporting(&src, &dest, &mut |done_bytes, total_bytes, mb_per_s| {
             on_copy(BackupCopy {
-                file: &file,
+                database: kind.label(),
                 done_bytes,
                 total_bytes,
                 mb_per_s,
@@ -144,7 +143,7 @@ pub(crate) fn backup_usb_databases(
             }
             Err(e) => notes.push(warn(
                 "usb.backup.copy-failed",
-                tr::backups_warning_copy_failed(format!("{stem}.{ext}"), e),
+                tr::backups_warning_copy_failed(kind.label(), e),
             )),
         }
     }

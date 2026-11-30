@@ -631,13 +631,13 @@ diagnostics-check-artist-layout-ok = Tous les noms d'artistes sont là où rekor
 diagnostics-check-artist-layout-moved = { $count ->
     [one] { $count } ligne d'artiste
    *[other] { $count } lignes d'artistes
-} avec le nom à un autre décalage que celui de rekordbox ; un lecteur Engine DJ qui importe export.pdb affiche les morceaux de l'artiste sans artiste ; lancez repair_pdb_artist_name_layout pour corriger
+} avec le nom à un autre décalage que celui de rekordbox ; un lecteur Engine DJ qui importe la PDB affiche les morceaux de l'artiste sans artiste ; lancez repair_pdb_artist_name_layout pour corriger
 diagnostics-check-bpm-key = Cohérence BPM/tonalité
-diagnostics-check-bpm-key-ok = export.pdb et exportLibrary.db concordent sur le BPM et la tonalité de chaque morceau
+diagnostics-check-bpm-key-ok = La PDB et l'eDB concordent sur le BPM et la tonalité de chaque morceau
 diagnostics-check-bpm-key-mismatch = { $count ->
     [one] { $count } fichier audio
    *[other] { $count } fichiers audio
-} dont les lignes dans export.pdb et exportLibrary.db divergent sur le BPM ou la tonalité -- les CDJ peuvent afficher un autre BPM/une autre tonalité que l'application ; lancez la réparation (fix_bpm_key_mismatch, qui prend le BPM dans la beatgrid du fichier d'analyse) pour corriger. Voir le Journal des événements pour la liste.
+} dont les lignes dans la PDB et l'eDB divergent sur le BPM ou la tonalité -- les CDJ peuvent afficher un autre BPM/une autre tonalité que l'application ; lancez la réparation (fix_bpm_key_mismatch, qui prend le BPM dans la beatgrid du fichier d'analyse) pour corriger. Voir le Journal des événements pour la liste.
 diagnostics-check-shared-analysis = Fichiers d'analyse partagés
 diagnostics-check-shared-analysis-ok = chaque morceau a son propre fichier d'analyse
 diagnostics-check-shared-analysis-shared = { $tracks ->
@@ -648,14 +648,14 @@ diagnostics-check-shared-analysis-shared = { $tracks ->
    *[other] { $files } fichiers d'analyse
 }, les lecteurs peuvent donc afficher la forme d'onde et la beatgrid d'un morceau pour un autre ; lancez la réparation (update_app_analysis_files) pour corriger. Voir le Journal des événements pour la liste.
 diagnostics-check-engine-missing = Absente de cette clé USB
-diagnostics-check-engine-missing-detail = Nécessaire uniquement pour les lecteurs Denon Prime / Numark Mixstream. Activez Paramètres → Export → « Écrire la bibliothèque Engine DJ » avant d'utiliser cette clé USB dans l'un d'eux ; sinon le lecteur importe lui-même export.pdb et analyse à nouveau chaque morceau
+diagnostics-check-engine-missing-detail = Nécessaire uniquement pour les lecteurs Denon Prime / Numark Mixstream. Activez Paramètres → Export → « Écrire la bibliothèque Engine DJ » avant d'utiliser cette clé USB dans l'un d'eux ; sinon le lecteur importe lui-même la PDB et analyse à nouveau chaque morceau
 diagnostics-check-engine-upkeep = Tenue à jour
 diagnostics-check-engine-upkeep-on = Reconstruite chaque fois que l'application modifie la clé USB
 diagnostics-check-engine-upkeep-off = « Écrire la bibliothèque Engine DJ » est désactivé, les modifications que l'application apporte à la clé USB n'atteignent donc pas les lecteurs Denon Prime / Numark Mixstream. « Aperçu des corrections » peut l'activer
-diagnostics-check-engine-sync = Correspond à export.pdb
-diagnostics-check-engine-sync-ok = Écrite pour export.pdb n° { $pdb }
+diagnostics-check-engine-sync = Correspond à la PDB
+diagnostics-check-engine-sync-ok = Écrite pour la PDB n° { $pdb }
 diagnostics-check-engine-sync-no-pdb = Écrite sans PDB : la clé USB n'en a pas à importer pour le lecteur
-diagnostics-check-engine-sync-behind = Écrite pour export.pdb n° { $library }, la clé USB a le n° { $pdb }. Le lecteur peut importer à nouveau export.pdb et analyser lui-même les morceaux. « Aperçu des corrections » peut la reconstruire
+diagnostics-check-engine-sync-behind = Écrite pour la PDB n° { $library }, la clé USB a le n° { $pdb }. Le lecteur peut importer à nouveau la PDB et analyser lui-même les morceaux. « Aperçu des corrections » peut la reconstruire
 diagnostics-check-drive-layout = Partitionnement
 diagnostics-check-drive-layout-ok = Une partition MBR en FAT32, comme les lecteurs l'attendent
 diagnostics-check-drive-layout-reformat = Pour que tous les lecteurs la lisent, sauvegardez la clé USB, reformatez-la avec une seule partition MBR en FAT32 (« Preparing a USB Drive » dans la documentation de l'application donne les étapes), puis recopiez tout dessus.
@@ -750,7 +750,7 @@ diagnostics-warning-unindexed-audio = fichier audio non indexé : { $path }
 diagnostics-warning-beat-grid-outdated = beatgrid dans un format obsolète : { $path }
 diagnostics-warning-long-waveform = forme d'onde étirée par l'analyse jusqu'à 0.6.6 : { $path }
 diagnostics-warning-shared-analysis = fichier d'analyse partagé : { $path } utilisé par { $tracks }
-diagnostics-warning-bpm-key-mismatch = BPM/tonalité différents entre export.pdb et exportLibrary.db : { $path }
+diagnostics-warning-bpm-key-mismatch = BPM/tonalité différents entre la PDB et l'eDB : { $path }
 diagnostics-warning-string-misalignment = emplacement de chaîne mal aligné : { $row }
 diagnostics-warning-history-only-track = morceau seulement dans l'historique : { $path } ({ $playlists })
 diagnostics-warning-history-only-track-unknown = morceau seulement dans l'historique : { $path } (playlist d'historique inconnue)
@@ -833,7 +833,7 @@ repair-fix-artist-layout = Réparer la disposition des noms d'artistes
 repair-fix-artist-layout-description = Réencode { $count ->
     [one] { $count } ligne d'artiste
    *[other] { $count } lignes d'artistes
-} comme rekordbox écrit les lignes d'artistes : un nom ASCII simple au décalage 10, un nom UTF-16 au décalage 12 aligné sur 4 octets. Les anciennes versions de l'application plaçaient tous les noms d'artistes à 12, ce que l'importation d'export.pdb par un lecteur Engine DJ lit comme une absence d'artiste.
+} comme rekordbox écrit les lignes d'artistes : un nom ASCII simple au décalage 10, un nom UTF-16 au décalage 12 aligné sur 4 octets. Les anciennes versions de l'application plaçaient tous les noms d'artistes à 12, ce que l'importation de la PDB par un lecteur Engine DJ lit comme une absence d'artiste.
 repair-fix-header = Réparer le champ de compatibilité de l'en-tête PDB
 repair-fix-header-description = Corrige uniquement les octets 0x10..0x14 de { $current } vers la valeur de compatibilité intégrée { $target }.
 repair-fix-duplicate-copies = Supprimer les copies audio en double
@@ -1264,7 +1264,7 @@ error-remove-failed = Échec de la suppression : { $error }
 error-file-not-found = Fichier introuvable : { $path }
 error-audio-file-not-found = fichier audio introuvable : { $path }
 error-audio-path-not-file = le chemin audio n'est pas un fichier : { $path }
-error-usb-edb-unreadable = base de données de la bibliothèque USB (exportLibrary.db) introuvable ou illisible
+error-usb-edb-unreadable = base de données de la bibliothèque USB (eDB) introuvable ou illisible
 error-usb-analysis-path-not-found = chemin d'analyse USB introuvable : { $path }
 error-usb-analysis-unreadable = bundle d'analyse USB illisible : { $path }
 error-usb-analysis-empty = le bundle d'analyse USB est vide : { $path }
