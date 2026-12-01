@@ -4838,6 +4838,8 @@ td button[data-action]:disabled,
 
 .confirm-dialog h3 {
   margin: 0 0 8px;
+  /* A folder path in the title wraps instead of overflowing. */
+  overflow-wrap: anywhere;
 }
 
 .confirm-dialog p {

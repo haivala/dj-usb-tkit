@@ -56,40 +56,54 @@ track only in eDB history and in no playlist could lose its audio, analysis
 and artwork files. "Remove Missing Audio References" already counts both
 histories.
 
-## Possibility: history repair merges both databases' sessions into both
+## History sync: both databases' sessions into both (0.7.2)
 
-First ask users whether they want this. USB History already lists the sessions
-of both databases, matched by `history_id` (`merge_history_sessions` in
-`backend/src/service/usb.rs`). The optional `sync_edb_history_from_pdb` repair
-(`backend/src/service/repair/history.rs`) still only overwrites the eDB's
-history with the PDB's, dropping sessions only the eDB has. The idea: merge
-both databases' sessions the same way USB History does and write the result
-to both, still as an optional fix.
+Decided 2026-12-01, before the diagnostics rework (which leaves no optional
+fixes, so history sync has to be settled first). USB
+History already lists the sessions of both databases, matched by
+`history_id` (`merge_history_sessions` in `backend/src/service/usb.rs`). The
+`sync_edb_history_from_pdb` repair (`backend/src/service/repair/history.rs`)
+only overwrites the eDB's history with the PDB's, dropping sessions only the
+eDB has, and writes PDB track ids into `history_content.content_id` unmapped.
 
-Open points:
+The fix:
 
-- Track IDs differ between the two databases on rekordbox-made sticks, so a
-  session copied to the other database must map its tracks by file path. The
-  current sync writes PDB track IDs into `history_content.content_id`
-  unmapped, which names missing or wrong tracks there.
-- An entry whose track isn't in the other database at all: leave it out of
-  the copy, skip the whole session, or add the track to that database?
+- Merge both databases' sessions the way USB History does and write the
+  result to both.
+- PDB track ids and eDB `content_id`s are independent (the parity rule):
+  entries are mapped by file path, never by id. Strict parity usually runs
+  first and leaves the ids equal, but the sync still maps by path.
+- An entry whose track isn't in the other database is skipped in that
+  database's copy.
+- Sessions already in the eDB with PDB ids as `content_id` (a player on a
+  `dbVersion` 10000 stick writes them that way) are a finding with its own
+  fix: their `content_id`s are rewritten through the path mapping. Detect
+  them against the PDB session with the same `history_id`.
 - Writing sessions to the PDB means appending to `t11/t12`, which the app has
   never done. A CDJ-3000 appends one `t11` page (one 16-byte row: id + name)
   and one `t12` page (12-byte rows: track id, session id, entry index) per
   session, flags `0x24`, `u5=1`, `num_rl=nrs-1`. `append_rows_to_chain_in_place`
-  fills free space on existing pages first, so it would need a new-page-only
-  mode to match. Needs a hardware check (NXS2 + rekordbox) before release.
-- How and when players write history to each database isn't known (see
-  `docs/eDB.md`), which the item above would help settle.
-- The PDB reader and writer still have separate history entry row types
+  fills free space on existing pages first, so it needs a new-page-only mode
+  to match. Hardware check (NXS2 + rekordbox) before release.
+- The PDB reader and writer have separate history entry row types
   (`PdbHistoryEntryRow` in `backend/src/pdb_reader.rs` and in
   `backend/src/pdb_writer/model.rs`). The reader's also reads the 8-byte
   `t17/t18` seed rows, so its track id is optional and it keeps which table
-  the row came from. The writer's describes only the 12-byte `t12` rows it
-  writes, always with a track id. Merge them once the writer appends
-  sessions, deciding what it writes for a row without a track id; the
-  playlist tree and entry rows are already one type.
+  the row came from. The writer's describes only the 12-byte `t12` rows, always
+  with a track id. Merge them now that the writer appends sessions.
+- No longer optional: it runs as part of the repair like the other fixes.
+
+## Hardware: dbVersion 10000 so players write history to both databases
+
+On the one `dbVersion` 10000 stick seen with history, the player wrote its
+sessions to both databases (with PDB track ids in the eDB). On a 1000 stick a
+CDJ-3000 wrote the PDB only. Idea: `initialize_usb` and export set
+`dbVersion` 10000, so players write both. The eDB schema is the same on 1000
+and 10000 fixture sticks, and rekordbox itself leaves `t19` rows at "1000"
+beside an eDB 10000, so `T19_DB_VERSION` stays. Test: initialize, export, set
+10000, play a few tracks on the NXS2 and the CDJ-3000, check whether the eDB's
+`history`/`history_content` gained rows. Also check rekordbox still imports
+and exports the stick.
 
 ## Possibility: copy cues added on a CDJ back to the library
 
