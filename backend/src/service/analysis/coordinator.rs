@@ -844,7 +844,7 @@ impl Coordinator {
                 "analysis",
                 &log_text(
                     self.completed,
-                    &crate::utils::duration_text(elapsed_ms),
+                    &crate::utils::elapsed_text(elapsed_ms),
                     analyzed,
                     failed,
                     self.incomplete,

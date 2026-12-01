@@ -239,6 +239,12 @@ pub fn duration_text(ms: u64) -> String {
     }
 }
 
+/// An elapsed time as `duration_text` plus milliseconds ("0:03.062"), for
+/// job timings in the Event Log.
+pub fn elapsed_text(ms: u64) -> String {
+    format!("{}.{:03}", duration_text(ms), ms % 1000)
+}
+
 /// Why a list's "Total time" leaves a track out: a playlist or USB list has
 /// no length for it, while the library counts only analyzed tracks
 /// (`library_length_known`), whatever lengths the others' tags give.
@@ -301,8 +307,8 @@ pub fn suppress_console_window(cmd: &mut std::process::Command) {
 #[cfg(test)]
 mod list_text_tests {
     use super::{
-        LeftOut, byte_size, byte_size_precise, duration_text, local_date_time, track_list_summary,
-        track_list_total_time, warning_text,
+        LeftOut, byte_size, byte_size_precise, duration_text, elapsed_text, local_date_time,
+        track_list_summary, track_list_total_time, warning_text,
     };
 
     #[test]
@@ -338,6 +344,9 @@ mod list_text_tests {
         assert_eq!(duration_text(0), "0:00");
         assert_eq!(duration_text(65_999), "1:05");
         assert_eq!(duration_text(3_661_000), "1:01:01");
+        assert_eq!(elapsed_text(3_062), "0:03.062");
+        assert_eq!(elapsed_text(65_009), "1:05.009");
+        assert_eq!(elapsed_text(3_661_500), "1:01:01.500");
         assert_eq!(
             track_list_total_time(180_000, 0, LeftOut::NotAnalyzed),
             "Total time: 3:00"
