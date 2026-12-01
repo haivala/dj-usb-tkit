@@ -197,13 +197,6 @@ function setAnalysisControlsVisible(state, el, visible) {
   updateAnalysisPauseButtonAppearance(el, false);
 }
 
-// Backend-owned: every `job:event` carries a non-empty `message`
-// (run_usb_job_with_progress substitutes the job's started-message for a blank
-// progress update), so there's nothing to fall back to here.
-export function formatJobStatusText(_jobType, _stage, message) {
-  return String(message || "");
-}
-
 export function handleJobEvent(ctx, payload) {
   const {
     state,
@@ -219,29 +212,26 @@ export function handleJobEvent(ctx, payload) {
   } = ctx;
   if (!payload || typeof payload !== "object") return;
 
-  const eventName = String(payload.event || "");
-  const jobId = payload.jobId ? String(payload.jobId) : null;
-  const jobType = String(payload.jobType || "job");
-  const stage = String(payload.stage || "");
-  const message = String(payload.message || "");
-  const detail = String(payload.detail || "");
-  const percent = Number(payload.percent ?? 0);
-  const statusText = formatJobStatusText(jobType, stage, message);
-  const status = statusText ? { text: statusText } : null;
+  // `JobEventPayload`: typed by the backend, read as sent. Every event
+  // carries a non-empty `message` (run_usb_job_with_progress substitutes the
+  // job's started-message for a blank progress update), the status line's text.
+  const { event: eventName, jobId, jobType, stage, message, percent } = payload;
+  const detail = payload.detail || "";
+  const status = message ? { text: message } : null;
 
   if (eventName === "job.progress" && stage === "analyze_new_tracks" && payload.trackId) {
     debugFrontendLog("progress", {
-      trackId: String(payload.trackId),
-      trackTitle: payload.trackTitle ? String(payload.trackTitle) : null,
-      current: Number(payload.current || 0),
-      total: Number(payload.total || 0),
+      trackId: payload.trackId,
+      trackTitle: payload.trackTitle ?? null,
+      current: payload.current,
+      total: payload.total,
       bpm: payload.bpm ?? null,
       key: payload.key ?? null,
-      hasWaveformPreview: Array.isArray(payload.waveformPreview) && payload.waveformPreview.length > 0,
-      hasWaveformPath: typeof payload.waveformPeaksPath === "string" && payload.waveformPeaksPath.trim().length > 0,
-      hasArtworkPath: typeof payload.artworkPath === "string" && payload.artworkPath.trim().length > 0,
+      hasWaveformPreview: !!payload.waveformPreview?.length,
+      hasWaveformPath: !!payload.waveformPeaksPath,
+      hasArtworkPath: !!payload.artworkPath,
       failed: payload.failed === true,
-      errorMessage: payload.errorMessage ? String(payload.errorMessage) : null
+      errorMessage: payload.errorMessage ?? null
     });
     if (payload.failed === true) {
       emitMessage({
@@ -252,7 +242,7 @@ export function handleJobEvent(ctx, payload) {
           text: payload.failedText,
           // The track's file: a track's progress event always carries it.
           details: payload.filePath,
-          coalesceKey: `analysis.track_failed.${String(payload.trackId)}`
+          coalesceKey: `analysis.track_failed.${payload.trackId}`
         }
       });
     }
@@ -264,7 +254,7 @@ export function handleJobEvent(ctx, payload) {
     // all done -- this reflects the real, capped worker count (only as many
     // rows show "analyzing" at once as there are active workers) rather than
     // marking the whole submitted batch as analyzing for the entire call.
-    setTrackAnalyzingState(String(payload.trackId), payload.trackReady !== true);
+    setTrackAnalyzingState(payload.trackId, payload.trackReady !== true);
     if (payload.trackReady === true && typeof payload.libraryDurationText === "string") {
       applyLibraryDurationSummary(payload.libraryDurationText);
     }
@@ -311,7 +301,7 @@ export function handleJobEvent(ctx, payload) {
 
   if (eventName === "job.tracks_waiting" || eventName === "job.tracks_not_waiting") {
     const waiting = eventName === "job.tracks_waiting";
-    setTracksWaitingState((payload.waitingTrackIds || []).map(String), payload.waitingTooltip, waiting);
+    setTracksWaitingState(payload.waitingTrackIds || [], payload.waitingTooltip, waiting);
     // New work in the job after a cancel hid these: they apply to it again.
     if (waiting) {
       el.progressPauseBtn.hidden = false;

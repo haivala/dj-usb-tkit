@@ -3,13 +3,13 @@ import { isPlaybackTarget } from "../../playback_ui_state.mjs";
 import { t } from "../../ui_texts.mjs";
 import { errorText } from "../../ui_utils.mjs";
 
+// `path`: a backend path field (a file, a cover), or none.
 export function toPlayableUrl(ctx, path) {
-  const raw = String(path || "").trim();
-  if (!raw) return null;
-  if (/^(https?:\/\/|blob:|data:|file:\/\/)/i.test(raw)) return raw;
+  if (!path) return null;
+  if (/^(https?:\/\/|blob:|data:|file:\/\/)/i.test(path)) return path;
   // Local files load through Tauri's asset protocol; outside the app (the
   // browser tests) the path is used as it is.
-  return ctx.isTauriRuntime() ? ctx.tauriConvertFileSrc(raw) : raw;
+  return ctx.isTauriRuntime() ? ctx.tauriConvertFileSrc(path) : path;
 }
 // Playback UI helpers that coordinate DOM state with playback state.
 
@@ -268,7 +268,6 @@ export async function resolveLocalTrackIdAsync(ctx, track) {
   if (!track) return null;
   if (track.localTrackId) return track.localTrackId;
 
-  const filePath = String(track.filePath || "").trim();
   try {
     const data = await ctx.command("resolve_track_identity", {
       trackId: track.id || null,
@@ -276,7 +275,7 @@ export async function resolveLocalTrackIdAsync(ctx, track) {
       artist: track.artist || "",
       album: track.album || null,
       bpm: toNumberOrNull(track.bpm),
-      filePath: filePath || null,
+      filePath: track.filePath || null,
       fileSizeBytes: toNumberOrNull(track.fileSizeBytes),
       trackNumber: toNumberOrNull(track.trackNumber),
       key: track.key || null,
@@ -310,7 +309,7 @@ export function isTrackCurrentlyPlaying(ctx, track, rowKey = "") {
 
 async function playResolvedTrack(ctx, track, origin, options, generation) {
   const { state, emitStatus } = ctx;
-  const trackPath = String(track?.filePath || "").trim();
+  const trackPath = track?.filePath || "";
   const originLower = String(origin || "").toLowerCase();
   const startRatio = Math.max(0, Math.min(1, Number(options.startRatio) || 0));
   const rawStartOffsetMs = toNumberOrNull(options.startOffsetMs);

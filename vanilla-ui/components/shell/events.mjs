@@ -6,6 +6,7 @@ import {
   FRONTEND_DB_KEY_SIDEBAR_WIDTH
 } from "../../settings_keys.mjs";
 import { applySidebarWidth, clampSidebarWidth, SIDEBAR_WIDTH_DEFAULT } from "./actions.mjs";
+import { catchErr } from "../../ui_utils.mjs";
 
 export function bindShellEvents(ctx) {
   const {
@@ -83,20 +84,14 @@ export function bindShellEvents(ctx) {
   el.navSidebar.addEventListener("click", (event) => {
     const navItem = event.target.closest(".nav-item[data-view]");
     if (!navItem) return;
-    switchView(navItem.dataset.view).catch((err) => {
-      console.error(err);
-      emitStatus(err.message);
-    });
+    switchView(navItem.dataset.view).catch(catchErr(emitStatus));
   });
 
   el.statusText.addEventListener("click", (event) => {
     const link = event.target.closest(".status-warning-link");
     if (!link) return;
     event.preventDefault();
-    switchView("event-log").catch((err) => {
-      console.error(err);
-      emitStatus(err.message);
-    });
+    switchView("event-log").catch(catchErr(emitStatus));
   });
 
   document.addEventListener("click", (event) => {

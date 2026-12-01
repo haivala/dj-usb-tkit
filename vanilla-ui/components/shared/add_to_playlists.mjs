@@ -38,7 +38,7 @@ export async function addSelectionToPlaylists(ctx, view, ids, rows) {
     if (view === "library") {
       return command("add_library_selection_to_playlists", {
         playlistIds,
-        query: String(state.libraryQuery || "").trim(),
+        query: state.libraryQuery,
         trackIds: ids,
       });
     }

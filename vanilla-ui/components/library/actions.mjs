@@ -2,7 +2,7 @@ import { createTrackListController } from "../shared/track_list_controller.mjs";
 import { narrowTrackSelectionToLoaded } from "../shared/track_selection.mjs";
 import { showTracks } from "../shared/transcodes.mjs";
 import { renderEmptyState } from "../shell/actions.mjs";
-import { cssEscape, cloneTemplate, errorText } from "../../ui_utils.mjs";
+import { cssEscape, cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
 import { fillBpmCell, fillFormatCell, fillKeyCell, fillYearCell, coverElement, setCueButtonState, formatTrackDuration, trackHasWaveform } from "../../track_table.mjs";
 import { applyAnalyzeButtonState } from "../../track_utils.mjs";
 import { t } from "../../ui_texts.mjs";
@@ -66,24 +66,25 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
   };
   if ("usbMediaPath" in rawTrack) {
     // The same file can sit in several USB playlists and the history.
-    const path = String(track.usbMediaPath || "").trim();
+    // `UsbTrack::usb_media_path` (Option<String>): without one, nothing names its copies.
+    const path = track.usbMediaPath;
+    if (!path) return;
     for (const ctl of [ctx.usbPlaylistTracksCtl, ctx.usbHistoryTracksCtl]) {
-      const copies = (ctl?.items || []).filter((item) => item && String(item.usbMediaPath || "").trim() === path);
+      const copies = (ctl?.items || []).filter((item) => item?.usbMediaPath === path);
       copies.forEach(replace);
       for (const copy of copies) ctl.patchRow(copy, (body, t) => patchUsbRowsInContainer(ctx, body, t));
     }
     return;
   }
   const { state } = ctx;
-  const id = String(track.id);
-  const oldId = String(replaces || "").trim();
-  const ids = new Set(oldId ? [id, oldId] : [id]);
+  const id = track.id;
+  const ids = new Set(replaces ? [id, replaces] : [id]);
   for (const copy of state.tracks) {
-    if (copy && ids.has(String(copy.id))) replace(copy);
+    if (copy && ids.has(copy.id)) replace(copy);
   }
   for (const playlist of state.playlists) {
     for (const copy of playlist.tracks || []) {
-      if (!copy || !ids.has(String(copy.localTrackId || copy.id || "").trim())) continue;
+      if (!copy || !ids.has(copy.localTrackId || copy.id)) continue;
       // Read for the selected USB with the playlist; a track update elsewhere
       // doesn't carry it.
       const { exportFile, fileSource } = copy;
@@ -92,7 +93,7 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
       if (fileSource && !("fileSource" in rawTrack)) copy.fileSource = fileSource;
     }
   }
-  if (oldId && oldId !== id) renameTrackRows(ctx, oldId, id);
+  if (replaces && replaces !== id) renameTrackRows(ctx, replaces, id);
   patchLocalRowsByTrackId(ctx, id);
 }
 
@@ -102,7 +103,7 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
 // column order while the track is analyzed.
 export async function applyRealtimeAnalyzedTrackUpdate(ctx, payload) {
   const { state } = ctx;
-  const trackId = String(payload?.trackId || "").trim();
+  const trackId = payload?.trackId;
   if (!trackId) return;
   if (payload.track) {
     showTrackRow(ctx, payload.track);
@@ -111,7 +112,7 @@ export async function applyRealtimeAnalyzedTrackUpdate(ctx, payload) {
 
   let libraryChanged = false;
   for (const track of state.tracks) {
-    if (String(track?.id) !== trackId) continue;
+    if (track?.id !== trackId) continue;
     libraryChanged = patchTrackAnalysisFields(ctx, track, payload) || libraryChanged;
   }
   if (libraryChanged) {
@@ -128,8 +129,7 @@ export async function applyRealtimeAnalyzedTrackUpdate(ctx, payload) {
 
   for (const playlist of state.playlists) {
     for (const track of playlist.tracks || []) {
-      const localTrackId = String(track?.localTrackId || track?.id || "").trim();
-      if (localTrackId !== trackId) continue;
+      if ((track?.localTrackId || track?.id) !== trackId) continue;
       patchTrackAnalysisFields(ctx, track, payload);
     }
   }
@@ -140,15 +140,14 @@ export async function applyRealtimeAnalyzedTrackUpdate(ctx, payload) {
 
 export async function relocateSourceRoot(ctx, oldRoot) {
   const { state, emitStatus } = ctx;
-  const sourceRoot = String(oldRoot || "").trim();
-  if (!sourceRoot) return;
+  if (!oldRoot) return;
 
-  emitStatus(t("ui-library-relocate-starting", { path: sourceRoot }));
+  emitStatus(t("ui-library-relocate-starting", { path: oldRoot }));
   const [newRoot] = await ctx.pickSourceFolders();
   if (!newRoot) return;
 
   const result = await ctx.command("relocate_source_root", {
-    oldRoot: sourceRoot,
+    oldRoot,
     newRoot
   });
   applyLibrarySources(ctx, result.sources);
@@ -401,10 +400,7 @@ export function scheduleLibrarySearch(ctx) {
     state.librarySearchDebounceTimer = null;
     Promise.resolve(ctx.libraryTracksCtl.setSearch(ctx.el.librarySearch.value || ""))
       .then(() => renderLibraryChrome(ctx))
-      .catch((err) => {
-        console.error(err);
-        ctx.emitStatus(errorText(err));
-      });
+      .catch(catchErr(ctx.emitStatus));
   }, LIBRARY_SEARCH_DEBOUNCE_MS);
 }
 
@@ -542,7 +538,7 @@ export async function analyzeTrackIds(ctx, trackIds, options = {}) {
     bpmRange: String(state.analysisBpmRange || ""),
     bpmEngine: state.bpmEngine,
     keyEngine: state.keyEngine,
-    query: String(state.libraryQuery || "").trim(),
+    query: state.libraryQuery,
     reanalyze: !!options.reanalyze
   });
   // Picked files not in the library yet were added: their library rows
@@ -565,9 +561,8 @@ export async function analyzeSingleTrack(ctx, track) {
 // Redraw the drawn local rows of `trackId`: its library row and its row in
 // the open app playlist (rows are keyed by `localTrackId || id`, as
 // `buildTrackTableRow` draws them).
-function patchLocalRowsByTrackId(ctx, trackId) {
+function patchLocalRowsByTrackId(ctx, id) {
   const { state, el } = ctx;
-  const id = String(trackId || "").trim();
   if (!id) return;
   const selector = `.track-grid-row[data-track-id="${cssEscape(id)}"][data-track-origin="local"]`;
   const views = [
@@ -577,7 +572,7 @@ function patchLocalRowsByTrackId(ctx, trackId) {
   for (const [body, tracks] of views) {
     const row = body.querySelector(selector);
     if (!row) continue;
-    const track = tracks().find((t) => String(t?.localTrackId || t?.id || "").trim() === id);
+    const track = tracks().find((t) => (t?.localTrackId || t?.id) === id);
     if (!track) continue;
     patchLibraryRowCells(ctx, row, track);
     row.classList.toggle("is-analyzing", state.analyzingTrackIds.has(id));
@@ -588,7 +583,7 @@ function patchLocalRowsByTrackId(ctx, trackId) {
 
 // Patch every already-rendered USB row of `track` inside `container`.
 export function patchUsbRowsInContainer(ctx, container, track) {
-  const trackId = String(track?.id || "").trim();
+  const trackId = track?.id;
   if (!trackId) return false;
   const selector = `.track-grid-row[data-track-origin="usb"][data-track-id="${cssEscape(trackId)}"]`;
   const rows = container?.querySelectorAll?.(selector) || [];
@@ -599,9 +594,8 @@ export function patchUsbRowsInContainer(ctx, container, track) {
   return patched;
 }
 
-export function setTrackAnalyzingState(ctx, trackId, active) {
+export function setTrackAnalyzingState(ctx, id, active) {
   const { state } = ctx;
-  const id = String(trackId || "").trim();
   if (!id) return;
   state.analysisWaitingTrackIds.delete(id);
   if (active) state.analyzingTrackIds.add(id);
@@ -787,14 +781,12 @@ export function normalizeAnalysisBpmRange(range) {
 
 // --- cover_url.mjs ---
 
+// `revision`: the track's `updatedAt`, or a time (ms) for a cover just written.
 export function appendUrlRevision(url, revision) {
-  const normalized = String(url || "").trim();
-  if (!normalized) return "";
-  if (normalized.startsWith("data:")) return normalized;
-  const rev = String(revision || "").trim();
-  if (!rev) return normalized;
-  const joiner = normalized.includes("?") ? "&" : "?";
-  return `${normalized}${joiner}rev=${encodeURIComponent(rev)}`;
+  if (!url) return "";
+  if (url.startsWith("data:") || !revision) return url;
+  const joiner = url.includes("?") ? "&" : "?";
+  return `${url}${joiner}rev=${encodeURIComponent(revision)}`;
 }
 
 // A row's cover: the backend sends the image itself (`artworkDataUrl`, USB

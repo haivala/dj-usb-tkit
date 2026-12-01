@@ -1,4 +1,4 @@
-import { catchErr, handleTrackAction, resolveRowActionTrack } from "../shared/track_actions.mjs";
+import { handleTrackAction, resolveRowActionTrack } from "../shared/track_actions.mjs";
 import { bindTreeDragMove } from "../shared/tree_drag_move.mjs";
 import { bindTrackDragReorder } from "../shared/track_drag_reorder.mjs";
 import {
@@ -9,7 +9,7 @@ import { bindUsbAudioFormatEvents } from "./audio_formats.mjs";
 import { bindTrackSelection } from "../shared/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
-import { errorText } from "../../ui_utils.mjs";
+import { catchErr } from "../../ui_utils.mjs";
 
 export function bindUsbEvents(ctx) {
   const {
@@ -101,13 +101,13 @@ export function bindUsbEvents(ctx) {
   el.usbRecentList.addEventListener("click", (event) => {
     const pruneBtn = event.target.closest("[data-usb-prune-device-id]");
     if (pruneBtn) {
-      const deviceId = String(pruneBtn.dataset.usbPruneDeviceId || "").trim();
+      const deviceId = pruneBtn.dataset.usbPruneDeviceId;
       if (deviceId) pruneUsbDevice(deviceId).catch(catchErr(emitStatus));
       return;
     }
     const btn = event.target.closest("[data-usb-recent-path]");
     if (!btn) return;
-    const selectedPath = String(btn.dataset.usbRecentPath || "").trim();
+    const selectedPath = btn.dataset.usbRecentPath;
     if (!selectedPath) return;
     validateAndSetUsbRoot(selectedPath).catch(catchErr(emitStatus));
   });
@@ -204,10 +204,7 @@ export function bindUsbEvents(ctx) {
     if (removeBtn) {
       const removeId = removeBtn.dataset.usbRemovePlaylist;
       const playlist = state.usbPlaylists.find((item) => String(item.id) === String(removeId));
-      removeUsbPlaylist(playlist).catch((err) => {
-        console.error(err);
-        emitStatus(errorText(err));
-      });
+      removeUsbPlaylist(playlist).catch(catchErr(emitStatus));
       return;
     }
 

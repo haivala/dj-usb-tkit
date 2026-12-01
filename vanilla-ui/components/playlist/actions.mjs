@@ -2,7 +2,7 @@ import { createTrackListController } from "../shared/track_list_controller.mjs";
 import { narrowTrackSelectionToLoaded } from "../shared/track_selection.mjs";
 import { applyPlaylistReorderLockToGrid } from "../shared/export_reorder_lock.mjs";
 import { clearTrackSort, renderEmptyState } from "../shell/actions.mjs";
-import { cssEscape, cloneTemplate, errorText } from "../../ui_utils.mjs";
+import { cssEscape, cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
 import { t, tCount } from "../../ui_texts.mjs";
 import { detectedExternalLibraries } from "../library/actions.mjs";
 
@@ -176,10 +176,7 @@ export function promptNewPlaylist(ctx, folderId = selectedPlaylistFolderId(ctx))
     create: (name) => {
       // Kept while saving, so a click on another playlist opens it only after.
       const creating = createPlaylist(ctx, name, folderId)
-        .catch((err) => {
-          console.error(err);
-          ctx.emitStatus(errorText(err));
-        })
+        .catch(catchErr(ctx.emitStatus))
         .finally(() => {
           if (ctx.state.playlistCreating === creating) ctx.state.playlistCreating = null;
         });
@@ -200,10 +197,7 @@ export function promptNewPlaylistFolder(ctx) {
           applyPlaylistsState(ctx, data);
           ctx.emitStatus(data.statusText);
         })
-        .catch((err) => {
-          console.error(err);
-          ctx.emitStatus(errorText(err));
-        });
+        .catch(catchErr(ctx.emitStatus));
     }
   });
 }
@@ -605,7 +599,7 @@ export function addTracksProgressTexts() {
 
 export function applyAddResolutions(ctx, tracks, resolutions) {
   (resolutions || []).forEach((resolution, i) => {
-    const resolvedId = String(resolution?.trackId || "").trim();
+    const resolvedId = resolution?.trackId;
     if (!resolvedId) return;
     if (resolution.track) ctx.showTrackRow(resolution.track, { replaces: resolution.previousId });
     if (tracks?.[i]) tracks[i].localTrackId = resolvedId;
@@ -666,7 +660,7 @@ export async function addLibrarySelectionToCurrentPlaylist(ctx, { trackIds = [],
     progress(30, t("ui-playlist-add-adding"));
     return command("add_library_selection_to_playlist", {
       playlistId: playlist.id,
-      query: String(state.libraryQuery || "").trim(),
+      query: state.libraryQuery,
       trackIds: allMatching ? [] : trackIds,
       allMatching
     });

@@ -1,10 +1,11 @@
 import { t } from "../../ui_texts.mjs";
-import { catchErr, handleTrackAction, resolveRowActionTrack } from "../shared/track_actions.mjs";
+import { handleTrackAction, resolveRowActionTrack } from "../shared/track_actions.mjs";
 import { bindTrackSelection } from "../shared/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
 import { convertTrackSelection } from "../shared/transcodes.mjs";
 import { applyLibrarySources } from "./actions.mjs";
+import { catchErr } from "../../ui_utils.mjs";
 
 export function bindLibraryEvents(ctx) {
   const {
@@ -148,7 +149,7 @@ export function bindLibraryEvents(ctx) {
     // no need to page the whole list into the client to collect ids.
     selectAll: async () => {
       const data = await command("list_matching_track_ids", {
-        query: String(state.libraryQuery || "").trim(),
+        query: state.libraryQuery,
       });
       return (data?.trackIds || []).filter(Boolean);
     },

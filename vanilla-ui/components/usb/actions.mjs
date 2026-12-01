@@ -1,9 +1,8 @@
 import { createTrackListController } from "../shared/track_list_controller.mjs";
 import { narrowTrackSelectionToLoaded } from "../shared/track_selection.mjs";
-import { cloneTemplate, errorText } from "../../ui_utils.mjs";
+import { cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
 import { t, tCount } from "../../ui_texts.mjs";
 import { createDialogLifecycle } from "../shared/dialog_lifecycle.mjs";
-import { catchErr } from "../shared/track_actions.mjs";
 import { setActiveListItem } from "../shell/actions.mjs";
 import { STORAGE_KEY_USB_ROOT, STORAGE_KEY_EXPORT_ENGINE_LIBRARY } from "../../settings_keys.mjs";
 import {
@@ -483,7 +482,7 @@ export async function validateAndSetUsbRoot(ctx, path) {
     return false;
   }
 
-  const input = String(path || "").trim();
+  const input = path || "";
   const previousRoot = state.usbRoot;
   if (input && previousRoot && input !== previousRoot) {
     hideUsbDiagnostics(ctx);
@@ -610,19 +609,24 @@ function openFirstUsbListItem(ctx, viewId) {
 
 // Highlights a playlist row and loads its table. Returns the playlist.
 export function openUsbPlaylistRow(ctx, btn) {
-  const { state, el, usbPlaylistTracksCtl, emitStatus } = ctx;
+  const { state, el, usbPlaylistTracksCtl } = ctx;
   const playlist = findByScopeId(state.usbPlaylists, btn.dataset.usbPlaylist);
   setActiveListItem(el.usbPlaylists, btn);
   if (isUsbOrderEditing(state) && String(playlist.id) !== String(usbPlaylistTracksCtl.scopeId)) {
     forgetUsbOrderSort(ctx);
   }
-  // The controller fetches page 1 (paginated + hydrated server-side),
-  // renders it, and sets the "Total time" footer from the response.
-  usbPlaylistTracksCtl.load({ scopeId: playlist.id }).catch((err) => {
-    console.warn("USB playlist load failed:", err);
-    emitStatus(t("ui-usb-playlists-load-failed", { error: err.message }));
-  });
+  loadUsbPlaylistTracks(ctx, { scopeId: playlist.id });
   return playlist;
+}
+
+// The open USB playlist's table: the controller fetches page 1 (paginated +
+// hydrated server-side), renders it, and sets the "Total time" footer from
+// the response. No `scopeId`: the playlist already open, again.
+function loadUsbPlaylistTracks(ctx, scope) {
+  ctx.usbPlaylistTracksCtl.load(scope).catch((err) => {
+    console.warn("USB playlist load failed:", err);
+    ctx.emitStatus(t("ui-usb-playlists-load-failed", { error: errorText(err) }));
+  });
 }
 
 // Highlights a history row and loads its table.
@@ -691,15 +695,12 @@ async function readUsbPlaylists(ctx, isCurrent) {
 // After a read, the open playlist stays open if it still exists. Its table loads
 // again in place.
 function keepOpenUsbPlaylist(ctx) {
-  const { state, usbPlaylistTracksCtl: ctl, emitStatus } = ctx;
+  const { state, usbPlaylistTracksCtl: ctl } = ctx;
   if (!findByScopeId(state.usbPlaylists, ctl.scopeId)) {
     ctl.clear();
     return;
   }
-  ctl.load().catch((err) => {
-    console.warn("USB playlist load failed:", err);
-    emitStatus(t("ui-usb-playlists-load-failed", { error: err.message }));
-  });
+  loadUsbPlaylistTracks(ctx);
 }
 
 // `openReport`: a run the user asked for opens Health & Diagnostics whatever
@@ -1257,7 +1258,7 @@ export async function hydrateUsbTrackMetadata(ctx, track) {
   // Backend-owned: `needsHydration` (service::usb::hydrate_usb_track_in_place)
   // says whether an inspect could still fill anything in.
   if (!track || track.needsHydration !== true) return;
-  const trackId = String(track.id || "").trim();
+  const trackId = track.id;
   if (!/^\d+$/.test(trackId)) return;
   // Asked once: the inspected row comes back with the flag cleared, and a
   // failed inspect isn't retried.

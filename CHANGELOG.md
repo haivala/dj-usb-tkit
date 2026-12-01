@@ -46,6 +46,7 @@
 - **Improvement:** The Event Log warning for the same file in two places now says which copy the library uses and which one is safe to delete, instead of asking you to delete "the extra copy".
 - **Improvement:** Send fix phase first to the UI so user knows the real phase rather than after the phase completes
 - **Fix:** MP3s with an FFmpeg `Lavf` seek header or a short metadata preamble before their audio frames now get seek data. They analyzed and played normally before, but the app logged a misleading warning and left their seek index empty.
+- **Chore:** The UI reads the backend's typed answers and job events as sent, without re-converting or trimming ids and paths, shows errors through one shared handler, and no longer carries an unused warning logger.
 
 ## 0.7.1
 

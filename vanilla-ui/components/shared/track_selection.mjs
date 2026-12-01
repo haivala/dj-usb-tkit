@@ -12,8 +12,8 @@
 // Beside the count, the ticked tracks' total time, summed by the backend
 // (`get_selection_duration`) by the same rule as the list's "Total time".
 
-import { catchErr } from "./track_actions.mjs";
 import { t, tCount } from "../../ui_texts.mjs";
+import { catchErr } from "../../ui_utils.mjs";
 
 export function trackSelection(ctx, view) {
   return ctx.state.trackSelections[view];

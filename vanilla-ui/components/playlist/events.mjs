@@ -1,12 +1,12 @@
 import { t } from "../../ui_texts.mjs";
-import { catchErr, handleTrackAction, resolveRowActionTrack } from "../shared/track_actions.mjs";
+import { handleTrackAction, resolveRowActionTrack } from "../shared/track_actions.mjs";
 import { bindTrackSelection, clearTrackSelection } from "../shared/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
 import { convertTrackSelection } from "../shared/transcodes.mjs";
 import { bindTrackDragReorder } from "../shared/track_drag_reorder.mjs";
 import { bindTreeDragMove } from "../shared/tree_drag_move.mjs";
-import { errorText } from "../../ui_utils.mjs";
+import { errorText, catchErr } from "../../ui_utils.mjs";
 
 export function bindPlaylistEvents(ctx) {
   const {
@@ -231,10 +231,8 @@ export function bindPlaylistEvents(ctx) {
     // Backend-owned: `analyze_new_tracks` with `playlistIds` selects the tracks
     // in this playlist that still need analysis, over the whole playlist -- no
     // need to force-load every page here or resolve ids client-side.
-    analyzeTrackIds([], { playlistIds: [playlist.id] }).catch((err) => {
-      console.error(err);
-      emitStatus(t("ui-common-analyze-failed", { error: err.message || err }));
-    });
+    analyzeTrackIds([], { playlistIds: [playlist.id] })
+      .catch(catchErr(emitStatus, (error) => t("ui-common-analyze-failed", { error })));
   });
 
   bindTrackDragReorder(el.playlistTracksBody, playlistTracksCtl, {

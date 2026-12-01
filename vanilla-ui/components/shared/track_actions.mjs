@@ -1,14 +1,7 @@
 import { scrubRatioFromPointer } from "../playback/actions.mjs";
 import { t } from "../../ui_texts.mjs";
-import { errorText } from "../../ui_utils.mjs";
+import { catchErr } from "../../ui_utils.mjs";
 
-// Returns a .catch() handler that logs and emits the error message.
-export function catchErr(emitStatus) {
-  return (err) => {
-    console.error(err);
-    emitStatus(errorText(err));
-  };
-}
 
 // Resolve the track a row action/click targets, from the array the table
 // currently shows (`controller.view`). Every rendered row carries both its
@@ -25,11 +18,9 @@ export function resolveRowActionTrack(view, el) {
   const idx = Number(attrEl?.dataset?.index ?? row?.dataset?.trackIndex);
   if (Number.isInteger(idx) && idx >= 0 && idx < list.length) return list[idx];
 
-  const id = String(attrEl?.dataset?.id ?? row?.dataset?.trackId ?? "").trim();
+  const id = attrEl?.dataset?.id ?? row?.dataset?.trackId;
   if (id) {
-    return list.find(
-      (t) => String(t?.id) === id || String(t?.localTrackId ?? "") === id,
-    ) ?? null;
+    return list.find((t) => t?.id === id || t?.localTrackId === id) ?? null;
   }
   return null;
 }
@@ -52,10 +43,7 @@ export function handleTrackAction({ action, track, origin, target, event, rowKey
   }
 
   if (action === "analyze-track") {
-    analyzeSingleTrack(track).catch((err) => {
-      console.error(err);
-      emitStatus(t("ui-common-analyze-failed", { error: err?.message || err }));
-    });
+    analyzeSingleTrack(track).catch(catchErr(emitStatus, (error) => t("ui-common-analyze-failed", { error })));
     return true;
   }
 
@@ -69,27 +57,20 @@ export function handleTrackAction({ action, track, origin, target, event, rowKey
 
   if (action === "play-library" || action === "play-usb" || action === "play-history") {
     if (isTrackCurrentlyPlaying(track, rowKey)) {
-      stopPlaybackFromUi().catch((err) => {
-        console.error(err);
-        emitStatus(t("ui-track-table-stop-failed", { error: err?.message }));
-      });
+      stopPlaybackFromUi().catch(catchErr(emitStatus, (error) => t("ui-track-table-stop-failed", { error })));
       return true;
     }
     const waveformEl = target.closest(".track-grid-row")?.querySelector(".waveform");
-    playTrackFromOrigin(track, origin, { waveformEl, rowKey }).catch((err) => {
-      console.error(err);
-      emitStatus(t("ui-common-playback-failed", { error: err?.message }));
-    });
+    playTrackFromOrigin(track, origin, { waveformEl, rowKey })
+      .catch(catchErr(emitStatus, (error) => t("ui-common-playback-failed", { error })));
     return true;
   }
 
   if (action === "scrub-play") {
     const waveformEl = target.closest(".waveform");
     const startRatio = scrubRatioFromPointer(event, waveformEl);
-    playTrackFromOrigin(track, target?.dataset?.origin || origin, { startRatio, waveformEl, rowKey }).catch((err) => {
-      console.error(err);
-      emitStatus(t("ui-common-playback-failed", { error: err?.message }));
-    });
+    playTrackFromOrigin(track, target?.dataset?.origin || origin, { startRatio, waveformEl, rowKey })
+      .catch(catchErr(emitStatus, (error) => t("ui-common-playback-failed", { error })));
     return true;
   }
 

@@ -133,7 +133,7 @@ function eventLogRow(doc, item) {
     ? rawCode.slice(sourceCodePrefix.length + 1)
     : rawCode;
   const count = Math.max(1, Number(item.count) || 1);
-  const details = String(item.details || "").trim();
+  const details = item.details || "";
 
   const row = cloneTemplate(doc, "tplEventLogRow");
   row.dataset.entryId = String(item.id);
@@ -269,47 +269,4 @@ export function setupRuntimeErrorLogging({ pushEventLog, window }) {
       message
     });
   });
-}
-
-// --- warning_utils.mjs ---
-
-// Backend warnings are always typed `WarningEntry { level, code, message, source }`
-// (built through `logging::log` in Rust -- see backend/src/logging.rs). The
-// frontend reads `level` verbatim and never guesses severity from the message
-// text.
-function warningEntryLevel(entry) {
-  const level = String(entry?.level || "").toLowerCase().trim();
-  return level === "error" || level === "warn" || level === "info" ? level : "info";
-}
-
-export function logWarnings(ctx, source, warnings, context = "") {
-  const list = Array.isArray(warnings) ? warnings : [];
-  if (!list.length) return;
-  for (const warning of list) {
-    const text = String(warning?.message ?? warning ?? "").trim();
-    if (!text) continue;
-    const level = warningEntryLevel(warning);
-    const warningSource = String(warning?.source || source || "ui").trim() || "ui";
-    const code = String(warning?.code || "").trim() || `${warningSource}.event`;
-    const detailParts = [];
-    if (context) detailParts.push(`context: ${context}`);
-    if (typeof warning?.details === "string" && warning.details.trim()) {
-      detailParts.push(warning.details.trim());
-    }
-    const detailsJoined = detailParts.length ? detailParts.join(" | ") : null;
-    const coalesceKeyParts = [
-      warningSource.toLowerCase(),
-      code.toLowerCase(),
-      text.toLowerCase(),
-      String(detailsJoined || "").toLowerCase()
-    ];
-    ctx.pushEventLog({
-      level,
-      source: warningSource,
-      code,
-      message: text,
-      details: detailsJoined,
-      coalesceKey: coalesceKeyParts.join("|")
-    });
-  }
 }

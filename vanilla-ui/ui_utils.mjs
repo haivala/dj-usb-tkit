@@ -22,3 +22,12 @@ export function cloneTemplate(doc, id) {
 export function errorText(err) {
   return err?.message || String(err);
 }
+
+// A .catch() handler: logs the error and shows it on the status line, as is or
+// inside the text `statusText` makes of it.
+export function catchErr(emitStatus, statusText = (error) => error) {
+  return (err) => {
+    console.error(err);
+    emitStatus(statusText(errorText(err)));
+  };
+}
