@@ -46,6 +46,8 @@
 - **Improvement:** The Event Log warning for the same file in two places now says which copy the library uses and which one is safe to delete, instead of asking you to delete "the extra copy".
 - **Improvement:** The Event Log's analysis summary shows the time with milliseconds, such as "0:03.062" instead of "0:03", so short analyses don't all read as a few whole seconds.
 - **Improvement:** Send fix phase first to the UI so user knows the real phase rather than after the phase completes
+- **Improvement:** The app window opens before the source folders are read, and reading them shows its progress: the files found, then the tags read of files not yet in the library. Before, a first start or a slow folder kept the window closed with nothing on screen until every file was read.
+- **Improvement:** On macOS, music files kept only in iCloud ("Optimize Mac Storage") are listed by their file names without being downloaded, and the Event Log says how many there are and that choosing Keep Downloaded for the folder in Finder keeps them on the Mac. Before, listing the library downloaded every such file to read its tags.
 - **Fix:** MP3s with an FFmpeg `Lavf` seek header or a short metadata preamble before their audio frames now get seek data. They analyzed and played normally before, but the app logged a misleading warning and left their seek index empty.
 - **Chore:** The UI reads the backend's typed answers and its job, playback and download events as sent, without re-converting, trimming or shape-checking ids, paths, counts and lists, shows errors through one shared handler, and no longer carries an unused warning logger.
 

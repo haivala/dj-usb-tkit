@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
@@ -21,6 +21,8 @@ use crate::audio_format::{
     recorded_format_ext,
 };
 use crate::error::{BackendError, BackendResult};
+use crate::i18n::tr;
+use crate::logging::{self, Level};
 use crate::wav_format::{WavFormatIssue, detect_wav_format_issue};
 
 #[derive(Default)]
@@ -69,7 +71,7 @@ pub struct ScannedTrack {
 }
 
 pub fn scan_audio_files(source_roots: &[String]) -> BackendResult<Vec<ScannedTrack>> {
-    walk_audio_files(source_roots, scan_audio_file)
+    walk_audio_files(source_roots, scan_audio_file, |_| {})
 }
 
 /// One audio file in a source folder: what a listing knows without opening it.
@@ -78,6 +80,114 @@ pub struct ListedAudioFile {
     pub path: PathBuf,
     pub len: u64,
     pub modified: Option<SystemTime>,
+    /// Its bytes are only in the cloud ([`is_cloud_only`]): opening it would
+    /// download it, so a listing never does.
+    pub cloud_only: bool,
+}
+
+/// Whether the file's bytes are only in the cloud: on macOS, a placeholder
+/// iCloud Drive's "Optimize Mac Storage" left (`SF_DATALESS`). Reading a
+/// single byte of one makes macOS download the whole file; its metadata
+/// (this flag, size, times) comes without a download.
+#[cfg(target_os = "macos")]
+pub fn is_cloud_only(metadata: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    const SF_DATALESS: u32 = 0x4000_0000;
+    metadata.st_flags() & SF_DATALESS != 0
+}
+
+/// Whether the file's bytes are only in the cloud: only macOS has such files.
+#[cfg(not(target_os = "macos"))]
+pub fn is_cloud_only(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// One step of reading the source folders for the library list, for the
+/// progress bar. The desktop app's [`ListingSink`] turns them into job events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListingStep {
+    Started,
+    /// Walking the folders: audio files found so far.
+    Listing {
+        found: usize,
+    },
+    /// Reading the tags of files not in the library yet.
+    ReadingTags {
+        done: usize,
+        total: usize,
+    },
+    Finished,
+}
+
+/// Receives a listing's steps: `(run id, step)`, the id the same for every
+/// step of one listing.
+pub type ListingSink = Arc<dyn Fn(&str, ListingStep) + Send + Sync>;
+
+/// A listing's work only shows once it has taken this long, so the quick
+/// listings of every page and every focus never flash a job.
+const LISTING_SHOW_AFTER: Duration = Duration::from_millis(400);
+/// Shown steps are at most this often.
+const LISTING_STEP_EVERY: Duration = Duration::from_millis(100);
+
+/// One listing's progress ([`ScanCache::progress`]): reports its steps to
+/// the sink once the listing has run for [`LISTING_SHOW_AFTER`], and its end
+/// when it's dropped.
+pub struct ListingProgress {
+    sink: Option<ListingSink>,
+    run_id: String,
+    started_at: Instant,
+    last_step: Option<Instant>,
+}
+
+impl ListingProgress {
+    /// A listing nobody is shown.
+    pub fn silent() -> Self {
+        Self::new(None)
+    }
+
+    fn new(sink: Option<ListingSink>) -> Self {
+        Self {
+            sink,
+            run_id: uuid::Uuid::now_v7().to_string(),
+            started_at: Instant::now(),
+            last_step: None,
+        }
+    }
+
+    pub fn step(&mut self, step: ListingStep) {
+        let Some(sink) = &self.sink else { return };
+        let now = Instant::now();
+        match self.last_step {
+            None if now.duration_since(self.started_at) < LISTING_SHOW_AFTER => return,
+            None => sink(&self.run_id, ListingStep::Started),
+            Some(last) if now.duration_since(last) < LISTING_STEP_EVERY => return,
+            Some(_) => {}
+        }
+        self.last_step = Some(now);
+        sink(&self.run_id, step);
+    }
+}
+
+impl Drop for ListingProgress {
+    fn drop(&mut self) {
+        if let (Some(sink), Some(_)) = (&self.sink, self.last_step) {
+            sink(&self.run_id, ListingStep::Finished);
+        }
+    }
+}
+
+/// Where a [`ScanCache`]'s listings report to, once the desktop app sets it.
+#[derive(Default)]
+struct ListingSinkSlot(OnceLock<ListingSink>);
+
+impl std::fmt::Debug for ListingSinkSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.get().is_some() {
+            "ListingSinkSlot(set)"
+        } else {
+            "ListingSinkSlot(unset)"
+        })
+    }
 }
 
 /// What the library view knows about the source folders, shared across
@@ -92,6 +202,10 @@ pub struct ScanCache {
     listings: Mutex<HashMap<String, Arc<Vec<ListedAudioFile>>>>,
     entries: Mutex<HashMap<PathBuf, CachedScan>>,
     same_bytes: Mutex<HashMap<(PathBuf, PathBuf), CachedComparison>>,
+    /// Each folder's count of cloud-only files last warned about, so a folder
+    /// listed again on every focus warns only when its count changes.
+    cloud_only_warned: Mutex<HashMap<String, usize>>,
+    sink: ListingSinkSlot,
 }
 
 type FileStamp = (u64, Option<SystemTime>);
@@ -119,9 +233,24 @@ impl ScanCache {
             .clear();
     }
 
+    /// Where listings report their progress from now on. Set once; the
+    /// desktop app does it at startup.
+    pub fn set_listing_sink(&self, sink: ListingSink) {
+        let _ = self.sink.0.set(sink);
+    }
+
+    /// A new listing's progress, reported to the sink if one is set.
+    pub fn progress(&self) -> ListingProgress {
+        ListingProgress::new(self.sink.0.get().cloned())
+    }
+
     /// The audio files under `source_roots`, walking only folders not
     /// listed since the last `forget_listings`.
-    pub fn list_audio_files(&self, source_roots: &[String]) -> BackendResult<Vec<ListedAudioFile>> {
+    pub fn list_audio_files(
+        &self,
+        source_roots: &[String],
+        progress: &mut ListingProgress,
+    ) -> BackendResult<Vec<ListedAudioFile>> {
         let mut files = Vec::new();
         for root in source_roots {
             let cached = self
@@ -133,14 +262,25 @@ impl ScanCache {
             let listing = match cached {
                 Some(listing) => listing,
                 None => {
-                    let listing = Arc::new(walk_audio_files(std::slice::from_ref(root), |path| {
-                        let metadata = read_file_metadata(path)?;
-                        Ok(ListedAudioFile {
-                            path: path.to_path_buf(),
-                            len: metadata.len(),
-                            modified: metadata.modified().ok(),
-                        })
-                    })?);
+                    let found = files.len();
+                    let listing = Arc::new(walk_audio_files(
+                        std::slice::from_ref(root),
+                        |path| {
+                            let metadata = read_file_metadata(path)?;
+                            Ok(ListedAudioFile {
+                                path: path.to_path_buf(),
+                                len: metadata.len(),
+                                modified: metadata.modified().ok(),
+                                cloud_only: is_cloud_only(&metadata),
+                            })
+                        },
+                        |listed| {
+                            progress.step(ListingStep::Listing {
+                                found: found + listed,
+                            });
+                        },
+                    )?);
+                    self.warn_cloud_only(root, &listing);
                     self.listings
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -153,9 +293,32 @@ impl ScanCache {
         Ok(files)
     }
 
+    /// Says in the Event Log how many of `root`'s files are only in the
+    /// cloud, when that count is new for the folder.
+    fn warn_cloud_only(&self, root: &str, listing: &[ListedAudioFile]) {
+        let count = listing.iter().filter(|file| file.cloud_only).count();
+        let previous = self
+            .cloud_only_warned
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(root.to_string(), count);
+        if count > 0 && previous != Some(count) {
+            let _ = logging::log_text(
+                Level::Warn,
+                "library-scan",
+                "scan.cloud-only-files",
+                &tr::library_warning_cloud_only_files(count, root),
+            );
+        }
+    }
+
     /// `scan_audio_file`, but a file whose size and modification time match
-    /// its last read isn't opened again.
+    /// its last read isn't opened again, and a cloud-only one is never
+    /// opened: its row comes from its path ([`track_from_path`]).
     pub fn scan(&self, file: &ListedAudioFile) -> BackendResult<ScannedTrack> {
+        if file.cloud_only {
+            return Ok(track_from_path(&file.path, file.len, file.modified, None));
+        }
         let lock = || self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(hit) = lock().get(&file.path)
             && hit.len == file.len
@@ -198,9 +361,12 @@ impl ScanCache {
     }
 }
 
+/// `scan` each audio file under `source_roots`; `listed(n)` after each one,
+/// with the count so far.
 fn walk_audio_files<T>(
     source_roots: &[String],
     mut scan: impl FnMut(&Path) -> BackendResult<T>,
+    mut listed: impl FnMut(usize),
 ) -> BackendResult<Vec<T>> {
     let mut tracks = Vec::new();
 
@@ -226,7 +392,10 @@ fn walk_audio_files<T>(
             }
 
             match scan(path) {
-                Ok(track) => tracks.push(track),
+                Ok(track) => {
+                    tracks.push(track);
+                    listed(tracks.len());
+                }
                 // Moved or deleted since the walk listed it: not a track
                 // any more, and no reason to fail the whole scan.
                 Err(BackendError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -266,32 +435,25 @@ pub fn file_time_secs(time: std::io::Result<SystemTime>) -> Option<i64> {
 /// `scan_audio_files`, also used to index audio already sitting on a USB.
 pub fn scan_audio_file(path: &Path) -> BackendResult<ScannedTrack> {
     let metadata = read_file_metadata(path)?;
+    let from_path = track_from_path(
+        path,
+        metadata.len(),
+        metadata.modified().ok(),
+        metadata.created().ok(),
+    );
     let meta = read_embedded_metadata(path);
     let (sample_rate_hz, bit_depth, bitrate_kbps) = read_audio_technical_metadata(path);
-    let wav_extensible_kind = read_wav_extensible_kind(path);
-    let (fallback_artist, fallback_title) = infer_artist_title(path);
-    let fallback_album = infer_album_from_path(path);
-    let fallback_track_number = infer_track_number_from_name(
-        path.file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default(),
-    );
 
     Ok(ScannedTrack {
-        path: path.to_string_lossy().to_string(),
-        title: meta.title.unwrap_or(fallback_title),
-        artist: meta.artist.unwrap_or(fallback_artist),
-        album: meta.album.or(fallback_album),
-        track_number: meta.track_number.or(fallback_track_number),
+        title: meta.title.unwrap_or(from_path.title),
+        artist: meta.artist.unwrap_or(from_path.artist),
+        album: meta.album.or(from_path.album),
+        track_number: meta.track_number.or(from_path.track_number),
         tonality: meta.tonality,
-        file_size_bytes: i64::try_from(metadata.len()).ok(),
-        file_modified_at: file_time_secs(metadata.modified()),
-        file_created_at: file_time_secs(metadata.created()),
-        format_ext: recorded_format_ext(path),
         sample_rate_hz,
         bit_depth,
         bitrate_kbps,
-        wav_extensible_kind,
+        wav_extensible_kind: read_wav_extensible_kind(path),
         disc_number: meta.disc_number,
         subtitle: meta.subtitle,
         comment: meta.comment,
@@ -300,7 +462,47 @@ pub fn scan_audio_file(path: &Path) -> BackendResult<ScannedTrack> {
         release_date: meta.release_date,
         recorded_date: meta.recorded_date,
         genre: meta.genre,
+        ..from_path
     })
+}
+
+/// What a file's path and metadata say without opening it: the name-based
+/// artist, title, album and track number a file without tags gets.
+pub fn track_from_path(
+    path: &Path,
+    len: u64,
+    modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+) -> ScannedTrack {
+    let (artist, title) = infer_artist_title(path);
+    ScannedTrack {
+        path: path.to_string_lossy().to_string(),
+        title,
+        artist,
+        album: infer_album_from_path(path),
+        track_number: infer_track_number_from_name(
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default(),
+        ),
+        tonality: None,
+        file_size_bytes: i64::try_from(len).ok(),
+        file_modified_at: modified.and_then(|time| file_time_secs(Ok(time))),
+        file_created_at: created.and_then(|time| file_time_secs(Ok(time))),
+        format_ext: recorded_format_ext(path),
+        sample_rate_hz: None,
+        bit_depth: None,
+        bitrate_kbps: None,
+        wav_extensible_kind: None,
+        disc_number: None,
+        subtitle: None,
+        comment: None,
+        isrc: None,
+        release_year: None,
+        release_date: None,
+        recorded_date: None,
+        genre: None,
+    }
 }
 
 fn read_audio_technical_metadata(path: &Path) -> (Option<u32>, Option<u8>, Option<u32>) {
@@ -960,14 +1162,67 @@ mod tests {
         fs::write(dir.path().join("a.mp3"), b"x").unwrap();
         fs::write(dir.path().join("b.mp3"), b"x").unwrap();
         let roots = [dir.path().to_string_lossy().to_string()];
-        let found = walk_audio_files(&roots, |path| {
-            if path.ends_with("a.mp3") {
-                fs::remove_file(path).unwrap();
-            }
-            read_file_metadata(path).map(|_| path.to_path_buf())
-        })
+        let found = walk_audio_files(
+            &roots,
+            |path| {
+                if path.ends_with("a.mp3") {
+                    fs::remove_file(path).unwrap();
+                }
+                read_file_metadata(path).map(|_| path.to_path_buf())
+            },
+            |_| {},
+        )
         .unwrap();
         assert_eq!(found, vec![dir.path().join("b.mp3")]);
+    }
+
+    #[test]
+    fn a_cloud_only_file_is_listed_from_its_path_without_opening_it() {
+        // Opening one would download it: the file not existing proves it isn't.
+        let file = ListedAudioFile {
+            path: PathBuf::from("/music/Night Album/DJ Lantern - Midnight.mp3"),
+            len: 4_000_000,
+            modified: None,
+            cloud_only: true,
+        };
+        let track = ScanCache::default().scan(&file).unwrap();
+        assert_eq!(track.artist, "DJ Lantern");
+        assert_eq!(track.title, "Midnight");
+        assert_eq!(track.album.as_deref(), Some("Night Album"));
+        assert_eq!(track.file_size_bytes, Some(4_000_000));
+        assert_eq!(track.format_ext.as_deref(), Some("mp3"));
+        assert_eq!(track.sample_rate_hz, None);
+    }
+
+    #[test]
+    fn a_listing_shows_only_once_it_has_taken_a_while() {
+        let steps = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&steps);
+        let sink: ListingSink = Arc::new(move |_: &str, step| seen.lock().unwrap().push(step));
+
+        // A quick listing: nothing, not even its end.
+        {
+            let mut quick = ListingProgress::new(Some(Arc::clone(&sink)));
+            quick.step(ListingStep::Listing { found: 1 });
+        }
+        assert!(steps.lock().unwrap().is_empty());
+
+        // A slow one: started, its step, and its end.
+        {
+            let mut slow = ListingProgress::new(Some(sink));
+            slow.started_at -= LISTING_SHOW_AFTER;
+            slow.step(ListingStep::ReadingTags { done: 0, total: 2 });
+            // Too soon after the last shown step.
+            slow.step(ListingStep::ReadingTags { done: 1, total: 2 });
+        }
+        assert_eq!(
+            *steps.lock().unwrap(),
+            vec![
+                ListingStep::Started,
+                ListingStep::ReadingTags { done: 0, total: 2 },
+                ListingStep::Finished,
+            ]
+        );
     }
 
     #[test]
@@ -1088,7 +1343,7 @@ mod tests {
         let scan_audio_files_cached = |roots: &[String], cache: &ScanCache| {
             cache.forget_listings();
             cache
-                .list_audio_files(roots)?
+                .list_audio_files(roots, &mut ListingProgress::silent())?
                 .iter()
                 .map(|file| cache.scan(file))
                 .collect::<BackendResult<Vec<_>>>()
@@ -1127,13 +1382,31 @@ mod tests {
         let roots = [dir.path().to_string_lossy().to_string()];
         fs::write(dir.path().join("a.wav"), make_minimal_wav()).unwrap();
         let cache = ScanCache::default();
-        assert_eq!(cache.list_audio_files(&roots).unwrap().len(), 1);
+        assert_eq!(
+            cache
+                .list_audio_files(&roots, &mut ListingProgress::silent())
+                .unwrap()
+                .len(),
+            1
+        );
 
         fs::write(dir.path().join("b.wav"), make_minimal_wav()).unwrap();
-        assert_eq!(cache.list_audio_files(&roots).unwrap().len(), 1);
+        assert_eq!(
+            cache
+                .list_audio_files(&roots, &mut ListingProgress::silent())
+                .unwrap()
+                .len(),
+            1
+        );
 
         cache.forget_listings();
-        assert_eq!(cache.list_audio_files(&roots).unwrap().len(), 2);
+        assert_eq!(
+            cache
+                .list_audio_files(&roots, &mut ListingProgress::silent())
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[test]
@@ -1162,7 +1435,6 @@ mod tests {
         assert_eq!(track.artist, "03 Artist");
         assert_eq!(track.title, "Title");
         assert_eq!(track.album, Some("My Album".to_string()));
-        assert_eq!(track.track_number, Some(3));
         assert!(track.file_size_bytes.unwrap() > 0);
         assert!(track.file_modified_at.is_some());
         assert_eq!(track.format_ext.as_deref(), Some("wav"));

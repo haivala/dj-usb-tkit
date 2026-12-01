@@ -380,6 +380,46 @@ test("source chips", async ({ page }) => {
   expect(calls.some((c) => c.command === "browse_source_files")).toBe(true);
 });
 
+// Reading the source folders can take long (a first start, a slow disk): the
+// window shows first, and the backend's `listing` job shows on the bar.
+test("the window shows before the source folders are read", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__e2eSourceFolders = ["/music"];
+    const read = new Promise((resolve) => { window.__finishReadingSources = resolve; });
+    const backend = window.__e2eBackend;
+    backend.install(async (command) => {
+      if (command === "get_library_sources") {
+        await read;
+        return backend.ok(backend.librarySources());
+      }
+    }, { tauriRuntime: true });
+  });
+  await page.goto("/");
+
+  const called = (command) => page.evaluate((name) => window.__calls.some((c) => c.command === name), command);
+  await expect.poll(() => called("get_library_sources")).toBe(true);
+  expect(await called("show_window")).toBe(true);
+  await expect(page.locator("#sourceChipsContainer .source-chip")).toHaveCount(0);
+
+  await page.waitForFunction(() => window.__hasJobListener?.());
+  const job = { jobId: "listing-1", jobType: "listing", stage: "list_source_folders" };
+  await page.evaluate((j) => {
+    window.__emitJobEvent({ ...j, event: "job.started", percent: 0, message: "Reading source folders" });
+    window.__emitJobEvent({
+      ...j, event: "job.progress", current: 3, total: 10, percent: 30,
+      message: "Reading the tags of files not yet in the library", detail: "3/10"
+    });
+  }, job);
+  await expect(page.locator("#progressText")).toHaveText("Reading the tags of files not yet in the library");
+  await expect(page.locator("#progressDetail")).toHaveText("3/10");
+
+  await page.evaluate((j) => {
+    window.__emitJobEvent({ ...j, event: "job.completed", percent: 100, message: "Source folders read" });
+    window.__finishReadingSources();
+  }, job);
+  await expect(page.locator("#sourceChipsContainer .source-chip")).toHaveCount(1);
+});
+
 test("tooltips show after a hover delay and on focus, Escape and leaving hide them, and they stay inside the window", async ({ page }) => {
   await page.addInitScript(() => window.__e2eBackend.install());
   await page.goto("/");

@@ -128,6 +128,7 @@ still be on), it asks `get_blocked_actions` → `{ blockedActions }` for the cur
 | `export`, `usb_write` job | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | | | | ✗ |
 | `diagnostics` job | ✗ | ✗ | ✗ | ✗ | | | | | | ✗ |
 | `usb_read` job | ✗ | | | | | | | | | ✗ |
+| `listing` job | | | | | | | | | | ✗ |
 | `scan`, `transcode` job | | ✗ | | | ✗ | ✗ | | | | ✗ |
 | `analysis` job | | | | | | | | | ✗ | ✗ |
 | `migration` job | | | | | | | ✗ | ✗ | | ✗ |

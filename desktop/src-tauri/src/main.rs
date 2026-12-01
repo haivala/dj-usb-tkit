@@ -853,6 +853,10 @@ fn main() {
                     "playback transition receiver already taken; natural end-of-track detection disabled",
                 );
             }
+            backend::tauri_commands::library::report_listing_progress(
+                app.handle().clone(),
+                &commands,
+            );
             app.manage(commands);
             app.manage(backend::tauri_commands::essentia::EssentiaDownloadCancel(
                 std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),

@@ -433,6 +433,12 @@ impl BackendCommands {
         self.service.forget_source_folder_listings();
     }
 
+    /// Where the library listing reports reading the source folders: the
+    /// desktop app sets it once at startup.
+    pub fn set_listing_sink(&self, sink: crate::scanner::ListingSink) {
+        self.service.library_scan_cache.set_listing_sink(sink);
+    }
+
     pub fn list_matching_track_ids(
         &self,
         req: ListMatchingTrackIdsRequest,

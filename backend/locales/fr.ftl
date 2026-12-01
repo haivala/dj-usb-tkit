@@ -1086,6 +1086,7 @@ job-failed-unknown = Échec de l'opération
 job-blocks-export = Attendez la fin de l'export.
 job-blocks-usb-write = Attendez la fin de la modification de la clé USB.
 job-blocks-usb-read = Attendez la fin du chargement de la clé USB.
+job-blocks-listing = Attendez la fin de la lecture des dossiers sources.
 job-blocks-diagnostics = Attendez la fin de la vérification ou de la réparation de la clé USB.
 job-blocks-scan = Attendez la fin de la recherche de fichiers dans les dossiers.
 job-blocks-transcode = Attendez la fin de la conversion, ou annulez-la.
@@ -1136,6 +1137,14 @@ job-initialize-usb-completed = USB : initialisation terminée
 job-initialize-usb-progress = USB : création des dossiers External library
 job-scan-library-started = Analyse de la médiathèque
 job-scan-library-progress = Recherche des fichiers audio
+job-listing-started = Lecture des dossiers sources
+job-listing-files = Recherche des fichiers audio des dossiers sources
+job-listing-tags = Lecture des tags des fichiers pas encore dans la bibliothèque
+job-listing-completed = Dossiers sources lus
+progress-detail-files-found = { $count ->
+    [one] { $count } fichier
+   *[other] { $count } fichiers
+}
 job-scan-library-completed = Analyse de la bibliothèque terminée
 job-scan-library-completed-counts = Analyse de la bibliothèque terminée : { $indexed } indexé(s), { $updated } mis à jour, { $removed } retiré(s)
 job-scan-rekordbox-db-progress = Lecture de la base de données de la bibliothèque de bureau
@@ -1546,6 +1555,10 @@ library-warning-source-folders-missing = { $count ->
     [one] Relocalisez-le ou retirez-le.
    *[other] Relocalisez-les ou retirez-les.
 }
+library-warning-cloud-only-files = { $count ->
+    [one] { $count } fichier de { $folder } n'est stocké que dans iCloud. La bibliothèque affiche son nom de fichier
+   *[other] { $count } fichiers de { $folder } ne sont stockés que dans iCloud. La bibliothèque affiche leurs noms de fichier
+} sans lire les tags, pour ne rien télécharger juste pour les lister. Pour garder les fichiers sur ce Mac, choisissez Garder téléchargé pour le dossier dans le Finder.
 
 ## scan
 

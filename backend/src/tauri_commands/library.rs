@@ -16,6 +16,7 @@ use crate::models::{
     SetExternalLibraryEnabledRequest, SetSourceFolderEnabledRequest, TrackDetail,
     TracksMetadataSummary,
 };
+use crate::scanner::ListingStep;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, State};
@@ -93,6 +94,48 @@ pub async fn browse_source_files(
         commands.browse_source_files(request)
     })
     .await)
+}
+
+/// Reports the library listing's reading of the source folders as a
+/// `listing` job, when it takes long enough to show (`ListingProgress`):
+/// the folders' files found while walking them, then the tags read of the
+/// files not yet in the library. Called once, at startup.
+pub fn report_listing_progress(app: AppHandle, commands: &BackendCommands) {
+    commands.set_listing_sink(std::sync::Arc::new(move |run_id, step| {
+        let identity = JobIdentity {
+            job_id: run_id,
+            job_type: JobType::Listing,
+            stage: "list_source_folders",
+        };
+        let (event, current, total, percent, message) = match step {
+            ListingStep::Started => ("job.started", 0, 1, 0, tr::job_listing_started().render()),
+            ListingStep::Listing { found } => (
+                "job.progress",
+                0,
+                1,
+                0,
+                crate::progress::with_detail(
+                    tr::job_listing_files().render(),
+                    tr::progress_detail_files_found(found).render(),
+                ),
+            ),
+            ListingStep::ReadingTags { done, total } => (
+                "job.progress",
+                done,
+                total,
+                done * 100 / total.max(1),
+                crate::progress::count(tr::job_listing_tags().render(), done, total),
+            ),
+            ListingStep::Finished => (
+                "job.completed",
+                1,
+                1,
+                100,
+                tr::job_listing_completed().render(),
+            ),
+        };
+        emit_job_event(&app, event, identity, current, total, percent, message);
+    }));
 }
 
 #[tauri::command]

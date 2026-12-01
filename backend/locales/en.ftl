@@ -1425,6 +1425,7 @@ job-failed-unknown = Operation failed
 job-blocks-export = Wait for the export to finish.
 job-blocks-usb-write = Wait for the change to the USB to finish.
 job-blocks-usb-read = Wait for the USB to finish loading.
+job-blocks-listing = Wait for the source folders to be read.
 job-blocks-diagnostics = Wait for the USB check or repair to finish.
 job-blocks-scan = Wait for the folder scan to finish.
 job-blocks-transcode = Wait for the conversion to finish, or cancel it.
@@ -1475,6 +1476,15 @@ job-initialize-usb-completed = USB: Initialization complete
 job-initialize-usb-progress = USB: Creating External library directories
 job-scan-library-started = Scanning media library
 job-scan-library-progress = Discovering audio files
+job-listing-started = Reading source folders
+job-listing-files = Listing the source folders' audio files
+job-listing-tags = Reading the tags of files not yet in the library
+job-listing-completed = Source folders read
+# $count: audio files found so far.
+progress-detail-files-found = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+}
 job-scan-library-completed = Library scan completed
 # $indexed, $updated, $removed: track counts.
 job-scan-library-completed-counts = Library scan completed: indexed { $indexed }, updated { $updated }, removed { $removed }
@@ -2061,6 +2071,17 @@ library-warning-source-folders-missing = { $count ->
     [one] it
    *[other] them
 }.
+# $count: files; $folder: a source folder's path.
+library-warning-cloud-only-files = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+} in { $folder } { $count ->
+    [one] is
+   *[other] are
+} stored only in iCloud. The library shows { $count ->
+    [one] its file name
+   *[other] their file names
+} without reading tags, so nothing is downloaded just to list them. To keep the files on this Mac, choose Keep Downloaded for the folder in Finder.
 
 ## scan
 

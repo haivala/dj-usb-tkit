@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 use crate::i18n::{Text, tr};
-use crate::scanner::{ListedAudioFile, ScannedTrack};
+use crate::scanner::{ListedAudioFile, ListingStep, ScannedTrack};
 
 pub(super) fn browse_path_key(path: &str) -> String {
     let key = path.trim().to_ascii_lowercase();
@@ -836,10 +836,14 @@ impl BackendService {
             return Ok(Vec::new());
         }
 
+        // Walking the folders and reading new files' tags is the slow part:
+        // shown as a job when it takes a while.
+        let mut progress = self.library_scan_cache.progress();
         let listed = if source_roots.is_empty() {
             Vec::new()
         } else {
-            self.library_scan_cache.list_audio_files(&source_roots)?
+            self.library_scan_cache
+                .list_audio_files(&source_roots, &mut progress)?
         };
         let listed = listed
             .into_iter()
@@ -900,10 +904,11 @@ impl BackendService {
             .collect::<HashMap<_, _>>();
 
         // A file not in the library that is a copy of one that is stays
-        // hidden, as the scan never adds it.
+        // hidden, as the scan never adds it. A cloud-only file is never
+        // compared: reading it would download it.
         let mut indexed_files_by_size = HashMap::<u64, Vec<&ListedAudioFile>>::new();
         for (key, file) in &listed {
-            if file.len > 0 && indexed_by_path.contains_key(key) {
+            if file.len > 0 && !file.cloud_only && indexed_by_path.contains_key(key) {
                 indexed_files_by_size
                     .entry(file.len)
                     .or_default()
@@ -913,6 +918,13 @@ impl BackendService {
 
         // Only files not in the library have their tags read: an indexed
         // file's row already holds them.
+        let not_indexed = listed
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| !indexed_by_path.contains_key(*key))
+            .collect::<HashSet<_>>()
+            .len();
+        let mut tags_read = 0;
         let mut seen_paths = HashSet::<String>::new();
         let mut items = Vec::with_capacity(listed.len());
         for (scanned_key, file) in &listed {
@@ -924,16 +936,22 @@ impl BackendService {
                 items.push((*existing).clone());
                 continue;
             }
-            let is_copy = indexed_files_by_size.get(&file.len).is_some_and(|kept| {
-                kept.iter().any(|kept| {
-                    kept.path != file.path
-                        && self.library_scan_cache.same_bytes(
-                            file,
-                            kept,
-                            track_matching::same_file_bytes,
-                        )
-                })
+            progress.step(ListingStep::ReadingTags {
+                done: tags_read,
+                total: not_indexed,
             });
+            tags_read += 1;
+            let is_copy = !file.cloud_only
+                && indexed_files_by_size.get(&file.len).is_some_and(|kept| {
+                    kept.iter().any(|kept| {
+                        kept.path != file.path
+                            && self.library_scan_cache.same_bytes(
+                                file,
+                                kept,
+                                track_matching::same_file_bytes,
+                            )
+                    })
+                });
             if is_copy {
                 continue;
             }

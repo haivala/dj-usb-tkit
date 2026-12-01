@@ -121,7 +121,13 @@ export async function withProgress(ctx, { working, done, failed }, fn) {
   startProgressHeartbeat(ctx);
   await nextPaint();
   try {
-    const result = await fn((percent, text) => setProgress(ctx, true, percent, text || working));
+    const result = await fn((percent, text) => {
+      // A job that finished inside `fn` (the startup's folder listing) left its
+      // hide pending: the bar is still this one's.
+      clearTimeout(ctx.state.progressIdleTimer);
+      ctx.state.progressIdleTimer = null;
+      setProgress(ctx, true, percent, text || working);
+    });
     setProgress(ctx, true, 100, done);
     scheduleProgressIdle(ctx, 350);
     return result;

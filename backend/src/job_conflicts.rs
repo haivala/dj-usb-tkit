@@ -21,6 +21,9 @@ use crate::i18n::{Text, tr};
 pub enum JobType {
     /// Indexing the source folders (Analyze Library, adding or relocating a folder).
     Scan,
+    /// Reading the source folders for the library list: walking them and reading the tags
+    /// of files not yet in the library. Reported only when it takes a while.
+    Listing,
     Analysis,
     /// Converting tracks.
     Transcode,
@@ -90,6 +93,8 @@ pub fn blocked_by(blocker: Blocker) -> &'static [ActionGroup] {
         // Short reads (a USB's playlists, its menu): the stick's databases are read from
         // the staged copies, so reads never wait for writes or checks, nor these for reads.
         Blocker::Job(JobType::UsbRead) => &[SwitchUsb, App],
+        // A read of the source folders: only the restart waits for it.
+        Blocker::Job(JobType::Listing) => &[App],
         Blocker::Job(JobType::Scan | JobType::Transcode) => &[Export, Library, Convert, App],
         Blocker::Job(JobType::Analysis) => &[Essentia, App],
         Blocker::Job(JobType::Migration) => &[Analyze, TrackEdit, App],
@@ -109,6 +114,7 @@ fn reason(blocker: Blocker) -> Text {
         Blocker::Job(JobType::UsbRead) => tr::job_blocks_usb_read(),
         Blocker::Job(JobType::Diagnostics) => tr::job_blocks_diagnostics(),
         Blocker::Job(JobType::Scan) => tr::job_blocks_scan(),
+        Blocker::Job(JobType::Listing) => tr::job_blocks_listing(),
         Blocker::Job(JobType::Transcode) => tr::job_blocks_transcode(),
         Blocker::Job(JobType::Analysis) => tr::job_blocks_analysis(),
         Blocker::Job(JobType::Migration) => tr::job_blocks_migration(),
@@ -355,6 +361,7 @@ mod tests {
         use JobType::*;
         for job_type in [
             Scan,
+            Listing,
             Analysis,
             Transcode,
             Export,

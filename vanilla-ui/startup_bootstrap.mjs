@@ -226,6 +226,12 @@ export function runDeferredInitialLoad(ctx) {
       failed: t("ui-startup-progress-failed")
     };
     ctx.withProgress(texts, async (progress) => {
+      // The library's folders and their switches: they draw the chips and let
+      // the folders into the asset scope. Reading the folders walks them and
+      // reads the tags of files not in the library yet, which takes a while
+      // on a slow disk or a first start: the backend then shows it as a
+      // `listing` job.
+      await ctx.refreshLibrarySources();
       progress(35, t("ui-common-loading-playlists"));
       await ctx.loadPlaylists();
       progress(70, t("ui-common-loading-tracks"));
@@ -277,12 +283,11 @@ export async function initApp(ctx) {
 
   ctx.setProgress(false, 0, t("ui-common-idle"));
   // Independent of each other, so asked for together; each catches its own
-  // failure. The library's folders and their switches draw the chips and let
-  // the folders into the asset scope.
+  // failure. The library's sources come after the window shows
+  // (runDeferredInitialLoad): reading the folders can take long.
   await Promise.all([
     hydrateAppVersionLabel(ctx),
     ctx.loadUsbDevices(),
-    ctx.refreshLibrarySources(),
     ctx.detectExternalLibrary("rekordbox"),
     ctx.detectExternalLibrary("mixxx"),
   ]);
