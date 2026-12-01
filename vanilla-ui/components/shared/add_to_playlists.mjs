@@ -53,7 +53,7 @@ export async function addSelectionToPlaylists(ctx, view, ids, rows) {
     return add;
   });
 
-  if (!Number(result?.resolved || 0)) {
+  if (!result.resolved) {
     emitStatus(t("ui-playlist-add-none-resolved"));
     return;
   }

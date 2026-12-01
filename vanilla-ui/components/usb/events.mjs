@@ -64,7 +64,7 @@ export function bindUsbEvents(ctx) {
           query: ctl.query || "",
           limit: 0,
         });
-        return (data?.items || []).map((track) => ctx.normalizeTrack(track));
+        return data.items.map((track) => ctx.normalizeTrack(track));
       },
       actions: {
         add: (_ids, rows) => ctx.addTracksToCurrentPlaylist(rows),
@@ -203,7 +203,7 @@ export function bindUsbEvents(ctx) {
     const removeBtn = event.target.closest("[data-usb-remove-playlist]");
     if (removeBtn) {
       const removeId = removeBtn.dataset.usbRemovePlaylist;
-      const playlist = state.usbPlaylists.find((item) => String(item.id) === String(removeId));
+      const playlist = state.usbPlaylists.find((item) => item.id === removeId);
       removeUsbPlaylist(playlist).catch(catchErr(emitStatus));
       return;
     }

@@ -301,11 +301,7 @@ export async function initApp(ctx) {
     await ctx.registerBackendJobEvents();
     try {
       const startupLogs = await invoke("get_backend_log_buffer");
-      if (Array.isArray(startupLogs)) {
-        for (const item of startupLogs) {
-          handleBackendLogEvent(ctx, item);
-        }
-      }
+      for (const item of startupLogs) handleBackendLogEvent(ctx, item);
     } catch {}
     ctx.logToFile({ source: "startup", message: "Backend event listeners registered" });
   } catch (error) {

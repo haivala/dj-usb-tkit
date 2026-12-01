@@ -56,7 +56,6 @@ function arrangeRow(row, order, hidden) {
 // Shows `layout` ({ order, hidden }: the optional columns, as the backend
 // cleaned them) on every grid.
 export function applyTrackColumns(ctx, layout) {
-  if (!Array.isArray(layout?.order)) return;
   const { document, state, tableSortState } = ctx;
   const previous = state.trackColumns;
   state.trackColumns = layout;

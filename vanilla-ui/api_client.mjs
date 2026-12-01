@@ -45,7 +45,7 @@ export function createApiClient({
       const error = new Error(info.message || `Command failed: ${commandName}`);
       // Carry the backend's structured error fields through so callers key off
       // `err.code` / `err.details` instead of matching the message string.
-      if (info.code) error.code = String(info.code);
+      if (info.code) error.code = info.code;
       if (info.details != null) error.details = info.details;
       throw error;
     }

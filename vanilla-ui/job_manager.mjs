@@ -255,7 +255,7 @@ export function handleJobEvent(ctx, payload) {
     // rows show "analyzing" at once as there are active workers) rather than
     // marking the whole submitted batch as analyzing for the entire call.
     setTrackAnalyzingState(payload.trackId, payload.trackReady !== true);
-    if (payload.trackReady === true && typeof payload.libraryDurationText === "string") {
+    if (payload.trackReady && payload.libraryDurationText != null) {
       applyLibraryDurationSummary(payload.libraryDurationText);
     }
     // A pause click only stops workers from picking up a *new* track --

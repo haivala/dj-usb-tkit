@@ -22,7 +22,7 @@ export function applyUsbOrderEdit(ctx, orderEdit, blockedText) {
   state.usbOrderEdit = orderEdit || { active: false };
   if (blockedText !== undefined) state.usbOrderEditBlockedText = blockedText || null;
   const edited = new Set(state.usbOrderEdit.editedPlaylistIds || []);
-  for (const playlist of state.usbPlaylists) playlist.orderEdited = edited.has(String(playlist.id));
+  for (const playlist of state.usbPlaylists) playlist.orderEdited = edited.has(playlist.id);
   if (wasEditing && !isUsbOrderEditing(state)) forgetUsbOrderSort(ctx);
   renderUsbOrderEditControls(ctx);
   renderUsbPlaylists(ctx);

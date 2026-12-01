@@ -355,8 +355,8 @@ export function bindSettingsEvents(ctx) {
     getTauriEventListen().then((listen) => {
       if (!listen) return;
       listen("essentia_download_progress", (event) => {
-        const payload = event?.payload;
-        if (!payload) return;
+        // `EssentiaDownloadProgress`: always a `percent`; `done` or `error` ends it.
+        const { payload } = event;
         if (payload.done) {
           state.essentiaInstalled = true;
           state.essentiaDownloading = false;
@@ -369,7 +369,7 @@ export function bindSettingsEvents(ctx) {
           state.essentiaDownloadError = payload.error;
           setProgress(false, 0, t("ui-common-idle"));
           renderEssentiaInstallRow(ctx);
-        } else if (typeof payload.percent === "number") {
+        } else {
           setProgress(true, payload.percent, t("ui-settings-essentia-downloading-progress"));
         }
       }).catch(() => {});

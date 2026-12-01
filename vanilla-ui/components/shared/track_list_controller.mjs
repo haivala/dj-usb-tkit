@@ -325,9 +325,9 @@ export function createTrackListController(config = {}) {
     inFlight.add(page);
     updateLoadingIndicator();
     try {
-      const data = (await fetchPage(requestParams(page * pageSize, pageSize))) || {};
+      const data = await fetchPage(requestParams(page * pageSize, pageSize));
       if (seq !== ctl.seq) return;
-      if (Number.isFinite(Number(data.total)) && Number(data.total) !== ctl.total) {
+      if (data.total !== ctl.total) {
         // The list changed underneath (a rescan, an edit elsewhere): reload
         // what's on screen instead of mixing two versions of it.
         void ctl.load().catch(onError);
@@ -363,18 +363,17 @@ export function createTrackListController(config = {}) {
     try {
       const want = Number.isFinite(limit) && limit > 0 ? limit : pageSize;
       let offset = keepPosition ? Math.floor(firstVisibleSlot() / pageSize) * pageSize : 0;
-      let data = (await fetchPage(requestParams(offset, want))) || {};
+      let data = await fetchPage(requestParams(offset, want));
       if (seq !== ctl.seq) return;
-      const totalOf = (d) => (Number.isFinite(Number(d.total)) ? Number(d.total) : (d.items || []).length);
-      if (offset > 0 && offset >= totalOf(data)) {
+      if (offset > 0 && offset >= data.total) {
         // The list shrank past where the user was: load its last page.
-        offset = Math.max(0, Math.floor((totalOf(data) - 1) / pageSize) * pageSize);
-        data = (await fetchPage(requestParams(offset, want))) || {};
+        offset = Math.max(0, Math.floor((data.total - 1) / pageSize) * pageSize);
+        data = await fetchPage(requestParams(offset, want));
         if (seq !== ctl.seq) return;
       }
 
       onResponse(data);
-      ctl.total = totalOf(data);
+      ctl.total = data.total;
       writeItems(new Array(ctl.total));
       const tracks = storePage(offset, data.items);
       freshLoadMode = null;

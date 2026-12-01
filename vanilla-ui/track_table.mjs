@@ -49,8 +49,8 @@ export function fillKeyCell(cell, track) {
   }
   const pill = cloneTemplate(cell.ownerDocument, "tplKeyPill");
   pill.textContent = label;
-  const color = Number(track?.keyColor);
-  if (Number.isInteger(color) && color >= 0 && color < 12) pill.classList.add(`key-pill--h${color}`);
+  // `keyColor`: Option<u8>, the key's hue 0..11.
+  if (track.keyColor != null) pill.classList.add(`key-pill--h${track.keyColor}`);
   if (track.keySourceText) pill.dataset.tooltip = track.keySourceText;
   cell.replaceChildren(pill);
 }
@@ -59,7 +59,7 @@ export function fillKeyCell(cell, track) {
 // height, low, mid, high) with any height above zero.
 export function trackHasWaveform(track) {
   const preview = track.waveformPreview;
-  if (!Array.isArray(preview)) return false;
+  if (!preview) return false;
   for (let i = 0; i < preview.length; i += 4) if (preview[i] > 0) return true;
   return false;
 }
@@ -293,9 +293,7 @@ export async function finishTrackRows(ctx, rows) {
 }
 
 export function formatTrackDuration(track) {
-  const rawMs = Number(track?.durationMs);
-  if (!Number.isFinite(rawMs) || rawMs <= 0) return "-";
-  return formatDurationMs(rawMs);
+  return track?.durationMs ? formatDurationMs(track.durationMs) : "-";
 }
 
 // The FMT cell: the format badge, then the track's transcodes. Also redraws a
@@ -340,7 +338,8 @@ export function fillFormatCell(cell, track) {
 // library): one small line each under the format badge, except the one
 // export puts on the USB (`exported`), which the badge itself shows.
 function appendTranscodeLines(badge, track) {
-  const transcodes = Array.isArray(track?.transcodes) ? track.transcodes : [];
+  // A library row's `transcodes`; a USB row has none.
+  const transcodes = track.transcodes || [];
   const doc = badge.ownerDocument;
   for (const transcode of transcodes) {
     if (transcode.exported) continue;

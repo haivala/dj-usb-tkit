@@ -9,12 +9,9 @@ import { detectedExternalLibraries } from "../library/actions.mjs";
 const PLAYLIST_LOAD_LIMIT_DEFAULT = 150;
 
 // Builds the wire payload for add_track_candidates_to_playlist from a UI track object,
-// keeping only the fields AddTrackCandidate (backend/src/models/playlists.rs) declares so UI-display
-// state/sentinels (e.g. bpm: "" for "not analyzed yet") never reach the backend's strict types.
+// keeping only the fields AddTrackCandidate (backend/src/models/playlists.rs) declares, so the
+// UI's own row fields never reach the backend's strict types.
 export function toAddTrackCandidatePayload(track) {
-  // > 0, not just isFinite: an empty-string/undefined "not analyzed yet" sentinel coerces to 0
-  // via Number(), and 0 is a valid f64 that would otherwise get materialized as a real BPM value.
-  const bpm = Number(track?.bpm);
   return {
     // Backend's AddTrackCandidate.track_id declares `id` as a serde alias of
     // `trackId` -- sending both keys at once (even one as null) makes serde
@@ -24,7 +21,8 @@ export function toAddTrackCandidatePayload(track) {
     title: track?.title ?? "",
     artist: track?.artist ?? "",
     album: track?.album ?? null,
-    bpm: Number.isFinite(bpm) && bpm > 0 ? bpm : null,
+    // `bpm`: Option<f64>. A 0 isn't a BPM: it would be stored as one.
+    bpm: track?.bpm > 0 ? track.bpm : null,
     filePath: track?.filePath ?? null,
     fileSizeBytes: track?.fileSizeBytes ?? null,
     trackNumber: track?.trackNumber ?? null,
@@ -406,7 +404,7 @@ export function updatePlaylistExportButtons(ctx) {
   // server-side (get_playlist_tracks -> unanalyzedCount, with the button's
   // label and tooltip) -- the client only holds a page, so it can't count them
   // itself.
-  const unanalyzedCount = Number(current?.unanalyzedCount) || 0;
+  const unanalyzedCount = current?.unanalyzedCount || 0;
   const showAnalyzeMissing = unanalyzedCount > 0;
   el.analyzePlaylistMissingBtn.disabled = !showAnalyzeMissing;
   el.analyzePlaylistMissingBtn.hidden = !showAnalyzeMissing;
@@ -465,7 +463,7 @@ export async function importExternalPlaylist(ctx) {
     const { path } = source;
     try {
       const data = await command(source.listPlaylistsCommand, { path });
-      return (Array.isArray(data?.items) ? data.items : []).map((item) => ({ ...item, source, path }));
+      return data.items.map((item) => ({ ...item, source, path }));
     } catch (err) {
       emitStatus(errorText(err));
       return null;
@@ -626,7 +624,7 @@ export async function addTracksToCurrentPlaylist(ctx, tracks) {
       usbRootValid: !!state.usbRootValid
     });
     applyAddResolutions(ctx, tracks, add.resolutions);
-    if (!Number(add.resolved || 0)) {
+    if (!add.resolved) {
       return add;
     }
     // The add cleared the playlist's last export.
@@ -635,7 +633,7 @@ export async function addTracksToCurrentPlaylist(ctx, tracks) {
     await refreshCurrentPlaylistTracks(ctx);
     return add;
   });
-  if (!Number(result.resolved || 0)) {
+  if (!result.resolved) {
     emitStatus(t("ui-playlist-add-none-resolved"));
     return;
   }
@@ -708,7 +706,7 @@ export function updatePlaylistPanelTitle(ctx, playlist) {
   const { el } = ctx;
   if (!playlist) return;
   const parts = [playlist.name];
-  if (playlist.listSummaryText && Number(playlist.listTrackCount) > 0) parts.push(`(${playlist.listSummaryText})`);
+  if (playlist.listSummaryText && playlist.listTrackCount > 0) parts.push(`(${playlist.listSummaryText})`);
   // Backend-derived from where the playlist was imported (see list_playlists).
   if (playlist.importedFrom) parts.push(t("ui-playlist-imported-from", { library: playlist.importedFrom }));
   el.playlistPanelTitle.textContent = parts.join(" ");
@@ -753,7 +751,7 @@ export function refreshPlaylistExportSpace(ctx) {
 // don't allow). Hidden without a USB or an estimate.
 function renderPlaylistExportSpace(ctx, playlist) {
   const { state, el } = ctx;
-  const space = state.usbRoot && state.usbRootValid && Number(playlist.listTrackCount) > 0
+  const space = state.usbRoot && state.usbRootValid && playlist.listTrackCount > 0
     && playlist.exportSpace?.usbRoot === state.usbRoot
     ? playlist.exportSpace
     : null;
@@ -887,7 +885,7 @@ export function createPlaylistTracksController(ctx) {
       // playlist) sizes to 1x1 and is never repainted when the wrap is later
       // shown, leaving every waveform blank. renderPlaylistPanelChrome() in
       // onPage still owns the authoritative empty/non-empty state afterwards.
-      const hasTracks = Number(data.listTrackCount) > 0 || Number(data.total) > 0
+      const hasTracks = data.listTrackCount > 0 || data.total > 0
         || (data.items || []).length > 0;
       ctx.el.playlistTableWrap.classList.toggle("hidden", !hasTracks);
       ctx.el.playlistTotalDuration.classList.toggle("hidden", !hasTracks);
@@ -908,7 +906,7 @@ export function createPlaylistTracksController(ctx) {
 function renderPlaylistEmptyState(ctx, playlist) {
   const { state, el, playlistTracksCtl } = ctx;
   const loaded = playlistTracksCtl.scopeId === playlist.id && !playlistTracksCtl.loading;
-  const empty = loaded && playlistTracksCtl.total === 0 && !(Number(playlist.listTrackCount) > 0);
+  const empty = loaded && playlistTracksCtl.total === 0 && !(playlist.listTrackCount > 0);
   el.playlistEmptyState.replaceChildren();
   if (empty) {
     // With a USB selected, its playlists are the tracks to add; without

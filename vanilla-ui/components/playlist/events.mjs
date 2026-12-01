@@ -179,7 +179,7 @@ export function bindPlaylistEvents(ctx) {
         query: playlistTracksCtl.query || "",
         limit: 0,
       });
-      return data?.items || [];
+      return data.items;
     },
     actions: {
       "add-to": (ids) => addSelectionToPlaylists(ctx, "playlist", ids, []),

@@ -124,7 +124,7 @@ export async function clearTrackSelection(ctx, view) {
 export function narrowTrackSelectionToLoaded(ctx, view, loaded) {
   const selection = trackSelection(ctx, view);
   if (!selection.ids.size) return;
-  const loadedIds = new Set(loaded.filter(Boolean).map((track) => String(track.id)));
+  const loadedIds = new Set(loaded.filter(Boolean).map((track) => track.id));
   selection.ids = new Set([...selection.ids].filter((id) => loadedIds.has(id)));
   selection.rows = new Map([...selection.rows].filter(([id]) => loadedIds.has(id)));
   renderSelectionBar(ctx, view);
@@ -179,7 +179,8 @@ export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions })
       selection.ids = new Set();
       selection.rows = new Map();
       for (const item of all || []) {
-        const id = String(typeof item === "object" ? item?.id ?? "" : item ?? "");
+        // An id (library) or a whole row (playlists).
+        const id = typeof item === "object" ? item.id : item;
         if (!id) continue;
         selection.ids.add(id);
         if (typeof item === "object") selection.rows.set(id, item);
@@ -203,7 +204,7 @@ export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions })
     // order), then the rest in the order they were ticked.
     const position = new Map();
     ctl.view.forEach((track, index) => {
-      if (track) position.set(String(track.id), index);
+      if (track) position.set(track.id, index);
     });
     const ids = [...selection.ids].sort(
       (a, b) => (position.get(a) ?? Infinity) - (position.get(b) ?? Infinity),

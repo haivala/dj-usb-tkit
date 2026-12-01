@@ -1531,15 +1531,15 @@ export function createTrackDetailController(el, prefs = {}) {
       working.waveNorm = null;
       waveformRetries = 0;
       overviewDrawnKey = "";
-      working.durationMs = Number(durationMs) || Number(track?.durationMs) || 0;
+      working.durationMs = durationMs || track?.durationMs || 0;
       working.bpm = bpm != null ? bpm : track?.bpm ?? null;
       working.key = key != null ? key : track?.key ?? null;
-      working.keyGroups = Array.isArray(keyGroups) ? keyGroups : [];
+      working.keyGroups = keyGroups || [];
       working.maxHotCues = Number(maxHotCues) || 0;
       working.genre = genre || null;
       working.rating = Number(rating) || 0;
       working.releaseDate = releaseDate || null;
-      working.genreOptions = Array.isArray(genreOptions) ? genreOptions : [];
+      working.genreOptions = genreOptions || [];
       working.firstBeatMs = firstBeatMs ?? null;
       working.draggingTempId = null;
       working.selectedTempId = null;

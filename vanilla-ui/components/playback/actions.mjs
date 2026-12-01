@@ -137,10 +137,10 @@ function resetPlaybackState(ctx) {
 /// the interpolation from there.
 export function applyPauseStatus(ctx, status) {
   const { state, emitStatus } = ctx;
-  if (!status || !(status.playing || status.paused)) return;
+  if (!(status.playing || status.paused)) return;
   state.playbackPaused = !!status.paused;
-  const duration = Number(status.durationMs || 0);
-  const position = Number(status.positionMs || 0);
+  const duration = status.durationMs || 0;
+  const position = status.positionMs;
   const waveformEl = state.activeWaveform;
   if (status.paused) {
     stopPlayheadInterpolation(ctx);
@@ -193,13 +193,13 @@ export function moveActiveWaveform(ctx, waveformEl) {
   return withBackendQueue(state, async () => {
     const status = await ctx.command("get_playback_status_native");
     if (!isGenerationCurrent(state, generation) || !state.playbackActive) return undefined;
-    if (!status || !(status.playing || status.paused)) return undefined;
+    if (!(status.playing || status.paused)) return undefined;
     const previous = state.activeWaveform;
     stopPlayheadInterpolation(ctx);
     if (previous && previous !== waveformEl) setWaveformPlayhead(previous, 0, false);
     state.activeWaveform = waveformEl || null;
-    const duration = Number(status.durationMs || 0);
-    const position = Number(status.positionMs || 0);
+    const duration = status.durationMs || 0;
+    const position = status.positionMs;
     if (waveformEl && status.paused) {
       setWaveformPlayhead(waveformEl, duration > 0 ? position / duration : 0, false, true);
     } else if (waveformEl && duration > 0) {
@@ -338,9 +338,9 @@ async function playResolvedTrack(ctx, track, origin, options, generation) {
       if (waveformEl) {
         clearAllWaveformPlayheads(ctx);
         state.activeWaveform = waveformEl;
-        const duration = Number(playback?.durationMs || 0);
-        const position = Number(playback?.positionMs || 0);
-        if (playback?.paused) {
+        const duration = playback.durationMs || 0;
+        const position = playback.positionMs;
+        if (playback.paused) {
           // A `startPaused` load/seek: parked at the position, no audio.
           stopPlayheadInterpolation(ctx);
           setWaveformPlayhead(waveformEl, duration > 0 ? position / duration : startRatio, false, true);
@@ -359,13 +359,13 @@ async function playResolvedTrack(ctx, track, origin, options, generation) {
       // Stashed so later playback events re-use it verbatim rather than
       // re-deriving a label the frontend can't always reproduce.
       state.playbackActive = true;
-      state.playbackPaused = !!playback?.paused;
-      state.playbackTrackId = playback?.trackId || track?.id || null;
-      state.playbackPath = playback?.path || trackPath;
+      state.playbackPaused = playback.paused;
+      state.playbackTrackId = playback.trackId || track?.id || null;
+      state.playbackPath = playback.path;
       state.playbackRowKey = options.rowKey || null;
-      state.playbackStatusText = playback?.playingText || null;
+      state.playbackStatusText = playback.playingText;
       updateTransportButtonsInDom(ctx);
-      emitStatus(playback?.paused ? t("ui-playback-paused") : playback?.playingText || "");
+      emitStatus(playback.paused ? t("ui-playback-paused") : playback.playingText);
     } catch (err) {
       if (!isGenerationCurrent(state, generation)) return;
       const message = errorText(err);
@@ -418,12 +418,10 @@ export async function playTrackFromOrigin(ctx, track, origin, options = {}) {
 
 export function handlePlaybackEvent(ctx, payload) {
   const { state, emitStatus } = ctx;
-  if (!payload || typeof payload !== "object") return;
-  const eventName = String(payload.event || "");
-  const path = payload.path ? String(payload.path) : null;
-  const playing = !!payload.playing;
-  const position = Number(payload.positionMs || 0);
-  const duration = Number(payload.durationMs || 0);
+  // `PlaybackEventPayload`, typed by the backend and read as sent.
+  const { event: eventName, playing, positionMs: position } = payload;
+  const path = payload.path || null;
+  const duration = payload.durationMs || 0;
 
   if (eventName === "playback.started" || eventName === "playback.seeked") {
     // These are one-shot confirmations tied directly to our own playback start call
@@ -486,7 +484,7 @@ export function handlePlaybackEvent(ctx, payload) {
   }
 
   if (eventName === "playback.error") {
-    const message = payload.message ? String(payload.message) : t("ui-playback-failed-no-message");
+    const message = payload.message || t("ui-playback-failed-no-message");
     emitStatus(message);
   }
 }

@@ -151,7 +151,7 @@ export function bindLibraryEvents(ctx) {
       const data = await command("list_matching_track_ids", {
         query: state.libraryQuery,
       });
-      return (data?.trackIds || []).filter(Boolean);
+      return data.trackIds;
     },
     actions: {
       // Backend-owned: it enumerates the ticked ids against the current

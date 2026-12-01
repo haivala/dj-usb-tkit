@@ -612,7 +612,7 @@ export function openUsbPlaylistRow(ctx, btn) {
   const { state, el, usbPlaylistTracksCtl } = ctx;
   const playlist = findByScopeId(state.usbPlaylists, btn.dataset.usbPlaylist);
   setActiveListItem(el.usbPlaylists, btn);
-  if (isUsbOrderEditing(state) && String(playlist.id) !== String(usbPlaylistTracksCtl.scopeId)) {
+  if (isUsbOrderEditing(state) && playlist.id !== usbPlaylistTracksCtl.scopeId) {
     forgetUsbOrderSort(ctx);
   }
   loadUsbPlaylistTracks(ctx, { scopeId: playlist.id });
@@ -1084,11 +1084,11 @@ export async function exportPlaylistsToUsb(ctx, { playlistIds, forcePlaylistOrde
 // carries its place for Edit order's drag (tree_drag_move.mjs).
 export function renderUsbPlaylists(ctx) {
   const { state, el, document } = ctx;
-  const openId = String(ctx.usbPlaylistTracksCtl.scopeId);
-  const byId = new Map(state.usbPlaylists.map((playlist) => [String(playlist.id), playlist]));
+  const openId = ctx.usbPlaylistTracksCtl.scopeId;
+  const byId = new Map(state.usbPlaylists.map((playlist) => [playlist.id, playlist]));
   const rows = [];
   for (const entry of state.usbPlaylistTree || []) {
-    const playlist = entry.kind === "playlist" ? byId.get(String(entry.id)) : null;
+    const playlist = entry.kind === "playlist" ? byId.get(entry.id) : null;
     if (entry.kind === "playlist" && !playlist) continue;
     const li = cloneTemplate(document, entry.kind === "folder" ? "tplUsbFolderItem" : "tplUsbPlaylistItem");
     Object.assign(li.dataset, { treeKind: entry.kind, treeId: entry.id, depth: String(entry.depth) });
@@ -1119,7 +1119,7 @@ function renderTrackListHeading(heading, item, name) {
 }
 
 function findByScopeId(items, scopeId) {
-  return scopeId == null ? null : (items || []).find((item) => String(item.id) === String(scopeId)) || null;
+  return scopeId == null ? null : (items || []).find((item) => item.id === scopeId) || null;
 }
 
 export function renderUsbPlaylistHeading(ctx) {
