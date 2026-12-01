@@ -1,6 +1,6 @@
 import { createTrackListController } from "../shared/track_list_controller.mjs";
 import { narrowTrackSelectionToLoaded } from "../shared/track_selection.mjs";
-import { cloneTemplate } from "../../ui_utils.mjs";
+import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { t, tCount } from "../../ui_texts.mjs";
 import { createDialogLifecycle } from "../shared/dialog_lifecycle.mjs";
 import { catchErr } from "../shared/track_actions.mjs";
@@ -383,38 +383,6 @@ export function updateUsbConfigControlsVisibility(ctx) {
   ctx.updateUsbEmptyState();
 }
 
-export async function detectExternalRekordboxDb(ctx) {
-  const { state, el } = ctx;
-  try {
-    const data = await ctx.command("detect_external_rekordbox_db");
-    const found = data.found && !!data.path;
-    state.externalRekordboxDbPath = found ? data.path : null;
-    state.rekordboxDbImported = found && data.imported;
-  } catch (err) {
-    state.externalRekordboxDbPath = null;
-    state.rekordboxDbImported = false;
-    ctx.warn("External rekordbox DB detection failed:", err);
-  }
-  // Hide the legacy toggle element; the chip in renderSourceChips is the control
-  el.externalRekordboxDbToggle.classList.add("hidden");
-  ctx.renderSourceChips();
-}
-
-export async function detectExternalMixxxDb(ctx) {
-  const { state } = ctx;
-  try {
-    const data = await ctx.command("detect_external_mixxx_db");
-    const found = data.found && !!data.path;
-    state.externalMixxxDbPath = found ? data.path : null;
-    state.mixxxDbImported = found && data.imported;
-  } catch (err) {
-    state.externalMixxxDbPath = null;
-    state.mixxxDbImported = false;
-    ctx.warn("Mixxx library detection failed:", err);
-  }
-  ctx.renderSourceChips();
-}
-
 // Prompts for (and saves) a name for `state.usbRoot` if it doesn't have one
 // yet. A name is this app's only notion of stable drive identity (see
 // `usb::identity` on the backend) -- it's what lets backups and local
@@ -488,7 +456,7 @@ async function openDriveNameDialog(ctx, initial) {
       ctx.updateUsbNameBadge();
       dialog.close(data);
     } catch (err) {
-      el.driveNameError.textContent = err?.message || String(err);
+      el.driveNameError.textContent = errorText(err);
       el.driveNameError.hidden = false;
     }
   };
@@ -1013,7 +981,7 @@ export async function loadUsbBackgroundColor(ctx) {
   } catch (err) {
     state.usbBackgroundColor = null;
     ctx.warn("get_usb_background_color failed:", err);
-    ctx.emitStatus(err?.message || String(err));
+    ctx.emitStatus(errorText(err));
   }
   renderUsbBackgroundColor(ctx);
 }
@@ -1271,7 +1239,7 @@ export async function initializeUsb(ctx) {
     await validateAndSetUsbRoot(ctx, state.usbRoot);
   } catch (err) {
     ctx.logError("Initialize USB failed:", err);
-    emitStatus(err?.message || String(err));
+    emitStatus(errorText(err));
   }
 }
 

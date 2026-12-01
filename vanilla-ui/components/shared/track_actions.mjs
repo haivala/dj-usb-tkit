@@ -1,12 +1,12 @@
 import { scrubRatioFromPointer } from "../playback/actions.mjs";
 import { t } from "../../ui_texts.mjs";
-import { shouldToggleStop } from "../../playback_ui_state.mjs";
+import { errorText } from "../../ui_utils.mjs";
 
 // Returns a .catch() handler that logs and emits the error message.
 export function catchErr(emitStatus) {
   return (err) => {
     console.error(err);
-    emitStatus(err?.message || String(err));
+    emitStatus(errorText(err));
   };
 }
 
@@ -36,7 +36,7 @@ export function resolveRowActionTrack(view, el) {
 
 // Handles add / analyze / play / scrub track table actions.
 // Returns true if the action was handled (caller should return after).
-export function handleTrackAction({ action, track, origin, target, event, state, rowKey, ctx }) {
+export function handleTrackAction({ action, track, origin, target, event, rowKey, ctx }) {
   const {
     addTracksToCurrentPlaylist,
     analyzeSingleTrack,
@@ -68,7 +68,7 @@ export function handleTrackAction({ action, track, origin, target, event, state,
   }
 
   if (action === "play-library" || action === "play-usb" || action === "play-history") {
-    if (shouldToggleStop(state, rowKey, isTrackCurrentlyPlaying(track))) {
+    if (isTrackCurrentlyPlaying(track, rowKey)) {
       stopPlaybackFromUi().catch((err) => {
         console.error(err);
         emitStatus(t("ui-track-table-stop-failed", { error: err?.message }));

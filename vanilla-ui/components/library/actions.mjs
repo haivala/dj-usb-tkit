@@ -2,7 +2,7 @@ import { createTrackListController } from "../shared/track_list_controller.mjs";
 import { narrowTrackSelectionToLoaded } from "../shared/track_selection.mjs";
 import { showTracks } from "../shared/transcodes.mjs";
 import { renderEmptyState } from "../shell/actions.mjs";
-import { cssEscape, cloneTemplate } from "../../ui_utils.mjs";
+import { cssEscape, cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { fillBpmCell, fillFormatCell, fillKeyCell, fillYearCell, coverElement, setCueButtonState, formatTrackDuration, trackHasWaveform } from "../../track_table.mjs";
 import { applyAnalyzeButtonState } from "../../track_utils.mjs";
 import { t } from "../../ui_texts.mjs";
@@ -93,8 +93,7 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
     }
   }
   if (oldId && oldId !== id) renameTrackRows(ctx, oldId, id);
-  patchLibraryRowByTrackId(ctx, id);
-  patchPlaylistRowByTrackId(ctx, id);
+  patchLocalRowsByTrackId(ctx, id);
 }
 
 // An analysis job event. A track-ready event carries the track's saved row
@@ -121,7 +120,6 @@ export async function applyRealtimeAnalyzedTrackUpdate(ctx, payload) {
       bpm: payload?.bpm ?? null,
       key: payload?.key ?? null
     });
-    patchLibraryRowByTrackId(ctx, trackId);
   } else {
     // Expected, not a problem: the track isn't on a loaded library page, or
     // the BPM/key piece and the track-ready event carry the same values.
@@ -135,9 +133,9 @@ export async function applyRealtimeAnalyzedTrackUpdate(ctx, payload) {
       patchTrackAnalysisFields(ctx, track, payload);
     }
   }
-  // The open app playlist shows the same library track: redraw its row too,
-  // or it keeps the old BPM/key until the playlist is reloaded.
-  patchPlaylistRowByTrackId(ctx, trackId);
+  // The open app playlist shows the same library track: its row is redrawn
+  // too, or it keeps the old BPM/key until the playlist is reloaded.
+  patchLocalRowsByTrackId(ctx, trackId);
 }
 
 export async function relocateSourceRoot(ctx, oldRoot) {
@@ -159,25 +157,79 @@ export async function relocateSourceRoot(ctx, oldRoot) {
   emitStatus(result.statusText);
 }
 
+// The DJ libraries the app imports from, by the backend's library name: their
+// commands, where their detected database sits in state, their chip and texts.
+export const EXTERNAL_LIBRARIES = {
+  rekordbox: {
+    label: "rekordbox",
+    detectCommand: "detect_external_rekordbox_db",
+    importCommand: "scan_rekordbox_db",
+    listPlaylistsCommand: "list_rekordbox_playlists",
+    pathKey: "externalRekordboxDbPath",
+    importedKey: "rekordboxDbImported",
+    enabledKey: "rekordboxDbEnabled",
+    fullyAnalyzedKey: "rekordboxDbFullyAnalyzed",
+    chipTemplate: "tplSourceChipRekordboxDb",
+    notImportedTooltipKey: "ui-library-chip-not-imported-rekordbox-tooltip",
+    emptyImportKey: "ui-library-empty-import-rekordbox",
+    importStartingKey: "ui-library-import-rekordbox-starting",
+    importFailedKey: "ui-library-import-rekordbox-failed",
+  },
+  mixxx: {
+    label: "Mixxx",
+    detectCommand: "detect_external_mixxx_db",
+    importCommand: "scan_mixxx_db",
+    listPlaylistsCommand: "list_mixxx_playlists",
+    pathKey: "externalMixxxDbPath",
+    importedKey: "mixxxDbImported",
+    enabledKey: "mixxxDbEnabled",
+    fullyAnalyzedKey: "mixxxDbFullyAnalyzed",
+    chipTemplate: "tplSourceChipMixxxDb",
+    notImportedTooltipKey: "ui-library-chip-not-imported-mixxx-tooltip",
+    emptyImportKey: "ui-library-empty-import-mixxx",
+    importStartingKey: "ui-library-import-mixxx-starting",
+    importFailedKey: "ui-library-import-mixxx-failed",
+  },
+};
+
+// The libraries whose database was detected.
+export function detectedExternalLibraries(state) {
+  return Object.entries(EXTERNAL_LIBRARIES)
+    .filter(([, spec]) => state[spec.pathKey])
+    .map(([library, spec]) => ({ library, ...spec, path: state[spec.pathKey] }));
+}
+
+// Ask the backend whether `library`'s database is on this computer and
+// already imported, and redraw the chips.
+export async function detectExternalLibrary(ctx, library) {
+  const { state } = ctx;
+  const spec = EXTERNAL_LIBRARIES[library];
+  try {
+    const data = await ctx.command(spec.detectCommand);
+    const found = data.found && !!data.path;
+    state[spec.pathKey] = found ? data.path : null;
+    state[spec.importedKey] = found && data.imported;
+  } catch (err) {
+    state[spec.pathKey] = null;
+    state[spec.importedKey] = false;
+    ctx.warn(`${spec.label} library detection failed:`, err);
+  }
+  renderSourceChips(ctx);
+}
+
 // The detected DJ libraries' chips, in their own "Libraries" row. A library's
 // checkbox (show / hide its tracks) only works once it has been imported --
 // `imported` comes from the backend's detect call; the chip's ↻ imports it.
 function renderLibraryChips(ctx) {
   const { state, el, document } = ctx;
-  const libraries = [
-    {
-      path: state.externalRekordboxDbPath, imported: state.rekordboxDbImported,
-      enabled: state.librarySources.rekordboxDbEnabled,
-      fullyAnalyzed: state.librarySources.rekordboxDbFullyAnalyzed,
-      template: "tplSourceChipRekordboxDb", notImportedTooltip: t("ui-library-chip-not-imported-rekordbox-tooltip")
-    },
-    {
-      path: state.externalMixxxDbPath, imported: state.mixxxDbImported,
-      enabled: state.librarySources.mixxxDbEnabled,
-      fullyAnalyzed: state.librarySources.mixxxDbFullyAnalyzed,
-      template: "tplSourceChipMixxxDb", notImportedTooltip: t("ui-library-chip-not-imported-mixxx-tooltip")
-    }
-  ].filter((library) => library.path);
+  const libraries = detectedExternalLibraries(state).map((spec) => ({
+    path: spec.path,
+    imported: state[spec.importedKey],
+    enabled: state.librarySources[spec.enabledKey],
+    fullyAnalyzed: state.librarySources[spec.fullyAnalyzedKey],
+    template: spec.chipTemplate,
+    notImportedTooltip: t(spec.notImportedTooltipKey),
+  }));
   el.libraryChipsContainer.replaceChildren();
   for (const library of libraries) {
     const chip = cloneTemplate(document, library.template);
@@ -232,7 +284,7 @@ export function renderSourceChips(ctx) {
     }
   });
 
-  el.importPlaylistBtn.classList.toggle("hidden", !state.externalRekordboxDbPath && !state.externalMixxxDbPath);
+  el.importPlaylistBtn.classList.toggle("hidden", !detectedExternalLibraries(state).length);
   ctx.updateAnalyzeLibraryButtonLabel();
   el.sourceFilterIndicator.classList.toggle("active", state.librarySources.filtering);
 }
@@ -256,10 +308,10 @@ export function renderLibraryChrome(ctx) {
   const noSources = !state.librarySources.everConfigured;
   el.libraryEmptyState.replaceChildren();
   if (noSources) {
-    const extraActions = [
-      ...(state.externalRekordboxDbPath ? [{ label: t("ui-library-empty-import-rekordbox"), onAction: () => scanRekordboxDb(ctx) }] : []),
-      ...(state.externalMixxxDbPath ? [{ label: t("ui-library-empty-import-mixxx"), onAction: () => scanMixxxDb(ctx) }] : []),
-    ];
+    const extraActions = detectedExternalLibraries(state).map((spec) => ({
+      label: t(spec.emptyImportKey),
+      onAction: () => importExternalLibrary(ctx, spec.library),
+    }));
     renderEmptyState(el.libraryEmptyState, {
       icon: "♫",
       heading: t("ui-library-empty-heading"),
@@ -319,7 +371,7 @@ export function createLibraryTracksController(ctx) {
     getTableSortState: () => ctx.tableSortState,
     onError: (err) => {
       console.error(err);
-      ctx.emitStatus(err.message || String(err));
+      ctx.emitStatus(errorText(err));
     },
     onResponse: (data) => {
       // The enabled sources' tracks, ignoring the search.
@@ -351,7 +403,7 @@ export function scheduleLibrarySearch(ctx) {
       .then(() => renderLibraryChrome(ctx))
       .catch((err) => {
         console.error(err);
-        ctx.emitStatus(err.message || String(err));
+        ctx.emitStatus(errorText(err));
       });
   }, LIBRARY_SEARCH_DEBOUNCE_MS);
 }
@@ -401,28 +453,6 @@ export async function reanalyzeTracks(ctx, trackIds) {
   await analyzeTrackIds(ctx, ids, { reanalyze: true });
 }
 
-export async function scanRekordboxDb(ctx) {
-  await importExternalLibrary(ctx, {
-    command: "scan_rekordbox_db",
-    path: ctx.state.externalRekordboxDbPath,
-    startingText: t("ui-library-import-rekordbox-starting"),
-    failedText: (error) => t("ui-library-import-rekordbox-failed", { error }),
-    library: "rekordbox",
-    detect: () => ctx.detectExternalRekordboxDb(),
-  });
-}
-
-export async function scanMixxxDb(ctx) {
-  await importExternalLibrary(ctx, {
-    command: "scan_mixxx_db",
-    path: ctx.state.externalMixxxDbPath,
-    startingText: t("ui-library-import-mixxx-starting"),
-    failedText: (error) => t("ui-library-import-mixxx-failed", { error }),
-    library: "mixxx",
-    detect: () => ctx.detectExternalMixxxDb(),
-  });
-}
-
 // An imported library's tracks join the library (its chip switched on).
 export async function showExternalLibrary(ctx, library) {
   applyLibrarySources(
@@ -431,25 +461,26 @@ export async function showExternalLibrary(ctx, library) {
   );
 }
 
-// Shared by the rekordbox master.db and Mixxx imports: run the backend
-// import, turn the library's source chip on, and report the outcome (the
-// backend's `statusText`).
-async function importExternalLibrary(ctx, { command, path, startingText, failedText, library, detect }) {
-  const { emitStatus } = ctx;
+// Import `library` (rekordbox master.db or Mixxx): run the backend import,
+// turn the library's source chip on, and report the outcome (the backend's
+// `statusText`).
+export async function importExternalLibrary(ctx, library) {
+  const { emitStatus, state } = ctx;
+  const spec = EXTERNAL_LIBRARIES[library];
 
-  emitStatus(startingText);
+  emitStatus(t(spec.importStartingKey));
   let result;
   try {
-    result = await ctx.command(command, { path: path || undefined });
+    result = await ctx.command(spec.importCommand, { path: state[spec.pathKey] || undefined });
   } catch (err) {
-    emitStatus(failedText(err?.message || err));
+    emitStatus(t(spec.importFailedKey, { error: err?.message || err }));
     return;
   }
 
   // Show the library's tracks alongside the folder sources, and re-detect it:
   // the backend now reports it as imported, which unlocks its chip.
   await showExternalLibrary(ctx, library);
-  await detect();
+  await detectExternalLibrary(ctx, library);
 
   await resetAndLoadLibraryTracks(ctx, "");
 
@@ -477,7 +508,7 @@ export async function resolveImportConflicts(ctx, conflictsList) {
       applied = true;
       ctx.emitStatus(data.statusText);
     } catch (err) {
-      ctx.emitStatus(err?.message || String(err));
+      ctx.emitStatus(errorText(err));
     }
   }
   if (!applied) return;
@@ -531,40 +562,28 @@ export async function analyzeSingleTrack(ctx, track) {
 }
 
 
-export function patchLibraryRowByTrackId(ctx, trackId) {
+// Redraw the drawn local rows of `trackId`: its library row and its row in
+// the open app playlist (rows are keyed by `localTrackId || id`, as
+// `buildTrackTableRow` draws them).
+function patchLocalRowsByTrackId(ctx, trackId) {
   const { state, el } = ctx;
   const id = String(trackId || "").trim();
-  if (!id) return false;
+  if (!id) return;
   const selector = `.track-grid-row[data-track-id="${cssEscape(id)}"][data-track-origin="local"]`;
-  const row = el.libraryTableBody.querySelector(selector);
-  if (!row) return false;
-  const track = state.tracks.find((t) => String(t?.id) === id);
-  if (!track) return false;
-  const patched = patchLibraryRowCells(ctx, row, track);
-  row.classList.toggle("is-analyzing", state.analyzingTrackIds.has(id));
-  const analyzeBtn = row.querySelector("[data-action='analyze-track']");
-  if (analyzeBtn) applyAnalyzeButtonState(state, analyzeBtn, id, track.analysisReady);
-  return patched;
-}
-
-export function patchPlaylistRowByTrackId(ctx, trackId) {
-  const { state, el } = ctx;
-  const id = String(trackId || "").trim();
-  if (!id) return false;
-  const selector = `.track-grid-row[data-track-id="${cssEscape(id)}"][data-track-origin="local"]`;
-  const row = el.playlistTracksBody.querySelector(selector);
-  if (!row) return false;
-  const playlist = ctx.getCurrentPlaylist();
-  const track = (playlist?.tracks || []).find((t) => {
-    const localTrackId = String(t?.localTrackId || t?.id || "").trim();
-    return localTrackId === id;
-  });
-  if (!track) return false;
-  const patched = patchLibraryRowCells(ctx, row, track);
-  row.classList.toggle("is-analyzing", state.analyzingTrackIds.has(id));
-  const analyzeBtn = row.querySelector("[data-action='analyze-track']");
-  if (analyzeBtn) applyAnalyzeButtonState(state, analyzeBtn, id, track.analysisReady);
-  return patched;
+  const views = [
+    [el.libraryTableBody, () => state.tracks],
+    [el.playlistTracksBody, () => ctx.getCurrentPlaylist()?.tracks || []],
+  ];
+  for (const [body, tracks] of views) {
+    const row = body.querySelector(selector);
+    if (!row) continue;
+    const track = tracks().find((t) => String(t?.localTrackId || t?.id || "").trim() === id);
+    if (!track) continue;
+    patchLibraryRowCells(ctx, row, track);
+    row.classList.toggle("is-analyzing", state.analyzingTrackIds.has(id));
+    const analyzeBtn = row.querySelector("[data-action='analyze-track']");
+    if (analyzeBtn) applyAnalyzeButtonState(state, analyzeBtn, id, track.analysisReady);
+  }
 }
 
 // Patch every already-rendered USB row of `track` inside `container`.
@@ -587,8 +606,7 @@ export function setTrackAnalyzingState(ctx, trackId, active) {
   state.analysisWaitingTrackIds.delete(id);
   if (active) state.analyzingTrackIds.add(id);
   else state.analyzingTrackIds.delete(id);
-  patchLibraryRowByTrackId(ctx, id);
-  patchPlaylistRowByTrackId(ctx, id);
+  patchLocalRowsByTrackId(ctx, id);
 }
 
 // The backend's "these wait for their turn" / "no longer": their own button
@@ -600,8 +618,7 @@ export function setTracksWaitingState(ctx, trackIds, tooltip, waiting) {
   for (const id of trackIds) {
     if (waiting) state.analysisWaitingTrackIds.add(id);
     else state.analysisWaitingTrackIds.delete(id);
-    patchLibraryRowByTrackId(ctx, id);
-    patchPlaylistRowByTrackId(ctx, id);
+    patchLocalRowsByTrackId(ctx, id);
   }
 }
 

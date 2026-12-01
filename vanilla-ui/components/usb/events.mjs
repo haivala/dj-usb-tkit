@@ -9,6 +9,7 @@ import { bindUsbAudioFormatEvents } from "./audio_formats.mjs";
 import { bindTrackSelection } from "../shared/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
+import { errorText } from "../../ui_utils.mjs";
 
 export function bindUsbEvents(ctx) {
   const {
@@ -205,7 +206,7 @@ export function bindUsbEvents(ctx) {
       const playlist = state.usbPlaylists.find((item) => String(item.id) === String(removeId));
       removeUsbPlaylist(playlist).catch((err) => {
         console.error(err);
-        emitStatus(err?.message || String(err));
+        emitStatus(errorText(err));
       });
       return;
     }
@@ -264,7 +265,7 @@ export function bindUsbEvents(ctx) {
     }
 
     await hydrateUsbTrackMetadata(track);
-    handleTrackAction({ action, track, origin: "usb", target, event, state, rowKey, ctx });
+    handleTrackAction({ action, track, origin: "usb", target, event, rowKey, ctx });
   });
 
   el.historyList.addEventListener("click", (event) => {
@@ -290,7 +291,7 @@ export function bindUsbEvents(ctx) {
     }
 
     await hydrateUsbTrackMetadata(track);
-    handleTrackAction({ action, track, origin: "usb", target, event, state, rowKey, ctx });
+    handleTrackAction({ action, track, origin: "usb", target, event, rowKey, ctx });
   });
 
   // The Export playlists page.

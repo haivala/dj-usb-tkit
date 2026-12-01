@@ -187,7 +187,6 @@
     "ui-library-empty-heading": "Add a music folder to get started",
     "ui-library-empty-import-mixxx": "Mixxx library",
     "ui-library-empty-import-rekordbox": "rekordbox library",
-    "ui-library-external-rekordbox-db": "External Library",
     "ui-library-filter-source-aria-label": "Filter source",
     "ui-library-folder-missing-aria-label": "Source folder missing",
     "ui-library-folder-missing-path-tooltip": "Folder missing. Click to relocate: {path}",

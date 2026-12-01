@@ -1,6 +1,7 @@
 import { transportIcon } from "../../track_table.mjs";
-import { isTransportButtonPlaying } from "../../playback_ui_state.mjs";
+import { isPlaybackTarget } from "../../playback_ui_state.mjs";
 import { t } from "../../ui_texts.mjs";
+import { errorText } from "../../ui_utils.mjs";
 
 export function toPlayableUrl(ctx, path) {
   const raw = String(path || "").trim();
@@ -15,7 +16,10 @@ export function toPlayableUrl(ctx, path) {
 export function updateTransportButtonsInDom(ctx, root = ctx.document) {
   const { state } = ctx;
   root.querySelectorAll(".transport-btn").forEach((btn) => {
-    const isPlaying = isTransportButtonPlaying(state, { rowKey: btn.dataset.rowKey, trackId: btn.dataset.id });
+    const isPlaying = isPlaybackTarget(state, {
+      rowKey: btn.dataset.rowKey,
+      trackIds: [btn.dataset.id, btn.dataset.localTrackId],
+    });
     btn.classList.toggle("is-playing", isPlaying);
     const label = t(isPlaying ? "ui-track-row-stop" : "ui-common-play");
     btn.setAttribute("aria-label", label);
@@ -300,15 +304,8 @@ export async function resolveLocalTrackIdAsync(ctx, track) {
 // id compare against the backend-resolved id the playback events / USB rows
 // carry -- no path or metadata scan over `state.tracks` (which is only the
 // loaded pages).
-export function isTrackCurrentlyPlaying(ctx, track) {
-  const { state } = ctx;
-  if (state.playbackPendingKind === "stop") return false;
-  if (state.playbackPendingKind === "play") {
-    return !!(state.playbackPendingTrackId && track?.id && state.playbackPendingTrackId === track.id);
-  }
-  if (!state.playbackActive) return false;
-  const rowId = String(track?.localTrackId || track?.id || "");
-  return !!rowId && !!state.playbackTrackId && state.playbackTrackId === rowId;
+export function isTrackCurrentlyPlaying(ctx, track, rowKey = "") {
+  return isPlaybackTarget(ctx.state, { rowKey, trackIds: [track?.id, track?.localTrackId] });
 }
 
 async function playResolvedTrack(ctx, track, origin, options, generation) {
@@ -372,7 +369,7 @@ async function playResolvedTrack(ctx, track, origin, options, generation) {
       emitStatus(playback?.paused ? t("ui-playback-paused") : playback?.playingText || "");
     } catch (err) {
       if (!isGenerationCurrent(state, generation)) return;
-      const message = err?.message || String(err);
+      const message = errorText(err);
       // `play_resolved_track` only raises NOT_FOUND when it can't resolve the
       // track to a playable path in the Library or the selected USB -- an
       // expected, soft outcome, not a failure.

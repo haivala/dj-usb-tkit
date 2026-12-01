@@ -4,7 +4,7 @@
 // says what each playlist holds, what it is on the stick and whether it can
 // be exported (`get_batch_export_overview`); the page keeps only the selection.
 import { t, tCount } from "../../ui_texts.mjs";
-import { cloneTemplate } from "../../ui_utils.mjs";
+import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { exportPlaylistsToUsb } from "./actions.mjs";
 
 function page(ctx) {
@@ -62,7 +62,7 @@ async function loadExportPlaylistsPage(ctx, preserveSelection) {
       .map((row) => row.playlistId)
       .filter((id) => !preserveSelection || selected.has(id) || !wasSelectable.has(id)));
   } catch (err) {
-    if (isCurrent()) ctx.emitStatus(t("ui-export-playlists-load-failed", { error: err?.message || String(err) }));
+    if (isCurrent()) ctx.emitStatus(t("ui-export-playlists-load-failed", { error: errorText(err) }));
   } finally {
     if (seq === current.loadSeq) {
       current.loading = false;

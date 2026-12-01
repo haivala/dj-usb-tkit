@@ -24,6 +24,7 @@ import {
   STORAGE_KEY_CUE_FOLLOW_GRID,
   STORAGE_KEY_CUE_METRONOME_MIX,
 } from "./settings_keys.mjs";
+import { errorText } from "./ui_utils.mjs";
 
 export async function hydrateAppVersionLabel(ctx) {
   const { el, tauriIsTauri, tauriGetVersion } = ctx;
@@ -195,7 +196,7 @@ export async function runDataMigrations(ctx) {
     ctx.pushEventLog({
       level: "warn",
       source: "startup",
-      message: error?.message || String(error)
+      message: errorText(error)
     });
     return null;
   }
@@ -282,8 +283,8 @@ export async function initApp(ctx) {
     hydrateAppVersionLabel(ctx),
     ctx.loadUsbDevices(),
     ctx.refreshLibrarySources(),
-    ctx.detectExternalRekordboxDb(),
-    ctx.detectExternalMixxxDb(),
+    ctx.detectExternalLibrary("rekordbox"),
+    ctx.detectExternalLibrary("mixxx"),
   ]);
   ctx.loadUsbRootFromStorage();
 
@@ -312,7 +313,7 @@ export async function initApp(ctx) {
     pushEventLog({
       level: "warn",
       source: "startup",
-      message: `Backend event listeners unavailable: ${error?.message || String(error)}`
+      message: `Backend event listeners unavailable: ${errorText(error)}`
     });
   }
 
@@ -350,7 +351,7 @@ export async function switchView(ctx, viewId) {
       await ctx.commitActivePlaylistSort(state.activeTab);
     } catch (err) {
       console.error(err);
-      ctx.emitStatus(err?.message || String(err));
+      ctx.emitStatus(errorText(err));
     }
   }
   state.activeTab = viewId;

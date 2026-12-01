@@ -1,4 +1,4 @@
-import { openExternalUrl, cloneTemplate } from "../../ui_utils.mjs";
+import { openExternalUrl, cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { normalizeAnalysisBpmRange } from "../library/actions.mjs";
 import { refreshUpdateCheck } from "../../update_check.mjs";
 import { t, uiLanguage, uiLanguageChoice, uiLanguages } from "../../ui_texts.mjs";
@@ -98,7 +98,7 @@ export function bindSettingsEvents(ctx) {
     el.settingsBackdrop.classList.remove("hidden");
     loadTranscodeFolder(ctx).catch(catchTranscodeFolderError);
   });
-  const catchTranscodeFolderError = (err) => ctx.emitStatus(err?.message || String(err));
+  const catchTranscodeFolderError = (err) => ctx.emitStatus(errorText(err));
   el.transcodeFolderChangeBtn.addEventListener("click", () => {
     (async () => {
       const picked = await ctx.invoke("pick_transcode_folder");
@@ -166,7 +166,7 @@ export function bindSettingsEvents(ctx) {
       const kept = state.exportPruneStale ? "mirror" : "additive";
       const input = el.exportSyncModeGroup.querySelector(`input[value="${kept}"]`);
       if (input) input.checked = true;
-      emitStatus(err?.message || String(err));
+      emitStatus(errorText(err));
       return;
     }
 
@@ -252,7 +252,7 @@ export function bindSettingsEvents(ctx) {
         await ctx.command("set_language", { language: select.value });
       } catch (err) {
         select.value = current;
-        emitStatus(err?.message || String(err));
+        emitStatus(errorText(err));
         return;
       }
       // The player is the backend's: it would play on with no control on screen.
@@ -324,7 +324,7 @@ export function bindSettingsEvents(ctx) {
       await command("download_essentia");
     } catch (err) {
       state.essentiaDownloading = false;
-      state.essentiaDownloadError = err?.message || String(err);
+      state.essentiaDownloadError = errorText(err);
       setProgress(false, 0, t("ui-common-idle"));
       renderEssentiaInstallRow(ctx);
     }
@@ -346,7 +346,7 @@ export function bindSettingsEvents(ctx) {
       renderEssentiaInstallRow(ctx);
       emitStatus(t("ui-settings-essentia-removed"));
     } catch (err) {
-      emitStatus(err?.message || String(err));
+      emitStatus(errorText(err));
     }
   });
 

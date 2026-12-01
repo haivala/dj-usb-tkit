@@ -6,6 +6,7 @@ import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
 import { convertTrackSelection } from "../shared/transcodes.mjs";
 import { bindTrackDragReorder } from "../shared/track_drag_reorder.mjs";
 import { bindTreeDragMove } from "../shared/tree_drag_move.mjs";
+import { errorText } from "../../ui_utils.mjs";
 
 export function bindPlaylistEvents(ctx) {
   const {
@@ -161,7 +162,7 @@ export function bindPlaylistEvents(ctx) {
       emitStatus(res.statusText);
     } catch (err) {
       console.error(err);
-      emitStatus(err?.message || String(err));
+      emitStatus(errorText(err));
     }
   };
 
@@ -207,7 +208,7 @@ export function bindPlaylistEvents(ctx) {
       const track = resolveRowActionTrack(playlistTracksCtl.view, actionTarget);
       if (!track) return;
       const rowKey = actionTarget?.closest(".track-grid-row")?.dataset?.playbackRow || null;
-      handleTrackAction({ action, track, origin: "local", target: actionTarget, event, state, rowKey, ctx });
+      handleTrackAction({ action, track, origin: "local", target: actionTarget, event, rowKey, ctx });
     }
   });
 

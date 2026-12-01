@@ -12,7 +12,7 @@
 // the rows around the viewport.
 
 import { t } from "../../ui_texts.mjs";
-import { cloneTemplate } from "../../ui_utils.mjs";
+import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { createDialogLifecycle } from "./dialog_lifecycle.mjs";
 import { bindListDragReorder } from "./list_drag_reorder.mjs";
 import { clearTrackSort, trackListControllerFor } from "../shell/actions.mjs";
@@ -130,7 +130,7 @@ export function createTrackColumnsDialogController(ctx) {
       data = await ctx.command("set_track_columns", { layout });
     } catch (err) {
       if (seq !== saveSeq) return;
-      ctx.emitStatus(err?.message || String(err));
+      ctx.emitStatus(errorText(err));
       if (dialog.isOpen() && ctx.state.trackColumns) render(ctx.state.trackColumns);
       return;
     }
@@ -161,7 +161,7 @@ export function createTrackColumnsDialogController(ctx) {
       try {
         data = await ctx.command("get_track_columns");
       } catch (err) {
-        ctx.emitStatus(err?.message || String(err));
+        ctx.emitStatus(errorText(err));
         return;
       }
       labels = new Map(data.columns.map((c) => [c.id, c.labelKey]));

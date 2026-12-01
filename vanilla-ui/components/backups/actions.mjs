@@ -1,6 +1,6 @@
 // USB DB backup snapshot list/restore/delete UI logic.
 
-import { cloneTemplate } from "../../ui_utils.mjs";
+import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { t } from "../../ui_texts.mjs";
 
 function showBackupsMessage(list, text) {
@@ -17,7 +17,7 @@ export async function renderBackups(ctx) {
     data = await command("list_usb_backups", { usbRoot: state.usbRoot });
   } catch (err) {
     el.backupsSummary.textContent = t("ui-backups-load-failed");
-    showBackupsMessage(el.backupsList, err?.message || String(err));
+    showBackupsMessage(el.backupsList, errorText(err));
     return;
   }
   applyBackups(ctx, data);
@@ -45,25 +45,33 @@ function applyBackups(ctx, data) {
   }));
 }
 
-export async function restoreUsbBackup(ctx, timestamp) {
+// Confirm, then run `commandName` on the backup at `timestamp`. The backend's
+// answer, or null when cancelled or failed (the list is then read again: some
+// of its files may be gone).
+async function runBackupCommand(ctx, timestamp, commandName, confirm) {
   const { state, command, openConfirmDialog, emitStatus } = ctx;
-  const backup = state.usbBackups.find((b) => b.timestamp === timestamp);
-  const confirmed = await openConfirmDialog({
-    title: t("ui-backups-restore-title"),
-    message: backup.restoreConfirmText,
-    confirmLabel: t("ui-backups-restore")
-  });
-  if (!confirmed) return;
-
+  if (!(await openConfirmDialog(confirm))) return null;
   let data;
   try {
-    data = await command("restore_usb_backup", { usbRoot: state.usbRoot, timestamp });
+    data = await command(commandName, { usbRoot: state.usbRoot, timestamp });
   } catch (err) {
-    emitStatus(err?.message || String(err));
+    emitStatus(errorText(err));
     await renderBackups(ctx);
-    return;
+    return null;
   }
   emitStatus(data.statusText);
+  return data;
+}
+
+const backupAt = (ctx, timestamp) => ctx.state.usbBackups.find((b) => b.timestamp === timestamp);
+
+export async function restoreUsbBackup(ctx, timestamp) {
+  const data = await runBackupCommand(ctx, timestamp, "restore_usb_backup", {
+    title: t("ui-backups-restore-title"),
+    message: backupAt(ctx, timestamp).restoreConfirmText,
+    confirmLabel: t("ui-backups-restore")
+  });
+  if (!data) return;
   // The restored files may no longer match the diagnostics report, lists or
   // player menu on screen. The same drive is still selected, so the lists read
   // again when their page opens.
@@ -75,24 +83,10 @@ export async function restoreUsbBackup(ctx, timestamp) {
 }
 
 export async function deleteUsbBackup(ctx, timestamp) {
-  const { state, command, openConfirmDialog, emitStatus } = ctx;
-  const backup = state.usbBackups.find((b) => b.timestamp === timestamp);
-  const confirmed = await openConfirmDialog({
+  const data = await runBackupCommand(ctx, timestamp, "delete_usb_backup", {
     title: t("ui-backups-delete-title"),
-    message: backup.deleteConfirmText,
+    message: backupAt(ctx, timestamp).deleteConfirmText,
     confirmLabel: t("ui-common-delete")
   });
-  if (!confirmed) return;
-
-  let data;
-  try {
-    data = await command("delete_usb_backup", { usbRoot: state.usbRoot, timestamp });
-  } catch (err) {
-    emitStatus(err?.message || String(err));
-    // Some of its files may be gone: show the list as it is now.
-    await renderBackups(ctx);
-    return;
-  }
-  emitStatus(data.statusText);
-  applyBackups(ctx, data.backups);
+  if (data) applyBackups(ctx, data.backups);
 }

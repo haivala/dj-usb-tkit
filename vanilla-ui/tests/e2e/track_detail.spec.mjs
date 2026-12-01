@@ -1,6 +1,12 @@
 import { test, expect, openUsb, uiTextCheck, useTestLanguage } from "./coverage-fixture.mjs";
 
 // `playlist`: the track is also in an app playlist, "My Set".
+// The recorded calls of `command` (`window.__calls`), oldest first.
+const callsTo = (page, command) =>
+  page.evaluate((command) => window.__calls.filter((c) => c.command === command), command);
+// What each Play asked for (`play_resolved_track` requests), oldest first.
+const playRequests = async (page) => (await callsTo(page, "play_resolved_track")).map((c) => c.request);
+
 function installTrackDetailMock(page, opts = {}) {
   return page.addInitScript((opts) => {
     const backend = window.__e2eBackend;
@@ -384,8 +390,6 @@ test("cue editor page and playback hand-off", async ({ page }) => {
   await closeEditor(page);
   // Opening the editor while another track plays stops that track.
   {
-    const calls = (command) =>
-      page.evaluate((command) => window.__calls.filter((c) => c.command === command), command);
     const rows = page.locator("#libraryTableBody .track-grid-row");
     await expect(rows).toHaveCount(2);
     const other = rows.filter({ hasText: "Other Track" });
@@ -401,7 +405,7 @@ test("cue editor page and playback hand-off", async ({ page }) => {
 
     await rows.filter({ hasText: "Cue Track" }).locator('[data-action="edit-track-detail"]').click();
     await expect(page.locator("#trackDetailView")).toBeVisible();
-    await expect.poll(async () => (await calls("stop_playback_native")).length).toBe(1);
+    await expect.poll(async () => (await callsTo(page, "stop_playback_native")).length).toBe(1);
     await expect(page.locator("#trackDetailPlayPause")).toHaveAttribute("aria-label", "Play");
     await expect(other.locator(".waveform")).not.toHaveClass(/is-playing/);
   }
@@ -410,8 +414,6 @@ test("cue editor page and playback hand-off", async ({ page }) => {
   // Opening the editor on the track already playing from its row shows it playing, and hands it
   // back on close.
   {
-    const calls = (command) =>
-      page.evaluate((command) => window.__calls.filter((c) => c.command === command), command);
     const row = page.locator("#libraryTableBody .track-grid-row").first();
 
     await row.locator('[data-action="play-library"]').click();
@@ -425,13 +427,13 @@ test("cue editor page and playback hand-off", async ({ page }) => {
     await expect(btn).toHaveAttribute("aria-label", "Pause");
     await expect(page.locator("#trackDetailWaveform")).toHaveClass(/is-playing/);
     await expect.poll(() => modalPlayheadMs(page)).toBeGreaterThan(300);
-    expect(await calls("play_resolved_track")).toHaveLength(1);
-    expect(await calls("stop_playback_native")).toHaveLength(0);
+    expect(await callsTo(page, "play_resolved_track")).toHaveLength(1);
+    expect(await callsTo(page, "stop_playback_native")).toHaveLength(0);
 
     // Pause works on the adopted playback.
     await btn.click();
     await expect(btn).toHaveAttribute("aria-label", "Play");
-    expect(await calls("pause_playback_native")).toHaveLength(1);
+    expect(await callsTo(page, "pause_playback_native")).toHaveLength(1);
     await btn.click();
     await expect(btn).toHaveAttribute("aria-label", "Pause");
 
@@ -439,7 +441,7 @@ test("cue editor page and playback hand-off", async ({ page }) => {
     await page.locator("#trackDetailCloseBtn").click();
     await expect(page.locator("#trackDetailView")).toBeHidden();
     await expect(row.locator(".waveform")).toHaveClass(/is-playing/);
-    expect(await calls("stop_playback_native")).toHaveLength(0);
+    expect(await callsTo(page, "stop_playback_native")).toHaveLength(0);
 
     // A click elsewhere in the playing row keeps it playing; another row's
     // play switches to that row; a click away from any row stops it.
@@ -795,7 +797,7 @@ test("cue list, zoom and pads", async ({ page }) => {
     const totalTime = page.locator("#trackDetailTotalTime");
     await expect(zoomRange).toBeVisible();
     await expect(zoomRange).toHaveClass(/is-zoomed/);
-    await expect(zoomRange).toHaveText("0:00–1:53");
+    await expect(zoomRange).toHaveText("0:00–1:52");
     await expect(totalTime).toHaveText("3:00");
     const wfBox = await page.locator("#trackDetailWaveform").boundingBox();
     const rangeBox = await zoomRange.boundingBox();
@@ -925,15 +927,13 @@ test("cue editor keyboard", async ({ page }) => {
   // Keyboard: Space plays/pauses (never presses the focused Save), C adds a cue, 1–8 jump, ←/→ move
   // the selected cue.
   {
-    const calls = (command) =>
-      page.evaluate((command) => window.__calls.filter((c) => c.command === command), command);
     await expect(page.locator("#trackDetailSaveBtn")).toBeFocused();
 
     await page.keyboard.press("Space");
-    await expect.poll(async () => (await calls("play_resolved_track")).length).toBe(1);
+    await expect.poll(async () => (await callsTo(page, "play_resolved_track")).length).toBe(1);
     await page.keyboard.press("Space");
-    await expect.poll(async () => (await calls("pause_playback_native")).length).toBe(1);
-    expect(await calls("save_track_analysis_edits")).toHaveLength(0);
+    await expect.poll(async () => (await callsTo(page, "pause_playback_native")).length).toBe(1);
+    expect(await callsTo(page, "save_track_analysis_edits")).toHaveLength(0);
     await expect(page.locator("#trackDetailView")).toBeVisible();
 
     // C: a cue at the paused spot (on the nearest beat, Q is on), selected.
@@ -946,8 +946,8 @@ test("cue editor keyboard", async ({ page }) => {
     // The new cue sits near the start, so it is A; 3 jumps to the 90 s cue
     // (now C, at 90 s of 180 s) and selects it.
     await page.keyboard.press("3");
-    await expect.poll(async () => (await calls("play_resolved_track")).length).toBe(2);
-    expect((await calls("play_resolved_track"))[1].request.startRatio).toBeCloseTo(0.5, 3);
+    await expect.poll(async () => (await callsTo(page, "play_resolved_track")).length).toBe(2);
+    expect((await callsTo(page, "play_resolved_track"))[1].request.startRatio).toBeCloseTo(0.5, 3);
     const selectedPos = page.locator("#trackDetailCueList .cue-row.is-selected .cue-row-pos");
     await expect(selectedPos).toHaveText("1:30.000");
 
@@ -970,20 +970,18 @@ test("cue editor keyboard", async ({ page }) => {
   {
     await expect(page.locator("#trackDetailCueList .cue-row")).toHaveCount(2);
 
-    const playCalls = () =>
-      page.evaluate(() => window.__calls.filter((c) => c.command === "play_resolved_track"));
 
     await page.locator("#trackDetailCueList .cue-row", { hasText: "1:30.000" }).locator(".cue-row-play").click();
-    await expect.poll(async () => (await playCalls()).length).toBe(1);
-    expect((await playCalls()).at(-1).request.startRatio).toBeCloseTo(90000 / 180000, 2);
+    await expect.poll(async () => (await callsTo(page, "play_resolved_track")).length).toBe(1);
+    expect((await callsTo(page, "play_resolved_track")).at(-1).request.startRatio).toBeCloseTo(90000 / 180000, 2);
 
     // Playing, the marker scrolls with the waveform; paused, it holds still
     // right under the centred playhead and is still clickable there.
     await page.locator("#trackDetailPlayPause").click();
     await expect(page.locator("#trackDetailPlayPause")).toHaveAttribute("aria-label", "Play");
     await page.locator("#trackDetailCueMarkers .cue-marker").nth(1).click();
-    await expect.poll(async () => (await playCalls()).length).toBe(2);
-    expect((await playCalls()).at(-1).request.startRatio).toBeCloseTo(90000 / 180000, 2);
+    await expect.poll(async () => (await callsTo(page, "play_resolved_track")).length).toBe(2);
+    expect((await callsTo(page, "play_resolved_track")).at(-1).request.startRatio).toBeCloseTo(90000 / 180000, 2);
   }
 });
 
@@ -1850,14 +1848,12 @@ test("cue editor playback", async ({ page }) => {
   await openCueEditor(page, { quantize: false, tauriEvents: true });
   {
     const btn = page.locator("#trackDetailPlayPause");
-    const calls = (command) =>
-      page.evaluate((command) => window.__calls.filter((c) => c.command === command), command);
 
     // Nothing loaded yet: Play starts at the left edge of the visible window (0 s).
     await expect(btn).toHaveAttribute("aria-label", "Play");
     await btn.click();
-    await expect.poll(async () => (await calls("play_resolved_track")).length).toBe(1);
-    expect((await calls("play_resolved_track"))[0].request.startRatio).toBe(0);
+    await expect.poll(async () => (await callsTo(page, "play_resolved_track")).length).toBe(1);
+    expect((await callsTo(page, "play_resolved_track"))[0].request.startRatio).toBe(0);
     await expect(btn).toHaveAttribute("aria-label", "Pause");
     await expect.poll(() => modalPlayheadMs(page)).toBeGreaterThan(200);
     // Playing, the playhead stays in the middle and the waveform scrolls under
@@ -1870,9 +1866,9 @@ test("cue editor playback", async ({ page }) => {
     // Pause goes to the backend -- not a stop + replay.
     await btn.click();
     await expect(btn).toHaveAttribute("aria-label", "Play");
-    expect(await calls("pause_playback_native")).toHaveLength(1);
-    expect(await calls("stop_playback_native")).toHaveLength(0);
-    expect(await calls("play_resolved_track")).toHaveLength(1);
+    expect(await callsTo(page, "pause_playback_native")).toHaveLength(1);
+    expect(await callsTo(page, "stop_playback_native")).toHaveLength(0);
+    expect(await callsTo(page, "play_resolved_track")).toHaveLength(1);
     await expect(page.locator("#trackDetailWaveform")).toHaveClass(/is-paused/);
     await expect(page.locator("#trackDetailPlayhead")).toBeVisible();
 
@@ -1885,17 +1881,15 @@ test("cue editor playback", async ({ page }) => {
     // "+ Hot cue" while paused lands at the paused spot, not at 0.
     await page.locator("#trackDetailAddCue").click();
     await page.locator("#trackDetailSaveBtn").click();
-    const saveCall = (await calls("save_track_analysis_edits"))[0];
+    const saveCall = (await callsTo(page, "save_track_analysis_edits"))[0];
     expect(Math.abs(saveCall.request.cues[0].positionMs - pausedMs)).toBeLessThan(50);
     // Leaving the editor still releases the paused track.
-    await expect.poll(async () => (await calls("stop_playback_native")).length).toBe(1);
+    await expect.poll(async () => (await callsTo(page, "stop_playback_native")).length).toBe(1);
   }
 
   await reopen(page);
   {
     const btn = page.locator("#trackDetailPlayPause");
-    const calls = (command) =>
-      page.evaluate((command) => window.__calls.filter((c) => c.command === command), command);
 
     await btn.click();
     await expect(btn).toHaveAttribute("aria-label", "Pause");
@@ -1906,8 +1900,8 @@ test("cue editor playback", async ({ page }) => {
 
     await btn.click();
     await expect(btn).toHaveAttribute("aria-label", "Pause");
-    expect(await calls("resume_playback_native")).toHaveLength(1);
-    expect(await calls("play_resolved_track")).toHaveLength(1);
+    expect(await callsTo(page, "resume_playback_native")).toHaveLength(1);
+    expect(await callsTo(page, "play_resolved_track")).toHaveLength(1);
     await expect(page.locator("#trackDetailWaveform")).not.toHaveClass(/is-paused/);
     // The playhead carries on from the paused spot.
     await expect.poll(() => modalPlayheadMs(page)).toBeGreaterThan(pausedMs);
@@ -1917,10 +1911,6 @@ test("cue editor playback", async ({ page }) => {
   await reopen(page);
   {
     const btn = page.locator("#trackDetailPlayPause");
-    const playCalls = () =>
-      page.evaluate(() =>
-        window.__calls.filter((c) => c.command === "play_resolved_track").map((c) => c.request)
-      );
 
     await btn.click();
     await expect(btn).toHaveAttribute("aria-label", "Pause");
@@ -1937,8 +1927,8 @@ test("cue editor playback", async ({ page }) => {
     await expect(btn).toHaveAttribute("aria-label", "Play");
 
     await btn.click();
-    await expect.poll(async () => (await playCalls()).length).toBe(2);
-    expect((await playCalls())[1].startRatio).toBe(0);
+    await expect.poll(async () => (await playRequests(page)).length).toBe(2);
+    expect((await playRequests(page))[1].startRatio).toBe(0);
   }
 
   await reopen(page);
@@ -1946,17 +1936,13 @@ test("cue editor playback", async ({ page }) => {
     const wf = page.locator("#trackDetailWaveform");
     const btn = page.locator("#trackDetailPlayPause");
     const playhead = page.locator("#trackDetailPlayhead");
-    const playCalls = () =>
-      page.evaluate(() =>
-        window.__calls.filter((c) => c.command === "play_resolved_track").map((c) => c.request)
-      );
     const wfBox = await wf.boundingBox();
     const viewMs = 112500; // the default 60-bar view starts at 0
 
     // A click loads the track paused at that spot: playhead there, no audio.
     await wf.click({ position: { x: wfBox.width * 0.4, y: 100 } });
-    await expect.poll(async () => (await playCalls()).length).toBe(1);
-    const [placed] = await playCalls();
+    await expect.poll(async () => (await playRequests(page)).length).toBe(1);
+    const [placed] = await playRequests(page);
     expect(placed.startPaused).toBe(true);
     expect(Math.abs(placed.startRatio * 180000 - 0.4 * viewMs)).toBeLessThan(500);
     await expect(wf).toHaveClass(/is-paused/);
@@ -1966,12 +1952,12 @@ test("cue editor playback", async ({ page }) => {
     // Play carries on from there (a resume, not a new load).
     await btn.click();
     await expect(btn).toHaveAttribute("aria-label", "Pause");
-    expect(await playCalls()).toHaveLength(1);
+    expect(await playRequests(page)).toHaveLength(1);
 
     // A click while playing jumps there and keeps playing.
     await wf.click({ position: { x: wfBox.width * 0.2, y: 100 } });
-    await expect.poll(async () => (await playCalls()).length).toBe(2);
-    expect((await playCalls())[1].startPaused).toBe(false);
+    await expect.poll(async () => (await playRequests(page)).length).toBe(2);
+    expect((await playRequests(page))[1].startPaused).toBe(false);
     await expect(btn).toHaveAttribute("aria-label", "Pause");
 
     // Paused, the playhead sits in the middle; dragging the waveform moves it
@@ -1988,25 +1974,25 @@ test("cue editor playback", async ({ page }) => {
     const startMs = await modalPlayheadMs(page);
     const y = wfBox.y + 100;
     const x0 = wfBox.x + wfBox.width * 0.6;
-    const before = (await playCalls()).length;
+    const before = (await playRequests(page)).length;
     await page.mouse.move(x0, y);
     await page.mouse.down();
     await page.mouse.move(x0 - wfBox.width * 0.1, y, { steps: 8 });
-    await expect.poll(async () => (await playCalls()).length).toBeGreaterThan(before);
-    expect((await playCalls()).slice(before)[0].startPaused).toBe(false);
+    await expect.poll(async () => (await playRequests(page)).length).toBeGreaterThan(before);
+    expect((await playRequests(page)).slice(before)[0].startPaused).toBe(false);
     // Resting: paused at the spot dragged under the playhead.
-    await expect.poll(async () => (await playCalls()).at(-1).startPaused).toBe(true);
-    expect(Math.abs((await playCalls()).at(-1).startRatio * 180000 - (startMs + 0.1 * viewMs))).toBeLessThan(500);
+    await expect.poll(async () => (await playRequests(page)).at(-1).startPaused).toBe(true);
+    expect(Math.abs((await playRequests(page)).at(-1).startRatio * 180000 - (startMs + 0.1 * viewMs))).toBeLessThan(500);
     await expect(wf).toHaveClass(/is-paused/);
     await centred();
     // Moving again plays again.
-    const beforeMove = (await playCalls()).length;
+    const beforeMove = (await playRequests(page)).length;
     await page.mouse.move(x0 - wfBox.width * 0.3, y, { steps: 4 });
-    await expect.poll(async () => (await playCalls()).length).toBeGreaterThan(beforeMove);
-    expect((await playCalls())[beforeMove].startPaused).toBe(false);
+    await expect.poll(async () => (await playRequests(page)).length).toBeGreaterThan(beforeMove);
+    expect((await playRequests(page))[beforeMove].startPaused).toBe(false);
     await page.mouse.up();
-    await expect.poll(async () => (await playCalls()).at(-1).startPaused).toBe(true);
-    expect(Math.abs((await playCalls()).at(-1).startRatio * 180000 - (startMs + 0.3 * viewMs))).toBeLessThan(500);
+    await expect.poll(async () => (await playRequests(page)).at(-1).startPaused).toBe(true);
+    expect(Math.abs((await playRequests(page)).at(-1).startRatio * 180000 - (startMs + 0.3 * viewMs))).toBeLessThan(500);
     await expect(wf).toHaveClass(/is-paused/);
     await expect(btn).toHaveAttribute("aria-label", "Play");
     await centred();

@@ -1,10 +1,11 @@
+import { errorText } from "../../ui_utils.mjs";
 export function bindEventLogEvents(ctx) {
   const { el, eventLogStore, renderEventLog } = ctx;
 
   el.eventLogBtn.addEventListener("click", () => {
     ctx.switchView("event-log").catch((err) => {
       console.error(err);
-      ctx.emitStatus(err.message || String(err));
+      ctx.emitStatus(errorText(err));
     });
   });
 

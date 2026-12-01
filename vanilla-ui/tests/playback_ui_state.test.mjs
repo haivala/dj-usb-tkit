@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isTransportButtonPlaying, shouldToggleStop } from "../playback_ui_state.mjs";
+import { isPlaybackTarget } from "../playback_ui_state.mjs";
 
 test("USB row stays active when playback was redirected to local track id", () => {
   const state = {
@@ -9,55 +9,30 @@ test("USB row stays active when playback was redirected to local track id", () =
     playbackTrackId: "local-123",
   };
 
-  const activeUsbButton = isTransportButtonPlaying(state, { rowKey: "usb:741", trackId: "741" });
-  const inactiveOtherButton = isTransportButtonPlaying(state, { rowKey: "usb:742", trackId: "742" });
-
-  assert.equal(activeUsbButton, true);
-  assert.equal(inactiveOtherButton, false);
+  assert.equal(isPlaybackTarget(state, { rowKey: "usb:741", trackIds: ["741"] }), true);
+  assert.equal(isPlaybackTarget(state, { rowKey: "usb:742", trackIds: ["742"] }), false);
 });
 
-test("falls back to track id when row key is missing", () => {
+test("falls back to the track ids when the row key doesn't match", () => {
   const state = {
     playbackActive: true,
     playbackRowKey: "",
     playbackTrackId: "local-22",
   };
 
-  assert.equal(isTransportButtonPlaying(state, { rowKey: "", trackId: "local-22" }), true);
-  assert.equal(isTransportButtonPlaying(state, { rowKey: "", trackId: "local-23" }), false);
+  assert.equal(isPlaybackTarget(state, { rowKey: "", trackIds: ["local-22"] }), true);
+  assert.equal(isPlaybackTarget(state, { rowKey: "", trackIds: ["local-23"] }), false);
+  assert.equal(isPlaybackTarget(state, { rowKey: "usb:5", trackIds: ["5", "local-22"] }), true);
 });
 
-test("shouldToggleStop uses row key first", () => {
-  const state = {
-    playbackActive: true,
-    playbackRowKey: "usb:11",
-    playbackTrackId: "local-11",
-  };
-
-  assert.equal(shouldToggleStop(state, "usb:11", false), true);
-  assert.equal(shouldToggleStop(state, "usb:12", false), false);
-});
-
-test("shouldToggleStop falls back to currently-playing track check", () => {
-  const state = {
-    playbackActive: true,
-    playbackRowKey: "",
-    playbackTrackId: "local-11",
-  };
-
-  assert.equal(shouldToggleStop(state, "", true), true);
-  assert.equal(shouldToggleStop(state, "", false), false);
-});
-
-test("inactive playback never marks button playing or stop", () => {
+test("inactive playback never marks a row playing", () => {
   const state = {
     playbackActive: false,
     playbackRowKey: "usb:9",
     playbackTrackId: "local-9",
   };
 
-  assert.equal(isTransportButtonPlaying(state, { rowKey: "usb:9", trackId: "local-9" }), false);
-  assert.equal(shouldToggleStop(state, "usb:9", true), false);
+  assert.equal(isPlaybackTarget(state, { rowKey: "usb:9", trackIds: ["local-9"] }), false);
 });
 
 test("a pending stop immediately reads as not-playing even while playbackActive is still true", () => {
@@ -68,8 +43,7 @@ test("a pending stop immediately reads as not-playing even while playbackActive 
     playbackPendingKind: "stop",
   };
 
-  assert.equal(isTransportButtonPlaying(state, { rowKey: "row:1", trackId: "local-1" }), false);
-  assert.equal(shouldToggleStop(state, "row:1", true), false);
+  assert.equal(isPlaybackTarget(state, { rowKey: "row:1", trackIds: ["local-1"] }), false);
 });
 
 test("a pending play immediately reads as playing for its target row before playbackActive flips", () => {
@@ -82,8 +56,11 @@ test("a pending play immediately reads as playing for its target row before play
     playbackPendingTrackId: "local-2",
   };
 
-  assert.equal(isTransportButtonPlaying(state, { rowKey: "row:2", trackId: "local-2" }), true);
-  assert.equal(isTransportButtonPlaying(state, { rowKey: "row:3", trackId: "local-3" }), false);
-  assert.equal(shouldToggleStop(state, "row:2", false), true);
-  assert.equal(shouldToggleStop(state, "row:3", false), false);
+  assert.equal(isPlaybackTarget(state, { rowKey: "row:2", trackIds: ["local-2"] }), true);
+  assert.equal(isPlaybackTarget(state, { rowKey: "row:3", trackIds: ["local-3"] }), false);
+  assert.equal(isPlaybackTarget(state, { rowKey: "", trackIds: ["local-2"] }), true);
+});
+
+test("empty ids never match an empty playback id", () => {
+  assert.equal(isPlaybackTarget({ playbackActive: true }, { rowKey: "", trackIds: ["", undefined] }), false);
 });

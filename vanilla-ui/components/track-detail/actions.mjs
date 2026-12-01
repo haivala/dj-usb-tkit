@@ -22,7 +22,8 @@ import {
   saveUsbMetadataEdits,
   toggledRating,
 } from "../shared/track_metadata_edits.mjs";
-import { cloneTemplate } from "../../ui_utils.mjs";
+import { cloneTemplate, errorText } from "../../ui_utils.mjs";
+import { formatDurationMs } from "../../track_utils.mjs";
 import { coverElement, markLastEditedRow } from "../../track_table.mjs";
 import { coverUrl, attachCoverFallbackHandlers } from "../library/actions.mjs";
 import { t } from "../../ui_texts.mjs";
@@ -101,11 +102,6 @@ function formatMs(ms) {
   return `${m}:${String(s).padStart(2, "0")}.${String(total % 1000).padStart(3, "0")}`;
 }
 
-// m:ss, for the zoom-range readout (no centiseconds — it's a coarse orientation cue).
-function formatClock(ms) {
-  const total = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-}
 
 let tempIdSeq = 0;
 
@@ -780,7 +776,7 @@ export function createTrackDetailController(el, prefs = {}) {
       if (open) renderView();
       return;
     }
-    scrollView();
+    renderView({ scrolling: true });
     playheadRafHandle = raf(playheadTick);
   }
 
@@ -904,7 +900,7 @@ export function createTrackDetailController(el, prefs = {}) {
     const total = el.trackDetailTotalTime;
     if (total) {
       total.hidden = !dur;
-      total.textContent = dur ? formatClock(dur) : "";
+      total.textContent = dur ? formatDurationMs(dur) : "";
     }
     if (!dur) {
       out.hidden = true;
@@ -912,28 +908,19 @@ export function createTrackDetailController(el, prefs = {}) {
     }
     out.hidden = false;
     out.textContent = zoomed
-      ? `${formatClock(Math.max(0, working.view.startMs))}–${formatClock(Math.min(dur, working.view.endMs))}`
+      ? `${formatDurationMs(Math.max(0, working.view.startMs))}–${formatDurationMs(Math.min(dur, working.view.endMs))}`
       : t("ui-track-detail-whole-track");
   }
 
-  function renderView() {
+  /// Draw the view. `scrolling`: one playback frame -- the waveform scrolls
+  /// under the centred playhead and the markers only move (see `positionMarkers`).
+  function renderView({ scrolling = false } = {}) {
     if (!open) return;
-    if (playheadLocked()) centerOnPlayhead();
+    if (scrolling || playheadLocked()) centerOnPlayhead();
     renderWaveform();
     renderBeatgrid();
-    renderMarkers();
-    positionModalPlayhead();
-    renderZoomHint();
-    renderPlayPause();
-  }
-
-  /// One playback frame: the waveform scrolls under the centred playhead.
-  function scrollView() {
-    if (!open) return;
-    centerOnPlayhead();
-    renderWaveform();
-    renderBeatgrid();
-    positionMarkers();
+    if (scrolling) positionMarkers();
+    else renderMarkers();
     positionModalPlayhead();
     renderZoomHint();
     renderPlayPause();
@@ -1719,12 +1706,81 @@ export function createAppTrackDetailController(ctx) {
   });
 }
 
+/// The editor's track detail from `commandName`, or null (and why, on the
+/// status line) when it can't be read or the track has no detail waveform yet.
+async function fetchTrackDetail(ctx, commandName, args) {
+  let detail;
+  try {
+    detail = await ctx.command(commandName, args);
+  } catch (err) {
+    ctx.emitStatus(t("ui-track-detail-open-failed", { error: err.message }));
+    return null;
+  }
+  if (!detail.detailWaveform) {
+    ctx.emitStatus(t("ui-track-detail-analyze-first"));
+    return null;
+  }
+  return detail;
+}
+
+/// Open the editor on `shown` (the track the view shows) with the backend's
+/// `detail`. Resolves to the edits to save, or null when cancelled.
+function openTrackDetailDialog(ctx, shown, detail, { coverSrc, rowKey }) {
+  return ctx.trackDetailDialog.open({
+    track: { ...shown, detailWaveform: detail.detailWaveform },
+    firstBeatMs: detail.firstBeatMs,
+    cues: detail.cues,
+    durationMs: shown?.durationMs,
+    bpm: shown?.bpm,
+    key: shown?.key,
+    keyOptions: detail.keyOptions,
+    maxHotCues: detail.maxHotCues,
+    genre: detail.genre,
+    rating: detail.rating,
+    releaseDate: detail.releaseDate,
+    genreOptions: detail.genreOptions,
+    coverSrc,
+    rowKey,
+  });
+}
+
+/// Save the editor's `payload`: the cue / beat-grid / BPM / key part with
+/// `analysisCommand`, the genre / rating / release-date part with
+/// `saveMetadata`. A metadata-only edit leaves the analysis alone; a failed
+/// analysis save stops there.
+async function saveTrackDetailEdits(ctx, payload, { analysisCommand, analysisArgs, saveMetadata }) {
+  const { emitStatus } = ctx;
+  const metadataEdited = Object.keys(payload.metadataEdits || {}).length > 0;
+  if (payload.analysisEdited || !metadataEdited) {
+    try {
+      const saved = await ctx.command(analysisCommand, analysisArgs);
+      emitStatus(saved.statusText);
+      // The edited track's rows, and on a USB save the library track the
+      // backend also wrote (it resolves that one itself) with the app
+      // playlists holding it.
+      ctx.showTrackRow(saved.track);
+      ctx.showTrackRow(saved.localTrack);
+    } catch (err) {
+      emitStatus(errorText(err));
+      return;
+    }
+  }
+  if (metadataEdited) {
+    try {
+      const saved = await saveMetadata(payload.metadataEdits);
+      if (!payload.analysisEdited) emitStatus(saved.statusText);
+    } catch (err) {
+      emitStatus(errorText(err));
+    }
+  }
+}
+
 /// Open the editor for a track from a USB view (playlists or history): fetch the
 /// detail straight off the on-device ANLZ bundle and, on Save, write the edit
 /// onto that USB *and* into the local master. The USB must be connected — a
 /// not-connected row is blocked here, never silently downgraded to local-only.
 async function openUsbTrackDetail(ctx, track, { rowKey = null } = {}) {
-  const { command, trackDetailDialog, emitStatus, state } = ctx;
+  const { emitStatus, state } = ctx;
 
   if (!state?.usbRootValid || !state?.usbRoot) {
     emitStatus(t("ui-track-detail-connect-usb-first"));
@@ -1736,38 +1792,13 @@ async function openUsbTrackDetail(ctx, track, { rowKey = null } = {}) {
     return;
   }
 
-  let detail;
-  try {
-    detail = await command("get_usb_track_detail", {
-      usbRoot: state.usbRoot,
-      usbAnalysisPathRaw,
-      usbMediaPathRaw: track.usbMediaPath || null,
-    });
-  } catch (err) {
-    emitStatus(t("ui-track-detail-open-failed", { error: err.message }));
-    return;
-  }
-  if (!detail.detailWaveform) {
-    emitStatus(t("ui-track-detail-analyze-first"));
-    return;
-  }
-
-  const payload = await trackDetailDialog.open({
-    track: { ...track, detailWaveform: detail.detailWaveform },
-    firstBeatMs: detail.firstBeatMs,
-    cues: detail.cues,
-    durationMs: track.durationMs,
-    bpm: track.bpm,
-    key: track.key,
-    keyOptions: detail.keyOptions,
-    maxHotCues: detail.maxHotCues,
-    genre: detail.genre,
-    rating: detail.rating,
-    releaseDate: detail.releaseDate,
-    genreOptions: detail.genreOptions,
-    coverSrc: coverUrl(track),
-    rowKey,
+  const detail = await fetchTrackDetail(ctx, "get_usb_track_detail", {
+    usbRoot: state.usbRoot,
+    usbAnalysisPathRaw,
+    usbMediaPathRaw: track.usbMediaPath || null,
   });
+  if (!detail) return;
+  const payload = await openTrackDetailDialog(ctx, track, detail, { coverSrc: coverUrl(track), rowKey });
   if (!payload) return;
 
   // A running job blocks USB changes (an export, diagnostics, another save):
@@ -1777,26 +1808,9 @@ async function openUsbTrackDetail(ctx, track, { rowKey = null } = {}) {
     await ctx.whenActionUnblocked("usb");
   }
 
-  // A genre / rating / release-date-only edit leaves the analysis files, BPM and key alone.
-  const metadataEdited = Object.keys(payload.metadataEdits || {}).length > 0;
-  if (payload.analysisEdited || !metadataEdited) {
-    if (!(await saveUsbAnalysisEdits(ctx, track, usbAnalysisPathRaw, payload))) return;
-  }
-  if (metadataEdited) {
-    try {
-      const saved = await saveUsbMetadataEdits(ctx, [track], payload.metadataEdits);
-      if (!payload.analysisEdited) emitStatus(saved.statusText);
-    } catch (err) {
-      emitStatus(err?.message || String(err));
-    }
-  }
-}
-
-/// The cue / beat-grid / BPM / key part of a USB save. False when it failed.
-async function saveUsbAnalysisEdits(ctx, track, usbAnalysisPathRaw, payload) {
-  const { command, emitStatus, state } = ctx;
-  try {
-    const saved = await command("save_usb_track_analysis_edits", {
+  await saveTrackDetailEdits(ctx, payload, {
+    analysisCommand: "save_usb_track_analysis_edits",
+    analysisArgs: {
       usbRoot: state.usbRoot,
       usbAnalysisPathRaw,
       usbMediaPathRaw: track.usbMediaPath,
@@ -1806,101 +1820,46 @@ async function saveUsbAnalysisEdits(ctx, track, usbAnalysisPathRaw, payload) {
       firstBeatMs: payload.firstBeatMs,
       cues: payload.cuesEdited ? payload.cues : null,
       localTrackId: track.localTrackId || null,
-    });
-    emitStatus(saved.statusText);
-    // Every loaded USB row of this file, and the library track the backend
-    // also wrote (it resolves that one itself), with the app playlists
-    // holding it.
-    ctx.showTrackRow(saved.track);
-    ctx.showTrackRow(saved.localTrack);
-    return true;
-  } catch (err) {
-    emitStatus(err?.message || String(err));
-    return false;
-  }
+    },
+    saveMetadata: (edits) => saveUsbMetadataEdits(ctx, [track], edits),
+  });
 }
 
 /// Open the editor for a track: resolve to a local id, fetch detail, and on Save
 /// persist the edits.
 export async function openTrackDetail(ctx, track, opts = {}) {
-  const { command, resolveLocalTrackIdAsync, trackDetailDialog, emitStatus } = ctx;
-
   if (track?.origin === "usb") {
     return openUsbTrackDetail(ctx, track, opts);
   }
 
   let localId = null;
   try {
-    localId = await resolveLocalTrackIdAsync(track);
+    localId = await ctx.resolveLocalTrackIdAsync(track);
   } catch {
     localId = null;
   }
   if (!localId) {
-    emitStatus(t("ui-track-detail-analyze-first"));
+    ctx.emitStatus(t("ui-track-detail-analyze-first"));
     return;
   }
 
-  let detail;
-  try {
-    detail = await command("get_track_detail", { trackId: localId });
-  } catch (err) {
-    emitStatus(t("ui-track-detail-open-failed", { error: err.message }));
-    return;
-  }
-  if (!detail.detailWaveform) {
-    emitStatus(t("ui-track-detail-analyze-first"));
-    return;
-  }
-
-  const payload = await trackDetailDialog.open({
-    track: { ...detail.track, detailWaveform: detail.detailWaveform },
-    firstBeatMs: detail.firstBeatMs,
-    cues: detail.cues,
-    durationMs: detail.track?.durationMs,
-    bpm: detail.track?.bpm,
-    key: detail.track?.key,
-    keyOptions: detail.keyOptions,
-    maxHotCues: detail.maxHotCues,
-    genre: detail.genre,
-    rating: detail.rating,
-    releaseDate: detail.releaseDate,
-    genreOptions: detail.genreOptions,
+  const detail = await fetchTrackDetail(ctx, "get_track_detail", { trackId: localId });
+  if (!detail) return;
+  const payload = await openTrackDetailDialog(ctx, detail.track, detail, {
     coverSrc: coverUrl(track),
     rowKey: opts.rowKey || null,
   });
   if (!payload) return;
 
-  // A genre / rating / release-date-only edit leaves the beat grid, BPM and key alone.
-  const metadataEdited = Object.keys(payload.metadataEdits || {}).length > 0;
-  if (payload.analysisEdited || !metadataEdited) {
-    if (!(await saveLocalAnalysisEdits(ctx, localId, payload))) return;
-  }
-  if (metadataEdited) {
-    try {
-      const saved = await saveLibraryMetadataEdits(ctx, [localId], payload.metadataEdits);
-      if (!payload.analysisEdited) emitStatus(saved.statusText);
-    } catch (err) {
-      emitStatus(err?.message || String(err));
-    }
-  }
-}
-
-/// The cue / beat-grid / BPM / key part of a library save. False when it failed.
-async function saveLocalAnalysisEdits(ctx, localId, payload) {
-  const { command, emitStatus } = ctx;
-  try {
-    const saved = await command("save_track_analysis_edits", {
+  await saveTrackDetailEdits(ctx, payload, {
+    analysisCommand: "save_track_analysis_edits",
+    analysisArgs: {
       trackId: localId,
       firstBeatMs: payload.firstBeatMs,
       bpm: payload.bpm,
       key: payload.key,
       cues: payload.cues,
-    });
-    emitStatus(saved.statusText);
-    ctx.showTrackRow(saved.track);
-    return true;
-  } catch (err) {
-    emitStatus(err?.message || String(err));
-    return false;
-  }
+    },
+    saveMetadata: (edits) => saveLibraryMetadataEdits(ctx, [localId], edits),
+  });
 }

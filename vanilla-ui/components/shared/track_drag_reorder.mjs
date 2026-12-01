@@ -1,5 +1,6 @@
 import { t } from "../../ui_texts.mjs";
 import { createDragAutoScroller } from "../../dnd_autoscroll.mjs";
+import { errorText } from "../../ui_utils.mjs";
 
 // Drag-to-reorder for a windowed track grid (the app playlist and the USB
 // playlist). A row moves among the rendered rows while dragged; on drop the
@@ -31,7 +32,7 @@ export function bindTrackDragReorder(body, ctl, {
   const autoScroller = createDragAutoScroller(scrollContainer);
   const reportError = (err) => {
     console.error(err);
-    emitStatus(err?.message || String(err));
+    emitStatus(errorText(err));
   };
   const settle = () => Promise.resolve(onSettled()).catch((e) => console.error(e));
   const rowIds = () => Array.from(body.querySelectorAll(".track-grid-row[data-track-id]"))

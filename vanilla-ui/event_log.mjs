@@ -2,13 +2,6 @@ function normalizeText(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
 
-function normalizeToken(value) {
-  return String(value || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-}
-
 function normalizeSource(value) {
   return String(value || "")
     .toLowerCase()
@@ -17,16 +10,17 @@ function normalizeSource(value) {
     .replace(/^-+|-+$/g, "");
 }
 
-function normalizeLevel(level, message = "") {
+function normalizeLevel(level) {
   const raw = String(level || "").toLowerCase().trim();
   if (raw === "warn" || raw === "warning") return "warn";
   if (raw === "error") return "error";
-  if (raw === "info" || raw === "log" || raw === "debug") return "info";
   return "info";
 }
 
+// `source` is already normalized (`normalizeSource`); a code without its own
+// dotted name is `<source>.event`, the source's separators as `_`.
 function normalizeCode(source, code) {
-  const normalizedSource = normalizeToken(source) || "ui";
+  const normalizedSource = source.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "ui";
   const rawCode = String(code || "").toLowerCase().trim();
   if (/^[a-z0-9]+(\.[a-z0-9_]+)+$/.test(rawCode)) {
     return rawCode;
@@ -34,19 +28,15 @@ function normalizeCode(source, code) {
   return `${normalizedSource}.event`;
 }
 
-function normalizeSignatureText(value) {
-  return normalizeText(value).toLowerCase();
-}
-
 export function normalizeEventLogEntry(input = {}) {
   const message = normalizeText(input.message);
   if (!message) return null;
   const source = normalizeSource(input.source) || "ui";
-  const level = normalizeLevel(input.level, message);
+  const level = normalizeLevel(input.level);
   const code = normalizeCode(source, input.code);
   const details = normalizeText(input.details);
   const ts = Number(input.ts) > 0 ? Number(input.ts) : Date.now();
-  const signature = `${normalizeSignatureText(message)}|${normalizeSignatureText(details)}`;
+  const signature = `${message}|${details}`.toLowerCase();
   const explicitCoalesceKey = normalizeText(input.coalesceKey);
   return {
     source,

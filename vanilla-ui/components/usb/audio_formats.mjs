@@ -3,7 +3,7 @@
 // (drive.json) by the backend, which also judges the rows against it; this
 // module only shows the list and sends the user's changes.
 
-import { cloneTemplate } from "../../ui_utils.mjs";
+import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { bindListDragReorder, moveArrayItem } from "../shared/list_drag_reorder.mjs";
 
 
@@ -65,7 +65,7 @@ export function bindUsbAudioFormatEvents(ctx) {
   const { state, el } = ctx;
   const fail = (err) => {
     console.error(err);
-    ctx.emitStatus(err?.message || String(err));
+    ctx.emitStatus(errorText(err));
   };
 
   el.usbAudioFormatsHeader.addEventListener("click", () => {

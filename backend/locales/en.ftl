@@ -2660,7 +2660,6 @@ ui-job-progress-aria-label = Operation progress
 
 ui-library-add-source = + Add Folder
 ui-library-analyze-library = Analyze Library
-ui-library-external-rekordbox-db = External Library
 ui-library-filter-source-aria-label = Filter source
 ui-library-folders = Folders
 ui-library-import-from-mixxx = Import from Mixxx

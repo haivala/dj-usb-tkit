@@ -4,7 +4,7 @@
 // selection in one call, which resolves the tracks once.
 
 import { t, tCount } from "../../ui_texts.mjs";
-import { cloneTemplate } from "../../ui_utils.mjs";
+import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { createDialogLifecycle } from "./dialog_lifecycle.mjs";
 import { addTracksProgressTexts, applyAddResolutions, toAddTrackCandidatePayload } from "../playlist/actions.mjs";
 
@@ -26,7 +26,7 @@ export async function addSelectionToPlaylists(ctx, view, ids, rows) {
         ctx.applyPlaylistsState(created);
         return created?.playlistId || null;
       } catch (err) {
-        emitStatus(err?.message || String(err));
+        emitStatus(errorText(err));
         return null;
       }
     },

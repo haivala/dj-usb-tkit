@@ -1,6 +1,7 @@
 import { t } from "../../ui_texts.mjs";
 import { clearTrackSort, renderTrackSortHeader } from "../shell/actions.mjs";
 import { clearUsbDiagnostics, refreshUsb, renderUsbPlaylists } from "./actions.mjs";
+import { errorText } from "../../ui_utils.mjs";
 
 // Edit order: the USB playlists' order and the order of the tracks in them,
 // edited as one pending change the backend holds (`begin_usb_order_edit` …
@@ -74,7 +75,7 @@ export async function saveUsbOrderEdit(ctx) {
   } catch (err) {
     // The list and the edit state as the backend has them now.
     await refreshUsb(ctx).catch((readErr) => console.error("USB playlist re-read failed:", readErr));
-    ctx.emitStatus(err?.message || String(err));
+    ctx.emitStatus(errorText(err));
     return false;
   }
   applyUsbOrderEdit(ctx, data.orderEdit);
@@ -127,7 +128,7 @@ export async function moveUsbPlaylistInOrder(ctx, item, target, placement) {
   } catch (err) {
     // The drag already moved the row: read the order back.
     await refreshUsb(ctx).catch((readErr) => console.error("USB playlist re-read failed:", readErr));
-    ctx.emitStatus(err?.message || String(err));
+    ctx.emitStatus(errorText(err));
   }
 }
 
@@ -183,7 +184,7 @@ export async function applyUsbOrderSortClick(ctx) {
     if (previous) ctx.tableSortState[BODY_ID] = previous;
     else delete ctx.tableSortState[BODY_ID];
     renderTrackSortHeader(usbPlaylistGrid(ctx), previous);
-    ctx.emitStatus(err?.message || String(err));
+    ctx.emitStatus(errorText(err));
     return;
   }
   // The unsorted state leaves the pending order as it is.

@@ -131,7 +131,7 @@ export function createTrackRow(ctx, track, options) {
   cell("cover").firstElementChild.prepend(coverElement(doc, coverUrl(track)));
 
   const transport = row.querySelector(".transport-btn");
-  const playing = isTrackCurrentlyPlaying(ctx, track);
+  const playing = isTrackCurrentlyPlaying(ctx, track, rowKey);
   const label = t(playing ? "ui-track-row-stop" : "ui-common-play");
   transport.classList.toggle("is-playing", playing);
   Object.assign(transport.dataset, {
@@ -142,6 +142,8 @@ export function createTrackRow(ctx, track, options) {
     origin,
     tooltip: label,
   });
+  // The local id a USB row's playback resolves to (`updateTransportButtonsInDom`).
+  if (track.localTrackId) transport.dataset.localTrackId = String(track.localTrackId);
   transport.setAttribute("aria-label", label);
   transport.append(transportIcon(doc, playing));
 

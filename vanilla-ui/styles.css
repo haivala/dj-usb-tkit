@@ -1504,40 +1504,6 @@ main {
   font-style: italic;
 }
 
-/* ── External Library toggle ──────────────────────── */
-
-.external-rekordbox-db-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  cursor: pointer;
-  transition: all 150ms ease;
-  white-space: nowrap;
-}
-
-.external-rekordbox-db-toggle:hover {
-  border-color: var(--accent);
-}
-
-.external-rekordbox-db-toggle-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-}
-
-.external-rekordbox-db-toggle-path {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ── Track list toolbar: search + selection bar ────── */
 
 /* Same in every track list view. The search and the selection bar each take

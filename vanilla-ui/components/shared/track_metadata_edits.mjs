@@ -7,7 +7,7 @@
 
 import { t, tCount } from "../../ui_texts.mjs";
 import { createDialogLifecycle } from "./dialog_lifecycle.mjs";
-import { cloneTemplate } from "../../ui_utils.mjs";
+import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 
 // The 1-5 star rating the cue editor and the selection bar's Edit share:
 // `mountRatingStars` fills an empty radiogroup with the stars,
@@ -92,7 +92,7 @@ export async function editTrackSelection(ctx, view, ids, rows) {
       : await saveLibraryMetadataEdits(ctx, ids, edits);
     ctx.emitStatus(saved.statusText);
   } catch (err) {
-    ctx.emitStatus(err?.message || String(err));
+    ctx.emitStatus(errorText(err));
   }
 }
 

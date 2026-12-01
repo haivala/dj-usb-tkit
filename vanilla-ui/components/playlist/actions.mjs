@@ -2,8 +2,9 @@ import { createTrackListController } from "../shared/track_list_controller.mjs";
 import { narrowTrackSelectionToLoaded } from "../shared/track_selection.mjs";
 import { applyPlaylistReorderLockToGrid } from "../shared/export_reorder_lock.mjs";
 import { clearTrackSort, renderEmptyState } from "../shell/actions.mjs";
-import { cssEscape, cloneTemplate } from "../../ui_utils.mjs";
+import { cssEscape, cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { t, tCount } from "../../ui_texts.mjs";
+import { detectedExternalLibraries } from "../library/actions.mjs";
 
 const PLAYLIST_LOAD_LIMIT_DEFAULT = 150;
 
@@ -177,7 +178,7 @@ export function promptNewPlaylist(ctx, folderId = selectedPlaylistFolderId(ctx))
       const creating = createPlaylist(ctx, name, folderId)
         .catch((err) => {
           console.error(err);
-          ctx.emitStatus(err.message || String(err));
+          ctx.emitStatus(errorText(err));
         })
         .finally(() => {
           if (ctx.state.playlistCreating === creating) ctx.state.playlistCreating = null;
@@ -201,7 +202,7 @@ export function promptNewPlaylistFolder(ctx) {
         })
         .catch((err) => {
           console.error(err);
-          ctx.emitStatus(err?.message || String(err));
+          ctx.emitStatus(errorText(err));
         });
     }
   });
@@ -226,7 +227,7 @@ function startSidebarRename(ctx, item, originalName, save, after = () => {}) {
         await save(newName);
       } catch (err) {
         console.error("rename failed:", err);
-        emitStatus(err?.message || String(err));
+        emitStatus(errorText(err));
       }
     }
     item.replaceChildren(...itemContent);
@@ -313,7 +314,7 @@ export async function movePlaylistTreeItem(ctx, item, target, placement) {
   try {
     applyPlaylistsState(ctx, await ctx.command("move_playlist_tree_item", { item, target, placement }));
   } catch (err) {
-    ctx.emitStatus(err?.message || String(err));
+    ctx.emitStatus(errorText(err));
     await loadPlaylists(ctx);
   }
 }
@@ -450,25 +451,6 @@ export async function createPlaylist(ctx, name, folderId = null) {
   emitStatus(created.statusText);
 }
 
-// External libraries a playlist can be imported from. Each is offered when
-// its database was detected; importing turns that library's source chip on.
-const PLAYLIST_IMPORT_SOURCES = [
-  {
-    label: "rekordbox",
-    pathKey: "externalRekordboxDbPath",
-    listCommand: "list_rekordbox_playlists",
-    library: "rekordbox",
-    detect: (ctx) => ctx.detectExternalRekordboxDb()
-  },
-  {
-    label: "Mixxx",
-    pathKey: "externalMixxxDbPath",
-    listCommand: "list_mixxx_playlists",
-    library: "mixxx",
-    detect: (ctx) => ctx.detectExternalMixxxDb()
-  }
-];
-
 // [kind, group label key]
 const PLAYLIST_IMPORT_KINDS = [
   ["playlist", "ui-playlist-import-group-playlists"],
@@ -483,14 +465,15 @@ const PLAYLIST_IMPORT_KINDS = [
 export async function importExternalPlaylist(ctx) {
   const { state, withProgress, command, updateModeText, switchView, emitStatus } = ctx;
 
-  const sources = PLAYLIST_IMPORT_SOURCES.filter((source) => state[source.pathKey]);
+  // Each detected library is offered; importing turns its source chip on.
+  const sources = detectedExternalLibraries(state);
   const listed = await Promise.all(sources.map(async (source) => {
-    const path = state[source.pathKey];
+    const { path } = source;
     try {
-      const data = await command(source.listCommand, { path });
+      const data = await command(source.listPlaylistsCommand, { path });
       return (Array.isArray(data?.items) ? data.items : []).map((item) => ({ ...item, source, path }));
     } catch (err) {
-      emitStatus(err?.message || String(err));
+      emitStatus(errorText(err));
       return null;
     }
   }));
@@ -557,7 +540,7 @@ export async function importExternalPlaylist(ctx) {
         const imported = [...new Set(done.map(({ item }) => item.source))];
         for (const source of imported) await ctx.showExternalLibrary(source.library);
         // Re-detect: each library now counts as imported, unlocking its chip.
-        for (const source of imported) await source.detect(ctx);
+        for (const source of imported) await ctx.detectExternalLibrary(source.library);
         await ctx.resetAndLoadLibraryTracks(state.libraryQuery || "");
         state.currentPlaylistId = done[0].result.playlistId;
         updateModeText();
@@ -565,7 +548,7 @@ export async function importExternalPlaylist(ctx) {
       }
     );
   } catch (err) {
-    emitStatus(err?.message || String(err));
+    emitStatus(errorText(err));
     return;
   }
 

@@ -18,8 +18,7 @@ export function bindLibraryEvents(ctx) {
     pickSourceFolders,
     relocateSourceRoot,
     analyzeLibrary,
-    scanRekordboxDb,
-    scanMixxxDb,
+    importExternalLibrary,
     reanalyzeTracks,
     addLibrarySelectionToCurrentPlaylist,
     libraryTracksCtl,
@@ -124,8 +123,7 @@ export function bindLibraryEvents(ctx) {
   el.libraryChipsContainer.addEventListener("click", (event) => {
     const importBtn = event.target.closest(".source-chip-import");
     if (!importBtn) return;
-    const scan = importBtn.dataset.importLibrary === "rekordbox" ? scanRekordboxDb : scanMixxxDb;
-    scan().catch(catchErr(emitStatus));
+    importExternalLibrary(importBtn.dataset.importLibrary).catch(catchErr(emitStatus));
   });
 
   libraryTracksCtl.attachScroll();
@@ -173,6 +171,6 @@ export function bindLibraryEvents(ctx) {
     const track = resolveRowActionTrack(libraryTracksCtl.view, target);
     if (!track) return;
 
-    handleTrackAction({ action, track, origin: "local", target, event, state, rowKey, ctx });
+    handleTrackAction({ action, track, origin: "local", target, event, rowKey, ctx });
   });
 }

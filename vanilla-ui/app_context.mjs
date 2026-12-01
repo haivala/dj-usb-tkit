@@ -102,11 +102,11 @@ export function createAppContext(env) {
     relocateSourceRoot renderSourceChips applyLibraryDurationSummary renderLibraryRows
     scheduleLibrarySearch resetAndLoadLibraryTracks
     reloadTrackListsForKeyNotation analyzeLibrary reanalyzeTracks
-    scanRekordboxDb scanMixxxDb resolveImportConflicts analyzeTrackIds analyzeSingleTrack setTrackAnalyzingState setTracksWaitingState
+    importExternalLibrary detectExternalLibrary resolveImportConflicts analyzeTrackIds analyzeSingleTrack setTrackAnalyzingState setTracksWaitingState
     showTrackRow`);
   bindActions(usb, `applyPlaylistUsbExportStatus showDiagReportView
     clearUsbDiagnostics hideUsbDiagnostics loadUsbRootFromStorage usbContentChanged
-    pickSourceFolders detectExternalRekordboxDb detectExternalMixxxDb
+    pickSourceFolders
     validateAndSetUsbRoot renameDrive
     removeUsbPlaylist refreshUsb ensureUsbListLoaded openUsbPlaylistRow openHistoryRow
     runUsbDiagnostics runUsbParityReport

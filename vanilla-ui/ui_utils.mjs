@@ -17,3 +17,8 @@ export function cssEscape(value) {
 export function cloneTemplate(doc, id) {
   return doc.importNode(doc.getElementById(id).content.firstElementChild, true);
 }
+
+// An error's text for the status line or the Event Log.
+export function errorText(err) {
+  return err?.message || String(err);
+}

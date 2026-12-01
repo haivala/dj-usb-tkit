@@ -39,7 +39,9 @@
 
 ## Unreleased
 
-- **Improvement:** Importing from rekordbox and Mixxx now runs through one shared importer, so tracks, covers, cues, conflicts and imported playlists are handled the same way for both libraries.
+- **Improvement:** Detecting and importing rekordbox and Mixxx now run through one shared importer, so tracks, covers, cues, conflicts and imported playlists are handled the same way for both libraries.
+- **Improvement:** Play buttons use one rule for which row is playing, so a row that is redrawn and a row that updates live always agree, including a USB row whose track plays from the library.
+- **Improvement:** The track editor opens and saves library and USB tracks through the same steps, and its zoom range shows times the same way as the track list's Length column.
 - **Improvement:** Diagnostics, repair progress, backup warnings and errors call the USB's databases the PDB and the eDB everywhere, instead of sometimes using their file names.
 - **Improvement:** The Event Log warning for the same file in two places now says which copy the library uses and which one is safe to delete, instead of asking you to delete "the extra copy".
 - **Improvement:** Send fix phase first to the UI so user knows the real phase rather than after the phase completes
