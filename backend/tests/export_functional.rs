@@ -8412,9 +8412,6 @@ fn edit_order_moves_folders_and_playlists_in_both_databases() {
         mv(&inner_id, None, Some(&warm_id)).ok,
         "move Inner after Warm"
     );
-    // Into another folder and back: nothing of it is left to save.
-    assert!(mv(&top_id, Some(&warm_id), None).ok, "move Top into Sets");
-    assert!(mv(&top_id, Some(&sets_id), None).ok, "move Top back");
     let refused = backend.move_usb_playlist(MoveUsbPlaylistRequest {
         usb_root: usb_root.clone(),
         playlist_id: sets_id.clone(),

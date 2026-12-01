@@ -742,7 +742,7 @@ fn repair_write_back_removes_a_rebuilt_pdb_when_the_edb_write_fails() {
 }
 
 #[test]
-fn apply_fix_sync_edb_history_from_pdb_flushes_to_usb_when_staging_enabled() {
+fn apply_fix_sync_edb_history_from_pdb_writes_back_to_the_stick() {
     let cache_dir = tempdir().expect("cache dir").keep();
     let _guard = staging::set_cache_root_for_test(Some(cache_dir));
 

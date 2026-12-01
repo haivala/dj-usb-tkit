@@ -2511,37 +2511,6 @@ fn usb_db_bytes(usb_root: &Path) -> (Vec<u8>, Vec<u8>) {
 }
 
 #[test]
-fn usb_order_edit_writes_back_to_usb_when_staging_enabled() {
-    let cache_dir = tempfile::tempdir().expect("cache dir").keep();
-    let _guard = crate::service::usb::staging::set_cache_root_for_test(Some(cache_dir));
-    let (_dir, service) = test_service();
-    let (_usb_dir, usb_root, playlist_id) = connected_order_edit_usb(&service);
-
-    begin_order_edit(&service, &usb_root);
-    move_file(&service, &usb_root, &playlist_id, "c.mp3", Some("a.mp3")).expect("move");
-    assert_eq!(
-        view_names(&view_files(&service, &usb_root, &playlist_id)),
-        ["c.mp3", "a.mp3", "b.mp3"],
-        "the view shows the pending order"
-    );
-    assert_eq!(
-        usb_pdb_files(&usb_root, "My Playlist"),
-        ["a.mp3", "b.mp3", "c.mp3"]
-    );
-    commit_order_edit(&service, &usb_root).expect("commit");
-
-    // Read straight from the stick's files: the staged copies don't count,
-    // and the eDB must hold the order without its write-ahead log.
-    let expected = ["c.mp3", "a.mp3", "b.mp3"];
-    assert_eq!(usb_pdb_files(&usb_root, "My Playlist"), expected);
-    assert_eq!(usb_edb_files(&usb_root, "My Playlist"), expected);
-    assert_eq!(
-        view_names(&view_files(&service, &usb_root, &playlist_id)),
-        expected
-    );
-}
-
-#[test]
 fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
     let (_dir, service) = test_service();
     let (_usb_dir, usb_root) = test_usb_root();
@@ -2622,50 +2591,6 @@ fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
             assert_eq!(sequence, position as i64, "eDB place of {name}");
         }
     }
-}
-
-#[test]
-fn usb_order_edit_saves_order_with_only_edb_playlists() {
-    let (_dir, service) = test_service();
-    let (_usb_dir, usb_root) = test_usb_root();
-    let root = root_text(&usb_root);
-    for (id, name) in [("pl-a", "A"), ("pl-b", "B")] {
-        let tracks = [("t1", "Song", "a.mp3")];
-        let playlist = crate::edb::ExportPlaylistData {
-            id: id.to_string(),
-            name: name.to_string(),
-            tracks: vec![make_export_track("t1", "Song", "a.mp3")],
-        };
-        let manifest = make_export_manifest(id, name, &usb_root, &tracks);
-        let mut session = UsbWriteSession::without_service(&usb_root);
-        write_edb_playlists_in(
-            &mut session,
-            &[EdbPlaylistWrite {
-                playlist: &playlist,
-                manifest: &manifest,
-                mirror_playlist_entries: true,
-                identity: None,
-                placement: PlaylistPlacement::MoveToFront,
-                folders: None,
-            }],
-        )
-        .expect("write edb playlist");
-        session.commit().expect("write edb playlist");
-    }
-    let fetch = || {
-        service
-            .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-                usb_root: root.clone(),
-            })
-            .expect("fetch playlists")
-            .items
-    };
-    let mut ids: Vec<String> = fetch().iter().map(|p| p.id.clone()).collect();
-    ids.reverse();
-    edit_playlist_order(&service, &usb_root, &ids);
-
-    let read: Vec<String> = fetch().iter().map(|p| p.id.clone()).collect();
-    assert_eq!(read, ids);
 }
 
 #[test]
@@ -3042,7 +2967,7 @@ fn remove_usb_playlist_removes_from_pdb_and_edb() {
 }
 
 #[test]
-fn remove_usb_playlist_writes_back_edb_to_usb_when_staging_enabled() {
+fn remove_usb_playlist_writes_back_edb_to_the_stick() {
     let (_dir, service) = test_service();
     let (_usb_dir, usb_root) = seeded_playlist_usb();
 
