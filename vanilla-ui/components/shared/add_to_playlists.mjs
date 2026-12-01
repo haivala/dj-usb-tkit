@@ -99,9 +99,9 @@ export function createAddToDialogController(el, document) {
   // The backend's tree (`tree`): each folder's row, then its playlists,
   // indented by depth as in the sidebar.
   function render(data) {
-    const byId = new Map((data?.items || []).map((item) => [item.playlistId, item]));
+    const byId = new Map(data.items.map((item) => [item.playlistId, item]));
     const rows = [];
-    for (const entry of data?.tree || []) {
+    for (const entry of data.tree) {
       if (entry.kind === "folder") {
         const folder = cloneTemplate(document, "tplAddToFolderItem");
         folder.querySelector(".add-to-item").style.setProperty("--list-depth", String(entry.depth));

@@ -28,7 +28,7 @@ export function normalizeTrack(ctx, track) {
     artworkChecked: trackArtworkChecked(track),
     // USB rows: "an inspect_usb_track could still fill display data in"; cleared
     // by hydrateUsbTrackMetadata once it has inspected the row.
-    needsHydration: track.needsHydration === true
+    needsHydration: !!track.needsHydration
   };
 }
 

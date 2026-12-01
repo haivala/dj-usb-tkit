@@ -30,11 +30,8 @@ const TEXT_ATTRIBUTES = [
 const UI_TEXTS_FAILED = "The app couldn't load its texts. Restart it; if this keeps happening, please report it.";
 
 export function setUiTexts(data) {
-  texts = data?.texts && typeof data.texts === "object" ? data.texts : {};
-  language = data?.language || "en";
-  languages = Array.isArray(data?.languages) ? data.languages : [];
-  languageChoice = data?.languageChoice === true;
-  decimalSeparator = data?.decimalSeparator || ".";
+  // `GetUiTextsData`, as sent (a failed load never gets here).
+  ({ texts, language, languages, languageChoice, decimalSeparator } = data);
   try {
     pluralRules = new Intl.PluralRules(language);
   } catch {

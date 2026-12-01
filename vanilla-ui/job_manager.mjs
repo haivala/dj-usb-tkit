@@ -230,10 +230,10 @@ export function handleJobEvent(ctx, payload) {
       hasWaveformPreview: !!payload.waveformPreview?.length,
       hasWaveformPath: !!payload.waveformPeaksPath,
       hasArtworkPath: !!payload.artworkPath,
-      failed: payload.failed === true,
+      failed: !!payload.failed,
       errorMessage: payload.errorMessage ?? null
     });
-    if (payload.failed === true) {
+    if (payload.failed) {
       emitMessage({
         level: "error",
         source: "analysis",

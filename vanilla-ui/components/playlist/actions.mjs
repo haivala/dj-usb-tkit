@@ -567,8 +567,8 @@ export async function deletePlaylist(ctx, playlistId) {
   state.deletingPlaylistId = playlistId;
   try {
     const data = await command("delete_playlist", { playlistId });
-    if (!data?.deleted) {
-      emitStatus(data?.statusText);
+    if (!data.deleted) {
+      emitStatus(data.statusText);
       return;
     }
     applyPlaylistsState(ctx, data);
@@ -667,7 +667,7 @@ export async function addLibrarySelectionToCurrentPlaylist(ctx, { trackIds = [],
   // The add cleared the playlist's last export.
   applyPlaylistsState(ctx, add);
   await refreshCurrentPlaylistTracks(ctx);
-  emitStatus(add?.statusText);
+  emitStatus(add.statusText);
 }
 
 export function createSingleSubmit(handler) {

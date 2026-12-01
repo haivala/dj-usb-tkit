@@ -287,7 +287,7 @@ export async function resolveLocalTrackIdAsync(ctx, track) {
       usbRootValid: !!state.usbRootValid,
       usbAnalysisPath: track.usbAnalysisPath || null
     });
-    if (data?.trackId) {
+    if (data.trackId) {
       // A listed file just given its library row: shown in place of its row.
       if (data.track) ctx.showTrackRow(data.track, { replaces: track.id });
       track.localTrackId = data.trackId;

@@ -1257,7 +1257,7 @@ export async function pickUsbFolder(ctx) {
 export async function hydrateUsbTrackMetadata(ctx, track) {
   // Backend-owned: `needsHydration` (service::usb::hydrate_usb_track_in_place)
   // says whether an inspect could still fill anything in.
-  if (!track || track.needsHydration !== true) return;
+  if (!track?.needsHydration) return;
   const trackId = track.id;
   if (!/^\d+$/.test(trackId)) return;
   // Asked once: the inspected row comes back with the flag cleared, and a

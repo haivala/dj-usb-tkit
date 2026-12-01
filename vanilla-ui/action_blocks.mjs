@@ -79,7 +79,7 @@ export async function loadBlockedActions(ctx) {
     ctx.warn("Failed to load the blocked actions:", err);
     return;
   }
-  if (ctx.state.blockedActionsSeq === seq) applyBlockedActions(ctx, data?.blockedActions);
+  if (ctx.state.blockedActionsSeq === seq) applyBlockedActions(ctx, data.blockedActions);
 }
 
 // Why `group` is blocked now, or null.
