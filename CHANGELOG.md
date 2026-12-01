@@ -39,6 +39,8 @@
 
 ## Unreleased
 
+## 0.7.2
+
 - **Improvement:** Detecting and importing rekordbox and Mixxx now run through one shared importer, so tracks, covers, cues, conflicts and imported playlists are handled the same way for both libraries.
 - **Improvement:** Play buttons use one rule for which row is playing, so a row that is redrawn and a row that updates live always agree, including a USB row whose track plays from the library.
 - **Improvement:** The track editor opens and saves library and USB tracks through the same steps, and its zoom range shows times the same way as the track list's Length column.

@@ -56,7 +56,7 @@ track only in eDB history and in no playlist could lose its audio, analysis
 and artwork files. "Remove Missing Audio References" already counts both
 histories.
 
-## History sync: both databases' sessions into both (0.7.2)
+## History sync: both databases' sessions into both (0.7.3)
 
 Decided 2026-12-01, before the diagnostics rework (which leaves no optional
 fixes, so history sync has to be settled first). USB
