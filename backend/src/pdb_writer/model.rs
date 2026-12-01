@@ -75,12 +75,8 @@ pub use crate::pdb_reader::PdbPlaylistTreeRow;
 /// The writer writes the playlist entries it reads.
 pub use crate::pdb_reader::PdbPlaylistEntryRow;
 
-#[derive(Clone, Debug)]
-pub struct PdbHistoryEntryRow {
-    pub track_id: u32,
-    pub playlist_id: u32,
-    pub entry_index: u32,
-}
+/// The writer writes the history entries it reads (t12 sessions, t18 rows).
+pub use crate::pdb_reader::PdbHistoryEntryRow;
 
 impl PdbData {
     /// Create an empty PDB with no data in any table.

@@ -297,6 +297,20 @@ pub(crate) fn append_rows_to_chain_in_place(
     new_rows: &[Vec<u8>],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
+    append_rows_to_chain(bytes, table_type, new_rows, page_size, true)
+}
+
+/// Whether [`append_rows_to_chain`] fills free space on the chain's existing
+/// pages before it adds fresh ones.
+const FRESH_PAGES_ONLY: bool = false;
+
+fn append_rows_to_chain(
+    bytes: &mut Vec<u8>,
+    table_type: u32,
+    new_rows: &[Vec<u8>],
+    page_size: usize,
+    fill_existing_pages: bool,
+) -> BackendResult<AppendOutcome> {
     if page_size != PAGE_SIZE {
         return Err(BackendError::Internal(format!(
             "additive append requires page_size {PAGE_SIZE}, got {page_size}"
@@ -352,7 +366,7 @@ pub(crate) fn append_rows_to_chain_in_place(
     // Phase 1: walk existing data pages (skip the sentinel at chain[0])
     // and absorb rows where heap capacity allows.
     for &page_idx in chain.iter().skip(1) {
-        if cursor >= new_rows.len() {
+        if cursor >= new_rows.len() || !fill_existing_pages {
             break;
         }
         let off = match page_offset(page_idx, page_size) {
@@ -2693,6 +2707,44 @@ pub(crate) fn append_genres_in_place(
         .map(|(id, name)| encode_genre_row(*id, name))
         .collect();
     append_rows_to_chain_in_place(bytes, 1, &rows, page_size)
+}
+
+/// One play-history session, the way a CDJ writes it: a fresh `t11` page
+/// with the session's row (id + name), then fresh `t12` pages with its
+/// entries (track id, session id, entry index). Existing pages are never
+/// filled. `entries` are (entry index, PDB track id); with none, only the
+/// `t11` row is written. With `new_session` false the session's `t11` row is
+/// already there and only its entries are added.
+pub(crate) fn append_history_session_in_place(
+    bytes: &mut Vec<u8>,
+    session_id: u32,
+    name: &str,
+    new_session: bool,
+    entries: &[(u32, u32)],
+    page_size: usize,
+) -> BackendResult<()> {
+    if new_session {
+        append_rows_to_chain(
+            bytes,
+            11,
+            &[encode_genre_row(session_id, name)],
+            page_size,
+            FRESH_PAGES_ONLY,
+        )?;
+    }
+    let rows = entries
+        .iter()
+        .map(|&(entry_index, track_id)| {
+            encode_history_entry_row(&PdbHistoryEntryRow {
+                track_id: Some(track_id),
+                playlist_id: session_id,
+                entry_index,
+                source_table: 12,
+            })
+        })
+        .collect::<Vec<_>>();
+    append_rows_to_chain(bytes, 12, &rows, page_size, FRESH_PAGES_ONLY)?;
+    Ok(())
 }
 
 /// t04 labels: id + name string.

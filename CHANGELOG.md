@@ -39,6 +39,8 @@
 
 ## Unreleased
 
+- **New feature:** Repair keeps the play history the same in the PDB and the eDB: a session only one of them has, or has differently, is copied to the other, matched by file path, so every player shows the same History. Tracks are linked by file path, so sessions a player wrote to the eDB with the PDB's track numbers, which made the eDB's history list the wrong tracks, are rewritten too. This runs with the other fixes instead of being an optional fix that only copied the PDB's history to the eDB.
+
 ## 0.7.2
 
 - **Improvement:** Detecting and importing rekordbox and Mixxx now run through one shared importer, so tracks, covers, cues, conflicts and imported playlists are handled the same way for both libraries.

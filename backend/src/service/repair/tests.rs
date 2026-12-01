@@ -133,10 +133,9 @@ fn match_moved_audio_does_not_relink_across_encodings() {
     assert!(match_moved_audio(&missing, &unindexed).is_empty());
 }
 use crate::edb::ExportDbPlaylist;
-use crate::edb::open_edb_rw;
 use crate::models::{DiagStatus, UsbParityPlaylistDetail};
 use crate::pdb_reader::{
-    ParsedPdb, PdbHistoryEntryRow, PdbHistoryPlaylistRow, PdbPlaylistTreeRow, PdbTrackRow,
+    ParsedPdb, PdbHistoryEntryRow, PdbPlaylistTreeRow, PdbTrackRow,
 };
 use crate::service::anlz::read_beatgrid_tempo_from_anlz;
 use crate::service::export_helpers::inspect_pdb_columns_playlist_order;
@@ -245,54 +244,6 @@ fn strict_repair_playlist_keys_follow_pdb_order_with_edb_only_tail() {
     let keys = strict_repair_ordered_playlist_keys(&parsed, Some(&edb_playlists));
 
     assert_eq!(keys, vec!["zeta", "alpha", "beta"]);
-}
-
-#[test]
-fn derive_history_sync_payload_uses_named_histories_and_valid_entries() {
-    let parsed = ParsedPdb {
-        history_playlists: vec![
-            PdbHistoryPlaylistRow {
-                id: 10,
-                name: "HISTORY 001".to_string(),
-                source_table: 11,
-            },
-            PdbHistoryPlaylistRow {
-                id: 11,
-                name: "Not History".to_string(),
-                source_table: 11,
-            },
-        ],
-        history_entries: vec![
-            PdbHistoryEntryRow {
-                track_id: Some(101),
-                playlist_id: 10,
-                entry_index: 1,
-                source_table: 12,
-            },
-            PdbHistoryEntryRow {
-                track_id: Some(0),
-                playlist_id: 10,
-                entry_index: 2,
-                source_table: 12,
-            },
-            PdbHistoryEntryRow {
-                track_id: Some(202),
-                playlist_id: 11,
-                entry_index: 1,
-                source_table: 12,
-            },
-        ],
-        ..ParsedPdb::default()
-    };
-
-    // The eDB numbers its content rows on its own: PDB track 101 is eDB
-    // content 7, and a track with no eDB row stays in the PDB's history only.
-    let content_ids = HashMap::from([(101, 7)]);
-    let (history_rows, history_content_rows) = derive_history_sync_payload(&parsed, &content_ids);
-    assert_eq!(history_rows, vec![(10, 0, "HISTORY 001".to_string(), 0, 0)]);
-    assert_eq!(history_content_rows, vec![(10, 7, 1)]);
-    let (_, unmatched) = derive_history_sync_payload(&parsed, &HashMap::new());
-    assert!(unmatched.is_empty());
 }
 
 fn test_usb_root() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -739,78 +690,6 @@ fn repair_write_back_removes_a_rebuilt_pdb_when_the_edb_write_fails() {
         !raw_pdb_path.exists(),
         "a USB that had no PDB is left without one"
     );
-}
-
-#[test]
-fn apply_fix_sync_edb_history_from_pdb_writes_back_to_the_stick() {
-    let cache_dir = tempdir().expect("cache dir").keep();
-    let _guard = staging::set_cache_root_for_test(Some(cache_dir));
-
-    let (_td, usb_root) = test_usb_root();
-    let service_data_dir = tempdir().expect("service data dir");
-    let service = BackendService::new(service_data_dir.path()).expect("backend service");
-
-    let parsed = ParsedPdb {
-        history_playlists: vec![PdbHistoryPlaylistRow {
-            id: 10,
-            name: "HISTORY 001".to_string(),
-            source_table: 17,
-        }],
-        history_entries: vec![PdbHistoryEntryRow {
-            track_id: Some(101),
-            playlist_id: 10,
-            entry_index: 1,
-            source_table: 18,
-        }],
-        ..ParsedPdb::default()
-    };
-
-    let (history_written, _history_content_written) = service
-        .apply_fix_sync_edb_history_from_pdb(&usb_root, &parsed, None)
-        .expect("sync edb history");
-    assert_eq!(history_written, 1);
-
-    // Before any write-back: the write went through `open_edb_rw`, which
-    // is staging-transparent, so it must have landed in the local
-    // staged copy only -- the raw USB eDB file must not have the new
-    // row yet. This is the eDB flush gap this whole change exists to
-    // close: proving it *doesn't* reach USB here is as important as
-    // proving it *does* after the flush below.
-    // The real initialize_usb-seeded eDB is SQLCipher-encrypted, so
-    // `crate::edb::open_edb` (which tries the known keys) is used
-    // instead of a plain `rusqlite::Connection::open` -- applied
-    // directly to the raw path to bypass staging entirely.
-    let raw_edb_path = super::super::usb::vendor_compat::vendor_edb_path(&usb_root);
-    {
-        let mut open_warnings = Vec::new();
-        let conn =
-            crate::edb::open_edb(&raw_edb_path, &mut open_warnings).expect("open raw usb edb");
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(1) FROM history WHERE name = 'HISTORY 001'",
-                [],
-                |r| r.get(0),
-            )
-            .expect("query raw usb edb before write-back");
-        assert_eq!(
-            count, 0,
-            "raw USB eDB must not see the change before write-back"
-        );
-    }
-
-    let committed = staging::write_back_if_changed(&usb_root, staging::DbKind::Edb).unwrap();
-    assert!(committed, "expected the eDB write-back to actually commit");
-
-    let mut open_warnings = Vec::new();
-    let conn =
-        crate::edb::open_edb(&raw_edb_path, &mut open_warnings).expect("re-open raw usb edb");
-    let (hid, name): (i64, String) = conn
-        .query_row("SELECT history_id, name FROM history", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .expect("query raw usb edb after write-back");
-    assert_eq!(hid, 10);
-    assert_eq!(name, "HISTORY 001");
 }
 
 // ── Hand-built minimal PDB fixtures for the byte-level repair pairs ──
@@ -1872,90 +1751,6 @@ fn torn_growth_repair_zeroes_garbage_ec_page_and_truncates_tail() {
     // export would succeed instead of hitting the same rejection again.
     let page = &bytes[ec_off..ec_off + TEST_PAGE_SIZE];
     assert!(page.iter().all(|b| *b == 0));
-}
-
-#[test]
-fn apply_fix_sync_edb_history_from_pdb_overwrites_stale_edb_rows() {
-    let (_td, usb_root) = test_usb_root();
-    let service_data_dir = tempdir().expect("service data dir");
-    let service = BackendService::new(service_data_dir.path()).expect("backend service");
-
-    // A named history playlist with one valid (non-zero track_id) entry
-    // and one invalid entry (track_id=0, must be dropped) — mirrors
-    // derive_history_sync_payload's own filtering rules.
-    let parsed = ParsedPdb {
-        tracks: vec![crate::pdb_reader::PdbTrackRow {
-            id: 101,
-            track_file_path: "/Contents/Artist/Track.mp3".to_string(),
-            ..Default::default()
-        }],
-        history_playlists: vec![PdbHistoryPlaylistRow {
-            id: 10,
-            name: "HISTORY 001".to_string(),
-            source_table: 17,
-        }],
-        history_entries: vec![
-            PdbHistoryEntryRow {
-                track_id: Some(101),
-                playlist_id: 10,
-                entry_index: 1,
-                source_table: 18,
-            },
-            PdbHistoryEntryRow {
-                track_id: Some(0),
-                playlist_id: 10,
-                entry_index: 2,
-                source_table: 18,
-            },
-        ],
-        ..ParsedPdb::default()
-    };
-
-    // Seed the eDB with stale history rows that must be replaced.
-    {
-        let mut conn = open_edb_rw(&usb_root).expect("open eDB rw");
-        let tx = conn.transaction().expect("begin tx");
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS history(history_id integer primary key, sequenceNo integer, name varchar, attribute integer, history_id_parent integer); \
-             CREATE TABLE IF NOT EXISTS history_content(history_id integer, content_id integer, sequenceNo integer); \
-             DELETE FROM history; DELETE FROM history_content; \
-             INSERT INTO history(history_id, sequenceNo, name, attribute, history_id_parent) VALUES (999, 5, 'Stale', 0, 0); \
-             INSERT INTO history_content(history_id, content_id, sequenceNo) VALUES (999, 555, 1), (999, 556, 2); \
-             INSERT INTO content(content_id, path) VALUES (7, '/Contents/Artist/Track.mp3');",
-        )
-        .expect("seed stale history rows");
-        tx.commit().expect("commit seed");
-    }
-
-    let (history_written, history_content_written) = service
-        .apply_fix_sync_edb_history_from_pdb(&usb_root, &parsed, None)
-        .expect("sync edb history");
-    assert_eq!(history_written, 1);
-    assert_eq!(
-        history_content_written, 1,
-        "the track_id=0 entry must be dropped"
-    );
-
-    let conn = open_edb_rw(&usb_root).expect("re-open eDB rw");
-    let (hid, name): (i64, String) = conn
-        .query_row("SELECT history_id, name FROM history", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .expect("history row");
-    assert_eq!(hid, 10);
-    assert_eq!(name, "HISTORY 001");
-    let (content_hid, content_id): (i64, i64) = conn
-        .query_row(
-            "SELECT history_id, content_id FROM history_content",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .expect("history_content row");
-    assert_eq!(content_hid, 10);
-    assert_eq!(
-        content_id, 7,
-        "the eDB row holds the eDB's id for the track"
-    );
 }
 
 #[test]
@@ -3279,4 +3074,166 @@ fn app_analysis_check_finds_stretched_exports_from_the_export_log() {
         .collect::<Vec<_>>();
     diagnosed.sort_unstable();
     assert_eq!(diagnosed, vec![1, 2, 3]);
+}
+
+fn stored_sessions(
+    sessions: &[(u32, &[(u32, u32)])],
+) -> std::collections::BTreeMap<u32, crate::service::usb::history::StoredHistorySession> {
+    sessions
+        .iter()
+        .map(|(id, entries)| {
+            (
+                *id,
+                crate::service::usb::history::StoredHistorySession {
+                    name: format!("HISTORY {id:03}"),
+                    entries: entries.to_vec(),
+                },
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn history_sync_writes_each_session_to_the_database_without_it() {
+    // PDB track 1 is eDB content 501 and 2 is 502; PDB 3 and eDB 503 are
+    // only in their own database.
+    let ids = HashMap::from([(1, 501), (2, 502)]);
+    let pdb = stored_sessions(&[(1, &[(1, 1), (2, 3), (3, 2)]), (3, &[]), (4, &[(1, 1)])]);
+    let edb = stored_sessions(&[
+        (2, &[(1, 502), (2, 503)]),
+        (3, &[(1, 501)]),
+        (4, &[(1, 501), (2, 503)]),
+    ]);
+
+    let plan = test_plan_from_sessions(&pdb, &edb, ids);
+
+    // Session 1 reaches the eDB without the track it lacks; 4 is already
+    // the same in both on the tracks both have.
+    assert_eq!(
+        plan.edb,
+        [HistorySessionWrite {
+            id: 1,
+            name: "HISTORY 001".into(),
+            new_session: true,
+            entries: vec![(1, 501), (3, 502)],
+        }]
+    );
+    // Session 2 is new in the PDB; 3 is there without entries, so it gets
+    // the eDB's.
+    assert_eq!(
+        plan.pdb,
+        [
+            HistorySessionWrite {
+                id: 2,
+                name: "HISTORY 002".into(),
+                new_session: true,
+                entries: vec![(1, 2)],
+            },
+            HistorySessionWrite {
+                id: 3,
+                name: "HISTORY 003".into(),
+                new_session: false,
+                entries: vec![(1, 1)],
+            },
+        ]
+    );
+}
+
+#[test]
+fn history_sync_links_edb_entries_by_path_not_by_pdb_track_ids() {
+    // The player wrote the PDB's track ids into the eDB; there, 1 and 2 are
+    // other tracks. Only paths link the two: the eDB copy is rebuilt from
+    // the PDB's.
+    let ids = HashMap::from([(1, 501), (2, 502)]);
+    let pdb = stored_sessions(&[(6, &[(1, 1), (2, 2)]), (7, &[(1, 2)])]);
+    let edb = stored_sessions(&[(6, &[(1, 1), (2, 2)]), (7, &[(1, 502)])]);
+
+    let plan = test_plan_from_sessions(&pdb, &edb, ids);
+
+    assert!(plan.pdb.is_empty());
+    assert_eq!(
+        plan.edb
+            .iter()
+            .map(|w| (w.id, w.new_session, w.entries.clone()))
+            .collect::<Vec<_>>(),
+        [(6, false, vec![(1, 501), (2, 502)])]
+    );
+}
+
+#[test]
+fn history_session_appends_on_fresh_pages_like_a_cdj() {
+    let (_usb, usb_root) = test_usb_root();
+    let mut bytes = std::fs::read(vendor_pdb_path(&usb_root)).unwrap();
+    let before = bytes.clone();
+    let page_size = pdb_page_size(&bytes).unwrap();
+    let sessions = [
+        HistorySessionWrite {
+            id: 1,
+            name: "HISTORY 001".into(),
+            new_session: true,
+            entries: vec![(1, 5), (2, 9)],
+        },
+        HistorySessionWrite {
+            id: 2,
+            name: "HISTORY 002".into(),
+            new_session: true,
+            entries: vec![(1, 9)],
+        },
+    ];
+    apply_pdb_history_sync(&mut bytes, &sessions).unwrap();
+
+    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let names = parsed
+        .history_playlists
+        .iter()
+        .filter(|row| row.source_table == 11)
+        .map(|row| (row.id, row.name.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(names, [(1, "HISTORY 001".into()), (2, "HISTORY 002".into())]);
+    let entries = parsed
+        .history_entries
+        .iter()
+        .filter(|row| row.source_table == 12)
+        .map(|row| (row.playlist_id, row.entry_index, row.track_id))
+        .collect::<Vec<_>>();
+    assert_eq!(entries, [(1, 1, Some(5)), (1, 2, Some(9)), (2, 1, Some(9))]);
+
+    // One page per session in each table, as a CDJ writes: sealed, u5=1,
+    // num_rl the last row; every page that was there is unchanged.
+    let pages = |tt: u32| {
+        (0..bytes.len() / page_size)
+            .filter(|&idx| {
+                let page = &bytes[idx * page_size..(idx + 1) * page_size];
+                crate::utils::read_u32_le_at(page, 8) == Some(tt)
+                    && page[0x1b] & 0x40 == 0
+                    && pdb_page::read_slot_counts(page).is_some_and(|(n, _)| n > 0)
+            })
+            .map(|idx| {
+                let page = &bytes[idx * page_size..(idx + 1) * page_size];
+                let rows = pdb_page::read_slot_counts(page).unwrap().0;
+                let u5 = u16::from_le_bytes([page[0x20], page[0x21]]);
+                let num_rl = u16::from_le_bytes([page[0x22], page[0x23]]);
+                (page[0x1b], rows, u5, num_rl)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pages(11), [(0x24, 1, 1, 0), (0x24, 1, 1, 0)]);
+    assert_eq!(pages(12), [(0x24, 2, 1, 1), (0x24, 1, 1, 0)]);
+    let unchanged = before
+        .chunks(page_size)
+        .zip(bytes.chunks(page_size))
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(idx, _)| idx)
+        .collect::<Vec<_>>();
+    // Only the header, the two sentinels and pages that were blank change.
+    for idx in unchanged {
+        let old = &before[idx * page_size..(idx + 1) * page_size];
+        let tt = crate::utils::read_u32_le_at(old, 8);
+        assert!(
+            idx == 0 || old.iter().all(|b| *b == 0) || matches!(tt, Some(11 | 12)),
+            "page {idx} (tt {tt:?}) changed"
+        );
+    }
+    assert!(pdb_write_problems(Some(&before), &bytes).is_empty());
 }

@@ -14,7 +14,7 @@ use std::path::Path;
 
 use backend::pdb_reader::parse_pdb;
 use backend::pdb_writer::{
-    PdbAlbumRow, PdbArtistRow, PdbArtworkRow, PdbData, PdbDictRow, PdbHistoryEntryRow, PdbKeyRow,
+    PdbAlbumRow, PdbArtistRow, PdbArtworkRow, PdbData, PdbDictRow, PdbKeyRow,
     PdbPlaylistEntryRow, standard_colors, standard_columns_raw, write_pdb,
 };
 use backend::service::export_helpers::PdbTrackRowData;
@@ -196,15 +196,13 @@ fn main() {
     }
 
     // History entries
-    for h in &parsed.history_entries {
-        if let Some(track_id) = h.track_id {
-            data.history_entries.push(PdbHistoryEntryRow {
-                track_id,
-                playlist_id: h.playlist_id,
-                entry_index: h.entry_index,
-            });
-        }
-    }
+    data.history_entries.extend(
+        parsed
+            .history_entries
+            .iter()
+            .filter(|h| h.track_id.is_some())
+            .cloned(),
+    );
 
     // History raw rows
     data.history_raw_rows = parsed.history_raw_rows_bytes.clone();

@@ -171,8 +171,9 @@ struct DetectedRepairs {
     track_rebuilds: TrackRebuilds,
     playlist_name_sources: PlaylistNameSources,
     playlist_tree_repairs: PlaylistTreeRepairs,
-    sync_edb_history_supported: bool,
-    sync_edb_history_needed: bool,
+    /// The history sync as detected; apply plans it again on the databases
+    /// the earlier fixes leave.
+    history_sync: HistorySyncPlan,
     strict_upgrade_targets: HashSet<String>,
     missing_database: Option<staging::DbKind>,
     pdb_duplicate_entry_count: usize,
@@ -365,7 +366,6 @@ enum FixResult {
     Applied(Detail),
     NothingToApply,
     NotSelected,
-    PdbUnavailable,
     Failed(Arg),
     /// Ran, but some of its items failed: the line is the applied one's.
     PartlyFailed(Detail),
@@ -398,9 +398,7 @@ impl Outcome {
         match self {
             Outcome::Fix { result, .. } => match result {
                 FixResult::Applied(_) => OutcomeKind::Applied,
-                FixResult::NothingToApply | FixResult::NotSelected | FixResult::PdbUnavailable => {
-                    OutcomeKind::Skipped
-                }
+                FixResult::NothingToApply | FixResult::NotSelected => OutcomeKind::Skipped,
                 FixResult::Failed(_)
                 | FixResult::PartlyFailed(_)
                 | FixResult::NotSaved(_)
@@ -428,7 +426,6 @@ impl Outcome {
                     }
                     FixResult::NothingToApply => r(&tr::repair_outcome_nothing_to_apply(title)),
                     FixResult::NotSelected => r(&tr::repair_outcome_not_selected(title)),
-                    FixResult::PdbUnavailable => r(&tr::repair_outcome_pdb_unavailable(title)),
                     FixResult::Failed(err) => r(&tr::repair_outcome_failed(title, err.clone())),
                     FixResult::NotSaved(detail) => {
                         r(&tr::repair_outcome_not_saved(applied(&title, detail)))
@@ -735,8 +732,7 @@ impl BackendService {
         let mut moved_audio_relinks = Vec::<MovedAudioRelink>::new();
         let mut damaged_tracks = NulDamagedTracks::default();
         let mut track_rebuilds = TrackRebuilds::default();
-        let mut sync_edb_history_supported = false;
-        let mut sync_edb_history_needed = false;
+        let mut history_sync = HistorySyncPlan::default();
 
         let anlz_scan = scan_anlz(&usb_root);
         note_stage("scan analysis folder");
@@ -1662,61 +1658,39 @@ impl BackendService {
             }
         }
 
-        // PDB to eDB by nature: never offered without a PDB.
+        // Needs both databases: a missing one is rebuilt without history.
         if let Some(parsed) = parsed_pdb.as_ref().filter(|_| staged_pdb_path.is_some())
             && let Some(conn) = edb_conn.as_ref()
-            && table_exists(conn, "history")
-            && table_exists(conn, "history_content")
-            && let content_ids = edb_content_ids_by_pdb_track(parsed, conn)
-            && let (history_rows, history_content_rows) =
-                derive_history_sync_payload(parsed, &content_ids)
-            && !history_rows.is_empty()
         {
-            let current_history = read_sorted_rows(
-                conn,
-                "SELECT history_id, name FROM history ORDER BY history_id, name",
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
-            );
-            let current_history_content = read_sorted_rows(
-                conn,
-                "SELECT history_id, content_id, sequenceNo FROM history_content \
-                     ORDER BY history_id, sequenceNo, content_id",
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?,
-                    ))
-                },
-            );
-            let current_history_count = current_history.len();
-            let current_history_content_count = current_history_content.len();
-            let mut target_history: Vec<_> = history_rows
-                .iter()
-                .map(|(id, _, name, _, _)| (*id, Some(name.clone())))
-                .collect();
-            target_history.sort();
-            let mut target_history_content = history_content_rows.clone();
-            target_history_content
-                .sort_by_key(|&(history_id, content_id, seq)| (history_id, seq, content_id));
-            let target_history_count = history_rows.len();
-            let target_history_content_count = history_content_rows.len();
-            if current_history != target_history
-                || current_history_content != target_history_content
-            {
-                sync_edb_history_needed = true;
-                sync_edb_history_supported = true;
+            match plan_history_sync(parsed, conn) {
+                Ok(plan) => history_sync = plan,
+                Err(err) => detected_issues.push(format!(
+                    "play history could not be compared: {}",
+                    err.english()
+                )),
+            }
+            if !history_sync.pdb.is_empty() || !history_sync.edb.is_empty() {
                 detected_issues.push(format!(
-                                "eDB history differs from PDB-derived payload (history {current_history_count}->{target_history_count}, history_content {current_history_content_count}->{target_history_content_count})"
-                            ));
+                    "play history differs between the databases: {} sessions to the PDB, {} to the eDB",
+                    history_sync.pdb.len(),
+                    history_sync.edb.len()
+                ));
                 proposed_fixes.push(RepairFixProposal {
-                    destructive: current_history_count > 0 || current_history_content_count > 0,
-                    estimated_writes: target_history_count + target_history_content_count,
-                    estimated_deletes: current_history_count + current_history_content_count,
+                    destructive: history_sync.edb.iter().any(|w| !w.new_session),
+                    estimated_writes: history_sync
+                        .pdb
+                        .iter()
+                        .chain(&history_sync.edb)
+                        .map(|w| w.entries.len() + usize::from(w.new_session))
+                        .sum(),
+                    estimated_deletes: 0,
                     ..fix_proposal(
-                        SYNC_EDB_HISTORY_FROM_PDB_FIX_ID,
+                        SYNC_HISTORY_FIX_ID,
                         tr::repair_fix_history_sync(),
-                        tr::repair_fix_history_sync_description(),
+                        tr::repair_fix_history_sync_description(
+                            history_sync.pdb.len(),
+                            history_sync.edb.len(),
+                        ),
                     )
                 });
             }
@@ -1851,11 +1825,7 @@ impl BackendService {
             proposed_fixes
                 .iter()
                 // Both change more than the USB's rekordbox data, so only on request.
-                .filter(|f| {
-                    f.supported
-                        && f.id != SYNC_EDB_HISTORY_FROM_PDB_FIX_ID
-                        && f.id != ENGINE_LIBRARY_FIX_ID
-                })
+                .filter(|f| f.supported && f.id != ENGINE_LIBRARY_FIX_ID)
                 .map(|f| f.id.clone())
                 .collect::<std::collections::HashSet<_>>()
         } else {
@@ -1910,8 +1880,7 @@ impl BackendService {
             track_rebuilds,
             playlist_name_sources,
             playlist_tree_repairs,
-            sync_edb_history_supported,
-            sync_edb_history_needed,
+            history_sync,
             strict_upgrade_targets,
             missing_database,
             pdb_duplicate_entry_count,
@@ -2074,8 +2043,7 @@ impl BackendService {
             track_rebuilds,
             playlist_name_sources,
             playlist_tree_repairs,
-            sync_edb_history_supported,
-            sync_edb_history_needed,
+            history_sync,
             strict_upgrade_targets,
             missing_database,
             pdb_duplicate_entry_count,
@@ -2757,36 +2725,41 @@ impl BackendService {
             }
         }
 
-        if selected.contains(SYNC_EDB_HISTORY_FROM_PDB_FIX_ID) {
-            if !sync_edb_history_supported || !sync_edb_history_needed {
-                outcomes.nothing_to_apply(tr::repair_fix_history_sync());
-            } else if let Some(parsed) = staging::required_pdb(usb_root)
-                .ok()
-                .and_then(|pdb| parse_pdb(&pdb).ok())
-            {
-                // The PDB as it is now: earlier fixes in this pass may have
-                // merged or removed tracks.
-                progress.start(&tr::repair_fix_history_sync());
-                match self.apply_fix_sync_edb_history_from_pdb(
-                    usb_root,
-                    &parsed,
-                    session.edb_conn(),
-                ) {
-                    Ok((history_written, history_content_written)) => {
-                        outcomes.applied(
-                            tr::repair_fix_history_sync(),
-                            Detail::File(format!(
-                                "wrote history {history_written}, history_content {history_content_written}"
-                            )),
-                        );
+        let history_selected = selected.contains(SYNC_HISTORY_FIX_ID);
+        let history_found = !history_sync.pdb.is_empty() || !history_sync.edb.is_empty();
+        if history_selected && history_found {
+            progress.start(&tr::repair_fix_history_sync());
+            // Planned again on the databases as the earlier fixes in this
+            // pass left them: they may have merged or removed tracks.
+            let written = parse_pdb_bytes(&pdb.bytes)
+                .and_then(|parsed| match session.edb_conn() {
+                    Some(conn) => plan_history_sync(&parsed, conn),
+                    None => Ok(HistorySyncPlan::default()),
+                })
+                .and_then(|plan| {
+                    pdb.patch(|bytes| apply_pdb_history_sync(bytes, &plan.pdb))?;
+                    if let Some(conn) = session.edb_conn()
+                        && !plan.edb.is_empty()
+                    {
+                        apply_edb_history_sync(conn, &plan.edb)?;
                     }
-                    Err(err) => outcomes.failed(tr::repair_fix_history_sync(), &err),
-                }
-                progress.finish();
-            } else {
-                outcomes.push(tr::repair_fix_history_sync(), FixResult::PdbUnavailable);
+                    Ok(plan)
+                });
+            match written {
+                Ok(plan) => outcomes.applied(
+                    tr::repair_fix_history_sync(),
+                    Detail::File(format!(
+                        "sessions to the PDB {}, to the eDB {}",
+                        plan.pdb.len(),
+                        plan.edb.len()
+                    )),
+                ),
+                Err(err) => outcomes.failed(tr::repair_fix_history_sync(), &err),
             }
-        } else if sync_edb_history_needed {
+            progress.finish();
+        } else if history_selected {
+            outcomes.nothing_to_apply(tr::repair_fix_history_sync());
+        } else if history_found {
             outcomes.not_selected(tr::repair_fix_history_sync());
         }
 
@@ -2862,15 +2835,4 @@ mod repair_meta_text_tests {
             "✓ supported · safe · 1 write"
         );
     }
-}
-
-/// Every row a query returns, in its order; empty when the query fails.
-fn read_sorted_rows<T>(
-    conn: &rusqlite::Connection,
-    sql: &str,
-    map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
-) -> Vec<T> {
-    conn.prepare(sql)
-        .and_then(|mut stmt| stmt.query_map([], map)?.collect())
-        .unwrap_or_default()
 }

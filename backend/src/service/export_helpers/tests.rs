@@ -2588,9 +2588,10 @@ fn remove_playlist_and_tracks_from_pdb_keeps_history_referenced_tracks() {
     });
     data.history_entries
         .push(crate::pdb_writer::PdbHistoryEntryRow {
-            track_id: 1,
+            track_id: Some(1),
             playlist_id: 200,
             entry_index: 1,
+            source_table: 18,
         });
 
     let pdb_path = usb_root

@@ -168,16 +168,18 @@ player also writes these tables seems to depend on the eDB's
   their PDB id, which on that stick is not always the eDB's `content_id` for the
   same file, so some entries name a missing or different `content` row.
 
-The app copies the PDB's sessions here with the optional
-`sync_edb_history_from_pdb` repair (`derive_history_sync_payload` in
-`backend/src/service/repair/history.rs`). It keeps the PDB session's id as
-`history_id`, sets `sequenceNo`, `attribute` and `history_id_parent` to 0, and
-writes each entry's PDB track id as `content_id` without mapping it to the eDB's
-own id. That is harmless when the two databases number tracks the same way (an
-app export) and wrong where they differ.
-
-Because of both, USB History prefers the PDB's copy of a session
+Because of that, USB History prefers the PDB's copy of a session
 (`docs/USB_IMPORT.md`).
+
+The repair's history sync (`sync_play_history`, `plan_history_sync` in
+`backend/src/service/repair/history.rs`) writes each session the way USB
+History shows it to the database whose copy differs. A new eDB session keeps
+its id as `history_id`, with `sequenceNo`, `attribute` and
+`history_id_parent` 0; its entries keep their entry index as `sequenceNo`,
+and each track is linked to the eDB's `content_id` by file path, never by id.
+A session whose `content_id`s are the PDB's track ids, as on the `dbVersion`
+10000 stick above, is just a differing copy: it is rebuilt from the PDB's
+copy the same way.
 
 ## Dictionary and Artwork Rows
 

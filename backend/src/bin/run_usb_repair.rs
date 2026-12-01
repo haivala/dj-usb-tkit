@@ -49,11 +49,11 @@ fn main() {
     println!();
 
     // Match real UI behavior: the repair dialog defaults to checking every
-    // *supported* proposed fix (including "optional" ones like
-    // sync_edb_history_from_pdb) and sends that explicit id list on Apply.
-    // The backend's own "selected_fix_ids empty = select all" shortcut is
-    // NOT what any UI path actually sends — it deliberately excludes
-    // sync_edb_history_from_pdb. Run a preview first to collect the same
+    // *supported* proposed fix (including the optional
+    // keep_engine_library_up_to_date) and sends that explicit id list on
+    // Apply. The backend's own "selected_fix_ids empty = select all" shortcut
+    // is NOT what any UI path actually sends — it deliberately excludes
+    // keep_engine_library_up_to_date. Run a preview first to collect the same
     // "supported" id set the UI would check, then apply with that explicit
     // list, so this CLI's "apply" matches what a real user gets from
     // "select all, hit apply" rather than the narrower empty-list shortcut.

@@ -56,42 +56,27 @@ track only in eDB history and in no playlist could lose its audio, analysis
 and artwork files. "Remove Missing Audio References" already counts both
 histories.
 
-## History sync: both databases' sessions into both (0.7.3)
+## Hardware: history sync (0.7.3)
 
-Decided 2026-12-01, before the diagnostics rework (which leaves no optional
-fixes, so history sync has to be settled first). USB
-History already lists the sessions of both databases, matched by
-`history_id` (`merge_history_sessions` in `backend/src/service/usb.rs`). The
-`sync_edb_history_from_pdb` repair (`backend/src/service/repair/history.rs`)
-only overwrites the eDB's history with the PDB's, dropping sessions only the
-eDB has, and writes PDB track ids into `history_content.content_id` unmapped.
+The repair's history sync (`sync_play_history`, one fix, ticked by default)
+copies play history sessions both ways, linking tracks by file path, and
+appends sessions to the PDB's `t11/t12` the way a CDJ-3000 does, which the
+app never did before. Check before release on a stick whose eDB holds
+sessions the PDB lacks, repaired with only this fix:
 
-The fix:
+- The NXS2 and the CDJ-3000 show the sessions in History with the right
+  tracks in play order.
+- Playing on the NXS2 adds its own next session after the app's pages
+  without errors, and the next repair copies that session to the eDB, after
+  which USB History shows every session in both databases.
+- rekordbox imports and exports the stick without calling it corrupted.
 
-- Merge both databases' sessions the way USB History does and write the
-  result to both.
-- PDB track ids and eDB `content_id`s are independent (the parity rule):
-  entries are mapped by file path, never by id. Strict parity usually runs
-  first and leaves the ids equal, but the sync still maps by path.
-- An entry whose track isn't in the other database is skipped in that
-  database's copy.
-- Sessions already in the eDB with PDB ids as `content_id` (a player on a
-  `dbVersion` 10000 stick writes them that way) are a finding with its own
-  fix: their `content_id`s are rewritten through the path mapping. Detect
-  them against the PDB session with the same `history_id`.
-- Writing sessions to the PDB means appending to `t11/t12`, which the app has
-  never done. A CDJ-3000 appends one `t11` page (one 16-byte row: id + name)
-  and one `t12` page (12-byte rows: track id, session id, entry index) per
-  session, flags `0x24`, `u5=1`, `num_rl=nrs-1`. `append_rows_to_chain_in_place`
-  fills free space on existing pages first, so it needs a new-page-only mode
-  to match. Hardware check (NXS2 + rekordbox) before release.
-- The PDB reader and writer have separate history entry row types
-  (`PdbHistoryEntryRow` in `backend/src/pdb_reader.rs` and in
-  `backend/src/pdb_writer/model.rs`). The reader's also reads the 8-byte
-  `t17/t18` seed rows, so its track id is optional and it keeps which table
-  the row came from. The writer's describes only the 12-byte `t12` rows, always
-  with a track id. Merge them now that the writer appends sessions.
-- No longer optional: it runs as part of the repair like the other fixes.
+## History sync after rebuilding a missing database
+
+A database the repair rebuilds starts without history: the sync is only
+offered when both databases are there when the preview runs, so copying the
+other database's sessions takes a second repair. Repairs should finish in one
+pass, so the sync should also run after the rebuild in the same apply.
 
 ## Hardware: dbVersion 10000 so players write history to both databases
 

@@ -1713,11 +1713,7 @@ pub(crate) fn build_pdb_for_playlists(
                 .history_entries
                 .iter()
                 .filter(|h| h.source_table == 18)
-                .map(|h| crate::pdb_writer::PdbHistoryEntryRow {
-                    track_id: h.track_id.unwrap_or(0),
-                    playlist_id: h.playlist_id,
-                    entry_index: h.entry_index,
-                })
+                .cloned()
                 .collect()
         } else {
             Vec::new()

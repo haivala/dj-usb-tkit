@@ -31,10 +31,12 @@ fn encode_color_row(row: &PdbColorRow) -> Vec<u8> {
     out
 }
 
-fn encode_history_entry_row(row: &PdbHistoryEntryRow) -> Vec<u8> {
+/// A 12-byte history entry row (t12, and t18 as this writer writes it): a
+/// t18 seed row read without a track gets track 0.
+pub(super) fn encode_history_entry_row(row: &PdbHistoryEntryRow) -> Vec<u8> {
     let mut out = vec![0u8; pdb_row::ENTRY_ROW_LEN];
     for (at, value) in [
-        (pdb_row::HISTORY_ENTRY_TRACK_AT, row.track_id),
+        (pdb_row::HISTORY_ENTRY_TRACK_AT, row.track_id.unwrap_or(0)),
         (pdb_row::HISTORY_ENTRY_PLAYLIST_AT, row.playlist_id),
         (pdb_row::HISTORY_ENTRY_INDEX_AT, row.entry_index),
     ] {

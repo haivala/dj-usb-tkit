@@ -49,7 +49,7 @@ use crate::models::{
     UsbPlayerMenuEdit, UsbPlayerMenuItem, WarningEntry,
 };
 use crate::pdb_page;
-use crate::pdb_reader::{ParsedPdb, parse_pdb, pdb_page_size};
+use crate::pdb_reader::{ParsedPdb, parse_pdb, parse_pdb_bytes, pdb_page_size};
 use crate::pdb_row;
 use crate::scanner::scan_audio_file;
 use crate::service::usb::root::{resolve_usb_root, resolve_usb_side_path};
@@ -98,7 +98,7 @@ const UPDATE_APP_ANALYSIS_FIX_ID: &str = "update_app_analysis_files";
 const MISSING_FLAC_SEEK_DATA_FIX_ID: &str = "add_missing_flac_seek_data";
 const STRICT_PARITY_UPGRADE_FIX_ID: &str = "upgrade_export_data_to_strict_parity";
 const PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID: &str = "repair_pdb_duplicate_playlist_entries";
-const SYNC_EDB_HISTORY_FROM_PDB_FIX_ID: &str = "sync_edb_history_from_pdb";
+const SYNC_HISTORY_FIX_ID: &str = "sync_play_history";
 const PDB_HEADER_COMPATIBILITY_FIX_ID: &str = "repair_pdb_header_compatibility_field";
 const PDB_HEADER_COMPATIBILITY_FALLBACK_VALUE: u32 = 5;
 const PDB_DAMAGED_PAGE_HEADERS_FIX_ID: &str = "repair_pdb_damaged_page_headers";
@@ -182,7 +182,7 @@ const REPAIR_FIX_DISPLAY_ORDER: &[&str] = &[
     UNINDEXED_AUDIO_PLAYLIST_FIX_ID,
     DUPLICATE_AUDIO_COPIES_FIX_ID,
     REMOVE_MISSING_AUDIO_REFERENCES_FIX_ID,
-    SYNC_EDB_HISTORY_FROM_PDB_FIX_ID,
+    SYNC_HISTORY_FIX_ID,
     // Last: it rebuilds from the PDB the fixes above leave behind.
     ENGINE_LIBRARY_FIX_ID,
 ];

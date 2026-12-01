@@ -236,8 +236,8 @@ Known table families used by this repository:
 | `t08` | playlist_entries | playlist membership and order |
 | `t09` | unlisted/other | not named in the Deep Symmetry table list; left empty by the current writer |
 | `t10` | unlisted/other | not named in the Deep Symmetry table list; left empty by the current writer |
-| `t11` | history_playlists_alt | not named in the Deep Symmetry table list; where players record play history sessions (`HISTORY NNN`); left empty by the current writer; import uses this history family when populated |
-| `t12` | history_entries_alt | not named in the Deep Symmetry table list; the tracks of the `t11` sessions, in play order; left empty by the current writer; import uses this history family when populated |
+| `t11` | history_playlists_alt | not named in the Deep Symmetry table list; where players record play history sessions (`HISTORY NNN`); export leaves it alone, the history sync appends sessions; import uses this history family when populated |
+| `t12` | history_entries_alt | not named in the Deep Symmetry table list; the tracks of the `t11` sessions, in play order; export leaves it alone, the history sync appends sessions; import uses this history family when populated |
 | `t13` | artwork | artwork path dictionary rows |
 | `t14` | unlisted/other | not named in the Deep Symmetry table list; left empty by the current writer |
 | `t15` | unlisted/other | not named in the Deep Symmetry table list; left empty by the current writer |
@@ -253,7 +253,12 @@ decimal `t09`, `t10`, `t11`, `t12`, `t14`, or `t15` in its `export.pdb` table
 list.
 
 The current writer leaves `t09`-`t12` and `t14`-`t15` empty during normal
-export. The reader can parse `t11` and `t12` as an alternate runtime
+export. The one exception is the history sync repair, which appends a session
+only the eDB has to `t11/t12` the way a CDJ-3000 does: one fresh `t11` page
+with the session's 16-byte row (id + name) and fresh `t12` pages with its
+12-byte rows (track id, session id, entry index), flags `0x24`, `u5=1`,
+`num_rl=nrs-1`. It never fills free space on an existing history page
+(`append_history_session_in_place`). The reader can parse `t11` and `t12` as an alternate runtime
 history-family surface. Runtime history import keeps `t11/t12` separate from
 `t17/t18` and uses `t11/t12` whenever either table is populated; otherwise it
 uses `t17/t18`.
@@ -292,8 +297,8 @@ part of rekordbox's own export template and are present even when `t11`/`t12`
 most common case of a freshly exported or never-played drive. Any reader that
 surfaces history rows as user-facing history (import, diagnostics, or repair
 payload derivation) must filter on the `"HISTORY "` name prefix first. This
-is the same rule applied by `is_named_history_playlist` (`usb/history.rs`)
-and `derive_history_sync_payload` (`repair/history.rs`).
+is the rule `stored_history_sessions` (`usb/history.rs`) applies for USB
+History and the history sync, through `is_named_history_playlist`.
 
 ## Page Header
 

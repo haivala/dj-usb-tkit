@@ -2000,7 +2000,7 @@ fn assert_strict_repair_rebuilds_missing(file_name: &str, applied_line: &str) {
         assert!(
             !offered
                 .iter()
-                .any(|id| id.starts_with("repair_pdb_") || *id == "sync_edb_history_from_pdb"),
+                .any(|id| id.starts_with("repair_pdb_") || id.contains("history")),
             "{offered:?}"
         );
     }
@@ -7981,4 +7981,159 @@ fn exporting_again_puts_the_library_waveform_on_a_reused_bundle() {
             .all(|line| line.ends_with("(no MP3 seek data)")),
         "{reasons:#?}"
     );
+}
+
+/// (history_id, content_id, sequenceNo) of every eDB history entry.
+fn edb_history_entries(usb: &Path) -> Vec<(i64, i64, i64)> {
+    let conn = open_edb(&vendor_db_dir(usb).join("exportLibrary.db"));
+    let mut stmt = conn
+        .prepare(
+            "SELECT history_id, content_id, sequenceNo FROM history_content \
+             ORDER BY history_id, sequenceNo",
+        )
+        .expect("prepare history_content");
+    stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("query history_content")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("collect history_content")
+}
+
+/// USB History's sessions: (name, source, in both, track paths).
+fn usb_history_sessions(
+    backend: &BackendCommands,
+    usb: &Path,
+) -> Vec<(String, String, bool, Vec<String>)> {
+    let histories = backend.fetch_usb_histories(backend::models::FetchUsbHistoriesRequest {
+        usb_root: Some(usb.to_string_lossy().to_string()),
+    });
+    assert!(histories.ok, "fetch histories failed: {histories:?}");
+    histories
+        .data
+        .expect("histories data")
+        .items
+        .into_iter()
+        .map(|h| {
+            let paths = h.tracks.into_iter().map(|t| t.file_path).collect();
+            (h.name, h.source, h.in_both, paths)
+        })
+        .collect()
+}
+
+fn history_fix_ids(preview: &backend::models::RepairUsbDiagnosticsData) -> Vec<String> {
+    preview
+        .proposed_fixes
+        .iter()
+        .filter(|f| f.id.contains("history"))
+        .map(|f| f.id.clone())
+        .collect()
+}
+
+/// A session only the eDB has reaches the PDB, one only the PDB has reaches
+/// the eDB, each by file path, and after one repair both databases agree.
+#[test]
+fn repair_syncs_play_history_both_ways() {
+    let (_root, backend, usb, _, _) = setup_two_playlist_strict_parity_fixture();
+    let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
+    let edb_tracks = {
+        let conn = open_edb(&edb_path);
+        let mut stmt = conn
+            .prepare("SELECT content_id FROM content ORDER BY content_id")
+            .expect("prepare content");
+        stmt.query_map([], |row| row.get::<_, i64>(0))
+            .expect("query content")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect content")
+    };
+    assert_eq!(edb_tracks.len(), 2);
+    // A session a player wrote to the eDB only, with an entry for a track
+    // the stick doesn't have.
+    {
+        let conn = open_edb(&edb_path);
+        conn.execute_batch(&format!(
+            "INSERT INTO history(history_id, sequenceNo, name, attribute, history_id_parent) \
+             VALUES (1, 0, 'HISTORY 001', 0, 0); \
+             INSERT INTO history_content(history_id, content_id, sequenceNo) \
+             VALUES (1, {b}, 1), (1, 99999, 2), (1, {a}, 3);",
+            a = edb_tracks[0],
+            b = edb_tracks[1],
+        ))
+        .expect("seed eDB history");
+    }
+    let before = usb_history_sessions(&backend, &usb);
+    assert_eq!(before.len(), 1);
+    assert_eq!((before[0].1.as_str(), before[0].2), ("eDB", false));
+    let expected_paths = before[0].3[..1]
+        .iter()
+        .chain(&before[0].3[2..])
+        .cloned()
+        .collect::<Vec<_>>();
+
+    let preview = preview_repair(&backend, &usb);
+    assert_eq!(history_fix_ids(&preview), ["sync_play_history"]);
+    let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+        fix_names: Default::default(),
+        usb_root: Some(usb.to_string_lossy().to_string()),
+        apply: true,
+        selected_fix_ids: vec![],
+    });
+    assert!(applied.ok, "repair failed: {applied:?}");
+
+    let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse pdb");
+    let pdb_sessions = parsed
+        .history_playlists
+        .iter()
+        .filter(|row| row.source_table == 11)
+        .map(|row| (row.id, row.name.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(pdb_sessions, [(1, "HISTORY 001".to_string())]);
+    let path_by_pdb_id = parsed
+        .tracks
+        .iter()
+        .map(|t| (t.id, t.track_file_path.clone()))
+        .collect::<HashMap<_, _>>();
+    let pdb_paths = parsed
+        .history_entries
+        .iter()
+        .filter(|row| row.source_table == 12)
+        .map(|row| {
+            let id = row.track_id.expect("t12 rows carry a track");
+            path_by_pdb_id[&id].clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        pdb_paths.len(),
+        2,
+        "the unknown track stays in the eDB only"
+    );
+    let after = usb_history_sessions(&backend, &usb);
+    assert_eq!(after.len(), 1);
+    assert_eq!((after[0].1.as_str(), after[0].2), ("PDB", true));
+    assert_eq!(after[0].3, expected_paths);
+    // The eDB's own copy is left as the player wrote it.
+    assert_eq!(edb_history_entries(&usb).len(), 3);
+    assert!(history_fix_ids(&preview_repair(&backend, &usb)).is_empty());
+    assert_no_pdb_structural_repairs(&backend, &usb);
+
+    // Now the eDB loses the session: the PDB's copy goes back.
+    {
+        let conn = open_edb(&edb_path);
+        conn.execute_batch("DELETE FROM history_content; DELETE FROM history;")
+            .expect("drop eDB history");
+    }
+    assert_eq!(history_fix_ids(&preview_repair(&backend, &usb)), ["sync_play_history"]);
+    let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+        fix_names: Default::default(),
+        usb_root: Some(usb.to_string_lossy().to_string()),
+        apply: true,
+        selected_fix_ids: vec![],
+    });
+    assert!(applied.ok, "repair failed: {applied:?}");
+    assert_eq!(
+        edb_history_entries(&usb),
+        [(1, edb_tracks[1], 1), (1, edb_tracks[0], 3)]
+    );
+    let after = usb_history_sessions(&backend, &usb);
+    assert_eq!((after[0].1.as_str(), after[0].2), ("PDB", true));
+    assert_eq!(after[0].3, expected_paths);
+    assert!(history_fix_ids(&preview_repair(&backend, &usb)).is_empty());
 }

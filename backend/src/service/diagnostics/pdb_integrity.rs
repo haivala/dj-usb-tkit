@@ -274,8 +274,7 @@ pub(crate) fn diagnose_pdb_integrity(
     // a fixed block of blank template/seed rows (no name, no track link)
     // alongside any real recorded sessions; only count rows that look like
     // real rekordbox-recorded history, matching the same rule
-    // `derive_history_sync_payload` already uses for the eDB history-sync
-    // repair.
+    // `stored_history_sessions` uses for USB History and the history sync.
     {
         let (hp, he) = count_named_history_rows(&parsed.history_playlists, &parsed.history_entries);
         let hr = parsed.history_rows.len();

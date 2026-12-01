@@ -22,7 +22,7 @@ use chrono::NaiveDate;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-pub(super) fn select_history_rows(
+pub(crate) fn select_history_rows(
     playlists: &[PdbHistoryPlaylistRow],
     entries: &[PdbHistoryEntryRow],
 ) -> (Vec<PdbHistoryPlaylistRow>, Vec<PdbHistoryEntryRow>) {
@@ -69,24 +69,23 @@ pub(super) fn filter_named_history_playlists(
         .collect()
 }
 
-/// One database's history session with its tracks resolved.
-#[derive(Debug, Clone)]
-pub(super) struct HistorySession {
-    name: String,
-    /// The "NNN" of "HISTORY NNN".
-    name_number: Option<u32>,
-    pub(super) tracks: Vec<UsbTrack>,
+/// One database's history session as stored: its name and its entries'
+/// track IDs (that database's own numbering), in play order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoredHistorySession {
+    pub(crate) name: String,
+    /// (entry index, track ID), sorted by entry index.
+    pub(crate) entries: Vec<(u32, u32)>,
 }
 
 /// One database's named history sessions by session number (the row ID:
-/// rekordbox and the app's eDB history sync give a session the same one in
-/// both databases), each entry's track looked up in `track_by_id`, that same
-/// database's tracks.
-pub(super) fn resolve_history_sessions(
+/// rekordbox, the players and the app's history sync give a session the same
+/// one in both databases). PDB rows come from [`select_history_rows`], eDB
+/// rows from `edb::read_edb_history`.
+pub(crate) fn stored_history_sessions(
     playlists: &[PdbHistoryPlaylistRow],
     entries: &[PdbHistoryEntryRow],
-    track_by_id: &HashMap<u32, UsbTrack>,
-) -> BTreeMap<u32, HistorySession> {
+) -> BTreeMap<u32, StoredHistorySession> {
     let playlists = filter_named_history_playlists(playlists.to_vec());
     let known_history_ids = playlists
         .iter()
@@ -108,26 +107,93 @@ pub(super) fn resolve_history_sessions(
             let row_id = normalize_packed_id(row.id);
             let mut entries = entries_by_history.remove(&row_id).unwrap_or_default();
             entries.sort_by_key(|e| history_entry_sort_key(e.entry_index));
-            let tracks = entries
+            let entries = entries
                 .iter()
                 .filter_map(|e| {
-                    e.track_id
-                        .or_else(|| decode_history_track_id(e.playlist_id, e.entry_index))
+                    let track_id = e
+                        .track_id
+                        .or_else(|| decode_history_track_id(e.playlist_id, e.entry_index))?;
+                    Some((e.entry_index, track_id))
                 })
-                .map(|track_id| {
+                .collect();
+            (
+                row_id,
+                StoredHistorySession {
+                    // Never empty: only "HISTORY ..." sessions get here.
+                    name: sanitize_history_name(&row.name),
+                    entries,
+                },
+            )
+        })
+        .collect()
+}
+
+/// A database holding play history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HistoryDb {
+    Pdb,
+    Edb,
+}
+
+impl HistoryDb {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Pdb => "PDB",
+            Self::Edb => "eDB",
+        }
+    }
+}
+
+/// Whose copy of a session USB History shows and the history sync writes to
+/// the other database: the PDB's when it has tracks, else the eDB's when that
+/// has any, else whichever has the session.
+pub(crate) fn history_session_source<T>(
+    pdb: Option<&T>,
+    edb: Option<&T>,
+    has_tracks: impl Fn(&T) -> bool,
+) -> Option<HistoryDb> {
+    match (pdb, edb) {
+        (Some(p), Some(e)) if !has_tracks(p) && has_tracks(e) => Some(HistoryDb::Edb),
+        (Some(_), _) => Some(HistoryDb::Pdb),
+        (None, Some(_)) => Some(HistoryDb::Edb),
+        (None, None) => None,
+    }
+}
+
+/// One database's history session with its tracks resolved.
+#[derive(Debug, Clone)]
+pub(super) struct HistorySession {
+    name: String,
+    /// The "NNN" of "HISTORY NNN".
+    name_number: Option<u32>,
+    pub(super) tracks: Vec<UsbTrack>,
+}
+
+/// One database's [`stored_history_sessions`], each entry's track looked up
+/// in `track_by_id`, that same database's tracks.
+pub(super) fn resolve_history_sessions(
+    playlists: &[PdbHistoryPlaylistRow],
+    entries: &[PdbHistoryEntryRow],
+    track_by_id: &HashMap<u32, UsbTrack>,
+) -> BTreeMap<u32, HistorySession> {
+    stored_history_sessions(playlists, entries)
+        .into_iter()
+        .map(|(row_id, stored)| {
+            let tracks = stored
+                .entries
+                .iter()
+                .map(|&(_, track_id)| {
                     track_by_id
                         .get(&track_id)
                         .cloned()
                         .unwrap_or_else(|| unknown_history_track(track_id))
                 })
                 .collect::<Vec<_>>();
-            // Never empty: only "HISTORY ..." sessions get here.
-            let name = sanitize_history_name(&row.name);
-            let name_number = parse_history_name_numeric_id(&name);
+            let name_number = parse_history_name_numeric_id(&stored.name);
             (
                 row_id,
                 HistorySession {
-                    name,
+                    name: stored.name,
                     name_number,
                     tracks,
                 },
@@ -138,8 +204,7 @@ pub(super) fn resolve_history_sessions(
 
 /// Both databases' sessions as one list, matched by session number, each
 /// with whether both databases have it and the database its tracks come
-/// from: the PDB's when it has tracks,
-/// else the eDB's when that has any, else whichever has the session.
+/// from ([`history_session_source`]).
 pub(super) fn merge_history_sessions(
     mut pdb: BTreeMap<u32, HistorySession>,
     mut edb: BTreeMap<u32, HistorySession>,
@@ -152,15 +217,15 @@ pub(super) fn merge_history_sessions(
     numbers
         .into_iter()
         .filter_map(|number| {
-            let picked = match (pdb.remove(&number), edb.remove(&number)) {
-                (Some(p), Some(e)) if p.tracks.is_empty() && !e.tracks.is_empty() => {
-                    (e, "eDB", true)
-                }
-                (Some(p), e) => (p, "PDB", e.is_some()),
-                (None, Some(e)) => (e, "eDB", false),
-                (None, None) => return None,
+            let (p, e) = (pdb.remove(&number), edb.remove(&number));
+            let in_both = p.is_some() && e.is_some();
+            let source =
+                history_session_source(p.as_ref(), e.as_ref(), |s| !s.tracks.is_empty())?;
+            let picked = match source {
+                HistoryDb::Pdb => p?,
+                HistoryDb::Edb => e?,
             };
-            Some((number, picked))
+            Some((number, (picked, source.label(), in_both)))
         })
         .collect()
 }
@@ -608,8 +673,8 @@ pub(crate) fn sanitize_history_name(value: &str) -> String {
 /// Real rekordbox-recorded history sessions are always named `"HISTORY NNN"`.
 /// Fresh/never-played exports ship `t17`/`t18` with a fixed block of blank
 /// template/seed rows (no name, no track link) alongside this real data;
-/// this predicate is the same rule `derive_history_sync_payload` in
-/// `repair/history.rs` already uses to exclude them.
+/// [`stored_history_sessions`] (USB History and the history sync) excludes
+/// them with this predicate.
 pub(crate) fn is_named_history_playlist(name: &str) -> bool {
     name.starts_with("HISTORY ")
 }

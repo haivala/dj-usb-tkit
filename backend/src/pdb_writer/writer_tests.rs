@@ -712,9 +712,10 @@ fn test_growth_does_not_shift_legacy_history_block() {
         .collect();
     data.history_entries = (1..=17)
         .map(|id| PdbHistoryEntryRow {
-            track_id: id,
+            track_id: Some(id),
             playlist_id: 1,
             entry_index: id,
+            source_table: 18,
         })
         .collect();
     data.history_raw_rows.push(vec![
@@ -1397,14 +1398,16 @@ fn merge_track_entries_moves_entries_to_the_twin_and_keeps_history() {
     }];
     data.history_entries = vec![
         PdbHistoryEntryRow {
-            track_id: 5,
+            track_id: Some(5),
             playlist_id: 3,
             entry_index: 1,
+            source_table: 18,
         },
         PdbHistoryEntryRow {
-            track_id: 9,
+            track_id: Some(9),
             playlist_id: 3,
             entry_index: 2,
+            source_table: 18,
         },
     ];
     let mut bytes = write_pdb(&data).expect("write pdb");

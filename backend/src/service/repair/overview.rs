@@ -35,7 +35,7 @@ fn fix_overview_line(fix_id: &str) -> Option<(usize, fn() -> Text)> {
             (AREA_OLDER_PLAYERS, tr::repair_overview_string_alignment)
         }
         PDB_ARTIST_NAME_LAYOUT_FIX_ID => (AREA_OLDER_PLAYERS, tr::repair_overview_artist_names),
-        SYNC_EDB_HISTORY_FROM_PDB_FIX_ID => (AREA_NEWER_PLAYERS, tr::repair_overview_history),
+        SYNC_HISTORY_FIX_ID => (AREA_NEWER_PLAYERS, tr::repair_overview_history),
         STRICT_PARITY_UPGRADE_FIX_ID => (AREA_PLAYLISTS, tr::repair_overview_strict_parity),
         PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID => {
             (AREA_PLAYLISTS, tr::repair_overview_duplicate_entries)

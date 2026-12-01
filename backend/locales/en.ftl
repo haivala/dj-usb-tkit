@@ -1014,7 +1014,7 @@ repair-overview-rekordbox-corrupted = Fixes errors that make rekordbox report th
 repair-overview-header = Fixes a database setting some players don't accept.
 repair-overview-string-alignment = Rewrites track and album text that can freeze players while browsing or stop the track list from opening.
 repair-overview-artist-names = Rewrites artist names that can freeze players or go missing on Denon / Numark players.
-repair-overview-history = Copies the play history so newer players show the same history as older ones.
+repair-overview-history = Copies each play history session to the database that lacks it, so every player shows the same history.
 repair-overview-strict-parity = Makes every playlist the same on older and newer players.
 repair-overview-duplicate-entries = Removes tracks listed twice in a playlist by mistake.
 repair-overview-footer-transaction = Fixes playlist and track data an older version of this app changed, which makes rekordbox crash or lose its playlists on its next export.
@@ -1108,8 +1108,9 @@ repair-fix-relink-description = Tracks pointing to a missing file while the same
 repair-fix-missing-audio = Remove Missing Audio References
 # $count: the files.
 repair-fix-missing-audio-description = Audio files no longer on the USB: { $count }. Removes their tracks from both databases (track and content rows, playlist entries). Tracks in a history playlist are kept. See Event Log for the file list.
-repair-fix-history-sync = Sync eDB History Tables From PDB
-repair-fix-history-sync-description = Optional fix: replace eDB history/history_content rows using current PDB history payload mapping.
+repair-fix-history-sync = Sync Play History Between Databases
+# $pdb: the sessions the PDB gets. $edb: the sessions the eDB gets.
+repair-fix-history-sync-description = Play history sessions only one database has, or has differently: { $pdb } to the PDB, { $edb } to the eDB. Writes each session the way USB History shows it to the other database: the PDB's copy when it has tracks, else the eDB's. Tracks are linked by file path, never by their numbers, which the two databases give on their own; a track the other database doesn't have is left out of its copy. An eDB session a player wrote with the PDB's track numbers is rewritten from the PDB's copy the same way. A session the PDB gets is appended on new pages, the way a player writes it.
 repair-fix-strict-parity = Upgrade Export Data To Strict Parity
 # $summary: repair-strict-parity-summary, what a dry run would change.
 repair-fix-strict-parity-description = Collect the failing playlists from both eDB and PDB, merge metadata from both sides, and write both databases once through the export writers. { $summary }.
@@ -1357,7 +1358,6 @@ repair-log-failed = repair failed: { $outcome }
 repair-outcome-applied = { $fix }: { $detail }
 repair-outcome-nothing-to-apply = { $fix }: nothing to apply
 repair-outcome-not-selected = { $fix }: not selected
-repair-outcome-pdb-unavailable = { $fix }: PDB unavailable
 # $error: the reason.
 repair-outcome-failed = { $fix } failed: { $error }
 # $outcome: the fix's repair-outcome-applied line, which the USB never got.
