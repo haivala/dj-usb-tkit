@@ -1,0 +1,118 @@
+//! The Engine DJ library setting: per USB stick, whether this app writes the
+//! library Denon Prime and Numark Mixstream players read. Stored in the
+//! stick's `drive.json` (see `usb::identity::read_usb_engine_library`), like
+//! the USB audio formats, so it travels with the stick. Export and every other
+//! change this app makes to the stick rewrite the library while it's on
+//! (`refresh_engine_library`); "Write Engine DJ Library Now" writes it at once.
+
+use super::identity::{read_usb_engine_library, write_usb_engine_library};
+use super::root::{can_write_file_at, has_write_access, resolve_usb_root};
+use crate::error::{BackendError, BackendResult};
+use crate::i18n::tr;
+use crate::logging::{self, Level};
+use crate::models::{
+    SetUsbEngineLibraryRequest, UsbEngineLibraryData, WriteUsbEngineLibraryData,
+    WriteUsbEngineLibraryRequest,
+};
+use crate::service::BackendService;
+use std::path::Path;
+
+pub(crate) fn engine_library_data(usb_root: &Path) -> UsbEngineLibraryData {
+    let writable = has_write_access(usb_root);
+    UsbEngineLibraryData {
+        enabled: read_usb_engine_library(usb_root),
+        writable,
+        hint: if writable {
+            tr::usb_engine_library_hint()
+        } else {
+            tr::usb_settings_read_only()
+        }
+        .render(),
+    }
+}
+
+impl BackendService {
+    /// Saves the setting on the stick. Turning it on writes nothing yet: the
+    /// next export does, or "Write Engine DJ Library Now".
+    pub fn set_usb_engine_library(
+        &self,
+        req: SetUsbEngineLibraryRequest,
+    ) -> BackendResult<UsbEngineLibraryData> {
+        let usb_root = resolve_usb_root(Some(&req.usb_root))?;
+        if !can_write_file_at(&usb_root) {
+            return Err(BackendError::Validation(
+                tr::usb_engine_library_error_read_only(),
+            ));
+        }
+        write_usb_engine_library(&usb_root, req.enabled).map_err(|err| {
+            BackendError::Internal(format!(
+                "failed to write the USB's Engine DJ library setting: {err}"
+            ))
+        })?;
+        Ok(engine_library_data(&usb_root))
+    }
+
+    /// Writes the stick's Engine DJ library now, from what is on it (the
+    /// diagnostics button when it's out of date or not written yet).
+    pub fn write_usb_engine_library(
+        &self,
+        req: WriteUsbEngineLibraryRequest,
+    ) -> BackendResult<WriteUsbEngineLibraryData> {
+        let usb_root = resolve_usb_root(Some(&req.usb_root))?;
+        let summary = crate::service::rebuild_engine_library(&usb_root)?;
+        let text =
+            tr::export_engine_written(summary.tracks, summary.analyzed_tracks, summary.playlists);
+        let mut warnings = summary.warnings;
+        warnings.push(logging::log_text(
+            Level::Info,
+            "engine-export",
+            "engine.library-written",
+            &text,
+        ));
+        Ok(WriteUsbEngineLibraryData {
+            warnings,
+            status_text: text.render(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_setting_defaults_to_whether_the_stick_has_an_engine_folder_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = BackendService::new(dir.path()).unwrap();
+        let usb = tempfile::tempdir().unwrap();
+        let root = usb.path().to_string_lossy().to_string();
+        assert!(
+            !engine_library_data(usb.path()).enabled,
+            "no Engine folder: off"
+        );
+
+        std::fs::create_dir_all(usb.path().join(crate::engine_db::ENGINE_LIBRARY_DIR)).unwrap();
+        assert!(
+            engine_library_data(usb.path()).enabled,
+            "an Engine folder: on"
+        );
+
+        let saved = service
+            .set_usb_engine_library(SetUsbEngineLibraryRequest {
+                usb_root: root.clone(),
+                enabled: false,
+            })
+            .unwrap();
+        assert!(!saved.enabled, "the user's choice wins over the folder");
+        assert!(saved.writable);
+        assert!(!engine_library_data(usb.path()).enabled);
+
+        service
+            .set_usb_engine_library(SetUsbEngineLibraryRequest {
+                usb_root: root,
+                enabled: true,
+            })
+            .unwrap();
+        assert!(engine_library_data(usb.path()).enabled);
+    }
+}
