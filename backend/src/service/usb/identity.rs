@@ -40,6 +40,10 @@ struct DriveMarker {
     /// USB audio formats, in the user's order of preference; see [`UsbAudioFormats`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     formats: Vec<MarkerFormat>,
+    /// Whether this app writes the stick's Engine DJ library; unset until the user
+    /// changes it (see [`read_usb_engine_library`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine_library: Option<bool>,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
 }
@@ -244,6 +248,22 @@ pub(crate) fn write_usb_audio_formats(
 ) -> std::io::Result<()> {
     let mut marker = read_marker(root).unwrap_or_default();
     marker.formats = formats.to_marker();
+    write_marker(root, &marker)
+}
+
+/// Whether this app writes the stick's Engine DJ library (Denon Prime, Numark
+/// Mixstream): as set on the USB page, else on when the stick has an Engine
+/// library folder, so a stick those players already use keeps getting it.
+pub(crate) fn read_usb_engine_library(root: &Path) -> bool {
+    read_marker(root)
+        .and_then(|marker| marker.engine_library)
+        .unwrap_or_else(|| root.join(crate::engine_db::ENGINE_LIBRARY_DIR).is_dir())
+}
+
+/// Write the stick's Engine DJ library setting, keeping the rest of `drive.json`.
+pub(crate) fn write_usb_engine_library(root: &Path, enabled: bool) -> std::io::Result<()> {
+    let mut marker = read_marker(root).unwrap_or_default();
+    marker.engine_library = Some(enabled);
     write_marker(root, &marker)
 }
 

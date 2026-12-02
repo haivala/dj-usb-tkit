@@ -20,8 +20,8 @@ use backend::models::{
     MoveUsbPlaylistTrackRequest, PlaylistTrackSort, PlaylistsState,
     RemoveTracksFromPlaylistRequest, RenamePlaylistRequest, ReorderPlaylistTracksRequest,
     RepairUsbDiagnosticsRequest, RunUsbDiagnosticsRequest, RunUsbParityReportRequest,
-    ScanLibraryRequest, SelectUsbRequest, SetExportSyncModeRequest, SetFrontendSettingRequest,
-    SortUsbPlaylistTracksRequest, UsbOrderEditRequest,
+    ScanLibraryRequest, SelectUsbRequest, SetExportSyncModeRequest, SortUsbPlaylistTracksRequest,
+    UsbOrderEditRequest,
 };
 use backend::pdb_reader::parse_pdb;
 use tempfile::tempdir;
@@ -4788,12 +4788,14 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
         (counter, track, playlists)
     };
 
+    let usb_root_text = usb.to_string_lossy().to_string();
     let set_engine_library = |on: bool| {
-        let saved = backend.set_frontend_setting(SetFrontendSettingRequest {
-            key: "ui_export_engine_library_v1".to_string(),
-            value: Some(if on { "1" } else { "0" }.to_string()),
+        let saved = backend.set_usb_engine_library(backend::models::SetUsbEngineLibraryRequest {
+            usb_root: usb_root_text.clone(),
+            enabled: on,
         });
         assert!(saved.ok, "save setting failed: {saved:?}");
+        assert_eq!(saved.data.expect("setting").enabled, on);
     };
 
     set_engine_library(false);
@@ -4802,8 +4804,8 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
         !usb.join("Engine Library").exists(),
         "setting off must leave the Engine library alone"
     );
-    let usb_root = Some(usb.to_string_lossy().to_string());
-    let engine_section = || {
+    let usb_root = Some(usb_root_text.clone());
+    let diagnostics = || {
         backend
             .run_usb_diagnostics(RunUsbDiagnosticsRequest {
                 usb_root: usb_root.clone(),
@@ -4811,14 +4813,23 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
             .data
             .expect("diagnostics data")
             .data
-            .engine_library_section
+    };
+    let engine_section = || diagnostics().engine_library_section;
+    let engine_row = || {
+        diagnostics()
+            .overview
+            .into_iter()
+            .find(|row| row.title == "Denon / Numark players")
+            .expect("Engine row")
     };
     let section = engine_section().expect("note while the setting is off");
     assert!(matches!(section.status, DiagStatus::Pass), "{section:?}");
     assert_eq!(section.checks[0].label, "Not on this USB");
+    assert!(engine_row().status.is_none() && engine_row().action.is_none());
 
     // Stand in for the player importing the PDB itself, and for a later PDB
-    // write this app didn't follow up: the library is behind and not maintained.
+    // write this app didn't follow up: the library is behind. Off for this
+    // USB, it's left alone and not a warning.
     backend::service::rebuild_engine_library(&usb).expect("player-made library");
     rusqlite::Connection::open(db_dir.join("m.db"))
         .unwrap()
@@ -4828,12 +4839,20 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
         )
         .unwrap();
     let section = engine_section().expect("Engine library section");
+    assert!(matches!(section.status, DiagStatus::Pass), "{section:?}");
+
+    // On: behind is a warning, with the button that writes it now. It's not
+    // a repair.
+    set_engine_library(true);
+    let section = engine_section().expect("Engine library section");
     let statuses: Vec<_> = section.checks.iter().map(|c| c.status.clone()).collect();
     assert!(
-        matches!(statuses.as_slice(), [DiagStatus::Warn, DiagStatus::Warn]),
+        matches!(statuses.as_slice(), [DiagStatus::Pass, DiagStatus::Warn]),
         "{section:?}"
     );
-
+    let action = engine_row().action.expect("write-now button");
+    assert_eq!(action.id, "write_usb_engine_library");
+    assert_eq!(action.label, "Write Engine DJ Library Now");
     let preview = backend
         .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
             fix_names: Default::default(),
@@ -4843,37 +4862,35 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
         })
         .data
         .expect("repair preview");
-    let fix = preview
-        .data
-        .proposed_fixes
-        .iter()
-        .find(|f| f.id == "keep_engine_library_up_to_date")
-        .expect("Engine library fix proposed");
-    assert!(fix.description.contains("changes made on the player"));
-    assert!(!preview.data.engine_library_enabled);
-
-    let applied = backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
-            usb_root: usb_root.clone(),
-            apply: true,
-            selected_fix_ids: vec!["keep_engine_library_up_to_date".to_string()],
-        })
-        .data
-        .expect("repair apply");
-    assert!(applied.data.engine_library_enabled, "{applied:?}");
     assert!(
-        applied.data.failed_fixes.is_empty(),
+        !preview
+            .data
+            .proposed_fixes
+            .iter()
+            .any(|f| f.id.contains("engine")),
         "{:?}",
-        applied.data.failed_fixes
+        preview.data.proposed_fixes
+    );
+
+    let written = backend.write_usb_engine_library(backend::models::WriteUsbEngineLibraryRequest {
+        usb_root: usb_root_text.clone(),
+    });
+    assert!(written.ok, "{written:?}");
+    assert!(
+        written
+            .data
+            .expect("written")
+            .status_text
+            .starts_with("Engine DJ library written")
     );
     let section = engine_section().expect("Engine library section");
     assert!(
         matches!(section.status, DiagStatus::Pass),
-        "one apply must leave nothing to fix: {section:?}"
+        "one write must leave nothing to do: {section:?}"
     );
+    assert!(engine_row().action.is_none());
 
-    // The fix turned the setting on, so exports keep the library up to date.
+    // On, so exports keep the library up to date.
     export();
     let (counter, track, playlists) = library_state();
     assert_eq!(counter, pdb_sequence());

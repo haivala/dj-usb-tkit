@@ -314,10 +314,6 @@
     "ui-settings-bpm-range": "BPM range",
     "ui-settings-bpm-range-saved": "Analysis BPM range: {range}",
     "ui-settings-close-aria-label": "Close settings",
-    "ui-settings-engine-library": "Write Engine DJ library",
-    "ui-settings-engine-library-disabled": "Engine DJ library on export: disabled",
-    "ui-settings-engine-library-enabled": "Engine DJ library on export: enabled",
-    "ui-settings-engine-library-hint": "Whenever this app changes a USB, rebuilds the library Denon Prime and Numark Mixstream players read, so they use its beat grids, cues and playlists without importing and analyzing again. Play history is kept; changes made on the player itself (cues, loops, playlists) are replaced.",
     "ui-settings-essentia-download": "Download ~5 MB",
     "ui-settings-essentia-download-failed": "Download failed: {error}",
     "ui-settings-essentia-downloading": "Downloading...",
@@ -524,6 +520,8 @@
     "ui-usb-drag-to-set-tooltip": "Drag to set the order of preference",
     "ui-usb-edb": "eDB",
     "ui-usb-empty-heading": "Connect a USB drive to browse and export",
+    "ui-usb-engine-library": "Engine DJ library",
+    "ui-usb-engine-library-players": "Denon Prime / Numark Mixstream",
     "ui-usb-export-failed": "Export failed: {error}. See Event Log for details.",
     "ui-usb-export-failed-unknown": "USB export failed",
     "ui-usb-export-playlists-running": {
@@ -587,6 +585,7 @@
     "ui-usb-repair-technical-details": "Technical details",
     "ui-usb-root-path": "No USB selected",
     "ui-usb-select-usb-folder": "Select USB Folder",
+    "ui-usb-settings": "USB settings",
     "ui-usb-status": "Status",
     "ui-usb-title": "USB Browser"
   },

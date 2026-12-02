@@ -314,10 +314,6 @@
     "ui-settings-bpm-range": "[ƁÞṀ ŕááñĝéé]",
     "ui-settings-bpm-range-saved": "[ÅÅñááļýšîîš ƁÞṀ ŕááñĝéé: {range}]",
     "ui-settings-close-aria-label": "[Çļööšéé šééţţîîñĝš]",
-    "ui-settings-engine-library": "[Ŵŕîîţéé ÉÉñĝîîñéé ÐĴ ļîîƀŕááŕý]",
-    "ui-settings-engine-library-disabled": "[ÉÉñĝîîñéé ÐĴ ļîîƀŕááŕý ööñ ééẋþööŕţ: ðîîšááƀļééð]",
-    "ui-settings-engine-library-enabled": "[ÉÉñĝîîñéé ÐĴ ļîîƀŕááŕý ööñ ééẋþööŕţ: ééñááƀļééð]",
-    "ui-settings-engine-library-hint": "[Ŵĥééñééṽééŕ ţĥîîš ááþþ çĥááñĝééš áá ÛÛŠƁ, ŕééƀûûîîļðš ţĥéé ļîîƀŕááŕý Ðééñööñ Þŕîîɱéé ááñð Ñûûɱááŕķ Ṁîîẋšţŕééááɱ þļááýééŕš ŕééááð, šöö ţĥééý ûûšéé îîţš ƀééááţ ĝŕîîðš, çûûééš ááñð þļááýļîîšţš ŵîîţĥööûûţ îîɱþööŕţîîñĝ ááñð ááñááļýžîîñĝ ááĝááîîñ. Þļááý ĥîîšţööŕý îîš ķééþţ; çĥááñĝééš ɱááðéé ööñ ţĥéé þļááýééŕ îîţšééļƒ (çûûééš, ļööööþš, þļááýļîîšţš) ááŕéé ŕééþļááçééð.]",
     "ui-settings-essentia-download": "[Ðööŵñļööááð ~5 ṀƁ]",
     "ui-settings-essentia-download-failed": "[Ðööŵñļööááð ƒááîîļééð: {error}]",
     "ui-settings-essentia-downloading": "[Ðööŵñļööááðîîñĝ...]",
@@ -524,6 +520,8 @@
     "ui-usb-drag-to-set-tooltip": "[Ðŕááĝ ţöö šééţ ţĥéé ööŕðééŕ ööƒ þŕééƒééŕééñçéé]",
     "ui-usb-edb": "[ééÐƁ]",
     "ui-usb-empty-heading": "[Çööññééçţ áá ÛÛŠƁ ðŕîîṽéé ţöö ƀŕööŵšéé ááñð ééẋþööŕţ]",
+    "ui-usb-engine-library": "[ÉÉñĝîîñéé ÐĴ ļîîƀŕááŕý]",
+    "ui-usb-engine-library-players": "[Ðééñööñ Þŕîîɱéé / Ñûûɱááŕķ Ṁîîẋšţŕééááɱ]",
     "ui-usb-export-failed": "[ÉÉẋþööŕţ ƒááîîļééð: {error}. Šéééé ÉÉṽééñţ Ļööĝ ƒööŕ ðééţááîîļš.]",
     "ui-usb-export-failed-unknown": "[ÛÛŠƁ ééẋþööŕţ ƒááîîļééð]",
     "ui-usb-export-playlists-running": {
@@ -587,6 +585,7 @@
     "ui-usb-repair-technical-details": "[Ţééçĥñîîçááļ ðééţááîîļš]",
     "ui-usb-root-path": "[Ñöö ÛÛŠƁ šééļééçţééð]",
     "ui-usb-select-usb-folder": "[Šééļééçţ ÛÛŠƁ Ƒööļðééŕ]",
+    "ui-usb-settings": "[ÛÛŠƁ šééţţîîñĝš]",
     "ui-usb-status": "[Šţááţûûš]",
     "ui-usb-title": "[ÛÛŠƁ Ɓŕööŵšééŕ]"
   },

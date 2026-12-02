@@ -9,7 +9,6 @@ import { applySidebarWidth, clampSidebarWidth } from "./components/shell/actions
 import {
   STORAGE_KEY_EXPORT_PRUNE_STALE,
   STORAGE_KEY_EXPORT_BACKUP,
-  STORAGE_KEY_EXPORT_ENGINE_LIBRARY,
   STORAGE_KEY_BACKUP_RETENTION_COUNT,
   STORAGE_KEY_ANALYSIS_BPM_RANGE,
   STORAGE_KEY_BPM_ENGINE,
@@ -67,13 +66,6 @@ export function restoreStoredUiPrefs(ctx) {
     state.exportBackup = true;
   }
   el.exportBackupCheckbox.checked = !!state.exportBackup;
-
-  try {
-    state.exportEngineLibrary = localStorage.getItem(STORAGE_KEY_EXPORT_ENGINE_LIBRARY) === "1";
-  } catch {
-    state.exportEngineLibrary = false;
-  }
-  el.exportEngineLibraryCheckbox.checked = !!state.exportEngineLibrary;
 
   try {
     const stored = localStorage.getItem(STORAGE_KEY_BACKUP_RETENTION_COUNT);

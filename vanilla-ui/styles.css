@@ -1137,10 +1137,11 @@ main {
 
 .panel.active { display: flex; }
 
-/* USB panel has no table-wrap: the heading/toolbar bar stays put and only
-   the content below it scrolls, like the track tables on other pages. Gutter
-   so the content doesn't touch the scrollbar, and room after the last item. */
-#usbSelectedControls {
+/* USB panel has no table-wrap: the heading/toolbar bar stays put and
+   everything below it (recent USBs included) scrolls, like the track tables
+   on other pages. Gutter so the content doesn't touch the scrollbar, and room
+   after the last item. */
+.usb-panel-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -3807,33 +3808,52 @@ td button[data-action]:disabled,
   background: var(--bg-elevated);
 }
 
-/* USB audio formats: the recent-USB chip look, with a drag handle and a
-   checkbox. */
-.usb-cfg-audio-formats-bar {
+/* USB settings: one folding section; each setting (audio formats, Engine DJ
+   library) is a title with its hint, then its checkboxes: the audio formats
+   as chips in the recent-USB chip look, with a drag handle. */
+.usb-cfg-setting-bar {
   margin-bottom: 10px;
 }
 
-.usb-cfg-audio-formats-hint {
+.usb-cfg-setting + .usb-cfg-setting {
+  margin-top: 10px;
+}
+
+.usb-cfg-setting-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.usb-cfg-setting-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.usb-cfg-setting-hint {
   font-size: 11px;
 }
 
-.usb-cfg-audio-formats-list {
+.usb-cfg-setting-list {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
 }
 
-.usb-cfg-audio-format-chip {
+.usb-cfg-setting-chip {
   gap: 4px;
   padding-left: 4px;
 }
 
-.usb-cfg-audio-format-chip.dragging {
+.usb-cfg-setting-chip.dragging {
   opacity: 0.5;
   border-style: dashed;
 }
 
-.usb-cfg-audio-format-label {
+.usb-cfg-setting-label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -3842,11 +3862,11 @@ td button[data-action]:disabled,
   cursor: pointer;
 }
 
-.usb-cfg-audio-format-check {
+.usb-cfg-setting-check {
   margin: 0;
 }
 
-.usb-cfg-audio-formats-list.is-readonly .drag-handle {
+.usb-cfg-setting-list.is-readonly .drag-handle {
   cursor: not-allowed;
   opacity: 0.4;
 }
@@ -4083,6 +4103,9 @@ td button[data-action]:disabled,
 .diag-overview-detail {
   font-size: 0.85em;
   color: var(--ink-secondary);
+}
+.diag-overview-action {
+  margin-top: 6px;
 }
 /* A group is one box; its sections sit side by side as equal columns and
    wrap to fewer columns when the panel is narrow. */

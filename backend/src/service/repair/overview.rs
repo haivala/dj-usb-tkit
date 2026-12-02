@@ -11,14 +11,12 @@ const AREA_NEWER_PLAYERS: usize = 1;
 const AREA_PLAYLISTS: usize = 2;
 const AREA_MUSIC_FILES: usize = 3;
 const AREA_ANALYSIS: usize = 4;
-const AREA_ENGINE: usize = 5;
-const AREA_TITLES: [fn() -> Text; 6] = [
+const AREA_TITLES: [fn() -> Text; 5] = [
     tr::diagnostics_area_older_players,
     tr::diagnostics_area_newer_players,
     tr::diagnostics_area_playlists,
     tr::diagnostics_area_music_files,
     tr::diagnostics_area_analysis,
-    tr::diagnostics_area_engine,
 ];
 
 /// The area a fix belongs to and what it does, in everyday words. Bookkeeping
@@ -60,7 +58,6 @@ fn fix_overview_line(fix_id: &str) -> Option<(usize, fn() -> Text)> {
         UPDATE_APP_ANALYSIS_FIX_ID => (AREA_ANALYSIS, tr::repair_overview_app_analysis),
         BPM_KEY_MISMATCH_FIX_ID => (AREA_ANALYSIS, tr::repair_overview_bpm_key),
         MISSING_FLAC_SEEK_DATA_FIX_ID => (AREA_ANALYSIS, tr::repair_overview_flac_seek),
-        ENGINE_LIBRARY_FIX_ID => (AREA_ENGINE, tr::repair_overview_engine),
         _ => return None,
     };
     Some(line)
@@ -109,6 +106,7 @@ pub(super) fn repair_overview(
             title: title().render(),
             status: Some(DiagStatus::Warn),
             detail: lines.join(" "),
+            action: None,
         })
         .collect();
     if not_fixable > 0 {
@@ -116,6 +114,7 @@ pub(super) fn repair_overview(
             title: tr::repair_overview_needs_attention().render(),
             status: Some(DiagStatus::Fail),
             detail: tr::repair_overview_not_fixable(not_fixable).render(),
+            action: None,
         });
     }
 

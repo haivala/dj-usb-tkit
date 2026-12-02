@@ -891,7 +891,7 @@ test("startup and settings", async ({ page }) => {
         return backend.ok({
           values: {
             ui_sidebar_collapsed_v1: "1", ui_export_backup_v1: "0", ui_export_prune_stale_v1: "0",
-            ui_export_engine_library_v1: "1", ui_analysis_bpm_range_v1: "58-115",
+            ui_analysis_bpm_range_v1: "58-115",
           },
           nodeAvailable: true, essentiaInstalled: true,
         });
@@ -915,7 +915,6 @@ test("startup and settings", async ({ page }) => {
   await expect.poll(() => sourceBody.evaluate((node) => node.clientHeight === node.scrollHeight)).toBe(true);
 
   await expect(page.locator("#exportBackupCheckbox")).toBeChecked();
-  await expect(page.locator("#exportEngineLibraryCheckbox")).not.toBeChecked();
   await expect(page.locator("#exportSyncModeMirror")).toBeChecked();
   await expect(page.locator("#navSidebar")).not.toHaveClass(/collapsed/);
   await expect(page.locator('#navPlaylistList .nav-playlist-item[data-playlist-id="pl-top"]')).toHaveClass(/playlist-active-mode/);
@@ -938,7 +937,6 @@ test("startup and settings", async ({ page }) => {
   await expect(page.locator("#navSidebar")).toHaveClass(/collapsed/);
   await expect(page.locator("#sidebarExpandBtn")).toHaveClass(/visible/);
   await expect(page.locator("#exportBackupCheckbox")).not.toBeChecked();
-  await expect(page.locator("#exportEngineLibraryCheckbox")).toBeChecked();
   await expect(page.locator("#exportSyncModeAdditive")).toBeChecked();
   await expect(page.locator("#analysisBpmRangeSelect")).toHaveValue("58-115");
   expect(await page.evaluate(() => localStorage.getItem("djusbtkit.exportBackup"))).toBe("0");

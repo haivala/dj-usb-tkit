@@ -122,13 +122,33 @@ function installTauriMock(page, mode) {
       };
     };
 
+    // The USB's Engine DJ library setting, and whether it's written for the
+    // stick's PDB; the diagnostics' Denon / Numark row follows both.
+    window.__engineLibraryCalls = [];
+    const engineLibrary = { enabled: false, written: false };
+    const engineLibraryData = () => ({
+      enabled: engineLibrary.enabled,
+      writable: true,
+      hint: "Rebuilt whenever this app changes this USB",
+    });
+    const engineRow = () => {
+      if (!engineLibrary.enabled) return { title: "Denon / Numark players", status: null, detail: "Off for this USB." };
+      if (engineLibrary.written) return { title: "Denon / Numark players", status: "PASS", detail: "Ready." };
+      return {
+        title: "Denon / Numark players",
+        status: "WARN",
+        detail: "Out of date: the next export updates it.",
+        action: { id: "write_usb_engine_library", label: "Write Engine DJ Library Now" },
+      };
+    };
+
     const diagnosticsPayload = {
       overallStatus: "WARN",
       statusLabel: "WARN", healthText: "USB health: warnings",
       overview: [
         { title: "Older Pioneer players", status: "PASS", detail: "Ready: 1 playlists, 3 tracks." },
         { title: "Waveforms & beat grids", status: "WARN", detail: "Some tracks' waveform or beat grid data is missing or outdated." },
-        { title: "Denon / Numark players", status: null, detail: "Not set up." }
+        { title: "Denon / Numark players", status: null, detail: "Off for this USB." }
       ],
       sectionGroups: [
         {
@@ -191,7 +211,17 @@ function installTauriMock(page, mode) {
         return { ok: true, data: { playlistId: "p-new", name: payload?.request?.name } };
       }
       if (command === "run_usb_diagnostics") {
-        return { ok: true, data: diagnosticsPayload };
+        return { ok: true, data: { ...diagnosticsPayload, overview: [...diagnosticsPayload.overview.slice(0, -1), engineRow()] } };
+      }
+      if (command === "set_usb_engine_library") {
+        window.__engineLibraryCalls.push(payload.request);
+        engineLibrary.enabled = !!payload.request.enabled;
+        return backend.ok(engineLibraryData());
+      }
+      if (command === "write_usb_engine_library") {
+        window.__engineLibraryCalls.push({ write: payload.request.usbRoot });
+        engineLibrary.written = true;
+        return backend.ok({ warnings: [], statusText: "Engine DJ library written (tracks: 3, analyzed: 3, playlists: 1)" });
       }
       if (command === "run_usb_parity_report") {
         return backend.ok({
@@ -272,15 +302,14 @@ function installTauriMock(page, mode) {
             warnings: [],
             durationMs: 1,
             diagnostics: diagnosticsPayload,
-            usbContentChanged: (payload.request.selectedFixIds || []).length > 0,
-            engineLibraryEnabled: (payload.request.selectedFixIds || []).includes("keep_engine_library_up_to_date")
+            usbContentChanged: (payload.request.selectedFixIds || []).length > 0
           });
         }
         return backend.ok({
           summary: "Apply Fixes repairs 4 problems on this USB. The databases are backed up first.",
           overview: [
             { title: "Older Pioneer players", status: "WARN", detail: "Repairs damage left in the player database by an interrupted export." },
-            { title: "Denon / Numark players", status: "WARN", detail: "Rebuilds the Denon / Numark library." },
+            { title: "Waveforms & beat grids", status: "WARN", detail: "Updates waveforms." },
             { title: "Needs your attention", status: "FAIL", detail: "1 problem can't be fixed automatically." }
           ],
           detectedIssues: [
@@ -329,15 +358,6 @@ function installTauriMock(page, mode) {
               nameInput: { label: "Playlist name", value: "Unindexed" }
             },
             {
-              id: "keep_engine_library_up_to_date",
-              title: "Keep Engine DJ Library Up to Date",
-              description: "Turns on \"Write Engine DJ library\" and rebuilds it now.",
-              metaText: "✓ supported · destructive",
-              selectable: true,
-              checked: true,
-              locked: false
-            },
-            {
               id: "unsupported:malformed",
               title: "2 malformed USBANLZ entry/entries",
               description: "Inspect Event Log entries tagged 'analysis entry malformed'.",
@@ -378,6 +398,7 @@ function installTauriMock(page, mode) {
             valid: true,
             normalizedRoot: path,
             audioFormats: formatsData(),
+            engineLibrary: engineLibraryData(),
             warnings: []
           });
         }
@@ -768,11 +789,11 @@ test("USB playlist removal and the Event Log", async ({ page }) => {
   {
     await openUsb(page);
 
-    const chips = page.locator("#usbAudioFormatsList .usb-cfg-audio-format-chip");
-    const names = page.locator("#usbAudioFormatsList .usb-cfg-audio-format-name");
+    const chips = page.locator("#usbAudioFormatsList .usb-cfg-setting-chip");
+    const names = page.locator("#usbAudioFormatsList .usb-cfg-setting-name");
     await expect(page.locator("#usbAudioFormatsRow")).toBeVisible();
     await expect(names).toHaveText(["FLAC", "ALAC", "AIFF", "WAV", "MP3", "AAC"]);
-    const boxes = page.locator("#usbAudioFormatsList .usb-cfg-audio-format-check");
+    const boxes = page.locator("#usbAudioFormatsList .usb-cfg-setting-check");
     for (let i = 0; i < 6; i += 1) await expect(boxes.nth(i)).toBeChecked();
 
     const lastCall = () => page.evaluate(() => window.__usbAudioFormatCalls.at(-1));
@@ -794,7 +815,7 @@ test("USB playlist removal and the Event Log", async ({ page }) => {
     }
     await expect(boxes.nth(5)).toBeChecked();
     await expect(boxes.nth(5)).toBeDisabled();
-    await expect(chips.nth(5).locator(".usb-cfg-audio-format-label")).toHaveAttribute("data-tooltip", "At least one format stays ticked");
+    await expect(chips.nth(5).locator(".usb-cfg-setting-label")).toHaveAttribute("data-tooltip", "At least one format stays ticked");
     await boxes.nth(4).check();
     await expect(boxes.nth(5)).toBeEnabled();
 
@@ -812,6 +833,38 @@ test("USB playlist removal and the Event Log", async ({ page }) => {
     await expect.poll(async () => (await lastCall()).map((item) => item.format))
       .toEqual(["mp3", "flac", "alac", "aiff", "wav", "aac"]);
   }
+});
+
+test("the USB's Engine DJ library setting, and the diagnostics' button that writes it now", async ({ page }) => {
+  await installTauriMock(page, "valid");
+  await page.goto("/");
+  await openUsb(page);
+
+  const box = page.locator("#usbEngineLibraryCheckbox");
+  await expect(page.locator("#usbEngineLibraryRow")).toBeVisible();
+  await expect(page.locator("#usbEngineLibraryHint")).toHaveText("Rebuilt whenever this app changes this USB");
+  await expect(page.locator("#usbEngineLibraryRow .usb-cfg-setting-name")).toHaveText("Denon Prime / Numark Mixstream");
+  await expect(box).not.toBeChecked();
+  await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
+  const engineRow = page.locator("#diagSections .diag-overview-item", { hasText: "Denon / Numark players" });
+  await expect(engineRow).toContainText("Off for this USB.");
+  await expect(engineRow.locator(".diag-overview-action")).toHaveCount(0);
+
+  // On: saved on the stick, then the diagnostics again, which offer to write
+  // it now rather than at the next export.
+  await box.check();
+  await expect.poll(() => page.evaluate(() => window.__engineLibraryCalls)).toEqual([
+    { usbRoot: "/Volumes/USB-TEST", enabled: true },
+  ]);
+  await expect(box).toBeChecked();
+  await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
+  const writeNow = engineRow.locator(".diag-overview-action");
+  await expect(writeNow).toHaveText("Write Engine DJ Library Now");
+  await writeNow.click();
+  await expect(engineRow).toContainText("Ready.");
+  await expect(engineRow.locator(".diag-overview-action")).toHaveCount(0);
+  await expect(page.locator("#statusText")).toContainText("Engine DJ library written (tracks: 3, analyzed: 3, playlists: 1)");
+  expect(await page.evaluate(() => window.__engineLibraryCalls.at(-1))).toEqual({ write: "/Volumes/USB-TEST" });
 });
 
 test("USB playlists and history tabs show their empty text only after a read finds nothing", async ({ page }) => {
@@ -1084,7 +1137,7 @@ test("repair preview", async ({ page }) => {
   await expect(page.locator("#diagRepairSummary")).toHaveText(/repairs 4 problems/);
   await expect(page.locator("#diagRepairOverview .diag-overview-title")).toHaveText([
     "Older Pioneer players",
-    "Denon / Numark players",
+    "Waveforms & beat grids",
     "Needs your attention"
   ]);
   await expect(page.locator("#diagRepairOverview .diag-overview-item.diag-check-fail")).toHaveCount(1);
@@ -1131,15 +1184,9 @@ test("repair preview", async ({ page }) => {
   await expect(page.locator("#diagRepairFixes li", { hasText: "Repair Truncated Table Chain" }).locator(".diag-repair-fix-name")).toBeHidden();
   await playlistName.fill("Found On Stick");
 
-  await expect(page.locator("#exportEngineLibraryCheckbox")).not.toBeChecked();
-  const engineFix = page.locator("#diagRepairFixes li", { hasText: "Keep Engine DJ Library Up to Date" });
-  await expect(engineFix.locator(".diag-repair-fix-check")).toBeChecked();
-  await expect(engineFix.locator(".diag-repair-fix-meta")).toContainText("destructive");
-
   // The repair response carries fresh diagnostics; assert on the settled state
   // rather than the transient status text.
   await page.locator("#applyRepairsBtn").click();
-  await expect(page.locator("#exportEngineLibraryCheckbox")).toBeChecked();
   expect(await page.evaluate(() => window.__playlistFetches)).toBe(1);
   expect(await page.evaluate(() => window.__repairApplyRequest.fixNames)).toEqual({
     add_unindexed_audio_playlist: "Found On Stick"

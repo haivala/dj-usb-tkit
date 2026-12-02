@@ -3,6 +3,7 @@ import * as playback from "./components/playback/actions.mjs";
 import * as playlist from "./components/playlist/actions.mjs";
 import * as usb from "./components/usb/actions.mjs";
 import * as usbAudioFormats from "./components/usb/audio_formats.mjs";
+import * as usbEngineLibrary from "./components/usb/engine_library.mjs";
 import * as exportPlaylists from "./components/usb/export_playlists.mjs";
 import * as eventLog from "./components/event-log/actions.mjs";
 import * as backupsUi from "./components/backups/actions.mjs";
@@ -118,6 +119,7 @@ export function createAppContext(env) {
     initializeUsb pickUsbFolder hydrateUsbTrackMetadata loadUsbDevices
     pruneUsbDevice updateUsbRootText`);
   bindActions(usbAudioFormats, "applyUsbAudioFormats renderUsbAudioFormats");
+  bindActions(usbEngineLibrary, "applyUsbEngineLibrary renderUsbEngineLibrary writeUsbEngineLibrary");
   bindActions(exportPlaylists, `openExportPlaylistsPage renderExportPlaylistsControls selectExportPlaylists
     toggleExportPlaylist clickExportPlaylistRow runExportPlaylists refreshExportPlaylistsPage
     analyzeExportPlaylistsMissing`);

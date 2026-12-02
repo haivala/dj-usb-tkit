@@ -455,7 +455,7 @@ impl BackendService {
         raw_warnings.extend(playlist_resolution_warnings(&playlist_details));
         note_stage("playlist resolution");
 
-        let engine_library_section = self.engine_library_section(&usb_root);
+        let engine_library_section = Some(self.engine_library_section(&usb_root));
         let drive_section = drive_layout_section(&usb_root, &mut raw_warnings);
         let overall_status = DiagStatus::worst_of(&[
             drive_section

@@ -144,7 +144,6 @@ const PDB_TRACK_STRING_ALIGNMENT_FIX_ID: &str = "repair_pdb_track_string_alignme
 const RELINK_MOVED_AUDIO_FIX_ID: &str = "relink_moved_audio";
 const UNINDEXED_AUDIO_PLAYLIST_FIX_ID: &str = "add_unindexed_audio_playlist";
 const DUPLICATE_AUDIO_COPIES_FIX_ID: &str = "remove_duplicate_audio_copies";
-const ENGINE_LIBRARY_FIX_ID: &str = "keep_engine_library_up_to_date";
 const PDB_ALBUM_STRING_ALIGNMENT_FIX_ID: &str = "repair_pdb_album_string_alignment";
 const PDB_ARTIST_NAME_LAYOUT_FIX_ID: &str = "repair_pdb_artist_name_layout";
 
@@ -185,8 +184,6 @@ const REPAIR_FIX_DISPLAY_ORDER: &[&str] = &[
     UPDATE_APP_ANALYSIS_FIX_ID,
     BPM_KEY_MISMATCH_FIX_ID,
     MISSING_FLAC_SEEK_DATA_FIX_ID,
-    // Last: it rebuilds from the PDB the fixes above leave behind.
-    ENGINE_LIBRARY_FIX_ID,
 ];
 
 fn strict_repair_force_all_enabled() -> bool {

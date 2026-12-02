@@ -249,7 +249,6 @@ pub(super) fn frontend_ui_setting_keys() -> &'static [&'static str] {
         SETTING_UI_USB_ROOT,
         SETTING_UI_EXPORT_PRUNE_STALE,
         SETTING_UI_EXPORT_BACKUP,
-        SETTING_UI_EXPORT_ENGINE_LIBRARY,
         SETTING_UI_BACKUP_RETENTION_COUNT,
         SETTING_UI_ANALYSIS_BPM_RANGE,
         SETTING_UI_BPM_ENGINE,

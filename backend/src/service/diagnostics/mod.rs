@@ -8,10 +8,11 @@ use crate::edb::{ExportDbPlaylist, open_edb_from_usb_root};
 use crate::error::{BackendError, BackendResult};
 use crate::logging::{self, Level};
 use crate::models::{
-    DiagCheck, DiagCountsSummary, DiagOverviewItem, DiagSection, DiagSectionGroup, DiagStatus,
-    DiagSummaryRow, PlayerCounterSnapshot, PlayerPageSignal, PlayerTableSignal, PlaylistDiagEntry,
-    RunUsbDiagnosticsData, RunUsbDiagnosticsRequest, RunUsbParityReportData,
-    RunUsbParityReportRequest, UsbParityPlaylistDetail, UsbTrack, WarningEntry,
+    DiagCheck, DiagCountsSummary, DiagOverviewAction, DiagOverviewItem, DiagSection,
+    DiagSectionGroup, DiagStatus, DiagSummaryRow, PlayerCounterSnapshot, PlayerPageSignal,
+    PlayerTableSignal, PlaylistDiagEntry, RunUsbDiagnosticsData, RunUsbDiagnosticsRequest,
+    RunUsbParityReportData, RunUsbParityReportRequest, UsbParityPlaylistDetail, UsbTrack,
+    WarningEntry,
 };
 use crate::service::usb::history::is_named_history_playlist;
 use crate::service::usb::root::resolve_usb_root;

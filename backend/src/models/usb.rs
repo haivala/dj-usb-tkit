@@ -38,6 +38,39 @@ pub struct SetUsbAudioFormatsRequest {
     pub formats: Vec<UsbAudioFormatSetting>,
 }
 
+/// Whether this app writes a stick's Engine DJ library (`drive.json`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbEngineLibraryData {
+    pub enabled: bool,
+    /// False on a read-only stick: the setting can't be changed.
+    pub writable: bool,
+    /// The line next to the checkbox.
+    #[serde(default)]
+    pub hint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetUsbEngineLibraryRequest {
+    pub usb_root: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteUsbEngineLibraryRequest {
+    pub usb_root: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteUsbEngineLibraryData {
+    pub warnings: Vec<WarningEntry>,
+    /// The status line after the write.
+    pub status_text: String,
+}
+
 /// The formats export puts on a USB stick (USB audio formats, `drive.json`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,6 +134,7 @@ pub struct SelectUsbData {
     #[serde(flatten)]
     pub usb: ValidateUsbRootData,
     pub audio_formats: Option<UsbAudioFormatsData>,
+    pub engine_library: Option<UsbEngineLibraryData>,
     pub device_name: Option<GetUsbDeviceNameData>,
     pub devices: Vec<UsbDeviceSummary>,
 }

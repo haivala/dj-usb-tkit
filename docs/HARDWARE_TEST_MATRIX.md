@@ -268,7 +268,7 @@ Symptoms:
 
 Reproduction:
 1. Export a playlist with this app (0.4.0 or earlier) to a USB that has no
-   `Engine Library` folder ("Write Engine DJ library" off).
+   `Engine Library` folder (the "Engine DJ library" setting, then app-wide, off).
 2. Insert the USB into the player and let it import the rekordbox library.
 3. Browse the imported tracks.
 
@@ -276,7 +276,7 @@ Context:
 - The artists missing are exactly those whose `t02` row this app wrote: it put
   every artist name at offset 12. rekordbox puts a short ASCII name at 10 and
   only a UTF-16 name at 12, and the player read only those two forms. CDJs follow
-  the row's own offset field and show these artists. With "Write Engine DJ library"
+  the row's own offset field and show these artists. With the "Engine DJ library" setting
   on, the player uses the app's library, which has every artist.
 
 Artifacts:
@@ -354,10 +354,10 @@ the repaired database files are written.
 | `cue-points-and-edited-beatgrid` | USB insert, database mount, track load, trigger each saved memory/hot cue |
 | `beat-grid-and-beat-sync` | USB insert, database mount, load an app-analysed track, beat grid shown, Beat Sync engages |
 | `playback-start-position` | Set "Playback starts at" in the cue editor, export, USB insert, database mount, track load, check the load position |
-| `engine-library` | Export with "Write Engine DJ library" on, USB insert on an Engine DJ player, library loads without importing again, track load without analysing again, app beat grid shown, hot cues trigger, play history kept after the library is rebuilt |
+| `engine-library` | Export with the USB's "Engine DJ library" setting on, USB insert on an Engine DJ player, library loads without importing again, track load without analysing again, app beat grid shown, hot cues trigger, play history kept after the library is rebuilt |
 | `player-menu-edit` | Add, remove and reorder Player Menu items in the app, USB insert, database mount, the player's browse menu shows the edited items in the app's order, set the background colour in the app, the player shows that colour; once on a USB with both databases and once without an eDB |
 | `track-details-and-date-added` | USB insert, database mount, track load, the track details show the genre with the genre icon, DATE ADDED lists the dates tracks were added and each date lists its tracks; compared with a USB exported by rekordbox |
-| `engine-pdb-import-artists` | Export with "Write Engine DJ library" off (no `Engine Library` folder), USB insert on an Engine DJ player, player imports `export.pdb`, browse tracks, artist shown on every track that has one |
+| `engine-pdb-import-artists` | Export with the USB's "Engine DJ library" setting off (no `Engine Library` folder), USB insert on an Engine DJ player, player imports `export.pdb`, browse tracks, artist shown on every track that has one |
 
 ## Recording Warn Or Fail Results
 

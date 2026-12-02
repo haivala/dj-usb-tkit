@@ -53,7 +53,6 @@ fn fix_outcomes_record_covers_every_selected_found_combination() {
     });
     outcomes.record(tr::repair_fix_relink(), true, false, ok);
     outcomes.record(tr::repair_fix_unindexed(), false, true, ok);
-    outcomes.record(tr::repair_fix_engine(), false, false, ok);
 
     assert_eq!(
         outcomes.lines(OutcomeKind::Applied),
@@ -2112,7 +2111,6 @@ fn repair_overview_groups_fixes_by_area_and_flags_what_it_cant_fix() {
         proposal(PDB_TORN_GROWTH_PAGES_FIX_ID, true),
         proposal(PDB_STALE_SENTINEL_BTREE_FIX_ID, true),
         proposal(BPM_KEY_MISMATCH_FIX_ID, true),
-        proposal(ENGINE_LIBRARY_FIX_ID, true),
     ];
     let unsupported = [RepairUnsupportedItem {
         issue: "2 malformed USBANLZ entries".to_string(),
@@ -2123,7 +2121,7 @@ fn repair_overview_groups_fixes_by_area_and_flags_what_it_cant_fix() {
     // Bookkeeping is neither counted nor shown.
     assert_eq!(
         summary,
-        "Apply Fixes repairs 4 problems on this USB. The databases are backed up first."
+        "Apply Fixes repairs 3 problems on this USB. The databases are backed up first."
     );
     let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
     assert_eq!(
@@ -2131,7 +2129,6 @@ fn repair_overview_groups_fixes_by_area_and_flags_what_it_cant_fix() {
         [
             "Older Pioneer players",
             "Waveforms & beat grids",
-            "Denon / Numark players",
             "Needs your attention",
         ]
     );
@@ -2140,8 +2137,8 @@ fn repair_overview_groups_fixes_by_area_and_flags_what_it_cant_fix() {
         items[0].detail,
         "Repairs damage left in the player database by an interrupted export."
     );
-    assert!(matches!(items[3].status, Some(DiagStatus::Fail)));
-    assert!(items[3].detail.starts_with("1 problem can't be fixed"));
+    assert!(matches!(items[2].status, Some(DiagStatus::Fail)));
+    assert!(items[2].detail.starts_with("1 problem can't be fixed"));
 
     let (summary, _) = repair_overview(&[], &unsupported);
     assert_eq!(summary, "Nothing here can be fixed automatically.");

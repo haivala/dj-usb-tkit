@@ -379,7 +379,7 @@ fn run_every_write(rekordbox_shaped: bool) {
     assert_clean(&usb, "PDB rebuilt by repair");
 }
 
-/// Applies every fix the repair offers, except keeping the Engine library.
+/// Applies every fix the repair offers.
 fn apply_every_fix(stick: &Stick) {
     let request = |apply, selected_fix_ids| RepairUsbDiagnosticsRequest {
         fix_names: Default::default(),
@@ -397,7 +397,6 @@ fn apply_every_fix(stick: &Stick) {
         .proposed_fixes
         .iter()
         .map(|f| f.id.clone())
-        .filter(|id| id != "keep_engine_library_up_to_date")
         .collect();
     assert!(!fixes.is_empty(), "nothing to repair: {preview:?}");
     let applied = stick

@@ -6,6 +6,7 @@ pub(crate) mod audio_formats;
 pub mod backups;
 pub(crate) mod cache;
 pub(crate) mod display_files;
+pub(crate) mod engine_library;
 pub(crate) mod history;
 pub(super) mod history_tracklist;
 pub(crate) mod identity;
@@ -336,6 +337,9 @@ impl BackendService {
             })
             .ok()
         });
+        let engine_library = valid_root
+            .as_ref()
+            .map(|root| engine_library::engine_library_data(std::path::Path::new(root)));
         let device_name = valid_root.as_ref().and_then(|root| {
             self.get_usb_device_name(crate::models::GetUsbDeviceNameRequest {
                 usb_root: root.clone(),
@@ -349,6 +353,7 @@ impl BackendService {
         Ok(crate::models::SelectUsbData {
             usb,
             audio_formats,
+            engine_library,
             device_name,
             devices,
         })

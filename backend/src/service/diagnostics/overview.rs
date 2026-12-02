@@ -11,6 +11,9 @@ pub(super) const DISPLAY_PLAYLISTS: usize = 4;
 pub(super) const DISPLAY_ANALYSIS: usize = 5;
 pub(super) const DISPLAY_LOW_LEVEL: usize = 6;
 
+/// The Engine row's button: the frontend runs `write_usb_engine_library`.
+pub(crate) const ENGINE_LIBRARY_WRITE_ACTION: &str = "write_usb_engine_library";
+
 /// One section of the diagnostics report as the user sees it.
 pub(super) struct DisplaySection {
     /// Heading of the box this section is a column in; consecutive sections
@@ -213,6 +216,7 @@ pub(super) fn diagnostics_overview(
         title: title.render(),
         status,
         detail,
+        action: None,
     };
     let with_hint = |problems: Vec<Text>| with_preview_fixes_hint(&problems);
     let mut items = Vec::new();
@@ -338,40 +342,36 @@ pub(super) fn diagnostics_overview(
         analysis_detail,
     ));
 
+    // By the stick's setting (`engine_library_section`): off is not
+    // applicable; on and not written for this PDB offers to write it now,
+    // since the next export would otherwise be the first to.
     let engine = section(DISPLAY_ENGINE);
     let engine_item = match engine {
-        None => item(
-            tr::diagnostics_area_engine(),
-            None,
-            tr::diagnostics_overview_engine_next_change().render(),
-        ),
-        Some(_) if check_status(engine, tr::diagnostics_check_engine_missing).is_some() => item(
-            tr::diagnostics_area_engine(),
-            None,
-            tr::diagnostics_overview_engine_not_set_up().render(),
-        ),
-        Some(sec) => {
-            let mut problems = Vec::new();
-            if !check_status(engine, tr::diagnostics_check_engine_upkeep)
-                .is_none_or(|s| is_pass(&s))
-            {
-                problems.push(tr::diagnostics_overview_engine_updates_off());
+        // Only a stick with the setting on has the sync check.
+        Some(sec) if check_status(engine, tr::diagnostics_check_engine_sync).is_some() => {
+            let behind = !is_pass(&sec.status);
+            DiagOverviewItem {
+                action: behind.then(|| DiagOverviewAction {
+                    id: ENGINE_LIBRARY_WRITE_ACTION.to_string(),
+                    label: tr::diagnostics_action_engine_write().render(),
+                }),
+                ..item(
+                    tr::diagnostics_area_engine(),
+                    Some(sec.status.clone()),
+                    if behind {
+                        tr::diagnostics_overview_engine_out_of_date()
+                    } else {
+                        tr::diagnostics_overview_engine_ready()
+                    }
+                    .render(),
+                )
             }
-            if !check_status(engine, tr::diagnostics_check_engine_sync).is_none_or(|s| is_pass(&s))
-            {
-                problems.push(tr::diagnostics_overview_engine_out_of_date());
-            }
-            let detail = if problems.is_empty() {
-                tr::diagnostics_overview_engine_ready().render()
-            } else {
-                with_hint(problems)
-            };
-            item(
-                tr::diagnostics_area_engine(),
-                Some(sec.status.clone()),
-                detail,
-            )
         }
+        _ => item(
+            tr::diagnostics_area_engine(),
+            None,
+            tr::diagnostics_overview_engine_off().render(),
+        ),
     };
     items.push(engine_item);
     items
@@ -470,6 +470,7 @@ pub(super) fn parity_overview(
             } else {
                 with_preview_fixes_hint(&problems)
             },
+            action: None,
         };
     let problem = |count: usize, text: fn(usize) -> Text| (count > 0).then(|| text(count));
 
@@ -546,6 +547,7 @@ pub(super) fn missing_database_parity_overview(
         title: tr::diagnostics_area_playlists().render(),
         status: Some(DiagStatus::Fail),
         detail: with_preview_fixes_hint(&[problem]),
+        action: None,
     }]
 }
 

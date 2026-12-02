@@ -46,7 +46,7 @@ fn formats_data(formats: &UsbAudioFormats, writable: bool) -> UsbAudioFormatsDat
         hint: if writable {
             tr::usb_audio_formats_hint()
         } else {
-            tr::usb_audio_formats_read_only()
+            tr::usb_settings_read_only()
         }
         .render(),
     }

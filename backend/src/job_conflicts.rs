@@ -160,6 +160,8 @@ pub fn command_block(command: &str) -> Option<CommandBlock> {
         "set_usb_device_name" => By(UsbName),
 
         "set_usb_audio_formats"
+        | "set_usb_engine_library"
+        | "write_usb_engine_library"
         | "restore_usb_backup"
         | "delete_usb_backup"
         | "update_usb_player_menu_config"

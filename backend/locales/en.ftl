@@ -311,9 +311,10 @@ usb-background-color-read-failed = Failed to read the background colour: { $erro
 
 ## usb-audio-formats
 
-# The USB audio formats list's hint, and its hint when the stick can't be written.
+# The USB audio formats list's hint; usb-settings-read-only is the hint of every USB setting when
+# the stick can't be written.
 usb-audio-formats-hint = The formats export puts on this USB · drag to set the order of preference
-usb-audio-formats-read-only = USB is read-only
+usb-settings-read-only = USB is read-only
 # The tooltip of the only ticked format, which can't be unticked.
 usb-audio-formats-last-ticked = At least one format stays ticked
 
@@ -321,6 +322,14 @@ usb-audio-formats-error-read-only = The USB is read-only, so its USB audio forma
 # The status line when an audio format ticked or unticked for the USB can't be saved.
 # $error: why it failed.
 usb-audio-formats-save-failed = Save USB audio formats failed: { $error }
+
+## usb-engine-library
+
+# The USB's "Engine DJ library" checkbox: its hint (usb-settings-read-only when the stick can't be written).
+usb-engine-library-hint = Rebuilt whenever this app changes this USB, so these players use its beat grids, cues and playlists without analyzing again
+usb-engine-library-error-read-only = The USB is read-only, so its Engine DJ library setting can't be changed
+# The status line when the setting can't be saved. $error: why it failed.
+usb-engine-library-save-failed = Save the Engine DJ library setting failed: { $error }
 
 ## backups
 
@@ -469,12 +478,13 @@ diagnostics-overview-playlists-mismatch = Some playlist data doesn't line up bet
 # The "Waveforms & beat grids" row.
 diagnostics-overview-analysis-ready = Every track has waveform and beat grid data.
 diagnostics-overview-analysis-problems = Some tracks' waveform or beat grid data is missing or outdated.
-# The "Denon / Numark players" row.
-diagnostics-overview-engine-next-change = Will be added the next time this app changes the USB.
-diagnostics-overview-engine-not-set-up = Not set up. Only needed for Denon Prime / Numark Mixstream players: turn on Settings → Export → "Write Engine DJ library".
-diagnostics-overview-engine-updates-off = Updates are turned off, so changes made in this app don't reach these players.
-diagnostics-overview-engine-out-of-date = Out of date, so the player will analyze every track again.
+# The "Denon / Numark players" row: off for this USB, out of date or not written yet (with the
+# diagnostics-action-engine-write button), or ready.
+diagnostics-overview-engine-off = Off for this USB. Only needed for Denon Prime / Numark Mixstream players: turn on "Engine DJ library" for this USB.
+diagnostics-overview-engine-out-of-date = Out of date: the next export updates it. Until then the player imports the PDB and analyzes every track again.
 diagnostics-overview-engine-ready = Ready.
+# The "Denon / Numark players" row's button: writes the library now.
+diagnostics-action-engine-write = Write Engine DJ Library Now
 # The diagnostics overview's "USB drive" row, shown when the USB is a mounted USB device.
 diagnostics-overview-drive-ready = Partitioned and formatted the way players expect.
 diagnostics-overview-drive-layout = Partitioned or formatted in a way not every player reads. If a player asks to format this USB or doesn't show it, reformat it as "Partitions & filesystem" below describes.
@@ -849,16 +859,17 @@ diagnostics-check-shared-analysis-shared = { $tracks ->
 }, so players can show one track's waveform and beat grid for another; run the repair (update_app_analysis_files) to fix. See Event Log for the list.
 # The Engine DJ library's checks.
 diagnostics-check-engine-missing = Not on this USB
-diagnostics-check-engine-missing-detail = Only needed for Denon Prime / Numark Mixstream players. Turn on Settings → Export → "Write Engine DJ library" before using this USB in one; otherwise the player imports the PDB itself and analyzes every track again
+diagnostics-check-engine-missing-detail = Only needed for Denon Prime / Numark Mixstream players. Turn on "Engine DJ library" for this USB before using it in one; otherwise the player imports the PDB itself and analyzes every track again
 diagnostics-check-engine-upkeep = Kept up to date
 diagnostics-check-engine-upkeep-on = Rebuilt whenever this app changes the USB
-diagnostics-check-engine-upkeep-off = "Write Engine DJ library" is off, so changes this app makes to the USB don't reach Denon Prime / Numark Mixstream players. Preview Fixes can turn it on
+diagnostics-check-engine-upkeep-off = Off for this USB: this app leaves its Engine DJ library as it is, so its changes don't reach Denon Prime / Numark Mixstream players
 diagnostics-check-engine-sync = Matches the PDB
 # $pdb: the PDB's write counter.
 diagnostics-check-engine-sync-ok = Written for PDB #{ $pdb }
 diagnostics-check-engine-sync-no-pdb = Written without a PDB: the USB has none for the player to import
+diagnostics-check-engine-not-written = Not written yet: the next export writes it
 # $library: the counter the library was written for. $pdb: the PDB's. Either can be "?".
-diagnostics-check-engine-sync-behind = Written for PDB #{ $library }, the USB has #{ $pdb }. The player may import the PDB again and analyze the tracks itself. Preview Fixes can rebuild it
+diagnostics-check-engine-sync-behind = Written for PDB #{ $library }, the USB has #{ $pdb }. The player may import the PDB again and analyze the tracks itself. The next export updates it
 # The USB drive's partition layout and filesystem, compared with one MBR partition with FAT32.
 diagnostics-check-drive-layout = Partition layout
 diagnostics-check-drive-layout-ok = One MBR partition with FAT32, as players expect
@@ -1028,7 +1039,6 @@ repair-overview-empty-analysis = Rebuilds missing waveforms and beat grids.
 repair-overview-app-analysis = Updates waveforms, beat grids and other analysis data that older app versions wrote, so players show each track's own waveform and Beat Sync works.
 repair-overview-bpm-key = Makes every player show the same BPM and key.
 repair-overview-flac-seek = Adds the data players need to jump to any point in FLAC tracks.
-repair-overview-engine = Rebuilds the Denon / Numark library and keeps it up to date from now on. Changes made on those players themselves are replaced.
 repair-overview-other = Fixes other errors in the player database.
 # The row for what the repair can't fix, and its text. $count: the problems.
 repair-overview-needs-attention = Needs your attention
@@ -1173,8 +1183,6 @@ repair-fix-empty-duplicate-playlists-description = { $count ->
     [one] { $count } empty playlist in the PDB has
    *[other] { $count } empty playlists in the PDB have
 } the name of a playlist with tracks in the same folder. Removes the empty copies from the PDB, and from the eDB where it has them too; the playlists with tracks stay. Always runs before the strict parity upgrade, which matches playlists by name.
-repair-fix-engine = Keep Engine DJ Library Up to Date
-repair-fix-engine-description = This USB has an Engine DJ library (Denon Prime, Numark Mixstream). Turns on "Write Engine DJ library" and rebuilds it now from this USB's rekordbox data; from then on it's rebuilt whenever this app changes a USB. Play history is kept, but changes made on the player itself (cues, loops, playlists created there) are replaced every time.
 
 # The rows for what the repair can't fix: the problem, then what to do.
 # $count: the entries.
@@ -1416,13 +1424,6 @@ repair-outcome-detail-app-analysis = updated { $updated ->
     [one] { $updated } analysis file
    *[other] { $updated } analysis files
 }, { $separated } new, { $skipped } skipped, { $failed } failed
-repair-outcome-detail-engine = setting on, rebuilt ({ $tracks ->
-    [one] { $tracks } track
-   *[other] { $tracks } tracks
-}, { $playlists ->
-    [one] { $playlists } playlist
-   *[other] { $playlists } playlists
-})
 
 ## job
 
@@ -2936,8 +2937,6 @@ ui-settings-backups-to-keep-hint = The newest backup always stays on the USB; ol
 ui-settings-bpm-engine = BPM engine
 ui-settings-bpm-range = BPM range
 ui-settings-close-aria-label = Close settings
-ui-settings-engine-library = Write Engine DJ library
-ui-settings-engine-library-hint = Whenever this app changes a USB, rebuilds the library Denon Prime and Numark Mixstream players read, so they use its beat grids, cues and playlists without importing and analyzing again. Play history is kept; changes made on the player itself (cues, loops, playlists) are replaced.
 ui-settings-essentia-download = Download ~5 MB
 # The Essentia row's status.
 ui-settings-essentia-ready = ✓ Essentia ready
@@ -2953,8 +2952,6 @@ ui-settings-essentia-removed = Essentia removed
 # Status lines after the export checkboxes change.
 ui-settings-export-backup-enabled = Export backup: enabled
 ui-settings-export-backup-disabled = Export backup: disabled
-ui-settings-engine-library-enabled = Engine DJ library on export: enabled
-ui-settings-engine-library-disabled = Engine DJ library on export: disabled
 # Status lines after a setting changes. $value: the backups kept. $range: the BPM range, such as 70-180.
 ui-settings-backup-retention-saved = Backups to keep per file: { $value }
 ui-settings-bpm-range-saved = Analysis BPM range: { $range }
@@ -3191,7 +3188,12 @@ ui-tracklist-export-title = Export Tracklist
 ## ui-usb
 
 ui-usb-apply-repairs = Apply Fixes
+# The USB page's accordion holding the USB's own settings (audio formats, Engine DJ library).
+ui-usb-settings = USB settings
 ui-usb-audio-formats = Audio formats
+ui-usb-engine-library = Engine DJ library
+# The section's one checkbox: the players the library is for (product names, kept as they are).
+ui-usb-engine-library-players = Denon Prime / Numark Mixstream
 ui-usb-backups-tooltip = List, restore and delete backups of this USB's databases
 ui-usb-diag-back-to-report = Back to Report
 ui-usb-diag-log-link = → event log

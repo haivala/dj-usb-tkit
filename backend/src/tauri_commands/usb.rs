@@ -186,6 +186,30 @@ pub async fn set_usb_device_name(
 }
 
 #[tauri::command]
+pub async fn set_usb_engine_library(
+    state: State<'_, BackendCommands>,
+    request: crate::models::SetUsbEngineLibraryRequest,
+) -> Result<ApiResponse<crate::models::UsbEngineLibraryData>, String> {
+    let commands = state.inner().clone();
+    Ok(run_blocking_command("set_usb_engine_library", move || {
+        commands.set_usb_engine_library(request)
+    })
+    .await)
+}
+
+#[tauri::command]
+pub async fn write_usb_engine_library(
+    state: State<'_, BackendCommands>,
+    request: crate::models::WriteUsbEngineLibraryRequest,
+) -> Result<ApiResponse<crate::models::WriteUsbEngineLibraryData>, String> {
+    let commands = state.inner().clone();
+    Ok(run_blocking_command("write_usb_engine_library", move || {
+        commands.write_usb_engine_library(request)
+    })
+    .await)
+}
+
+#[tauri::command]
 pub async fn set_usb_audio_formats(
     state: State<'_, BackendCommands>,
     request: crate::models::SetUsbAudioFormatsRequest,

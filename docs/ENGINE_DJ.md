@@ -6,17 +6,21 @@ Engine OS players (Denon Prime, Numark Mixstream) read their own library at
 import has no beat grid or waveform, so the player analyzes every track again
 when it loads it, using its own grid.
 
-With Settings → Export → "Write Engine DJ library" on, the app rebuilds that
-library whenever it changes the stick's rekordbox data: export, playlist
-reorder or removal, cue edits, backup restore, repairs and player-menu changes.
-The setting is off by default. Health & Diagnostics shows an "Engine DJ Library"
-section. While the setting is off, a stick without a library gets a passing
-note to turn it on before using the stick in an Engine player. A stick that
-already has one gets a warning when the setting is off or the library is
-behind `export.pdb`. The `keep_engine_library_up_to_date` fix
-turns the setting on and rebuilds it. A stick's first library therefore comes
-from the player's own (slow) import unless the setting was already on.
-`write_engine_db` does the same rebuild from the command line. Both build it
+"Engine DJ library" is a setting of each USB, on the USB page beside the audio
+formats, stored in the stick's `.dj-usb-tkit/drive.json` so it travels with the
+stick. Until it's changed, it's on for a stick that has an `Engine Library`
+folder (one an Engine player already uses) and off for the others. While it's
+on, the app rebuilds that library whenever it changes the stick's rekordbox
+data: export, playlist reorder or removal, cue edits, backup restore, repairs
+and player-menu changes. Turning it on writes nothing yet.
+
+Health & Diagnostics shows an "Engine DJ Library" section. Off, it's a passing
+note (to turn it on before using the stick in an Engine player when the stick
+has no library). On, it warns when the library isn't written yet or is behind
+`export.pdb` (for example after an export from rekordbox itself), says the next
+export updates it, and the "Denon / Numark players" row has a "Write Engine DJ
+Library Now" button (`write_usb_engine_library`). It's not a repair fix.
+`write_engine_db` does the same rebuild from the command line. All build it
 from what is already on the stick:
 tracks and playlists from the PDB and the eDB merged, and beat grid, cues and
 waveform from each track's ANLZ bundle, plus artwork from `PIONEER/Artwork`. The

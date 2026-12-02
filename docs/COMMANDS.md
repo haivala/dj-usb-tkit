@@ -451,6 +451,14 @@ applies them as they come and never asks for the list again after a change.
   `hint` is the row's line.
 - `set_usb_audio_formats` — `{ usbRoot, formats: [{ format, allowed }] }` → the same shape. The list
   must hold every format once with at least one allowed; a read-only stick is refused.
+- `engineLibrary` (`select_usb`) → `{ enabled, writable, hint }`: whether the app writes the
+  stick's Engine DJ library, from its `drive.json`; a stick without the setting has it on when it
+  has an `Engine Library` folder.
+- `set_usb_engine_library` — `{ usbRoot, enabled }` → the same shape; a read-only stick is
+  refused. Writes nothing to the library itself.
+- `write_usb_engine_library` — `{ usbRoot }` → `{ warnings, statusText }`: rebuilds the stick's
+  Engine DJ library now (the diagnostics overview row's `action` with that `id`). The overview's
+  rows (`DiagOverviewItem`) may carry `action: { id, label }`, a button the UI runs by `id`.
 - `list_usb_backups`
 - `restore_usb_backup`
 - `delete_usb_backup`
@@ -564,10 +572,9 @@ Every command that changes the USB's rekordbox data (`export_to_usb`, `commit_us
 `remove_usb_playlist`, `save_usb_track_analysis_edits`, `save_usb_track_metadata_edits`,
 `restore_usb_backup`, `repair_usb_diagnostics` with `apply`, and the player-menu updates) then
 rebuilds the Engine DJ
-library (`Engine Library/Database2`), keeping the player's play history. The
-`ui_export_engine_library_v1` setting (`"1"` = on; off by default) controls it. A failure only
-adds a warning (see `docs/ENGINE_DJ.md`). `repair_usb_diagnostics` returns the setting as
-`engineLibraryEnabled`, since its `keep_engine_library_up_to_date` fix turns it on.
+library (`Engine Library/Database2`), keeping the player's play history, when the USB's
+"Engine DJ library" setting is on (`engineLibrary` below). A failure only adds a warning (see
+`docs/ENGINE_DJ.md`).
 
 `select_usb`'s `deviceName` and `set_usb_device_name` read/write the user-assigned drive identity
 (see `docs/USB_EXPORT.md`'s "USB drive naming" section); `deviceName` also carries a best-effort

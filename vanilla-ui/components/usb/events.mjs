@@ -6,6 +6,7 @@ import {
   moveUsbPlaylistInOrder, moveUsbPlaylistTrackInOrder, saveUsbOrderEdit
 } from "./order_edit.mjs";
 import { bindUsbAudioFormatEvents } from "./audio_formats.mjs";
+import { bindUsbEngineLibraryEvents } from "./engine_library.mjs";
 import { bindTrackSelection } from "../shared/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
@@ -92,6 +93,12 @@ export function bindUsbEvents(ctx) {
   });
 
   bindUsbAudioFormatEvents(ctx);
+  bindUsbEngineLibraryEvents(ctx);
+
+  // USB settings accordion (audio formats, Engine DJ library).
+  el.usbSettingsHeader.addEventListener("click", () => {
+    el.usbSettingsRow.classList.toggle("collapsed");
+  });
 
   // Recent USBs accordion, like the library's Sources.
   el.usbRecentHeader.addEventListener("click", () => {

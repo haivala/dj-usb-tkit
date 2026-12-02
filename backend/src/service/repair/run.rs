@@ -180,7 +180,6 @@ struct DetectedRepairs {
     strict_upgrade_targets: HashSet<String>,
     missing_database: Option<staging::DbKind>,
     pdb_duplicate_entry_count: usize,
-    engine_library_fix_needed: bool,
 }
 
 /// Progress through the selected repair fixes. Each fix owns a segment of the
@@ -1838,18 +1837,6 @@ impl BackendService {
             ));
         }
 
-        let engine_library_fix_needed = self.engine_library_needs_fix(&usb_root);
-        if engine_library_fix_needed {
-            proposed_fixes.push(RepairFixProposal {
-                destructive: true,
-                ..fix_proposal(
-                    ENGINE_LIBRARY_FIX_ID,
-                    tr::repair_fix_engine(),
-                    tr::repair_fix_engine_description(),
-                )
-            });
-        }
-
         // Display order should match the actual apply order below (see
         // REPAIR_FIX_DISPLAY_ORDER), not the incidental order each fix
         // happened to be detected in.
@@ -1871,8 +1858,7 @@ impl BackendService {
         let mut selected = if req.selected_fix_ids.is_empty() {
             proposed_fixes
                 .iter()
-                // Both change more than the USB's rekordbox data, so only on request.
-                .filter(|f| f.supported && f.id != ENGINE_LIBRARY_FIX_ID)
+                .filter(|f| f.supported)
                 .map(|f| f.id.clone())
                 .collect::<std::collections::HashSet<_>>()
         } else {
@@ -1891,11 +1877,7 @@ impl BackendService {
         }
         let selected_fix_count = proposed_fixes
             .iter()
-            // The Engine DJ library is rebuilt after database write-back and
-            // has its own 95% progress step outside the normal apply window.
-            .filter(|fix| {
-                fix.supported && fix.id != ENGINE_LIBRARY_FIX_ID && selected.contains(&fix.id)
-            })
+            .filter(|fix| fix.supported && selected.contains(&fix.id))
             .count();
 
         let found = DetectedRepairs {
@@ -1932,7 +1914,6 @@ impl BackendService {
             strict_upgrade_targets,
             missing_database,
             pdb_duplicate_entry_count,
-            engine_library_fix_needed,
         };
         let outcomes = if req.apply {
             on_progress(70, 100, &tr::repair_progress_apply().render());
@@ -2049,7 +2030,6 @@ impl BackendService {
             status_text,
             diagnostics: diagnostics_after_apply,
             usb_content_changed,
-            engine_library_enabled: self.engine_library_enabled(),
         })
     }
 
@@ -2096,7 +2076,6 @@ impl BackendService {
             strict_upgrade_targets,
             missing_database,
             pdb_duplicate_entry_count,
-            engine_library_fix_needed,
         } = found;
         let mut outcomes = FixOutcomes::default();
         let usb_root = session.usb_root().to_path_buf();
@@ -2817,37 +2796,9 @@ impl BackendService {
             ));
         }
 
-        // After the write-back, so it reads the repaired PDB.
-        if saved.is_err() {
-            if selected.contains(ENGINE_LIBRARY_FIX_ID) && engine_library_fix_needed {
-                outcomes.push(tr::repair_fix_engine(), FixResult::NotRun);
-            }
-        } else if selected.contains(ENGINE_LIBRARY_FIX_ID) && engine_library_fix_needed {
-            // Its own step at 95%, outside the per-fix window.
-            progress.report(
-                95,
-                tr::repair_progress_applying(tr::repair_fix_engine().render()),
-            );
-            match self
-                .enable_engine_library()
-                .and_then(|()| crate::service::rebuild_engine_library(usb_root))
-            {
-                Ok(summary) => {
-                    warnings.extend(summary.warnings);
-                    outcomes.applied(
-                        tr::repair_fix_engine(),
-                        Detail::Text(tr::repair_outcome_detail_engine(
-                            summary.tracks,
-                            summary.playlists,
-                        )),
-                    );
-                }
-                Err(err) => outcomes.failed(tr::repair_fix_engine(), &err),
-            }
-        } else {
-            if engine_library_fix_needed {
-                outcomes.not_selected(tr::repair_fix_engine());
-            }
+        // After the write-back, so it reads the repaired PDB; when the
+        // stick's Engine DJ library setting is on.
+        if saved.is_ok() {
             warnings.extend(self.refresh_engine_library(usb_root));
         }
 

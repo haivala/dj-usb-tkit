@@ -5,11 +5,12 @@
 //! every time; keeps the player's history (`hm.db`) and the track ids it
 //! refers to. Format layer: [`crate::engine_db`].
 
+use super::BackendService;
 use super::anlz::pqtz_beats;
 use super::cues::{DEFAULT_HOTCUE_COLOR_ID, HOTCUE_PALETTE, collapse_anlz_cues};
 use super::key_notation::camelot_position;
+use super::usb::identity::read_usb_engine_library;
 use super::usb::staging;
-use super::{BackendService, SETTING_UI_EXPORT_ENGINE_LIBRARY, now};
 use crate::engine_db::{
     EngineAlbumArt, EngineCue, EngineLibrary, EnginePlaylist, EngineTrack, GridMarker,
     HOT_CUE_SLOTS, OVERVIEW_ENTRIES, engine_db_dir, engine_key_from_camelot, ensure_aux_dbs,
@@ -25,7 +26,6 @@ use crate::pdb_reader::{
 use crate::service::anlz_read::anlz_chunk_payload;
 use crate::service::usb::root::resolve_usb_side_path;
 use crate::service::usb::text::canonicalize_playlist_name;
-use rusqlite::{OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -46,133 +46,104 @@ pub struct EngineLibrarySummary {
 
 impl BackendService {
     /// Rebuild the Engine DJ library after anything rewrote `export.pdb` or an
-    /// ANLZ bundle, unless the setting is off. Every PDB write bumps its
-    /// sequence, and a library left on the old one is stale or re-imported by
-    /// the player. The rekordbox side is already written by then, so a failure
-    /// only warns.
+    /// ANLZ bundle, when the stick's setting is on ([`read_usb_engine_library`]).
+    /// Every PDB write bumps its sequence, and a library left on the old one is
+    /// stale or re-imported by the player. The rekordbox side is already
+    /// written by then, so a failure only warns.
     pub(crate) fn refresh_engine_library(&self, usb_root: &Path) -> Vec<WarningEntry> {
-        if !self.engine_library_enabled() {
+        if !read_usb_engine_library(usb_root) {
             return Vec::new();
         }
-        match rebuild_engine_library(usb_root) {
-            Ok(summary) => {
-                let mut warnings = summary.warnings;
-                warnings.push(logging::log_text(
-                    Level::Info,
-                    "engine-export",
-                    "engine.library-written",
-                    &tr::export_engine_written(
-                        summary.tracks,
-                        summary.analyzed_tracks,
-                        summary.playlists,
-                    ),
-                ));
-                warnings
-            }
-            Err(err) => vec![logging::log_text(
-                Level::Warn,
-                "engine-export",
-                "engine.library-skipped",
-                &tr::export_engine_not_written(&err),
+        write_engine_library_logged(usb_root)
+    }
+
+    /// Health & Diagnostics section, by the stick's setting: off, a passing
+    /// note (so Pioneer-only users aren't warned); on, whether the library is
+    /// written for the PDB the stick has. Not written yet or out of date is
+    /// a warning the next export clears, or "Write Engine DJ Library Now".
+    pub(crate) fn engine_library_section(&self, usb_root: &Path) -> DiagSection {
+        let enabled = read_usb_engine_library(usb_root);
+        let status = engine_library_status(usb_root);
+        let checks = match (enabled, status) {
+            (false, None) => vec![DiagCheck::new(
+                tr::diagnostics_check_engine_missing(),
+                DiagStatus::Pass,
+                tr::diagnostics_check_engine_missing_detail(),
             )],
-        }
-    }
-
-    /// Off until the user turns it on (in Settings, or with the diagnostics
-    /// fix offered when a USB already has an Engine library).
-    pub(crate) fn engine_library_enabled(&self) -> bool {
-        let Ok(conn) = self.db.connect() else {
-            return false;
-        };
-        conn.query_row(
-            "SELECT value FROM app_settings WHERE key = ?1",
-            params![SETTING_UI_EXPORT_ENGINE_LIBRARY],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .is_some_and(|value| value.trim() == "1")
-    }
-
-    pub(crate) fn enable_engine_library(&self) -> BackendResult<()> {
-        self.db.connect()?.execute(
-            "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, '1', ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-            params![SETTING_UI_EXPORT_ENGINE_LIBRARY, now()],
-        )?;
-        Ok(())
-    }
-
-    /// Whether the USB has an Engine library this app should take over: the
-    /// setting is off, or the library is behind `export.pdb`.
-    pub(crate) fn engine_library_needs_fix(&self, usb_root: &Path) -> bool {
-        engine_library_status(usb_root)
-            .is_some_and(|status| !self.engine_library_enabled() || !status.in_sync())
-    }
-
-    /// Health & Diagnostics section. Without a library on the USB it's a
-    /// passing note while the setting is off (so Pioneer-only users aren't
-    /// warned), and `None` while it's on (the next change writes one).
-    pub(crate) fn engine_library_section(&self, usb_root: &Path) -> Option<DiagSection> {
-        let enabled = self.engine_library_enabled();
-        let Some(status) = engine_library_status(usb_root) else {
-            return (!enabled).then(|| DiagSection {
-                key: "",
-                title: "Engine DJ Library".into(),
-                status: DiagStatus::Pass,
-                checks: vec![DiagCheck::new(
-                    tr::diagnostics_check_engine_missing(),
-                    DiagStatus::Pass,
-                    tr::diagnostics_check_engine_missing_detail(),
-                )],
-                counts: None,
-            });
-        };
-        let upkeep = if enabled {
-            DiagCheck::new(
+            (false, Some(_)) => vec![DiagCheck::new(
                 tr::diagnostics_check_engine_upkeep(),
                 DiagStatus::Pass,
-                tr::diagnostics_check_engine_upkeep_on(),
-            )
-        } else {
-            DiagCheck::new(
-                tr::diagnostics_check_engine_upkeep(),
-                DiagStatus::Warn,
                 tr::diagnostics_check_engine_upkeep_off(),
-            )
-        };
-        let sync = match (status.library_counter, status.pdb_sequence) {
-            (None, None) => DiagCheck::new(
-                tr::diagnostics_check_engine_sync(),
-                DiagStatus::Pass,
-                tr::diagnostics_check_engine_sync_no_pdb(),
-            ),
-            (Some(library), Some(pdb)) if library == i64::from(pdb) => DiagCheck::new(
-                tr::diagnostics_check_engine_sync(),
-                DiagStatus::Pass,
-                tr::diagnostics_check_engine_sync_ok(pdb),
-            ),
-            (library, pdb) => DiagCheck::new(
+            )],
+            (true, None) => vec![DiagCheck::new(
                 tr::diagnostics_check_engine_sync(),
                 DiagStatus::Warn,
-                tr::diagnostics_check_engine_sync_behind(
-                    library.map_or_else(|| "?".to_string(), |n| n.to_string()),
-                    pdb.map_or_else(|| "?".to_string(), |n| n.to_string()),
+                tr::diagnostics_check_engine_not_written(),
+            )],
+            (true, Some(status)) => vec![
+                DiagCheck::new(
+                    tr::diagnostics_check_engine_upkeep(),
+                    DiagStatus::Pass,
+                    tr::diagnostics_check_engine_upkeep_on(),
                 ),
-            ),
+                match (status.library_counter, status.pdb_sequence) {
+                    (None, None) => DiagCheck::new(
+                        tr::diagnostics_check_engine_sync(),
+                        DiagStatus::Pass,
+                        tr::diagnostics_check_engine_sync_no_pdb(),
+                    ),
+                    (Some(library), Some(pdb)) if library == i64::from(pdb) => DiagCheck::new(
+                        tr::diagnostics_check_engine_sync(),
+                        DiagStatus::Pass,
+                        tr::diagnostics_check_engine_sync_ok(pdb),
+                    ),
+                    (library, pdb) => DiagCheck::new(
+                        tr::diagnostics_check_engine_sync(),
+                        DiagStatus::Warn,
+                        tr::diagnostics_check_engine_sync_behind(
+                            library.map_or_else(|| "?".to_string(), |n| n.to_string()),
+                            pdb.map_or_else(|| "?".to_string(), |n| n.to_string()),
+                        ),
+                    ),
+                },
+            ],
         };
-        let checks = vec![upkeep, sync];
         let worst = checks.iter().fold(DiagStatus::Pass, |acc, c| {
             DiagStatus::worst(&acc, &c.status)
         });
-        Some(DiagSection {
+        DiagSection {
             key: "",
             title: "Engine DJ Library".into(),
             status: worst,
             checks,
             counts: None,
-        })
+        }
+    }
+}
+
+/// [`rebuild_engine_library`], its outcome in the Event Log and returned.
+pub(crate) fn write_engine_library_logged(usb_root: &Path) -> Vec<WarningEntry> {
+    match rebuild_engine_library(usb_root) {
+        Ok(summary) => {
+            let mut warnings = summary.warnings;
+            warnings.push(logging::log_text(
+                Level::Info,
+                "engine-export",
+                "engine.library-written",
+                &tr::export_engine_written(
+                    summary.tracks,
+                    summary.analyzed_tracks,
+                    summary.playlists,
+                ),
+            ));
+            warnings
+        }
+        Err(err) => vec![logging::log_text(
+            Level::Warn,
+            "engine-export",
+            "engine.library-skipped",
+            &tr::export_engine_not_written(&err),
+        )],
     }
 }
 
@@ -180,18 +151,6 @@ impl BackendService {
 pub(crate) struct EngineLibraryStatus {
     pub library_counter: Option<i64>,
     pub pdb_sequence: Option<u32>,
-}
-
-impl EngineLibraryStatus {
-    /// Written for the PDB the USB has; without a PDB, written without one
-    /// (the player then has no PDB to import).
-    pub fn in_sync(&self) -> bool {
-        match (self.library_counter, self.pdb_sequence) {
-            (Some(library), Some(pdb)) => library == i64::from(pdb),
-            (None, None) => true,
-            _ => false,
-        }
-    }
 }
 
 /// `None` when the USB has no Engine library (`Database2/m.db`).

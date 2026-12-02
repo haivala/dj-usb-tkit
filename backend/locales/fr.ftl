@@ -209,11 +209,17 @@ usb-background-color-read-failed = Impossible de lire la couleur de fond : { $e
 ## usb-audio-formats
 
 usb-audio-formats-hint = Les formats que l'export met sur cette clé USB · glisser pour définir l'ordre de préférence
-usb-audio-formats-read-only = La clé USB est en lecture seule
+usb-settings-read-only = La clé USB est en lecture seule
 usb-audio-formats-last-ticked = Au moins un format reste coché
 
 usb-audio-formats-error-read-only = La clé USB est en lecture seule, ses formats audio ne peuvent donc pas être modifiés
 usb-audio-formats-save-failed = Échec de l'enregistrement des formats audio USB : { $error }
+
+## usb-engine-library
+
+usb-engine-library-hint = Reconstruite chaque fois que l'application modifie cette clé USB, pour que ces lecteurs utilisent ses beatgrids, cues et playlists sans analyser à nouveau
+usb-engine-library-error-read-only = La clé USB est en lecture seule, son réglage de bibliothèque Engine DJ ne peut donc pas être modifié
+usb-engine-library-save-failed = Échec de l'enregistrement du réglage de bibliothèque Engine DJ : { $error }
 
 ## backups
 
@@ -332,11 +338,10 @@ diagnostics-overview-playlists-missing = { $count ->
 diagnostics-overview-playlists-mismatch = Certaines données de playlists ne concordent pas entre les bases de données.
 diagnostics-overview-analysis-ready = Tous les morceaux ont leurs données de forme d'onde et de beatgrid.
 diagnostics-overview-analysis-problems = Les données de forme d'onde ou de beatgrid de certains morceaux sont absentes ou obsolètes.
-diagnostics-overview-engine-next-change = Sera ajoutée la prochaine fois que l'application modifiera la clé USB.
-diagnostics-overview-engine-not-set-up = Non configurée. Nécessaire uniquement pour les lecteurs Denon Prime / Numark Mixstream : activez Paramètres → Export → « Écrire la bibliothèque Engine DJ ».
-diagnostics-overview-engine-updates-off = Les mises à jour sont désactivées, les modifications faites dans l'application n'atteignent donc pas ces lecteurs.
-diagnostics-overview-engine-out-of-date = Obsolète, le lecteur va donc analyser à nouveau chaque morceau.
+diagnostics-overview-engine-off = Désactivée pour cette clé USB. Nécessaire uniquement pour les lecteurs Denon Prime / Numark Mixstream : activez « Bibliothèque Engine DJ » pour cette clé USB.
+diagnostics-overview-engine-out-of-date = Obsolète : le prochain export la met à jour. D'ici là, le lecteur importe la PDB et analyse à nouveau chaque morceau.
 diagnostics-overview-engine-ready = Prête.
+diagnostics-action-engine-write = Écrire la bibliothèque Engine DJ maintenant
 diagnostics-overview-drive-ready = Partitionnée et formatée comme les lecteurs l'attendent.
 diagnostics-overview-drive-layout = Partitionnée ou formatée d'une façon que tous les lecteurs ne lisent pas. Si un lecteur propose de formater cette clé USB ou ne l'affiche pas, reformatez-la comme l'indique « Partitions et système de fichiers » ci-dessous.
 
@@ -648,14 +653,15 @@ diagnostics-check-shared-analysis-shared = { $tracks ->
    *[other] { $files } fichiers d'analyse
 }, les lecteurs peuvent donc afficher la forme d'onde et la beatgrid d'un morceau pour un autre ; lancez la réparation (update_app_analysis_files) pour corriger. Voir le Journal des événements pour la liste.
 diagnostics-check-engine-missing = Absente de cette clé USB
-diagnostics-check-engine-missing-detail = Nécessaire uniquement pour les lecteurs Denon Prime / Numark Mixstream. Activez Paramètres → Export → « Écrire la bibliothèque Engine DJ » avant d'utiliser cette clé USB dans l'un d'eux ; sinon le lecteur importe lui-même la PDB et analyse à nouveau chaque morceau
+diagnostics-check-engine-missing-detail = Nécessaire uniquement pour les lecteurs Denon Prime / Numark Mixstream. Activez « Bibliothèque Engine DJ » pour cette clé USB avant de l'utiliser dans l'un d'eux ; sinon le lecteur importe lui-même la PDB et analyse à nouveau chaque morceau
 diagnostics-check-engine-upkeep = Tenue à jour
 diagnostics-check-engine-upkeep-on = Reconstruite chaque fois que l'application modifie la clé USB
-diagnostics-check-engine-upkeep-off = « Écrire la bibliothèque Engine DJ » est désactivé, les modifications que l'application apporte à la clé USB n'atteignent donc pas les lecteurs Denon Prime / Numark Mixstream. « Aperçu des corrections » peut l'activer
+diagnostics-check-engine-upkeep-off = Désactivée pour cette clé USB : l'application laisse sa bibliothèque Engine DJ telle quelle, donc ses modifications n'atteignent pas les lecteurs Denon Prime / Numark Mixstream
 diagnostics-check-engine-sync = Correspond à la PDB
 diagnostics-check-engine-sync-ok = Écrite pour la PDB n° { $pdb }
 diagnostics-check-engine-sync-no-pdb = Écrite sans PDB : la clé USB n'en a pas à importer pour le lecteur
-diagnostics-check-engine-sync-behind = Écrite pour la PDB n° { $library }, la clé USB a le n° { $pdb }. Le lecteur peut importer à nouveau la PDB et analyser lui-même les morceaux. « Aperçu des corrections » peut la reconstruire
+diagnostics-check-engine-not-written = Pas encore écrite : le prochain export l'écrit
+diagnostics-check-engine-sync-behind = Écrite pour la PDB n° { $library }, la clé USB a la n° { $pdb }. Le lecteur peut importer à nouveau la PDB et analyser lui-même les morceaux. Le prochain export la met à jour
 diagnostics-check-drive-layout = Partitionnement
 diagnostics-check-drive-layout-ok = Une partition MBR en FAT32, comme les lecteurs l'attendent
 diagnostics-check-drive-layout-reformat = Pour que tous les lecteurs la lisent, sauvegardez la clé USB, reformatez-la avec une seule partition MBR en FAT32 (« Preparing a USB Drive » dans la documentation de l'application donne les étapes), puis recopiez tout dessus.
@@ -786,7 +792,6 @@ repair-overview-empty-analysis = Reconstruit les formes d'onde et beatgrids manq
 repair-overview-app-analysis = Met à jour les formes d'onde, beatgrids et autres données d'analyse écrites par d'anciennes versions de l'application, pour que les lecteurs affichent la forme d'onde de chaque morceau et que le Beat Sync fonctionne.
 repair-overview-bpm-key = Fait afficher le même BPM et la même tonalité à tous les lecteurs.
 repair-overview-flac-seek = Ajoute les données dont les lecteurs ont besoin pour sauter à n'importe quel point des morceaux FLAC.
-repair-overview-engine = Reconstruit la bibliothèque Denon / Numark et la tient à jour désormais. Les modifications faites sur ces lecteurs eux-mêmes sont remplacées.
 repair-overview-other = Corrige d'autres erreurs dans la base de données des lecteurs.
 repair-overview-needs-attention = Demande votre attention
 repair-overview-not-fixable = { $count ->
@@ -895,8 +900,6 @@ repair-fix-empty-duplicate-playlists-description = { $count ->
     [one] { $count } playlist vide de la PDB porte
    *[other] { $count } playlists vides de la PDB portent
 } le nom d'une playlist avec des morceaux dans le même dossier. Supprime les copies vides de la PDB, et de l'eDB si elle les contient aussi ; les playlists avec des morceaux restent. S'exécute toujours avant la mise en parité stricte, qui associe les playlists par leur nom.
-repair-fix-engine = Tenir à jour la bibliothèque Engine DJ
-repair-fix-engine-description = Cette clé USB a une bibliothèque Engine DJ (Denon Prime, Numark Mixstream). Active « Écrire la bibliothèque Engine DJ » et la reconstruit maintenant à partir des données rekordbox de cette clé USB ; ensuite, elle est reconstruite chaque fois que l'application modifie une clé USB. L'historique de lecture est conservé, mais les modifications faites sur le lecteur lui-même (cues, boucles, playlists créées dessus) sont remplacées à chaque fois.
 
 repair-unsupported-malformed-analysis = { $count ->
     [one] { $count } entrée USBANLZ mal formée
@@ -1077,13 +1080,6 @@ repair-outcome-detail-app-analysis = { $updated ->
     [one] { $updated } fichier d'analyse mis à jour
    *[other] { $updated } fichiers d'analyse mis à jour
 }, { $separated } nouveaux, { $skipped } ignorés, { $failed } en échec
-repair-outcome-detail-engine = réglage activé, reconstruite ({ $tracks ->
-    [one] { $tracks } morceau
-   *[other] { $tracks } morceaux
-}, { $playlists ->
-    [one] { $playlists } playlist
-   *[other] { $playlists } playlists
-})
 
 ## job
 
@@ -2218,8 +2214,6 @@ ui-settings-backups-to-keep-hint = La sauvegarde la plus récente reste toujours
 ui-settings-bpm-engine = Moteur BPM
 ui-settings-bpm-range = Plage de BPM
 ui-settings-close-aria-label = Fermer les paramètres
-ui-settings-engine-library = Écrire la bibliothèque Engine DJ
-ui-settings-engine-library-hint = Chaque fois que l'application modifie une clé USB, reconstruit la bibliothèque que lisent les lecteurs Denon Prime et Numark Mixstream, pour qu'ils utilisent ses beatgrids, ses cues et ses playlists sans nouvelle importation ni nouvelle analyse. L'historique de lecture est conservé ; les modifications faites sur le lecteur lui-même (cues, boucles, playlists) sont remplacées.
 ui-settings-essentia-download = Télécharger ~5 Mo
 ui-settings-essentia-ready = ✓ Essentia prêt
 ui-settings-essentia-downloading = Téléchargement...
@@ -2230,8 +2224,6 @@ ui-settings-essentia-installed = Essentia installé
 ui-settings-essentia-removed = Essentia supprimé
 ui-settings-export-backup-enabled = Sauvegarde à l'export : activée
 ui-settings-export-backup-disabled = Sauvegarde à l'export : désactivée
-ui-settings-engine-library-enabled = Bibliothèque Engine DJ à l'export : activée
-ui-settings-engine-library-disabled = Bibliothèque Engine DJ à l'export : désactivée
 ui-settings-backup-retention-saved = Sauvegardes à conserver par fichier : { $value }
 ui-settings-bpm-range-saved = Plage de BPM de l'analyse : { $range }
 ui-settings-key-notation-saved = Notation des tonalités : { $notation }
@@ -2440,7 +2432,10 @@ ui-tracklist-export-title = Exporter la tracklist
 ## ui-usb
 
 ui-usb-apply-repairs = Appliquer les corrections
+ui-usb-settings = Réglages de la clé USB
 ui-usb-audio-formats = Formats audio
+ui-usb-engine-library = Bibliothèque Engine DJ
+ui-usb-engine-library-players = Denon Prime / Numark Mixstream
 ui-usb-backups-tooltip = Lister, restaurer et supprimer les sauvegardes des bases de données de cette clé USB
 ui-usb-diag-back-to-report = Retour au rapport
 ui-usb-diag-log-link = → journal des événements

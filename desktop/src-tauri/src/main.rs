@@ -975,6 +975,8 @@ fn main() {
             backend::tauri_commands::usb::prune_usb_device,
             backend::tauri_commands::usb::set_usb_device_name,
             backend::tauri_commands::usb::set_usb_audio_formats,
+            backend::tauri_commands::usb::set_usb_engine_library,
+            backend::tauri_commands::usb::write_usb_engine_library,
             backend::tauri_commands::usb::list_usb_backups,
             backend::tauri_commands::usb::restore_usb_backup,
             backend::tauri_commands::usb::delete_usb_backup,

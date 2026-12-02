@@ -602,6 +602,26 @@ impl BackendCommands {
         )
     }
 
+    pub fn set_usb_engine_library(
+        &self,
+        req: crate::models::SetUsbEngineLibraryRequest,
+    ) -> ApiResponse<crate::models::UsbEngineLibraryData> {
+        wrap_failed(
+            self.service.set_usb_engine_library(req),
+            tr::usb_engine_library_save_failed,
+        )
+    }
+
+    pub fn write_usb_engine_library(
+        &self,
+        req: crate::models::WriteUsbEngineLibraryRequest,
+    ) -> ApiResponse<crate::models::WriteUsbEngineLibraryData> {
+        wrap_failed(
+            self.service.write_usb_engine_library(req),
+            tr::export_engine_not_written,
+        )
+    }
+
     pub fn list_usb_backups(&self, req: ListUsbBackupsRequest) -> ApiResponse<ListUsbBackupsData> {
         wrap(self.service.list_usb_backups(req))
     }

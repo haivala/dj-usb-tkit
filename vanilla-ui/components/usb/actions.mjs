@@ -4,7 +4,7 @@ import { cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
 import { t, tCount } from "../../ui_texts.mjs";
 import { createDialogLifecycle } from "../shared/dialog_lifecycle.mjs";
 import { setActiveListItem } from "../shell/actions.mjs";
-import { STORAGE_KEY_USB_ROOT, STORAGE_KEY_EXPORT_ENGINE_LIBRARY } from "../../settings_keys.mjs";
+import { STORAGE_KEY_USB_ROOT } from "../../settings_keys.mjs";
 import {
   applyUsbOrderEdit, applyUsbOrderSortClick, forgetUsbOrderSort, isUsbOrderEditing,
   renderUsbOrderEditControls
@@ -103,16 +103,36 @@ export function renderDiagnosticsReport(ctx, data) {
   renderReportBody(ctx, data);
 }
 
+// The backend's row buttons (`DiagOverviewAction`), by `id`: the command each
+// runs.
+const OVERVIEW_ACTIONS = {
+  write_usb_engine_library: (ctx) => ctx.writeUsbEngineLibrary(),
+};
+
 // The backend's plain-language summary rows (`DiagOverviewItem`), shared by
-// the diagnostics, parity and repair-preview views.
-function renderOverviewRows(container, overview) {
+// the diagnostics, parity and repair-preview views. A row with an `action`
+// gets its button.
+function renderOverviewRows(ctx, container, overview) {
   for (const entry of overview) {
     const row = cloneTemplate(container.ownerDocument, "tplDiagOverviewItem");
     const status = entry.status ? entry.status.toLowerCase() : "na";
     row.classList.add(`diag-check-${status}`);
     row.querySelector(".diag-indicator").textContent = entry.status ? diagStatusIcon(entry.status) : "–";
     row.querySelector(".diag-overview-title").textContent = entry.title;
-    row.querySelector(".diag-overview-detail").textContent = entry.detail;
+    const detail = row.querySelector(".diag-overview-detail");
+    detail.textContent = entry.detail;
+    const run = entry.action && OVERVIEW_ACTIONS[entry.action.id];
+    if (run) {
+      const button = cloneTemplate(container.ownerDocument, "tplDiagOverviewAction");
+      button.textContent = entry.action.label;
+      button.addEventListener("click", () => {
+        run(ctx).catch((err) => {
+          console.error(err);
+          ctx.emitStatus(errorText(err));
+        });
+      });
+      detail.after(button);
+    }
     container.appendChild(row);
   }
 }
@@ -123,7 +143,7 @@ function renderOverviewRows(container, overview) {
 // Returns the technical body so a report can append its own extras.
 function renderReportBody(ctx, data) {
   const { el, document } = ctx;
-  renderOverviewRows(el.diagSections, data.overview);
+  renderOverviewRows(ctx, el.diagSections, data.overview);
 
   const technical = cloneTemplate(document, "tplDiagTechnical");
   const technicalBody = technical.querySelector(".diag-technical-body");
@@ -241,7 +261,7 @@ export function renderRepairPreview(ctx, data) {
     ? "diag-repair-summary diag-repair-summary-clean"
     : "diag-repair-summary";
   el.diagRepairOverview.replaceChildren();
-  renderOverviewRows(el.diagRepairOverview, data.overview);
+  renderOverviewRows(ctx, el.diagRepairOverview, data.overview);
   el.diagRepairTechnical.open = false;
   el.diagRepairTechnical.classList.toggle("hidden", data.rows.length === 0);
 
@@ -504,6 +524,7 @@ export async function validateAndSetUsbRoot(ctx, path) {
   ctx.applyPlaylistsState(data);
   applyUsbDevices(ctx, data.devices);
   ctx.applyUsbAudioFormats(data.audioFormats);
+  ctx.applyUsbEngineLibrary(data.engineLibrary);
   updateUsbConfigControlsVisibility(ctx);
   ctx.updateUsbSubNavDisabledState();
   ctx.updatePlaylistExportButtons();
@@ -762,8 +783,6 @@ export async function applyUsbRepairs(ctx) {
     fixNames
   });
   if (data.usbContentChanged) usbContentChanged(ctx);
-  // The Engine library fix turns the setting on backend-side.
-  syncEngineLibrarySetting(ctx, data.engineLibraryEnabled);
   ctx.applyPlaylistsState(data);
   await ctx.renderCurrentPlaylistTracksFromState();
   if (data.diagnostics) {
@@ -773,14 +792,6 @@ export async function applyUsbRepairs(ctx) {
 }
 
 // The backend already saved it; this only brings the open UI in line.
-function syncEngineLibrarySetting(ctx, enabled) {
-  ctx.state.exportEngineLibrary = enabled;
-  ctx.el.exportEngineLibraryCheckbox.checked = enabled;
-  try {
-    ctx.localStorage?.setItem(STORAGE_KEY_EXPORT_ENGINE_LIBRARY, enabled ? "1" : "0");
-  } catch {}
-}
-
 async function readUsbHistories(ctx, isCurrent) {
   const { state, el, emitStatus } = ctx;
   emitStatus(t("ui-usb-history-loading"));

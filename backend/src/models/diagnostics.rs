@@ -122,6 +122,17 @@ pub struct DiagOverviewItem {
     pub title: String,
     pub status: Option<DiagStatus>,
     pub detail: String,
+    /// A button the row offers for what it reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<DiagOverviewAction>,
+}
+
+/// A row's button: `id` is the command the frontend runs, `label` its text.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagOverviewAction {
+    pub id: String,
+    pub label: String,
 }
 
 /// Diagnostics sections shown side by side under one heading.
@@ -182,7 +193,7 @@ pub struct RunUsbDiagnosticsData {
     /// The player-counter snapshot rendered as a `DiagSection`.
     #[serde(default, skip_serializing)]
     pub cdj_counter_section: Option<DiagSection>,
-    /// Present when the USB has an Engine DJ library (`Engine Library/Database2`).
+    /// The Engine DJ library by the stick's setting (`engine_library_section`).
     #[serde(default, skip_serializing)]
     pub engine_library_section: Option<DiagSection>,
     pub warnings: Vec<WarningEntry>,
@@ -484,8 +495,4 @@ pub struct RepairUsbDiagnosticsData {
     /// show, so the UI must stop showing what it has loaded.
     #[serde(default)]
     pub usb_content_changed: bool,
-    /// The "Write Engine DJ library" setting after this call; the
-    /// `keep_engine_library_up_to_date` fix turns it on.
-    #[serde(default)]
-    pub engine_library_enabled: bool,
 }

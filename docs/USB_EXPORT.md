@@ -22,10 +22,11 @@ The sync mode and the backup-before-export option are in Settings:
 
 ![Settings, with the Export sync mode and the Backups options](assets/settings.png)
 
-Settings → Export also has "Write Engine DJ library", which is off by default.
-With it on, every export (and every other change to the stick's rekordbox data)
-also rebuilds the Engine DJ library on the USB, so Denon and Numark players
-use the app's beat grids and waveforms instead of analyzing each track again.
+Each USB also has an "Engine DJ library" setting on the USB page, on by default
+for a stick that already has an `Engine Library` folder. With it on, every
+export (and every other change to the stick's rekordbox data) also rebuilds the
+Engine DJ library on the USB, so Denon and Numark players use the app's beat
+grids and waveforms instead of analyzing each track again (`docs/ENGINE_DJ.md`).
 See [ENGINE_DJ.md](ENGINE_DJ.md).
 
 Tracks in a format the players don't play (`.ogg`, `.opus`, `.m4p`) stay in the library, and the

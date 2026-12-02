@@ -2412,7 +2412,7 @@ impl BackendService {
                 }
             }
             // After the prune, which can still drop PDB rows.
-            if self.engine_library_enabled() {
+            if super::usb::identity::read_usb_engine_library(&usb_root) {
                 on_progress(
                     total_steps,
                     total_steps,
@@ -3666,7 +3666,7 @@ mod tests {
             };
             crate::service::analysis::write_waveform_bundle_for_audio(&source, &bundle).unwrap();
             conn.execute("UPDATE tracks SET bpm=128, duration_ms=1000, waveform_peaks_path=?1 WHERE id='failure-track'", params![bundle.dat_path.to_string_lossy()]).unwrap();
-            service.enable_engine_library().unwrap();
+            crate::service::usb::identity::write_usb_engine_library(usb.path(), true).unwrap();
             let pdb = crate::service::usb::vendor_compat::vendor_pdb_path(usb.path());
             let edb = crate::service::usb::vendor_compat::vendor_edb_path(usb.path());
             let before = (std::fs::read(&pdb).unwrap(), std::fs::read(&edb).unwrap());

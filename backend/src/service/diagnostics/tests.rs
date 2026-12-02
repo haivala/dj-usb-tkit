@@ -239,8 +239,8 @@ fn overview_explains_each_area_in_plain_words() {
             (
                 "Denon / Numark players",
                 None,
-                "Not set up. Only needed for Denon Prime / Numark Mixstream players: turn \
-                 on Settings → Export → \"Write Engine DJ library\"."
+                "Off for this USB. Only needed for Denon Prime / Numark Mixstream players: \
+                 turn on \"Engine DJ library\" for this USB."
             ),
         ]
     );
