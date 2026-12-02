@@ -47,7 +47,6 @@ pub(crate) mod transcode;
 pub(crate) mod transcode_export;
 
 use crate::audio_format::same_format_extension;
-use crate::utils::counted;
 pub(crate) use library::*;
 #[cfg(test)]
 use playback::*;
@@ -441,19 +440,17 @@ impl BackendService {
     /// One-line CPU/RAM summary for the startup Event Log, so support
     /// requests about crashes/throttling on a given machine don't require
     /// asking the user for their specs separately.
-    pub fn system_resource_summary() -> String {
+    pub fn system_resource_summary() -> crate::i18n::Text {
         let cpu_threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1)
             .max(1);
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();
-        let to_gib = |bytes: u64| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-        format!(
-            "system resources: {}, {:.1} GiB total RAM, {:.1} GiB available RAM",
-            counted(cpu_threads, "CPU thread", "CPU threads"),
-            to_gib(sys.total_memory()),
-            to_gib(sys.available_memory())
+        crate::i18n::tr::system_resources(
+            cpu_threads,
+            crate::utils::byte_size(sys.total_memory()),
+            crate::utils::byte_size(sys.available_memory()),
         )
     }
 

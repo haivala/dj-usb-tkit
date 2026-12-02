@@ -765,24 +765,11 @@ fn main() {
             install_backend_log_sink(app_handle.clone());
             install_backend_panic_hook(app_handle.clone());
 
-            emit_backend_log(
-                &app_handle,
-                "debug",
-                "startup",
-                backend::service::BackendService::system_resource_summary(),
-            );
-
             configure_desktop_analysis_runtime(&app_handle)?;
             let fallback = std::env::current_dir()
                 .map(|p| p.join(".app-data"))
                 .unwrap_or_else(|_| PathBuf::from(".app-data"));
             let data_dir = app.path().app_data_dir().unwrap_or(fallback);
-            emit_backend_log(
-                &app_handle,
-                "debug",
-                "startup",
-                format!("app data dir: {}", data_dir.display()),
-            );
 
             if safe_reset_requested() {
                 let mut quarantined = quarantine_backend_db_files(&data_dir)?;
@@ -823,6 +810,18 @@ fn main() {
             // The saved language, before any command answers. Not in `BackendCommands::new`:
             // the language is process-wide (see `apply_saved_language`).
             let _ = commands.apply_saved_language();
+            // The machine and the data folder, first in the Event Log at every launch: in
+            // the saved language, so only now.
+            backend::logging::emit_text(
+                backend::logging::Level::Info,
+                "startup",
+                &backend::service::BackendService::system_resource_summary(),
+            );
+            backend::logging::emit_text(
+                backend::logging::Level::Info,
+                "startup",
+                &backend::i18n::tr::system_data_folder(data_dir.display()),
+            );
             // The source folders the covers come from, before the window asks for one. A USB
             // gets in when it's validated.
             if let Some(sources) = commands.get_library_sources().data {

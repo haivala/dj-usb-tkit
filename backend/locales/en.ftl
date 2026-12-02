@@ -13,7 +13,7 @@
 #             tracklist-export
 #   JS only:  startup
 #   Rust:     export, diagnostics, parity, repair, track-list, analysis, scan,
-#             migration, transcode, error, format (numbers and sizes)
+#             migration, transcode, error, format (numbers and sizes), system
 #   both:     job (also the progress bar), update, playback
 #   shared:   common (a text with the same role in several areas: dialog buttons, actions
 #             such as Remove, page names, track fields); markup repeated on
@@ -1923,6 +1923,17 @@ update-up-to-date = Up to date.
 # $version: the newest release's version.
 update-banner-critical = Critical update available: { $version }
 update-banner-feature = New features available: { $version }
+
+## system
+
+# The Event Log's first lines at every launch, so a support request shows the machine and
+# where the app keeps its data. $threads: CPU threads. $total, $available: RAM (format-size-*).
+system-resources = System: { $threads ->
+        [one] { $threads } CPU thread
+       *[other] { $threads } CPU threads
+    }, { $total } RAM, { $available } available
+# $path: the app's data folder (library database, analysis files, settings).
+system-data-folder = App data folder: { $path }
 
 ## settings
 

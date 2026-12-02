@@ -1453,6 +1453,14 @@ update-up-to-date = À jour.
 update-banner-critical = Mise à jour critique disponible : { $version }
 update-banner-feature = Nouvelles fonctionnalités disponibles : { $version }
 
+## system
+
+system-resources = Système : { $threads ->
+        [one] { $threads } thread processeur
+       *[other] { $threads } threads processeur
+    }, { $total } de RAM, { $available } disponibles
+system-data-folder = Dossier des données de l'app : { $path }
+
 ## settings
 
 settings-language-unknown = Langue inconnue : { $language }
