@@ -331,24 +331,10 @@ pub(super) fn detect_missing_seek_data(
     parsed: &crate::pdb_reader::ParsedPdb,
     format: SeekFormat,
 ) -> Vec<MissingSeekData> {
-    detect_missing_seek_data_of(
-        usb_root,
-        parsed
-            .tracks
-            .iter()
-            .map(|t| (t.track_file_path.as_str(), t.anlz_path.as_str())),
-        format,
-    )
-}
-
-/// [`detect_missing_seek_data`] for `(audio path, analysis path)` pairs: the
-/// PDB's tracks, and in the preview also the played tracks the history sync
-/// copies to the PDB, so one pass adds their seek data too.
-pub(super) fn detect_missing_seek_data_of<'a>(
-    usb_root: &Path,
-    tracks: impl IntoIterator<Item = (&'a str, &'a str)>,
-    format: SeekFormat,
-) -> Vec<MissingSeekData> {
+    let tracks = parsed
+        .tracks
+        .iter()
+        .map(|t| (t.track_file_path.as_str(), t.anlz_path.as_str()));
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for (track_file_path, anlz_path) in tracks {

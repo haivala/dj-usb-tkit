@@ -174,16 +174,16 @@ const REPAIR_FIX_DISPLAY_ORDER: &[&str] = &[
     PDB_ALBUM_STRING_ALIGNMENT_FIX_ID,
     PDB_ARTIST_NAME_LAYOUT_FIX_ID,
     PDB_HEADER_COMPATIBILITY_FIX_ID,
-    // Before the BPM fix: it only aligns a bundle that is one track's own.
-    UPDATE_APP_ANALYSIS_FIX_ID,
-    BPM_KEY_MISMATCH_FIX_ID,
     RELINK_MOVED_AUDIO_FIX_ID,
     UNINDEXED_AUDIO_PLAYLIST_FIX_ID,
     DUPLICATE_AUDIO_COPIES_FIX_ID,
     REMOVE_MISSING_AUDIO_REFERENCES_FIX_ID,
+    // After the fixes that add or remove tracks; before the analysis fixes,
+    // so the played tracks it copies to the PDB get them in the same pass.
     SYNC_HISTORY_FIX_ID,
-    // After the history sync: the played tracks it copies to the PDB get
-    // their seek data in the same pass.
+    // Before the BPM fix: it only aligns a bundle that is one track's own.
+    UPDATE_APP_ANALYSIS_FIX_ID,
+    BPM_KEY_MISMATCH_FIX_ID,
     MISSING_FLAC_SEEK_DATA_FIX_ID,
     // Last: it rebuilds from the PDB the fixes above leave behind.
     ENGINE_LIBRARY_FIX_ID,

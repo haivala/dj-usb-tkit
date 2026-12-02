@@ -811,6 +811,30 @@ impl BackendService {
                 .and_then(|conn| crate::edb::edb_as_parsed_pdb(conn).ok())
                 .map(std::sync::Arc::new),
         };
+        // Played tracks only one database has: the history sync copies them
+        // (needs both databases), before the analysis fixes run. The
+        // analysis detectors below read the PDB as the sync leaves it, so a
+        // track it copies there is checked in the same pass.
+        let unshared_played = match (
+            parsed_pdb.as_ref().filter(|_| staged_pdb_path.is_some()),
+            edb_conn.as_ref(),
+        ) {
+            (Some(parsed), Some(conn)) => {
+                crate::service::usb::history::unshared_played_tracks(parsed, conn)
+                    .unwrap_or_default()
+            }
+            _ => Default::default(),
+        };
+        let pdb_after_sync = match (parsed_pdb.as_ref(), edb_conn.as_ref()) {
+            (Some(parsed), Some(conn)) if !unshared_played.edb.is_empty() => {
+                Some(std::sync::Arc::new(pdb_with_played_tracks_copied(
+                    parsed,
+                    conn,
+                    &unshared_played.edb,
+                )))
+            }
+            _ => parsed_pdb.clone(),
+        };
         // This app's export id: the owner of a bundle it shares with another
         // track (`scan_analysis_ownership`).
         let app_master_db_id = self
@@ -863,7 +887,7 @@ impl BackendService {
             }
         }
         // Analysis bundles that aren't one track's own (see `analysis_ownership`).
-        let analysis_ownership = parsed_pdb
+        let analysis_ownership = pdb_after_sync
             .as_ref()
             .map(|parsed| scan_analysis_ownership(&usb_root, parsed, app_master_db_id, true))
             .unwrap_or_default();
@@ -871,7 +895,7 @@ impl BackendService {
         let bundle_rel = |dat: &std::path::Path| {
             usb_relative_path(&usb_root, dat).unwrap_or_else(|| dat.to_string_lossy().to_string())
         };
-        if let Some(parsed) = parsed_pdb.as_ref()
+        if let Some(parsed) = pdb_after_sync.as_ref()
             && !analysis_ownership.shared.is_empty()
         {
             let path_of = |id: &u32| {
@@ -923,13 +947,16 @@ impl BackendService {
         }
         // App-written beat grids in the pre-0.3.7 format: one of the things
         // `update_app_analysis_files` updates.
-        let outdated_grids: Vec<std::path::PathBuf> = parsed_pdb
+        let outdated_grids: Vec<std::path::PathBuf> = pdb_after_sync
             .as_ref()
             .map(|parsed| match staged_pdb_path.as_deref() {
-                Some(path) => self.outdated_beat_grids(&usb_root, path, parsed),
-                None => std::sync::Arc::new(
-                    crate::service::diagnostics::detect_outdated_beat_grids(&usb_root, parsed),
-                ),
+                // Cached per staged PDB: only while no copied track is added.
+                Some(path) if unshared_played.edb.is_empty() => {
+                    self.outdated_beat_grids(&usb_root, path, parsed)
+                }
+                _ => std::sync::Arc::new(crate::service::diagnostics::detect_outdated_beat_grids(
+                    &usb_root, parsed,
+                )),
             })
             .as_deref()
             .and_then(|found| found.as_deref())
@@ -943,45 +970,13 @@ impl BackendService {
         // apply. A file the apply had to skip is remembered (`SeekSkipMemory`)
         // and listed as unsupported instead of offered again.
         let seek_skips = SeekSkipMemory::open(&self.db.data_dir(), &usb_root);
-        // Played tracks only one database has: the history sync copies them
-        // (needs both databases). The eDB's go to the PDB before the FLAC
-        // seek data is added, so their seek data is found here too.
-        let unshared_played = match (
-            parsed_pdb.as_ref().filter(|_| staged_pdb_path.is_some()),
-            edb_conn.as_ref(),
-        ) {
-            (Some(parsed), Some(conn)) => {
-                crate::service::usb::history::unshared_played_tracks(parsed, conn)
-                    .unwrap_or_default()
-            }
-            _ => Default::default(),
-        };
-        let played_into_pdb = edb_conn
-            .as_ref()
-            .map(|conn| edb_track_paths(conn, &unshared_played.edb))
-            .unwrap_or_default();
         let missing_seek_data: Vec<(SeekFormat, Vec<MissingSeekData>)> =
             [SeekFormat::Mp3, SeekFormat::Flac]
                 .into_iter()
                 .map(|format| {
-                    let copied: &[(String, String)] = if format == SeekFormat::Flac {
-                        &played_into_pdb
-                    } else {
-                        &[]
-                    };
-                    let missing = parsed_pdb
+                    let missing = pdb_after_sync
                         .as_ref()
-                        .map(|parsed| {
-                            detect_missing_seek_data_of(
-                                &usb_root,
-                                parsed
-                                    .tracks
-                                    .iter()
-                                    .map(|t| (t.track_file_path.as_str(), t.anlz_path.as_str()))
-                                    .chain(copied.iter().map(|(a, b)| (a.as_str(), b.as_str()))),
-                                format,
-                            )
-                        })
+                        .map(|parsed| detect_missing_seek_data(&usb_root, parsed, format))
                         .unwrap_or_default();
                     let (fixable, unfixable) =
                         partition_remembered_seek_skips(missing, &seek_skips);
@@ -1045,7 +1040,7 @@ impl BackendService {
 
         // Bundles this app wrote that are out of date, each with everything
         // it needs (`update_app_analysis_files`).
-        let app_bundle_updates = match parsed_pdb.as_ref() {
+        let app_bundle_updates = match pdb_after_sync.as_ref() {
             Some(parsed) => self
                 .detect_app_bundle_updates(
                     &usb_root,
@@ -2668,6 +2663,34 @@ impl BackendService {
             outcomes.not_selected(tr::repair_fix_missing_audio());
         }
 
+        let history_selected = selected.contains(SYNC_HISTORY_FIX_ID);
+        let history_found = unshared_played_tracks > 0
+            || !history_sync.pdb.is_empty()
+            || !history_sync.edb.is_empty();
+        if history_selected && history_found {
+            progress.start(&tr::repair_fix_history_sync());
+            // Planned again on the databases as the earlier fixes in this
+            // pass left them: they may have merged or removed tracks. Before
+            // the analysis fixes, which then find the played tracks it copies
+            // to the PDB like its own (as the preview did).
+            let written = pdb.on_file(|| sync_play_history_in_session(usb_root, &mut session));
+            match written {
+                Ok(written) => outcomes.applied(
+                    tr::repair_fix_history_sync(),
+                    Detail::File(format!(
+                        "played tracks copied {}, sessions written {}",
+                        written.tracks, written.sessions
+                    )),
+                ),
+                Err(err) => outcomes.failed(tr::repair_fix_history_sync(), &err),
+            }
+            progress.finish();
+        } else if history_selected {
+            outcomes.nothing_to_apply(tr::repair_fix_history_sync());
+        } else if history_found {
+            outcomes.not_selected(tr::repair_fix_history_sync());
+        }
+
         // Before the BPM fix: it only aligns a bundle that is one track's own.
         let app_selected = selected.contains(UPDATE_APP_ANALYSIS_FIX_ID);
         let app_found = app_bundle_updates > 0;
@@ -2744,34 +2767,6 @@ impl BackendService {
             progress.finish();
         }
 
-        let history_selected = selected.contains(SYNC_HISTORY_FIX_ID);
-        let history_found = unshared_played_tracks > 0
-            || !history_sync.pdb.is_empty()
-            || !history_sync.edb.is_empty();
-        if history_selected && history_found {
-            progress.start(&tr::repair_fix_history_sync());
-            // Planned again on the databases as the earlier fixes in this
-            // pass left them: they may have merged or removed tracks.
-            let written = pdb.on_file(|| sync_play_history_in_session(usb_root, &mut session));
-            match written {
-                Ok(written) => outcomes.applied(
-                    tr::repair_fix_history_sync(),
-                    Detail::File(format!(
-                        "played tracks copied {}, sessions written {}",
-                        written.tracks, written.sessions
-                    )),
-                ),
-                Err(err) => outcomes.failed(tr::repair_fix_history_sync(), &err),
-            }
-            progress.finish();
-        } else if history_selected {
-            outcomes.nothing_to_apply(tr::repair_fix_history_sync());
-        } else if history_found {
-            outcomes.not_selected(tr::repair_fix_history_sync());
-        }
-
-        // After the history sync: the played tracks it copied to the PDB get
-        // their seek data in the same pass.
         for (format, missing) in &missing_seek_data {
             let selected_format = selected.contains(format.fix_id());
             let found = !missing.is_empty();

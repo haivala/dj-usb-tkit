@@ -8450,12 +8450,31 @@ fn history_sync_copies_a_played_track_only_the_edb_has() {
 /// copies it to the PDB first, and one pass leaves nothing to fix.
 #[test]
 fn copied_flac_played_track_gets_seek_data_in_the_same_pass() {
+    assert_copied_played_track_fixed_in_one_pass(
+        "formats/track_format_flac.flac",
+        "flac",
+        "add_missing_flac_seek_data",
+    );
+}
+
+/// The same for an MP3: its empty seek index is one of the things "Update
+/// Analysis Files From This App" fixes, which runs after the history sync.
+#[test]
+fn copied_mp3_played_track_gets_seek_data_in_the_same_pass() {
+    assert_copied_played_track_fixed_in_one_pass(
+        "embedded/track_embedded.mp3",
+        "mp3",
+        "update_app_analysis_files",
+    );
+}
+
+/// A played track only the eDB has, at a new `.ext` path copied from
+/// `audio`, with an app-made analysis without seek data: the preview offers
+/// `seek_fix` with the history sync, and one pass leaves nothing to fix.
+fn assert_copied_played_track_fixed_in_one_pass(audio: &str, ext: &str, seek_fix: &str) {
     use backend::service::anlz::{build_anlz_dat_file, build_anlz_ext_file};
 
-    let (_root, backend, usb, _target, _control) = setup_two_playlist_fixture([
-        "formats/track_format_flac.flac",
-        "formats/track_format_flac.flac",
-    ]);
+    let (_root, backend, usb, _target, _control) = setup_two_playlist_fixture([audio, audio]);
     let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
     let conn = open_edb(&edb_path);
     let (source_id, source_path): (i64, String) = conn
@@ -8466,7 +8485,7 @@ fn copied_flac_played_track_gets_seek_data_in_the_same_pass() {
         )
         .expect("a track");
     let played_path = format!(
-        "{}/Played Only.flac",
+        "{}/Played Only.{ext}",
         source_path.rsplit_once('/').expect("folder").0
     );
     fs::copy(
@@ -8509,7 +8528,7 @@ fn copied_flac_played_track_gets_seek_data_in_the_same_pass() {
         .collect::<Vec<_>>();
     assert!(offered.contains(&"sync_play_history"), "{offered:?}");
     assert!(
-        offered.contains(&"add_missing_flac_seek_data"),
+        offered.contains(&seek_fix),
         "the copied track's seek data is offered with it: {offered:?}"
     );
     let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse PDB");

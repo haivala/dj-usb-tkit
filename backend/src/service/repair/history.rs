@@ -219,30 +219,33 @@ pub(super) fn apply_edb_history_sync(
     Ok(())
 }
 
-/// `(path, analysisDataFilePath)` of the eDB rows `content_ids`, in their
-/// order; a row without either is left out.
-pub(super) fn edb_track_paths(
+/// `parsed` as the history sync leaves it: with the eDB rows `content_ids`
+/// (played tracks only the eDB has) added as track rows, numbered after the
+/// PDB's own. The preview's per-track detectors read this, so a track the
+/// sync copies is checked in the same pass as the PDB's own.
+pub(super) fn pdb_with_played_tracks_copied(
+    parsed: &ParsedPdb,
     conn: &rusqlite::Connection,
     content_ids: &[i64],
-) -> Vec<(String, String)> {
-    let Ok(mut stmt) =
-        conn.prepare("SELECT path, analysisDataFilePath FROM content WHERE content_id = ?1")
-    else {
-        return Vec::new();
+) -> ParsedPdb {
+    let mut after = parsed.clone();
+    if content_ids.is_empty() {
+        return after;
+    }
+    let Ok(edb) = crate::edb::edb_as_parsed_pdb(conn) else {
+        return after;
     };
-    content_ids
+    let wanted = content_ids
         .iter()
-        .filter_map(|id| {
-            stmt.query_row(params![id], |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                ))
-            })
-            .ok()
-        })
-        .filter_map(|(path, analysis)| Some((path?, analysis?)))
-        .collect()
+        .filter_map(|id| u32::try_from(*id).ok())
+        .collect::<HashSet<_>>();
+    let mut next_id = parsed.tracks.iter().map(|t| t.id).max().unwrap_or(0);
+    for mut track in edb.tracks.into_iter().filter(|t| wanted.contains(&t.id)) {
+        next_id += 1;
+        track.id = next_id;
+        after.tracks.push(track);
+    }
+    after
 }
 
 /// What [`sync_play_history_in_session`] wrote.
