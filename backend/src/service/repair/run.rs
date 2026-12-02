@@ -787,7 +787,7 @@ impl BackendService {
             });
         if drive_layout_differs {
             detected_issues
-                .push("USB drive layout differs from one MBR partition with FAT32".into());
+                .push("USB drive layout differs from one MBR partition with FAT32 or HFS+".into());
             unsupported_items.push(RepairUnsupportedItem {
                 issue: tr::repair_unsupported_drive_layout().render(),
                 reason: tr::diagnostics_check_drive_layout_reformat().render(),

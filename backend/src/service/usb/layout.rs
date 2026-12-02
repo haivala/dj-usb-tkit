@@ -1,5 +1,7 @@
 //! The selected USB's partition layout and filesystem, compared with what
 //! `docs/USB_PREPARE.md` sets up: one MBR partition spanning the drive, FAT32.
+//! HFS+, which most players read too (a Mac user's rekordbox stick), passes
+//! like FAT32.
 //!
 //! A stick that differs can work with little data on it and then make a player
 //! ask to format it, which looks like the export's fault. Diagnostics names the
@@ -24,7 +26,20 @@ pub(crate) enum FsKind {
     /// FAT16 or FAT12, by its name.
     OlderFat(String),
     ExFat,
+    HfsPlus,
     Other(String),
+}
+
+impl FsKind {
+    /// The name the report shows for a filesystem that passes the check.
+    pub(crate) fn display_name(&self) -> &str {
+        match self {
+            FsKind::Fat32 => "FAT32",
+            FsKind::OlderFat(name) | FsKind::Other(name) => name,
+            FsKind::ExFat => "exFAT",
+            FsKind::HfsPlus => "HFS+",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +69,7 @@ pub(crate) struct DriveLayout {
 pub(crate) fn layout_problems(layout: &DriveLayout) -> Vec<Text> {
     let mut problems = Vec::new();
     match &layout.fs {
-        FsKind::Fat32 => {}
+        FsKind::Fat32 | FsKind::HfsPlus => {}
         FsKind::OlderFat(version) => problems.push(tr::diagnostics_drive_older_fat(version)),
         FsKind::ExFat => problems.push(tr::diagnostics_drive_exfat()),
         FsKind::Other(name) => problems.push(tr::diagnostics_drive_other_fs(name)),
@@ -98,6 +113,10 @@ pub(crate) fn classify_fs(fs_type: &str, fat_version: Option<&str>) -> FsKind {
         "fat" => FsKind::OlderFat("FAT16".into()),
         "fat16" | "fat12" => FsKind::OlderFat(fs.to_ascii_uppercase()),
         "exfat" => FsKind::ExFat,
+        // Linux's kernel driver and udev say `hfsplus`; Windows' HFS+ drivers
+        // `HFS+`. A bare `hfs` is HFS+ only on macOS (see `platform`): on
+        // Linux it is the old HFS, which no player reads.
+        "hfsplus" | "hfs+" => FsKind::HfsPlus,
         _ => FsKind::Other(fs_type.trim().to_string()),
     }
 }
@@ -235,8 +254,15 @@ mod platform {
         if !disk.is_removable() {
             return None;
         }
+        let fs_type = disk.file_system().to_string_lossy();
+        // macOS names HFS+ volumes `hfs`.
+        let fs_type = if cfg!(target_os = "macos") && fs_type.eq_ignore_ascii_case("hfs") {
+            "hfsplus".into()
+        } else {
+            fs_type
+        };
         Some(DriveLayout {
-            fs: classify_fs(&disk.file_system().to_string_lossy(), None),
+            fs: classify_fs(&fs_type, None),
             table: None,
             partition_number: None,
             partitions_on_disk: None,
@@ -270,6 +296,15 @@ mod tests {
     #[test]
     fn the_prepared_layout_has_no_problems() {
         assert!(keys(&prepared()).is_empty());
+    }
+
+    #[test]
+    fn hfs_plus_passes_like_fat32() {
+        let layout = DriveLayout {
+            fs: FsKind::HfsPlus,
+            ..prepared()
+        };
+        assert!(keys(&layout).is_empty());
     }
 
     #[test]
@@ -343,6 +378,9 @@ mod tests {
         assert_eq!(classify_fs("FAT", None), FsKind::OlderFat("FAT16".into()));
         assert_eq!(classify_fs("exfat", None), FsKind::ExFat);
         assert_eq!(classify_fs("exFAT", None), FsKind::ExFat);
+        assert_eq!(classify_fs("hfsplus", None), FsKind::HfsPlus);
+        assert_eq!(classify_fs("HFS+", None), FsKind::HfsPlus);
+        assert_eq!(classify_fs("hfs", None), FsKind::Other("hfs".into()));
         assert_eq!(classify_fs("ntfs3", None), FsKind::Other("ntfs3".into()));
         assert_eq!(classify_fs("NTFS", None), FsKind::Other("NTFS".into()));
     }

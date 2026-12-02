@@ -18,7 +18,7 @@ pub(super) fn drive_layout_section(
         DiagCheck::new(
             tr::diagnostics_check_drive_layout(),
             DiagStatus::Pass,
-            tr::diagnostics_check_drive_layout_ok(),
+            tr::diagnostics_check_drive_layout_ok(layout.fs.display_name()),
         )
     } else {
         for problem in &problems {

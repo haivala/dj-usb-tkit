@@ -870,9 +870,10 @@ diagnostics-check-engine-sync-no-pdb = Written without a PDB: the USB has none f
 diagnostics-check-engine-not-written = Not written yet: the next export writes it
 # $library: the counter the library was written for. $pdb: the PDB's. Either can be "?".
 diagnostics-check-engine-sync-behind = Written for PDB #{ $library }, the USB has #{ $pdb }. The player may import the PDB again and analyze the tracks itself. The next export updates it
-# The USB drive's partition layout and filesystem, compared with one MBR partition with FAT32.
+# The USB drive's partition layout and filesystem, compared with one MBR partition with FAT32 (or HFS+).
 diagnostics-check-drive-layout = Partition layout
-diagnostics-check-drive-layout-ok = One MBR partition with FAT32, as players expect
+# $fs: FAT32 or HFS+.
+diagnostics-check-drive-layout-ok = One MBR partition with { $fs }, as players expect
 # After the problems below: what to do about them.
 diagnostics-check-drive-layout-reformat = To be sure every player reads it, back up the USB, reformat it with one MBR partition and FAT32 ("Preparing a USB Drive" in the app's documentation has the steps), and copy everything back.
 # $version: FAT16 or FAT12.
