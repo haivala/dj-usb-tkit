@@ -22,7 +22,8 @@ use crate::models::{
     ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, ExternalLibrary,
     ExternalPlaylistKind, ExternalPlaylistSummary, ImportExternalPlaylistData,
     ImportExternalPlaylistRequest, ListExternalPlaylistsData, ListExternalPlaylistsRequest,
-    ScanLibraryData, ScanRekordboxDbRequest, TrackCue, WarningEntry,
+    PlaylistListRow, PlaylistTreeKind, ScanLibraryData, ScanRekordboxDbRequest, TrackCue,
+    WarningEntry,
 };
 use crate::service::usb::vendor_compat::{
     LEGACY_REKORDBOX_DB_ENV_KEY, REKORDBOX_DB_ENV_KEY, desktop_master_db_rel_path,
@@ -291,11 +292,55 @@ fn rb_entry_counts(
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
-/// The rekordbox playlists (tree order, folders shown as "Folder / Name") and
-/// history sessions (newest first) that have tracks. Folders and smart
-/// playlists are left out -- rekordbox stores no track list for either.
-fn list_rekordbox_playlists_from(conn: &Connection) -> BackendResult<Vec<ExternalPlaylistSummary>> {
+/// The import dialog's tree of rekordbox playlists `lists` (each its path
+/// from the top, in tree order): each folder above a listed playlist, then
+/// what it holds. A folder's box ticks its playlists at any depth.
+fn rb_playlist_tree(lists: &[(Vec<&RbListNode>, usize)]) -> Vec<PlaylistListRow> {
+    let mut rows: Vec<PlaylistListRow> = Vec::new();
+    // The folders the last playlist was in, outermost first: each one's id
+    // and its row.
+    let mut open: Vec<(&str, usize)> = Vec::new();
+    for (path, _) in lists {
+        let (node, folders) = path.split_last().expect("path holds the node itself");
+        let kept = open
+            .iter()
+            .zip(folders)
+            .take_while(|((id, _), folder)| *id == folder.id)
+            .count();
+        open.truncate(kept);
+        for (depth, folder) in folders.iter().enumerate().skip(kept) {
+            rows.push(PlaylistListRow {
+                kind: PlaylistTreeKind::Folder,
+                id: folder.id.clone(),
+                depth,
+                name: folder.name.trim().to_string(),
+                playlist_ids: Vec::new(),
+            });
+            open.push((&folder.id, rows.len() - 1));
+        }
+        for (_, row) in &open {
+            rows[*row].playlist_ids.push(node.id.clone());
+        }
+        rows.push(PlaylistListRow {
+            kind: PlaylistTreeKind::Playlist,
+            id: node.id.clone(),
+            depth: folders.len(),
+            name: String::new(),
+            playlist_ids: Vec::new(),
+        });
+    }
+    rows
+}
+
+/// The rekordbox playlists (tree order) and history sessions (newest first)
+/// that have tracks, with the playlists' tree (`rb_playlist_tree`). Folders
+/// and smart playlists aren't items -- rekordbox stores no track list for
+/// either.
+fn list_rekordbox_playlists_from(
+    conn: &Connection,
+) -> BackendResult<(Vec<ExternalPlaylistSummary>, Vec<PlaylistListRow>)> {
     let mut items = Vec::new();
+    let mut tree = Vec::new();
     for (kind, tables) in [
         (ExternalPlaylistKind::Playlist, &RB_PLAYLIST_TABLES),
         (ExternalPlaylistKind::History, &RB_HISTORY_TABLES),
@@ -326,30 +371,23 @@ fn list_rekordbox_playlists_from(conn: &Connection) -> BackendResult<Vec<Externa
                 };
                 key(a).cmp(&key(b))
             });
+            tree = rb_playlist_tree(&lists);
         }
+        // A playlist's folders are rows of the tree; history folders are just
+        // year / month numbers, and the session name already carries the date.
         items.extend(lists.into_iter().map(|(path, count)| {
             let node = path.last().expect("path holds the node itself");
-            // History folders are just year / month numbers; the session name
-            // already carries the date.
-            let name = if kind == ExternalPlaylistKind::History {
-                node.name.clone()
-            } else {
-                path.iter()
-                    .map(|n| n.name.trim())
-                    .collect::<Vec<_>>()
-                    .join(" / ")
-            };
             ExternalPlaylistSummary {
                 existing_playlist: None,
                 note_text: String::new(),
                 id: node.id.clone(),
-                name,
+                name: node.name.trim().to_string(),
                 kind,
                 track_count: count,
             }
         }));
     }
-    Ok(items)
+    Ok((items, tree))
 }
 
 /// A playlist's / history session's name, its folders (outermost first; a
@@ -708,10 +746,10 @@ impl BackendService {
         req: ListExternalPlaylistsRequest,
     ) -> BackendResult<ListExternalPlaylistsData> {
         let (_, conn) = open_rekordbox_db(req.path.as_deref())?;
-        let mut items = list_rekordbox_playlists_from(&conn)?;
+        let (mut items, tree) = list_rekordbox_playlists_from(&conn)?;
         let local = self.db.connect()?;
         annotate_imported_playlists(&local, REKORDBOX_LIBRARY, &mut items)?;
-        Ok(ListExternalPlaylistsData { items })
+        Ok(ListExternalPlaylistsData { items, tree })
     }
 
     /// Import one rekordbox playlist or history session as a new local
@@ -838,6 +876,75 @@ pub(crate) fn external_rekordbox_db_candidates() -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use std::sync::{Mutex, OnceLock};
+
+    fn rb_node(id: &str, name: &str) -> RbListNode {
+        RbListNode {
+            id: id.into(),
+            name: name.into(),
+            seq: 0,
+            attribute: 0,
+            parent_id: String::new(),
+            date_created: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_playlist_tree_opens_each_folder_once_and_ticks_its_playlists_at_any_depth() {
+        let (sets, club, warmup, solo) = (
+            rb_node("f1", " Sets "),
+            rb_node("f2", "Club"),
+            rb_node("f3", "Warmup"),
+            rb_node("p0", "Solo"),
+        );
+        let (a, b, c, d) = (
+            rb_node("p1", "A"),
+            rb_node("p2", "B"),
+            rb_node("p3", "C"),
+            rb_node("p4", "D"),
+        );
+        let lists = vec![
+            (vec![&sets, &club, &a], 1),
+            (vec![&sets, &club, &b], 1),
+            (vec![&sets, &c], 1),
+            (vec![&warmup, &d], 1),
+            (vec![&solo], 1),
+        ];
+        let rows: Vec<_> = rb_playlist_tree(&lists)
+            .into_iter()
+            .map(|row| (row.kind, row.id, row.depth, row.name, row.playlist_ids))
+            .collect();
+        let folder = |id: &str, depth, name: &str, ids: &[&str]| {
+            (
+                PlaylistTreeKind::Folder,
+                id.to_string(),
+                depth,
+                name.to_string(),
+                ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+            )
+        };
+        let playlist = |id: &str, depth| {
+            (
+                PlaylistTreeKind::Playlist,
+                id.to_string(),
+                depth,
+                String::new(),
+                Vec::new(),
+            )
+        };
+        assert_eq!(
+            rows,
+            vec![
+                folder("f1", 0, "Sets", &["p1", "p2", "p3"]),
+                folder("f2", 1, "Club", &["p1", "p2"]),
+                playlist("p1", 2),
+                playlist("p2", 2),
+                playlist("p3", 1),
+                folder("f3", 0, "Warmup", &["p4"]),
+                playlist("p4", 1),
+                playlist("p0", 0),
+            ]
+        );
+    }
 
     fn rb_cue(kind: i64, in_msec: i64) -> RbCue {
         RbCue {

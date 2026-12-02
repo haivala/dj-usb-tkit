@@ -76,8 +76,9 @@ pub struct PlaylistSidebarRow {
 }
 
 /// One row of a list of every playlist in the sidebar's tree, every folder
-/// open (the Add to… dialog, the Export playlists page): a folder, or a
-/// playlist whose own row the list carries by its id.
+/// open (the Add to… dialog, the Export playlists page, and the playlist
+/// import dialog for a library's own tree): a folder, or a playlist whose own
+/// row the list carries by its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistListRow {

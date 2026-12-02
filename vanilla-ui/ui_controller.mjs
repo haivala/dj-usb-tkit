@@ -199,7 +199,7 @@ export function createPlaylistImportDialogController(el, document) {
     const sections = [];
     for (const { label, groups } of columns) {
       const rows = [];
-      for (const { label: groupLabel, items: groupItems } of groups) {
+      for (const { label: groupLabel, items: groupItems, tree } of groups) {
         if (!groupItems?.length) continue;
         const group = String(groupCount++);
         const heading = cloneTemplate(document, "tplCheckListGroup");
@@ -208,15 +208,41 @@ export function createPlaylistImportDialogController(el, document) {
         toggle.dataset.groupToggle = group;
         toggle.setAttribute("aria-label", t("ui-playlist-import-group-select-all", { group: groupLabel }));
         rows.push(heading);
-        for (const item of groupItems) {
+        const itemRow = (item, depth) => {
           const row = cloneTemplate(document, "tplAddToItem");
+          if (depth != null) {
+            row.querySelector(".add-to-item").classList.add("list-tree-indent");
+            row.querySelector(".add-to-item").style.setProperty("--list-depth", String(depth));
+          }
           const box = row.querySelector("input");
           box.value = String(items.length);
           box.dataset.group = group;
+          box.dataset.itemId = item.id;
           row.querySelector(".add-to-name").textContent = item.name;
           row.querySelector(".add-to-note").textContent = item.note || "";
-          rows.push(row);
           items.push(item);
+          return row;
+        };
+        if (!tree) {
+          for (const item of groupItems) rows.push(itemRow(item, null));
+          continue;
+        }
+        // The library's folders: a folder's box ticks its playlists at any depth.
+        const byId = new Map(groupItems.map((item) => [item.id, item]));
+        for (const entry of tree) {
+          if (entry.kind === "folder") {
+            const folder = cloneTemplate(document, "tplAddToFolderItem");
+            folder.querySelector(".add-to-item").style.setProperty("--list-depth", String(entry.depth));
+            folder.querySelector(".add-to-name").textContent = entry.name;
+            const box = folder.querySelector("input");
+            box.dataset.folderGroup = group;
+            box.dataset.playlistIds = JSON.stringify(entry.playlistIds || []);
+            box.setAttribute("aria-label", t("ui-playlist-import-group-select-all", { group: entry.name }));
+            rows.push(folder);
+            continue;
+          }
+          const item = byId.get(entry.id);
+          if (item) rows.push(itemRow(item, entry.depth));
         }
       }
       if (!rows.length) continue;
@@ -241,12 +267,22 @@ export function createPlaylistImportDialogController(el, document) {
     return [...el.playlistImportList.querySelectorAll(`input[data-group="${group}"]`)];
   }
 
-  /// Each group heading's box is ticked when all its lists are, half-ticked
-  /// when some are. The Import button counts the ticked lists; the force
-  /// option names their library when they all come from one.
+  // The boxes of a folder's playlists (its box's `playlistIds`, at any depth).
+  function folderBoxes(toggle) {
+    const ids = new Set(JSON.parse(toggle.dataset.playlistIds || "[]"));
+    return groupBoxes(toggle.dataset.folderGroup).filter((box) => ids.has(box.dataset.itemId));
+  }
+
+  /// Each group heading's and folder's box is ticked when all its lists are,
+  /// half-ticked when some are. The Import button counts the ticked lists.
   function sync() {
-    for (const toggle of el.playlistImportList.querySelectorAll("input[data-group-toggle]")) {
-      const boxes = groupBoxes(toggle.dataset.groupToggle);
+    const toggles = [
+      ...[...el.playlistImportList.querySelectorAll("input[data-group-toggle]")]
+        .map((toggle) => [toggle, groupBoxes(toggle.dataset.groupToggle)]),
+      ...[...el.playlistImportList.querySelectorAll("input[data-folder-group]")]
+        .map((toggle) => [toggle, folderBoxes(toggle)])
+    ];
+    for (const [toggle, boxes] of toggles) {
       const ticked = boxes.filter((box) => box.checked).length;
       toggle.checked = ticked > 0 && ticked === boxes.length;
       toggle.indeterminate = ticked > 0 && ticked < boxes.length;
@@ -259,12 +295,14 @@ export function createPlaylistImportDialogController(el, document) {
   }
 
   return {
-    // A ticked or unticked box: a group heading's sets every list in its group.
+    // A ticked or unticked box: a group heading's sets every list in its
+    // group, a folder's every playlist in it.
     changed(target) {
       const group = target?.dataset?.groupToggle;
-      if (group != null) {
-        for (const box of groupBoxes(group)) box.checked = target.checked;
-      }
+      const boxes = group != null
+        ? groupBoxes(group)
+        : target?.dataset?.folderGroup != null ? folderBoxes(target) : [];
+      for (const box of boxes) box.checked = target.checked;
       sync();
     },
     isOpen: dialog.isOpen,

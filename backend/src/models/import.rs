@@ -85,6 +85,12 @@ pub struct ListExternalPlaylistsRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ListExternalPlaylistsData {
     pub items: Vec<ExternalPlaylistSummary>,
+    /// The import dialog's tree of the `Playlist`-kind items, in `items`'
+    /// order: the library's folders (a folder holding no listed playlist is
+    /// left out), each followed by what it holds. A row's `id` is a folder's
+    /// or an item's own id. Other kinds have no folders in the dialog.
+    #[serde(default)]
+    pub tree: Vec<PlaylistListRow>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

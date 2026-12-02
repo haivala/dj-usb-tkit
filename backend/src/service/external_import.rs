@@ -28,7 +28,8 @@ use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
 use crate::models::{
     ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, ExternalLibrary,
-    ImportExternalPlaylistData, ImportExternalPlaylistRequest, ScanLibraryData, TrackCue,
+    ExternalPlaylistKind, ExternalPlaylistSummary, ImportExternalPlaylistData,
+    ImportExternalPlaylistRequest, PlaylistListRow, PlaylistTreeKind, ScanLibraryData, TrackCue,
     WarningEntry,
 };
 use crate::scanner::is_library_audio_file;
@@ -600,4 +601,20 @@ impl BackendService {
             status_text: tr::import_conflicts_applied(updated, S::NAME).render(),
         })
     }
+}
+
+/// The import dialog's tree for a library without playlist folders: each
+/// `Playlist`-kind item at the top level.
+pub(crate) fn flat_playlist_tree(items: &[ExternalPlaylistSummary]) -> Vec<PlaylistListRow> {
+    items
+        .iter()
+        .filter(|item| item.kind == ExternalPlaylistKind::Playlist)
+        .map(|item| PlaylistListRow {
+            kind: PlaylistTreeKind::Playlist,
+            id: item.id.clone(),
+            depth: 0,
+            name: String::new(),
+            playlist_ids: Vec::new(),
+        })
+        .collect()
 }

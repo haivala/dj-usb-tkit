@@ -687,7 +687,8 @@ impl BackendService {
         let mut items = list_mixxx_playlists_from(&mixxx)?;
         let conn = self.db.connect()?;
         annotate_imported_playlists(&conn, MIXXX_LIBRARY, &mut items)?;
-        Ok(ListExternalPlaylistsData { items })
+        let tree = super::external_import::flat_playlist_tree(&items);
+        Ok(ListExternalPlaylistsData { items, tree })
     }
 
     /// Import one Mixxx playlist, crate or set log as a new local playlist

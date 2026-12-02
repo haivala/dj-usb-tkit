@@ -280,14 +280,25 @@ function installSourceChipAnalysisMock(page) {
             { id: "7", name: "Peak", kind: "crate", trackCount: 2, noteText: "2 tracks" },
             { id: "8", name: "Warmup", kind: "crate", trackCount: 5, noteText: "5 tracks" },
             { id: "3", name: "2026-09-30", kind: "history", trackCount: 4, noteText: "4 tracks" }
-          ]
+          ],
+          tree: [{ kind: "playlist", id: "4", depth: 0, name: "", playlistIds: [] }]
         });
       }
       if (command === "list_rekordbox_playlists") {
         return backend.ok({
           items: [
+            { id: "21", name: "Opening Set", kind: "playlist", trackCount: 12, noteText: "12 tracks" },
+            { id: "22", name: "Closing Set", kind: "playlist", trackCount: 9, noteText: "9 tracks" },
             { id: "1234567890", name: "Winter Party", kind: "playlist", trackCount: 40, noteText: "40 tracks" },
             { id: "1122334455", name: "HISTORY 2025-01-01", kind: "history", trackCount: 7, noteText: "7 tracks" }
+          ],
+          // Weekend / Saturday / Opening Set, Weekend / Closing Set, Winter Party.
+          tree: [
+            { kind: "folder", id: "20", depth: 0, name: "Weekend", playlistIds: ["21", "22"] },
+            { kind: "folder", id: "23", depth: 1, name: "Saturday", playlistIds: ["21"] },
+            { kind: "playlist", id: "21", depth: 2, name: "", playlistIds: [] },
+            { kind: "playlist", id: "22", depth: 1, name: "", playlistIds: [] },
+            { kind: "playlist", id: "1234567890", depth: 0, name: "", playlistIds: [] }
           ]
         });
       }
@@ -476,7 +487,7 @@ test("source chips and playlist import", async ({ page }) => {
     const crates = groupBox("Mixxx", "Crates");
     await expect(crates).toHaveAttribute("aria-label", "Select all Crates");
     await expect(crates).toBeChecked({ indeterminate: true });
-    await expect(groupBox("rekordbox", "Playlists")).toBeChecked();
+    await expect(groupBox("rekordbox", "Playlists")).toBeChecked({ indeterminate: true });
     await expect(groupBox("Mixxx", "Playlists")).not.toBeChecked();
     await crates.check();
     await expect(row("Peak").locator("input")).toBeChecked();
@@ -489,6 +500,30 @@ test("source chips and playlist import", async ({ page }) => {
     await crates.uncheck();
     await expect(row("Peak").locator("input")).not.toBeChecked();
     await expect(row("Warmup").locator("input")).not.toBeChecked();
+    await expect(okBtn).toHaveText("Import");
+
+    // rekordbox's playlists sit in its folders, indented; a folder's box
+    // ticks every playlist in it at any depth and shows when some are ticked.
+    await expect(column("rekordbox").locator(".add-to-name")).toHaveText([
+      "Weekend", "Saturday", "Opening Set", "Closing Set", "Winter Party", "HISTORY 2025-01-01"
+    ]);
+    await expect(row("Opening Set").locator(".add-to-item")).toHaveAttribute("style", /--list-depth: 2/);
+    const folderBox = (name) => list.locator(".add-to-folder", { hasText: name }).locator("input");
+    await expect(folderBox("Weekend")).toHaveAttribute("aria-label", "Select all Weekend");
+    await folderBox("Weekend").check();
+    await expect(row("Opening Set").locator("input")).toBeChecked();
+    await expect(row("Closing Set").locator("input")).toBeChecked();
+    await expect(folderBox("Saturday")).toBeChecked();
+    await expect(okBtn).toHaveText("Import 3");
+    await row("Opening Set").locator("input").uncheck();
+    await expect(folderBox("Saturday")).not.toBeChecked();
+    await expect(folderBox("Weekend")).toBeChecked({ indeterminate: true });
+    await folderBox("Saturday").check();
+    await expect(folderBox("Weekend")).toBeChecked();
+    await folderBox("Weekend").uncheck();
+    await expect(row("Opening Set").locator("input")).not.toBeChecked();
+    await expect(row("Closing Set").locator("input")).not.toBeChecked();
+    await expect(row("Winter Party").locator("input")).toBeChecked();
     await expect(okBtn).toHaveText("Import");
 
     // Escape cancels without importing.

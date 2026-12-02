@@ -463,18 +463,20 @@ export async function importExternalPlaylist(ctx) {
     const { path } = source;
     try {
       const data = await command(source.listPlaylistsCommand, { path });
-      return data.items.map((item) => ({ ...item, source, path }));
+      return { items: data.items.map((item) => ({ ...item, source, path })), tree: data.tree };
     } catch (err) {
       emitStatus(errorText(err));
       return null;
     }
   }));
-  // A column per library, its lists grouped by kind.
+  // A column per library, its lists grouped by kind; its playlists in the
+  // library's folders, as the backend's `tree` lays them out.
   const columns = sources.map((source, index) => ({
     label: source.label,
     groups: PLAYLIST_IMPORT_KINDS.map(([kind, kindLabelKey]) => ({
       label: t(kindLabelKey),
-      items: (listed[index] || [])
+      tree: kind === "playlist" ? listed[index]?.tree : null,
+      items: (listed[index]?.items || [])
         .filter((item) => item.kind === kind)
         // The backend's note: the track count, and the playlist an earlier
         // import made, which importing the list again updates.

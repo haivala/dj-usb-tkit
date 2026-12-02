@@ -119,8 +119,10 @@ tracks that are missing any of those, keeping what the library brought along.
 The Import button (↧) on the sidebar's Playlists heading appears
 when either library is found. It opens a checklist with a column per library:
 
-- **rekordbox playlists**, in rekordbox's order. A playlist inside a folder
-  shows as `Folder / Name`.
+- **rekordbox playlists**, in rekordbox's order and folders, indented as in
+  the sidebar. A folder's box ticks every playlist in it, subfolders
+  included. The listing sends this tree (`tree`, the rows the Add to… dialog
+  uses); a folder holding no listed playlist is left out.
 - **rekordbox history**, newest first.
 - **Mixxx playlists**, including Auto DJ when it has tracks.
 - **Mixxx crates**.

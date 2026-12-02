@@ -305,22 +305,48 @@ fn list_and_import_rekordbox_playlists_and_history() {
     let library = RekordboxLibrary::new();
     let path = library.path();
 
-    let listed = backend
+    let listing = backend
         .list_rekordbox_playlists(ListExternalPlaylistsRequest { path: path.clone() })
         .data
-        .expect("list")
-        .items;
+        .expect("list");
+    // The dialog's tree: the folder with its box ticking its playlists, the
+    // playlists indented under it; no history sessions.
+    let tree: Vec<_> = listing
+        .tree
+        .iter()
+        .map(|row| {
+            (
+                row.kind,
+                row.id.as_str(),
+                row.depth,
+                row.name.as_str(),
+                row.playlist_ids.clone(),
+            )
+        })
+        .collect();
+    let folder = backend::models::PlaylistTreeKind::Folder;
+    let playlist = backend::models::PlaylistTreeKind::Playlist;
+    assert_eq!(
+        tree,
+        vec![
+            (folder, "10", 0, "Sets", vec!["11".to_string()]),
+            (playlist, "11", 1, "", vec![]),
+            (playlist, "13", 0, "", vec![]),
+            (playlist, "15", 0, "", vec![]),
+        ]
+    );
+    let listed = listing.items;
     let summary: Vec<_> = listed
         .iter()
         .map(|p| (p.id.as_str(), p.name.as_str(), p.kind, p.track_count))
         .collect();
     assert_eq!(listed[0].note_text, "5 tracks");
-    // Folder path in the name, tree order, no folder / smart / deleted /
-    // empty lists; deleted entries and deleted tracks not counted.
+    // Tree order, no folder / smart / deleted / empty lists; deleted entries
+    // and deleted tracks not counted.
     assert_eq!(
         summary,
         vec![
-            ("11", "Sets / Friday", ExternalPlaylistKind::Playlist, 5),
+            ("11", "Friday", ExternalPlaylistKind::Playlist, 5),
             ("13", "Openers", ExternalPlaylistKind::Playlist, 1),
             ("15", "All missing", ExternalPlaylistKind::Playlist, 1),
             ("h2", "HISTORY 2025-01-02", ExternalPlaylistKind::History, 2),
