@@ -1,7 +1,7 @@
 //! Track analysis: BPM detection, key detection, waveform generation, cover art.
 
 use super::anlz::{
-    AnlzBundlePaths, WaveformData, atomic_write_bytes, fill_mp3_pvbr, pwv4_payload,
+    AnlzBundlePaths, WaveformData, atomic_write_bytes, fill_seek_index, pwv4_payload,
     write_generated_anlz_bundle_with_first_beat,
 };
 use super::anlz_read::row_waveform_from_pwv4;
@@ -1322,10 +1322,9 @@ pub(crate) struct TrackBundle<'a> {
 }
 
 /// The one writer of a new analysis bundle: waveforms, beat grid and cues,
-/// and for an MP3 rekordbox's seek index (`PVBR`), built from `audio`. A file
-/// it can't be reproduced for exactly keeps the empty one (logged by
-/// `fill_mp3_pvbr`). A FLAC's `PVB2` is not written: its long-track rule
-/// isn't exact, so the USB repair adds it, as an opt-in fix.
+/// and rekordbox's seek index built from `audio`: an MP3's `PVBR`, a FLAC's
+/// `PVB2`. A file it can't be built for keeps none (logged by
+/// `fill_seek_index`).
 pub(crate) fn write_track_bundle(
     bundle: &TrackBundle<'_>,
     paths: &AnlzBundlePaths,
@@ -1340,7 +1339,7 @@ pub(crate) fn write_track_bundle(
         bundle.first_beat_ms,
         bundle.cues,
     )?;
-    let _ = fill_mp3_pvbr(&paths.dat_path, audio);
+    let _ = fill_seek_index(&paths.dat_path, audio);
     Ok(())
 }
 

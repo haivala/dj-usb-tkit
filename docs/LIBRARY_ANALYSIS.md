@@ -97,8 +97,8 @@ analysis keeps (step 1).
 A failure in one track (a file that won't decode, a detection that fails) is
 reported for that track and the job goes on with the rest. A USB repair runs
 steps 2–7 through the same coordinator (`analyze_audio_files`), writing the
-bundle on the USB with the stick's own cues and track path, and for a FLAC its
-seek index (`PVB2`); a track whose BPM can't be found there still gets its
+bundle on the USB with the stick's own cues and track path, and the seek index
+(`PVBR` for an MP3, `PVB2` for a FLAC) that library analysis writes too; a track whose BPM can't be found there still gets its
 waveform, with no beat grid. A transcode gets
 only steps 2, 3 and 7, its own waveform on its own timeline. How the
 coordinator schedules tracks, and the memory and worker limits, are under

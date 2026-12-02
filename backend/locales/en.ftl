@@ -1342,7 +1342,8 @@ repair-warning-app-analysis-write-failed = analysis file not updated for { $trac
 repair-warning-app-analysis-check-failed = analysis files this app wrote not checked: { $error }
 repair-warning-analysis-cancelled = not analyzed, analysis was cancelled: { $track }
 repair-warning-beat-grid-not-constant = beat grid not rewritten (not a constant-tempo grid): { $path }
-# $format: MP3 or FLAC. $reason: what in the audio file stops it (technical, not translated).
+# Seek data couldn't be made, by a repair or by analysis. $format: MP3 or FLAC. $reason: what in the
+# audio file stops it (technical, not translated).
 repair-warning-seek-data-skipped-replace = { $format } seek data not added ({ $reason }): { $path }; replace it with an intact copy
 repair-warning-seek-data-skipped-report = { $format } seek data not added ({ $reason }): { $path }; please report this file (format details, not the audio) so its seek data can be supported
 # The empty analysis files fix. $path: the empty analysis file. $audio: the track's file.
@@ -1529,6 +1530,7 @@ migration-fingerprints = Filling track fingerprints
 migration-merge-usb-tracks = Merging duplicate USB tracks
 migration-beat-grids = Upgrading cached beat grids
 migration-mp3-seek = Adding MP3 seek data
+migration-flac-seek = Adding FLAC seek data
 migration-long-track-waveforms = Redrawing the waveforms of long tracks
 migration-stratum-v1-analysis = Marking tracks with an outdated BPM analysis for analysis
 migration-forget-removed-usb-drives = Forgetting the tracks of USB devices removed from the list
@@ -1650,10 +1652,6 @@ analysis-incomplete-no-duration = no duration
 analysis-incomplete-no-waveform = no waveform
 # $error: why it failed.
 analysis-track-failed = { $path }: { $error }
-# An analysed MP3's seek data couldn't be made. $reason: what in the file stops it (technical, not
-# translated). Same advice as the repair's repair-warning-seek-data-skipped-*.
-analysis-warning-mp3-seek-skipped-replace = MP3 seek data not added ({ $reason }): { $path }; replace it with an intact copy
-analysis-warning-mp3-seek-skipped-report = MP3 seek data not added ({ $reason }): { $path }; please report this file (format details, not the audio) so its seek data can be supported
 
 ## error
 

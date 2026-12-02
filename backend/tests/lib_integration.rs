@@ -6698,7 +6698,7 @@ fn export_to_usb_fingerprint_fallback_reuses_foreign_scheme_track_instead_of_dup
 }
 
 #[test]
-fn analysis_writes_rekordbox_mp3_seek_index_but_no_flac_one() {
+fn analysis_writes_rekordbox_mp3_and_flac_seek_indexes() {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio");
     let root = tempdir().expect("temp root");
     let media = root.path().join("media");
@@ -6780,8 +6780,8 @@ fn analysis_writes_rekordbox_mp3_seek_index_but_no_flac_one() {
                 "FLAC keeps the empty PVBR rekordbox writes"
             );
             assert!(
-                !ext.windows(4).any(|w| w == b"PVB2"),
-                "no PVB2 at analysis time"
+                ext.windows(4).any(|w| w == b"PVB2"),
+                "FLAC gets its PVB2 at analysis time"
             );
         }
     }

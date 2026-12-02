@@ -1024,10 +1024,10 @@ pub(crate) fn ppth_path_from_anlz(data: &[u8]) -> Option<String> {
 // Offset 16+:   400 u32 byte offsets + u32 total samples (1604 bytes)
 //
 // All zeros is what rekordbox itself writes for non-MP3 files and, apart from the
-// total, for CBR MP3s. Generated bundles keep it empty; the USB repair "Add
-// Missing Seek Data" fills it (and `.EXT`'s `PVB2` for FLACs) in on the stick from
-// the audio file, via [`with_seek_index`]. The rules are in docs/WAVEFORMS.md
-// ("Seek-index chunks").
+// total, for CBR MP3s. A generated bundle gets it filled from the audio right
+// after it is written, an MP3's `PVBR` and a FLAC's `.EXT` `PVB2` alike
+// ([`fill_seek_index`], via [`with_seek_index`]). The rules are in
+// docs/WAVEFORMS.md ("Seek-index chunks").
 
 fn append_pvbr_chunk(file: &mut Vec<u8>) {
     let header = vec![0u8; 4]; // unknown1 = 0
@@ -1035,37 +1035,50 @@ fn append_pvbr_chunk(file: &mut Vec<u8>) {
     append_anlz_chunk(file, b"PVBR", &header, &payload);
 }
 
-/// What [`fill_mp3_pvbr`] did with a `.DAT`.
+/// What [`fill_seek_index`] did with a bundle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PvbrFill {
+pub(super) enum SeekFill {
     Filled,
-    /// The `PVBR` already has a sample total (rekordbox's, or filled before).
+    /// The seek index is already there: an MP3's `PVBR` with a sample total,
+    /// or a FLAC's `PVB2` (rekordbox's, or filled before).
     AlreadySet,
-    /// Not an MP3: the empty `PVBR` is what rekordbox writes too.
-    NotMp3,
-    /// The `.DAT` has no well-formed `PVBR` to fill.
-    NoPvbrChunk,
-    /// An MP3 whose seek index can't be reproduced exactly; the `PVBR`
-    /// stays empty rather than guessed.
+    /// Neither an MP3 nor a FLAC: no seek index, as rekordbox writes it.
+    NoSeekIndex,
+    /// The `.DAT` has no well-formed `PVBR` to fill, or the `.EXT` doesn't
+    /// walk cleanly.
+    NoSeekChunk,
+    /// A file whose seek index can't be reproduced exactly; the bundle stays
+    /// without one rather than a guessed one.
     Skipped(SeekIndexSkip),
 }
 
-/// Fill an empty `PVBR` in a `.DAT` from its source MP3, in place: the 400
-/// offsets (zero for CBR) and the sample total rekordbox writes. Only MP3s
-/// get one; FLAC's `PVB2` is left to the USB repair (its long-track rule is
-/// not exact). Safe to call again.
-pub(super) fn fill_mp3_pvbr(dat_path: &Path, audio_path: &Path) -> BackendResult<PvbrFill> {
-    let fill = try_fill_mp3_pvbr(dat_path, audio_path);
+/// Fill a bundle's seek index from its source audio, in place, as rekordbox
+/// writes it: an MP3's `PVBR` in the `.DAT` (the 400 offsets, zero for CBR,
+/// and the sample total), a FLAC's `PVB2` at the end of the `.EXT`. The
+/// FLAC rule matches rekordbox's long tracks closely, not exactly; the USB
+/// repair writes the same. Safe to call again. A file it can't be built for
+/// is named in the Event Log.
+pub(super) fn fill_seek_index(dat_path: &Path, audio_path: &Path) -> BackendResult<SeekFill> {
+    let fill = try_fill_seek_index(dat_path, audio_path);
     match &fill {
-        Ok(PvbrFill::Skipped(skip)) => {
+        Ok(SeekFill::Skipped(skip)) => {
             let path = audio_path.display();
+            let format = match crate::audio_format::AudioFormat::of_path(audio_path) {
+                Some(crate::audio_format::AudioFormat::Flac) => "FLAC",
+                _ => "MP3",
+            };
             crate::logging::emit_text(
                 crate::logging::Level::Warn,
                 "anlz",
                 &if skip.asks_for_report() {
-                    crate::i18n::tr::analysis_warning_mp3_seek_skipped_report(skip.describe(), path)
+                    crate::i18n::tr::repair_warning_seek_data_skipped_report(
+                        format,
+                        skip.describe(),
+                        path,
+                    )
                 } else {
-                    crate::i18n::tr::analysis_warning_mp3_seek_skipped_replace(
+                    crate::i18n::tr::repair_warning_seek_data_skipped_replace(
+                        format,
                         skip.describe(),
                         path,
                     )
@@ -1075,7 +1088,7 @@ pub(super) fn fill_mp3_pvbr(dat_path: &Path, audio_path: &Path) -> BackendResult
         Err(err) => crate::logging::debug(
             "anlz",
             format!(
-                "MP3 seek index not written ({err}): {}",
+                "seek index not written ({err}): {}",
                 audio_path.display(),
                 err = err.english()
             ),
@@ -1085,28 +1098,41 @@ pub(super) fn fill_mp3_pvbr(dat_path: &Path, audio_path: &Path) -> BackendResult
     fill
 }
 
-fn try_fill_mp3_pvbr(dat_path: &Path, audio_path: &Path) -> BackendResult<PvbrFill> {
-    if crate::audio_format::AudioFormat::of_path(audio_path)
-        != Some(crate::audio_format::AudioFormat::Mp3)
-    {
-        return Ok(PvbrFill::NotMp3);
-    }
-    let dat = std::fs::read(dat_path)?;
-    match pvbr_total_samples(&dat) {
-        Some(0) => {}
-        Some(_) => return Ok(PvbrFill::AlreadySet),
-        None => return Ok(PvbrFill::NoPvbrChunk),
-    }
+fn try_fill_seek_index(dat_path: &Path, audio_path: &Path) -> BackendResult<SeekFill> {
+    use crate::audio_format::AudioFormat;
+    let file = match AudioFormat::of_path(audio_path) {
+        Some(AudioFormat::Mp3) => {
+            let dat = std::fs::read(dat_path)?;
+            match pvbr_total_samples(&dat) {
+                Some(0) => {}
+                Some(_) => return Ok(SeekFill::AlreadySet),
+                None => return Ok(SeekFill::NoSeekChunk),
+            }
+            (dat_path.to_path_buf(), dat)
+        }
+        Some(AudioFormat::Flac) => {
+            let ext_path = dat_path.with_extension("EXT");
+            let ext = std::fs::read(&ext_path)?;
+            match has_pvb2_chunk(&ext) {
+                Some(false) => {}
+                Some(true) => return Ok(SeekFill::AlreadySet),
+                None => return Ok(SeekFill::NoSeekChunk),
+            }
+            (ext_path, ext)
+        }
+        _ => return Ok(SeekFill::NoSeekIndex),
+    };
     let index = match seek_index_for_audio(audio_path) {
-        Ok(Some(index @ SeekIndex::Pvbr(_))) => index,
-        Ok(_) => return Ok(PvbrFill::NotMp3),
-        Err(skip) => return Ok(PvbrFill::Skipped(skip)),
+        Ok(Some(index)) => index,
+        Ok(None) => return Ok(SeekFill::NoSeekIndex),
+        Err(skip) => return Ok(SeekFill::Skipped(skip)),
     };
-    let Some(patched) = with_seek_index(&dat, &index) else {
-        return Ok(PvbrFill::NoPvbrChunk);
+    let (path, bytes) = file;
+    let Some(patched) = with_seek_index(&bytes, &index) else {
+        return Ok(SeekFill::NoSeekChunk);
     };
-    atomic_write_bytes(dat_path, &patched)?;
-    Ok(PvbrFill::Filled)
+    atomic_write_bytes(&path, &patched)?;
+    Ok(SeekFill::Filled)
 }
 
 /// Every chunk of a `PMAI` file as (fourcc, byte range). `None` unless the
@@ -3311,30 +3337,45 @@ mod tests {
     }
 
     #[test]
-    fn fill_mp3_pvbr_writes_the_index_once_and_only_for_mp3s() {
+    fn fill_seek_index_writes_mp3_pvbr_and_flac_pvb2_once() {
         let dir = tempdir().unwrap();
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio");
         let dat_path = dir.path().join("A.DAT");
-        let dat = build_anlz_dat_file(
-            &WaveformData::from_peaks(vec![128; 400]),
-            "",
-            Some(120.0),
-            30_000,
-            None,
-            &[],
-        );
+        let ext_path = dir.path().join("A.EXT");
+        let waveform = WaveformData::from_peaks(vec![128; 400]);
+        let dat = build_anlz_dat_file(&waveform, "", Some(120.0), 30_000, None, &[]);
+        let ext = build_anlz_ext_file(&waveform, "", Some(120.0), 30_000, None, &[]);
         std::fs::write(&dat_path, &dat).unwrap();
+        std::fs::write(&ext_path, &ext).unwrap();
 
-        let flac = fixtures.join("formats/track_format_flac.flac");
-        assert_eq!(fill_mp3_pvbr(&dat_path, &flac).unwrap(), PvbrFill::NotMp3);
+        // MP3: the `.DAT`'s PVBR, in place.
         let mp3 = fixtures.join("embedded/track_embedded.mp3");
-        assert_eq!(fill_mp3_pvbr(&dat_path, &mp3).unwrap(), PvbrFill::Filled);
+        assert_eq!(fill_seek_index(&dat_path, &mp3).unwrap(), SeekFill::Filled);
         let filled = std::fs::read(&dat_path).unwrap();
         assert!(pvbr_total_samples(&filled).is_some_and(|total| total > 0));
         assert_eq!(filled.len(), dat.len());
         assert_eq!(
-            fill_mp3_pvbr(&dat_path, &mp3).unwrap(),
-            PvbrFill::AlreadySet
+            fill_seek_index(&dat_path, &mp3).unwrap(),
+            SeekFill::AlreadySet
+        );
+
+        // FLAC: the `.EXT`'s PVB2, appended.
+        let flac = fixtures.join("formats/track_format_flac.flac");
+        assert_eq!(has_pvb2_chunk(&ext), Some(false));
+        assert_eq!(fill_seek_index(&dat_path, &flac).unwrap(), SeekFill::Filled);
+        assert_eq!(
+            has_pvb2_chunk(&std::fs::read(&ext_path).unwrap()),
+            Some(true)
+        );
+        assert_eq!(
+            fill_seek_index(&dat_path, &flac).unwrap(),
+            SeekFill::AlreadySet
+        );
+
+        let wav = fixtures.join("formats/track_format_wav.wav");
+        assert_eq!(
+            fill_seek_index(&dat_path, &wav).unwrap(),
+            SeekFill::NoSeekIndex
         );
     }
 

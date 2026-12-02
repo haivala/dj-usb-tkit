@@ -1175,6 +1175,7 @@ migration-fingerprints = Calcul des empreintes des morceaux
 migration-merge-usb-tracks = Fusion des morceaux USB en double
 migration-beat-grids = Mise à niveau des beatgrids en cache
 migration-mp3-seek = Ajout des données de recherche MP3
+migration-flac-seek = Ajout des données de recherche FLAC
 migration-long-track-waveforms = Nouveau tracé des formes d’onde des longs morceaux
 migration-stratum-v1-analysis = Marquage pour analyse des morceaux dont l’analyse du BPM est ancienne
 migration-forget-removed-usb-drives = Oubli des morceaux des clés USB retirées de la liste
@@ -1263,8 +1264,6 @@ analysis-incomplete-no-bpm = aucun BPM détecté
 analysis-incomplete-no-duration = aucune durée
 analysis-incomplete-no-waveform = aucune forme d'onde
 analysis-track-failed = { $path } : { $error }
-analysis-warning-mp3-seek-skipped-replace = données de recherche MP3 non ajoutées ({ $reason }) : { $path } ; remplacez-le par une copie intacte
-analysis-warning-mp3-seek-skipped-report = données de recherche MP3 non ajoutées ({ $reason }) : { $path } ; merci de signaler ce fichier (les détails du format, pas l'audio) pour que ses données de recherche puissent être prises en charge
 
 ## error
 

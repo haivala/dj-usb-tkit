@@ -9,7 +9,7 @@ use super::anlz::{
     read_beatgrid_tempo_from_anlz, read_first_beat_from_anlz, upgrade_bundle_beat_grid,
     with_seek_index,
 };
-use super::anlz_seek::{SeekIndexSkip, seek_index_for_audio, seek_index_for_audio_reporting};
+use super::anlz_seek::{SeekIndexSkip, seek_index_for_audio_reporting};
 use super::cues::collapse_anlz_cues;
 use super::diagnostics::{
     AnalysisOwnership, BpmKeyMismatch, audio_path_key, build_meta_key, collect_edb_audio_paths,

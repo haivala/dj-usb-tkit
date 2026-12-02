@@ -108,8 +108,8 @@ impl BackendService {
 }
 
 /// Writes a USB file's new bundle from its [`StickAnalysis`] with the
-/// library's bundle writer, the `PPTH` naming `track_path`, `cues`, and for
-/// a FLAC the `PVB2` the repairs have always added to the bundles they draw.
+/// library's bundle writer: the `PPTH` naming `track_path`, `cues`, and the
+/// seek index the writer adds (a FLAC's `PVB2` included).
 pub(super) fn write_stick_bundle(
     analysis: &StickAnalysis,
     paths: &AnlzBundlePaths,
@@ -129,24 +129,7 @@ pub(super) fn write_stick_bundle(
         paths,
         audio,
     )
-    .map_err(DrawError::Write)?;
-    add_flac_seek_index(&paths.dat_path, audio);
-    Ok(())
-}
-
-/// A FLAC's `PVB2` in the `.EXT` of a bundle a repair just drew, so the FLAC
-/// seek-data fix doesn't find it on the next pass. A file whose index can't
-/// be built keeps none; that fix lists it as unsupported.
-fn add_flac_seek_index(dat: &Path, audio: &Path) {
-    if SeekFormat::of(&audio.to_string_lossy()) != Some(SeekFormat::Flac) {
-        return;
-    }
-    let ext = dat.with_extension("EXT");
-    if let (Ok(Some(index)), Ok(bytes)) = (seek_index_for_audio(audio), std::fs::read(&ext))
-        && let Some(patched) = with_seek_index(&bytes, &index)
-    {
-        let _ = atomic_write_bytes(&ext, &patched);
-    }
+    .map_err(DrawError::Write)
 }
 
 /// Put `track_path` into a bundle's `PPTH` (`.DAT`, `.EXT`, `.2EX`).

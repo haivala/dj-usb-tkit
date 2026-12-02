@@ -20,7 +20,7 @@ use crate::i18n::{Text, tr};
 use crate::models::RunDataMigrationsData;
 
 use super::BackendService;
-use super::anlz::{GridUpgrade, PvbrFill, fill_mp3_pvbr, upgrade_bundle_beat_grid};
+use super::anlz::{GridUpgrade, SeekFill, fill_seek_index, upgrade_bundle_beat_grid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
@@ -82,6 +82,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         phase: Phase::Background,
         label: tr::migration_mp3_seek,
         run: fill_cached_mp3_seek_indexes,
+    },
+    Migration {
+        id: "0.7.3-cache-flac-seek-index",
+        phase: Phase::Background,
+        label: tr::migration_flac_seek,
+        run: fill_cached_flac_seek_indexes,
     },
     Migration {
         id: "0.6.7-long-track-waveforms",
@@ -307,6 +313,75 @@ fn upgrade_cached_beat_grids(
     })
 }
 
+/// The library's cached analysis bundles of `format` tracks: (track id,
+/// `.DAT`, audio file).
+fn cached_bundles_of(
+    svc: &BackendService,
+    conn: &rusqlite::Connection,
+    format: crate::audio_format::AudioFormat,
+) -> BackendResult<Vec<(String, std::path::PathBuf, std::path::PathBuf)>> {
+    let waveform_dir = svc.db.data_dir().join("analysis").join("waveforms");
+    let mut stmt = conn.prepare(
+        "SELECT id, file_path, waveform_peaks_path FROM tracks
+         WHERE waveform_peaks_path IS NOT NULL AND waveform_peaks_path != ''",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    Ok(rows
+        .filter_map(Result::ok)
+        .filter_map(|(id, audio, dat)| {
+            let audio = std::path::PathBuf::from(audio.trim());
+            let dat =
+                super::local_cache_bundle_dat(&waveform_dir, std::path::Path::new(dat.trim()))?;
+            (crate::audio_format::AudioFormat::of_path(&audio) == Some(format))
+                .then_some((id, dat, audio))
+        })
+        .collect())
+}
+
+/// `0.7.3-cache-flac-seek-index`: give cached FLAC bundles the `PVB2` seek
+/// index rekordbox writes, which analysis writes from 0.7.3 on (before, only
+/// the USB repair added it on the stick, and every export dropped it again).
+/// A track whose file isn't there is left as it is: its bundle works without
+/// `PVB2`, and the repair still adds it on the stick.
+fn fill_cached_flac_seek_indexes(
+    svc: &BackendService,
+    progress: &mut dyn crate::progress::ProgressFn,
+) -> BackendResult<Outcome> {
+    let conn = svc.db.connect()?;
+    let bundles = cached_bundles_of(svc, &conn, crate::audio_format::AudioFormat::Flac)?;
+    let total = bundles.len();
+    let mut filled = 0usize;
+    let mut retry = false;
+    for (i, (_, dat, audio)) in bundles.iter().enumerate() {
+        if audio.is_file() && dat.is_file() {
+            match fill_seek_index(dat, audio) {
+                Ok(SeekFill::Filled) => filled += 1,
+                Ok(_) => {}
+                Err(_) => retry = true,
+            }
+        }
+        progress(i + 1, total, "");
+    }
+    crate::logging::debug(
+        "migrations",
+        format!(
+            "added the FLAC seek index to {}",
+            counted(filled, "cached bundle", "cached bundles")
+        ),
+    );
+    Ok(if retry {
+        Outcome::RetryLater
+    } else {
+        Outcome::Done
+    })
+}
+
 /// `0.3.7-cache-mp3-seek-index`: give cached MP3 bundles the `PVBR` seek
 /// index rekordbox writes (docs/WAVEFORMS.md "Seek-index chunks"), which
 /// analysis writes from 0.3.7 on. Needs each source file: when one is
@@ -317,31 +392,8 @@ fn fill_cached_mp3_seek_indexes(
     svc: &BackendService,
     progress: &mut dyn crate::progress::ProgressFn,
 ) -> BackendResult<Outcome> {
-    let waveform_dir = svc.db.data_dir().join("analysis").join("waveforms");
     let conn = svc.db.connect()?;
-    let bundles: Vec<(String, std::path::PathBuf, std::path::PathBuf)> = {
-        let mut stmt = conn.prepare(
-            "SELECT id, file_path, waveform_peaks_path FROM tracks
-             WHERE waveform_peaks_path IS NOT NULL AND waveform_peaks_path != ''",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?;
-        rows.filter_map(Result::ok)
-            .filter_map(|(id, audio, dat)| {
-                let audio = std::path::PathBuf::from(audio.trim());
-                let is_mp3 = crate::audio_format::AudioFormat::of_path(&audio)
-                    == Some(crate::audio_format::AudioFormat::Mp3);
-                let dat =
-                    super::local_cache_bundle_dat(&waveform_dir, std::path::Path::new(dat.trim()))?;
-                is_mp3.then_some((id, dat, audio))
-            })
-            .collect()
-    };
+    let bundles = cached_bundles_of(svc, &conn, crate::audio_format::AudioFormat::Mp3)?;
 
     let total = bundles.len();
     let (mut filled, mut missing) = (0usize, 0usize);
@@ -362,8 +414,8 @@ fn fill_cached_mp3_seek_indexes(
             }
             missing += 1;
         } else if dat.is_file() {
-            match fill_mp3_pvbr(dat, audio) {
-                Ok(PvbrFill::Filled) => filled += 1,
+            match fill_seek_index(dat, audio) {
+                Ok(SeekFill::Filled) => filled += 1,
                 Ok(_) => {}
                 Err(_) => retry = true,
             }

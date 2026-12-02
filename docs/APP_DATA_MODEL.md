@@ -189,7 +189,9 @@ stay in `db.rs` `migrate()` and are versioned by `schema_version`.
   layout"), and `0.3.7-cache-mp3-seek-index` adds rekordbox's `PVBR` seek index to
   cached MP3 bundles from their source files ("Seek-index chunks"). A track whose source
   file is missing has its cached bundle deleted and is marked for analysis, so it is
-  rebuilt, seek data included, once the file is back.
+  rebuilt, seek data included, once the file is back. `0.7.3-cache-flac-seek-index` adds
+  the `PVB2` seek index to cached FLAC bundles the same way; a FLAC whose file is missing
+  keeps its bundle as it is, since it works without `PVB2`.
 
 A migration that finishes is recorded and never runs again. One that reports
 `RetryLater` or fails is logged, isn't recorded, and runs again on the next launch; it

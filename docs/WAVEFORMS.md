@@ -163,8 +163,8 @@ using the beats' own spacing when the tempo field is rounded.
 
 rekordbox writes two chunks that help a player find the byte position of a given time in
 files whose bitrate varies. Bundles imported from rekordbox are exported with these chunks
-intact. The bundles this app generates write `PVBR` as all zeros and never write `PVB2`.
-Tracks play correctly this way on a CDJ-2000NXS2, including FLACs.
+intact. Up to 0.7.2 the bundles this app generated had `PVBR` all zeros for non-MP3s and no
+`PVB2`. Tracks play correctly that way on a CDJ-2000NXS2, including FLACs.
 
 An XDJ-AZ, though, rejected the beat grid of app-analysed tracks ("please analyse this
 track in rekordbox") while accepting rekordbox's bundles for the same files. Filling in
@@ -186,10 +186,15 @@ Whatever the player needs, the app writes what rekordbox writes where that is kn
   A file the rules below don't cover keeps the empty `PVBR`, never a guessed one, and is
   named in the Event Log ("MP3 seek data not added (reason): …; please report this file")
   so the layout can be supported.
-- **`PVB2` for FLACs** only through its own USB repair, **Add Missing FLAC Seek Data**
-  (`add_missing_flac_seek_data`, see `docs/DIAGNOSTICS_REPAIRS.md`). Its long-track rule matches
-  about 98% of rekordbox's entries, so it isn't written at analysis time. Export copies the
-  app's own bundle over the stick's, so a re-exported FLAC needs the repair again.
+- **`PVB2` for FLACs**, at analysis, in the same step as an MP3's `PVBR` (`fill_seek_index`
+  in `anlz.rs`). Its long-track rule matches about 98% of rekordbox's entries (the rest are one
+  frame later); rekordbox has accepted it on every stick checked. Bundles analysed before 0.7.3
+  get it once through the `0.7.3-cache-flac-seek-index` data migration; a track whose file
+  isn't there keeps its bundle without `PVB2`. Before 0.7.3 only the USB repair **Add Missing
+  FLAC Seek Data** (`add_missing_flac_seek_data`, see `docs/DIAGNOSTICS_REPAIRS.md`) wrote it,
+  and every export dropped it again by copying the app's bundle over the stick's. The repair
+  stays for sticks written that way or by other software.
+  A file the rules don't cover gets no `PVB2` and is named in the Event Log, as for MP3s.
 
 The seek data is computed from the audio file (`backend/src/service/anlz_seek.rs`) with
 the rules below, which were worked out from rekordbox exports.

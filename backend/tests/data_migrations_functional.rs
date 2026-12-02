@@ -10,6 +10,7 @@ use tempfile::tempdir;
 
 const BEAT_GRIDS: &str = "0.3.7-cache-beat-grids";
 const MP3_SEEK: &str = "0.3.7-cache-mp3-seek-index";
+const FLAC_SEEK: &str = "0.7.3-cache-flac-seek-index";
 
 /// A bundle's `.DAT` and `.EXT` bytes.
 type Bundle = (Vec<u8>, Vec<u8>);
@@ -86,10 +87,10 @@ fn cached_beat_grids_are_upgraded_once() {
     // 1. Pending, then rewritten to exactly what the app writes today.
     assert_eq!(
         commands.pending_data_migrations().data.unwrap(),
-        [BEAT_GRIDS, MP3_SEEK]
+        [BEAT_GRIDS, MP3_SEEK, FLAC_SEEK]
     );
     let first = run(&commands);
-    assert_eq!(first.ran, [BEAT_GRIDS, MP3_SEEK]);
+    assert_eq!(first.ran, [BEAT_GRIDS, MP3_SEEK, FLAC_SEEK]);
     assert_eq!(read_bundle(&a), fresh_a);
     assert!(commands.pending_data_migrations().data.unwrap().is_empty());
 
@@ -217,5 +218,54 @@ fn cached_mp3_bundles_get_their_seek_index_once() {
         )
         .unwrap();
     assert_eq!(kept.as_deref(), Some(with_audio.to_string_lossy().as_ref()));
+    assert!(commands.pending_data_migrations().data.unwrap().is_empty());
+}
+
+#[test]
+fn cached_flac_bundles_get_their_seek_index_once() {
+    let root = tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    let waveforms = data_dir.join("analysis").join("waveforms");
+    let commands = BackendCommands::new(&data_dir).unwrap();
+
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).unwrap();
+    let flac = media.join("track.flac");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/audio/formats/track_format_flac.flac"),
+        &flac,
+    )
+    .unwrap();
+    let has_pvb2 = |ext: &[u8]| ext.windows(4).any(|w| w == b"PVB2");
+    let (fresh, _) = bundle_pair(120.0);
+    assert!(!has_pvb2(&fresh.1), "the bundle starts without PVB2");
+    let with_audio = write_bundle(&waveforms, "F1", &fresh);
+    let without_audio = write_bundle(&waveforms, "F2", &fresh);
+
+    let conn = rusqlite::Connection::open(data_dir.join("backend.db")).unwrap();
+    for (id, audio, dat) in [
+        ("t1", flac.clone(), &with_audio),
+        ("t2", media.join("unplugged.flac"), &without_audio),
+    ] {
+        conn.execute(
+            "INSERT INTO tracks (id, title, artist, file_path, waveform_peaks_path, created_at, updated_at)
+             VALUES (?1, ?1, 'A', ?2, ?3, '2026-01-01', '2026-01-01')",
+            rusqlite::params![id, audio.to_string_lossy(), dat.to_string_lossy()],
+        )
+        .unwrap();
+    }
+
+    let first = run(&commands);
+    assert!(first.ran.contains(&FLAC_SEEK.to_string()), "{first:?}");
+    let ext = fs::read(with_audio.with_extension("EXT")).unwrap();
+    assert!(has_pvb2(&ext), "the cached FLAC bundle gets its PVB2");
+    assert_eq!(
+        fs::read(&with_audio).unwrap(),
+        fresh.0,
+        "the .DAT stays as it was"
+    );
+    // A missing source file: the bundle stays as it is, still usable.
+    assert_eq!(read_bundle(&without_audio), fresh);
     assert!(commands.pending_data_migrations().data.unwrap().is_empty());
 }
