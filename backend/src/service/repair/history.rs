@@ -219,19 +219,32 @@ pub(super) fn apply_edb_history_sync(
     Ok(())
 }
 
-/// The history sync for a database the strict parity repair has just
-/// rebuilt from the other, in `session`: the rebuild writes playlists only,
-/// and the sync fix is offered only when the preview saw both databases, so
-/// the rebuilt database gets the other's sessions here, in the same pass.
-/// Returns the sessions written.
-pub(super) fn sync_history_into_rebuilt_database(
+/// What [`sync_play_history_in_session`] wrote.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct HistorySyncWritten {
+    /// Played tracks copied to the database that lacked them.
+    pub(super) tracks: usize,
+    /// Sessions written to the other database.
+    pub(super) sessions: usize,
+}
+
+/// The history sync, applied in `session`: the played tracks only one
+/// database has are copied to the other first ([`copy_unshared_played_tracks`]),
+/// then every session is planned on the databases as they are now and
+/// written. The sync fix applies it, and the strict parity repair after
+/// rebuilding a missing database (whose preview saw only one database).
+pub(super) fn sync_play_history_in_session(
     usb_root: &std::path::Path,
     session: &mut staging::UsbWriteSession<'_>,
-) -> BackendResult<usize> {
+) -> BackendResult<HistorySyncWritten> {
+    let tracks = copy_unshared_played_tracks(usb_root, session)?;
     let pdb_path = staging::required_pdb(usb_root)?;
     let mut bytes = std::fs::read(&pdb_path)?;
     let Some(conn) = session.edb()? else {
-        return Ok(0);
+        return Ok(HistorySyncWritten {
+            tracks,
+            sessions: 0,
+        });
     };
     let plan = plan_history_sync(&parse_pdb_bytes(&bytes)?, conn)?;
     if !plan.edb.is_empty() {
@@ -241,7 +254,98 @@ pub(super) fn sync_history_into_rebuilt_database(
         apply_pdb_history_sync(&mut bytes, &plan.pdb)?;
         std::fs::write(&pdb_path, &bytes)?;
     }
-    Ok(plan.pdb.len() + plan.edb.len())
+    Ok(HistorySyncWritten {
+        tracks,
+        sessions: plan.pdb.len() + plan.edb.len(),
+    })
+}
+
+/// Copies the played tracks only one database has
+/// ([`unshared_played_tracks`]) to the other, merged and written like a
+/// playlist's tracks ([`played_tracks_to_copy`]) but in no playlist: a
+/// history session is a playlist of its own, held in the history tables.
+/// The eDB is written in one transaction and the PDB built in memory; the
+/// staged PDB is written before the commit and put back if it fails.
+/// Returns the tracks copied.
+///
+/// [`unshared_played_tracks`]: crate::service::usb::history::unshared_played_tracks
+/// [`played_tracks_to_copy`]: super::strict_parity::played_tracks_to_copy
+fn copy_unshared_played_tracks(
+    usb_root: &std::path::Path,
+    session: &mut staging::UsbWriteSession<'_>,
+) -> BackendResult<usize> {
+    use crate::service::export_helpers::{
+        PdbPlaylistWrite, build_pdb_for_playlists, read_edb_content_fields, t19_property_from_conn,
+        write_edb_tracks_in_tx,
+    };
+    let pdb_path = staging::required_pdb(usb_root)?;
+    let parsed = parse_pdb(&pdb_path)?;
+    let Some(conn) = session.edb()? else {
+        return Ok(0);
+    };
+    let played = crate::service::usb::history::unshared_played_tracks(&parsed, conn)?;
+    if played.is_empty() {
+        return Ok(0);
+    }
+    let edb_rows = read_edb_content_fields(conn)?;
+    let (to_edb, to_pdb) =
+        super::strict_parity::played_tracks_to_copy(usb_root, &parsed, &edb_rows, &played);
+    let manifest = |tracks: Vec<ExportManifestTrack>| ExportManifest {
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        playlist_id: "usb-history".to_string(),
+        playlist_name: String::new(),
+        usb_root: usb_root.to_string_lossy().to_string(),
+        options: crate::models::ExportToUsbOptions {
+            include_artwork: true,
+            include_analysis: true,
+            prune_stale: false,
+            ..Default::default()
+        },
+        exported_tracks: tracks.len(),
+        skipped_tracks: 0,
+        warnings: Vec::new(),
+        tracks,
+    };
+    let (to_edb, to_pdb) = (manifest(to_edb), manifest(to_pdb));
+    let history_playlist = ExportPlaylistData {
+        id: "usb-history".to_string(),
+        name: String::new(),
+        tracks: Vec::new(),
+    };
+
+    let tx = conn.transaction()?;
+    write_edb_tracks_in_tx(&tx, &to_edb)?;
+    let build = if to_pdb.tracks.is_empty() {
+        None
+    } else {
+        Some(build_pdb_for_playlists(
+            usb_root,
+            &[PdbPlaylistWrite {
+                playlist: &history_playlist,
+                manifest: &to_pdb,
+                mirror_playlist_entries: false,
+                row_id: None,
+                playlist_id: None,
+                sort_order: None,
+                placement: crate::edb::PlaylistPlacement::AsGiven,
+                folders: None,
+                tracks_only: true,
+            }],
+            t19_property_from_conn(&tx),
+            false,
+            &[],
+        )?)
+    };
+    if let Some(build) = &build {
+        std::fs::write(&pdb_path, &build.bytes)?;
+    }
+    if let Err(err) = tx.commit() {
+        if let Some(build) = &build {
+            let _ = std::fs::write(&pdb_path, &build.before);
+        }
+        return Err(err.into());
+    }
+    Ok(played.len())
 }
 
 #[cfg(test)]

@@ -182,7 +182,7 @@ pub(super) struct OverviewFacts {
     pub(super) edb_file_present: bool,
     pub(super) pdb_tracks: usize,
     pub(super) edb_tracks: usize,
-    /// Tracks in PDB but not in eDB (history-only tracks excluded).
+    /// Tracks in PDB but not in eDB.
     pub(super) pdb_only_tracks: usize,
     pub(super) edb_only_tracks: usize,
     pub(super) playlists: usize,

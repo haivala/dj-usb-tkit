@@ -4611,6 +4611,7 @@ fn pdb_writer_keeps_dictionary_rows_that_differ_only_in_case() {
                 sort_order: None,
                 placement: PlaylistPlacement::AsGiven,
                 folders: None,
+                tracks_only: false,
             }],
             None,
             false,

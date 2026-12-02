@@ -191,74 +191,25 @@ impl BackendService {
             })
             .unwrap_or_default();
 
-        // Identify tracks that exist in PDB history playlists but not in any regular playlist.
-        // These are written by players during playback and are expected to be absent from eDB.
-        let history_only_pdb_paths = if let Some(parsed) = parsed_pdb {
-            let regular_ids: HashSet<u32> =
-                parsed.playlist_entries.iter().map(|e| e.track_id).collect();
-            let history_only_ids: HashSet<u32> = parsed
-                .history_entries
-                .iter()
-                .filter_map(|e| e.track_id)
-                .filter(|id| !regular_ids.contains(id))
-                .collect();
-            let hp_name: HashMap<u32, &str> = parsed
-                .history_playlists
-                .iter()
-                .map(|hp| (hp.id, hp.name.as_str()))
-                .collect();
-            let mut out = HashSet::new();
-            for track in &parsed.tracks {
-                if !history_only_ids.contains(&track.id) {
-                    continue;
-                }
-                let norm = normalize_path_for_strict_presence_match(&track.track_file_path);
-                if norm.is_empty() {
-                    continue;
-                }
-                let pl_names: std::collections::BTreeSet<&str> = parsed
-                    .history_entries
-                    .iter()
-                    .filter(|e| e.track_id == Some(track.id))
-                    .filter_map(|e| hp_name.get(&e.playlist_id).copied())
-                    .collect();
-                // The path agreement check links here for these.
-                let line = if pl_names.is_empty() {
-                    tr::diagnostics_warning_history_only_track_unknown(&norm)
-                } else {
-                    tr::diagnostics_warning_history_only_track(
-                        &norm,
-                        pl_names.into_iter().collect::<Vec<_>>().join(", "),
-                    )
-                };
-                raw_warnings.push(logging::log_text(
-                    Level::Info,
-                    "usb-diagnostics",
-                    "usb.diagnostics.history-only",
-                    &line,
-                ));
-                out.insert(audio_path_key(&norm));
+        // Played tracks one database lacks are paths the two disagree on
+        // like any other; the history sync copies them, so they are named
+        // in the detail (the same detector as the fix).
+        let played_tracks_one_db = match (parsed_pdb, conn) {
+            (Some(parsed), Some(conn)) => {
+                crate::service::usb::history::unshared_played_tracks(parsed, conn)
+                    .map(|played| played.len())
+                    .unwrap_or(0)
             }
-            out
-        } else {
-            HashSet::new()
+            _ => 0,
         };
-
-        let true_pdb_only_count = pdb_indexed_paths
-            .difference(&edb_indexed_paths)
-            .filter(|p| !history_only_pdb_paths.contains(*p))
-            .count();
-        let history_only_count = pdb_indexed_paths
-            .difference(&edb_indexed_paths)
-            .filter(|p| history_only_pdb_paths.contains(*p))
-            .count();
+        let pdb_only_count = pdb_indexed_paths.difference(&edb_indexed_paths).count();
         let edb_only_count = edb_indexed_paths.difference(&pdb_indexed_paths).count();
         let mut contents_integrity = diagnose_contents_integrity_db_only(
             has_pdb.then_some(pdb_indexed_paths.len()),
             has_edb.then_some(edb_indexed_paths.len()),
-            true_pdb_only_count,
+            pdb_only_count,
             edb_only_count,
-            history_only_count,
+            played_tracks_one_db,
         );
 
         // String alignment: a track/album row whose UTF-16 string slot isn't 4-byte aligned
@@ -548,7 +499,7 @@ impl BackendService {
                 edb_file_present: has_edb,
                 pdb_tracks: parsed_pdb.map_or(0, |p| p.tracks.len()),
                 edb_tracks: edb_indexed_paths.len(),
-                pdb_only_tracks: true_pdb_only_count,
+                pdb_only_tracks: pdb_only_count,
                 edb_only_tracks: if has_pdb { edb_only_count } else { 0 },
                 playlists: playlist_details.len(),
                 playlist_entries: playlist_details.iter().map(|p| p.total_entries).sum(),

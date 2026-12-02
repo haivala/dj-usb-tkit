@@ -174,6 +174,9 @@ struct DetectedRepairs {
     /// The history sync as detected; apply plans it again on the databases
     /// the earlier fixes leave.
     history_sync: HistorySyncPlan,
+    /// Played tracks only one database has, which the history sync copies
+    /// to the other first.
+    unshared_played_tracks: usize,
     strict_upgrade_targets: HashSet<String>,
     missing_database: Option<staging::DbKind>,
     pdb_duplicate_entry_count: usize,
@@ -733,6 +736,7 @@ impl BackendService {
         let mut damaged_tracks = NulDamagedTracks::default();
         let mut track_rebuilds = TrackRebuilds::default();
         let mut history_sync = HistorySyncPlan::default();
+        let mut unshared_played_tracks = 0usize;
 
         let anlz_scan = scan_anlz(&usb_root);
         note_stage("scan analysis folder");
@@ -1664,12 +1668,24 @@ impl BackendService {
         if let Some(parsed) = parsed_pdb.as_ref().filter(|_| staged_pdb_path.is_some())
             && let Some(conn) = edb_conn.as_ref()
         {
-            match plan_history_sync(parsed, conn) {
-                Ok(plan) => history_sync = plan,
+            match plan_history_sync(parsed, conn).and_then(|plan| {
+                crate::service::usb::history::unshared_played_tracks(parsed, conn)
+                    .map(|played| (plan, played.len()))
+            }) {
+                Ok((plan, played)) => {
+                    history_sync = plan;
+                    unshared_played_tracks = played;
+                }
                 Err(err) => detected_issues.push(format!(
                     "play history could not be compared: {}",
                     err.english()
                 )),
+            }
+            if unshared_played_tracks > 0 {
+                detected_issues.push(format!(
+                    "{} only in one database",
+                    counted(unshared_played_tracks, "played track", "played tracks")
+                ));
             }
             if !history_sync.pdb.is_empty() || !history_sync.edb.is_empty() {
                 detected_issues.push(format!(
@@ -1677,14 +1693,20 @@ impl BackendService {
                     history_sync.pdb.len(),
                     history_sync.edb.len()
                 ));
+            }
+            if unshared_played_tracks > 0
+                || !history_sync.pdb.is_empty()
+                || !history_sync.edb.is_empty()
+            {
                 proposed_fixes.push(RepairFixProposal {
                     destructive: history_sync.edb.iter().any(|w| !w.new_session),
-                    estimated_writes: history_sync
-                        .pdb
-                        .iter()
-                        .chain(&history_sync.edb)
-                        .map(|w| w.entries.len() + usize::from(w.new_session))
-                        .sum(),
+                    estimated_writes: unshared_played_tracks
+                        + history_sync
+                            .pdb
+                            .iter()
+                            .chain(&history_sync.edb)
+                            .map(|w| w.entries.len() + usize::from(w.new_session))
+                            .sum::<usize>(),
                     estimated_deletes: 0,
                     ..fix_proposal(
                         SYNC_HISTORY_FIX_ID,
@@ -1692,6 +1714,7 @@ impl BackendService {
                         tr::repair_fix_history_sync_description(
                             history_sync.pdb.len(),
                             history_sync.edb.len(),
+                            unshared_played_tracks,
                         ),
                     )
                 });
@@ -1883,6 +1906,7 @@ impl BackendService {
             playlist_name_sources,
             playlist_tree_repairs,
             history_sync,
+            unshared_played_tracks,
             strict_upgrade_targets,
             missing_database,
             pdb_duplicate_entry_count,
@@ -2046,6 +2070,7 @@ impl BackendService {
             playlist_name_sources,
             playlist_tree_repairs,
             history_sync,
+            unshared_played_tracks,
             strict_upgrade_targets,
             missing_database,
             pdb_duplicate_entry_count,
@@ -2728,32 +2753,20 @@ impl BackendService {
         }
 
         let history_selected = selected.contains(SYNC_HISTORY_FIX_ID);
-        let history_found = !history_sync.pdb.is_empty() || !history_sync.edb.is_empty();
+        let history_found = unshared_played_tracks > 0
+            || !history_sync.pdb.is_empty()
+            || !history_sync.edb.is_empty();
         if history_selected && history_found {
             progress.start(&tr::repair_fix_history_sync());
             // Planned again on the databases as the earlier fixes in this
             // pass left them: they may have merged or removed tracks.
-            let written = parse_pdb_bytes(&pdb.bytes)
-                .and_then(|parsed| match session.edb_conn() {
-                    Some(conn) => plan_history_sync(&parsed, conn),
-                    None => Ok(HistorySyncPlan::default()),
-                })
-                .and_then(|plan| {
-                    pdb.patch(|bytes| apply_pdb_history_sync(bytes, &plan.pdb))?;
-                    if let Some(conn) = session.edb_conn()
-                        && !plan.edb.is_empty()
-                    {
-                        apply_edb_history_sync(conn, &plan.edb)?;
-                    }
-                    Ok(plan)
-                });
+            let written = pdb.on_file(|| sync_play_history_in_session(usb_root, &mut session));
             match written {
-                Ok(plan) => outcomes.applied(
+                Ok(written) => outcomes.applied(
                     tr::repair_fix_history_sync(),
                     Detail::File(format!(
-                        "sessions to the PDB {}, to the eDB {}",
-                        plan.pdb.len(),
-                        plan.edb.len()
+                        "played tracks copied {}, sessions written {}",
+                        written.tracks, written.sessions
                     )),
                 ),
                 Err(err) => outcomes.failed(tr::repair_fix_history_sync(), &err),

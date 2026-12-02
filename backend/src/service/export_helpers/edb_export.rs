@@ -155,82 +155,15 @@ pub fn write_edb_playlists_in_tx(
 
         for track in &manifest.tracks {
             let track_path_key = canonicalize_track_path_identity(&track.exported_path);
-            let preferred_existing = prev_content_id_by_path.get(&track_path_key).copied();
-            let hinted_existing = match track.edb_content_id {
-                Some(content_id) => tx
-                    .query_row(
-                        "SELECT content_id FROM content WHERE content_id = ?1",
-                        params![content_id],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .optional()?,
-                None => None,
-            };
-            let resolved_existing = match hinted_existing.or(preferred_existing) {
-                Some(content_id) => Some(content_id),
-                None => find_content_id_by_path(tx, &track.exported_path)?,
-            };
-            let content_id = match resolved_existing {
-                Some(existing) => {
-                    if update_existing_content_row(
-                        tx,
-                        existing,
-                        track,
-                        &content_columns,
-                        Some(export_date_added.as_str()),
-                    )? {
-                        updated_content += 1;
-                    }
-                    // The update counters are the app's export bookkeeping; a
-                    // track the repair carries over from the USB keeps its own.
-                    if track.from_library {
-                        // As rekordbox: the first re-export of a row sets these
-                        // from NULL, and later re-exports leave them. It doesn't
-                        // matter where the track sits or whether it was already
-                        // in this playlist.
-                        for column in ["analysisDataUpdateCount", "informationUpdateCount"] {
-                            if content_columns.contains(column) {
-                                tx.execute(
-                                    &format!(
-                                        "UPDATE content SET {column} = 2 WHERE content_id = ?1 AND {column} IS NULL"
-                                    ),
-                                    params![existing],
-                                )?;
-                            }
-                        }
-                        // rekordbox's count is its tally of cue edits (each add or
-                        // removal is +1), which the app doesn't have. The nearest
-                        // match here: the track's cue count, as if each cue was added
-                        // once, a count already set staying, and empty until then.
-                        if content_columns.contains("cueUpdateCount") {
-                            if track.cues.is_empty() {
-                                tx.execute(
-                                    "UPDATE content SET cueUpdateCount = '' WHERE content_id = ?1 AND cueUpdateCount IS NULL",
-                                    params![existing],
-                                )?;
-                            } else {
-                                tx.execute(
-                                    "UPDATE content SET cueUpdateCount = ?2 WHERE content_id = ?1 AND COALESCE(cueUpdateCount, '') = ''",
-                                    params![existing, track.cues.len() as i64],
-                                )?;
-                            }
-                        }
-                    }
-                    existing
-                }
-                None => {
-                    let id =
-                        insert_content_from_template(tx, track, Some(export_date_added.as_str()))?;
-                    inserted_content += 1;
-                    id
-                }
-            };
-
-            // The app owns the cues of tracks it exports from its library; a
-            // track carried over from the USB keeps the cue rows it has.
-            if track.from_library {
-                write_edb_cues_for_content(tx, content_id, &track.cues, &content_columns)?;
-            }
+            let (content_id, inserted, updated) = upsert_edb_content(
+                tx,
+                track,
+                prev_content_id_by_path.get(&track_path_key).copied(),
+                &content_columns,
+                &export_date_added,
+            )?;
+            inserted_content += usize::from(inserted);
+            updated_content += usize::from(updated);
 
             if !mirror_playlist_entries {
                 let already_linked: Option<i64> = tx
@@ -277,6 +210,122 @@ pub fn write_edb_playlists_in_tx(
     }
 
     Ok(results)
+}
+
+/// Writes `manifest`'s tracks into the eDB inside `tx` as `content` rows
+/// only, in no playlist: the played tracks of a history session the eDB
+/// lacks (a history session is a playlist of its own). Returns the rows
+/// inserted and updated.
+pub(crate) fn write_edb_tracks_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    manifest: &ExportManifest,
+) -> BackendResult<(usize, usize)> {
+    if manifest.tracks.is_empty() {
+        return Ok((0, 0));
+    }
+    let export_date_added = normalize_export_date(Some(&manifest.generated_at))
+        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+    let content_columns = load_table_columns_tx(tx, "content")?;
+    let (mut inserted, mut updated) = (0, 0);
+    for track in &manifest.tracks {
+        let (_, was_inserted, was_updated) =
+            upsert_edb_content(tx, track, None, &content_columns, &export_date_added)?;
+        inserted += usize::from(was_inserted);
+        updated += usize::from(was_updated);
+    }
+    sync_property_content_count(tx)?;
+    Ok((inserted, updated))
+}
+
+/// Writes one manifest track's `content` row in `tx`: its existing row (the
+/// track's `edb_content_id`, else `preferred`, the playlist's own row of
+/// its path, else any row of the path) updated where it changed, else a new
+/// row, and its cues for a library track. Returns the row's id and whether
+/// it was inserted or updated.
+fn upsert_edb_content(
+    tx: &rusqlite::Transaction<'_>,
+    track: &ExportManifestTrack,
+    preferred: Option<i64>,
+    content_columns: &HashSet<String>,
+    export_date_added: &str,
+) -> BackendResult<(i64, bool, bool)> {
+    let hinted_existing = match track.edb_content_id {
+        Some(content_id) => tx
+            .query_row(
+                "SELECT content_id FROM content WHERE content_id = ?1",
+                params![content_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?,
+        None => None,
+    };
+    let resolved_existing = match hinted_existing.or(preferred) {
+        Some(content_id) => Some(content_id),
+        None => find_content_id_by_path(tx, &track.exported_path)?,
+    };
+    let mut inserted = false;
+    let mut updated = false;
+    let content_id = match resolved_existing {
+        Some(existing) => {
+            if update_existing_content_row(
+                tx,
+                existing,
+                track,
+                content_columns,
+                Some(export_date_added),
+            )? {
+                updated = true;
+            }
+            // The update counters are the app's export bookkeeping; a
+            // track the repair carries over from the USB keeps its own.
+            if track.from_library {
+                // As rekordbox: the first re-export of a row sets these
+                // from NULL, and later re-exports leave them. It doesn't
+                // matter where the track sits or whether it was already
+                // in this playlist.
+                for column in ["analysisDataUpdateCount", "informationUpdateCount"] {
+                    if content_columns.contains(column) {
+                        tx.execute(
+                            &format!(
+                                "UPDATE content SET {column} = 2 WHERE content_id = ?1 AND {column} IS NULL"
+                            ),
+                            params![existing],
+                        )?;
+                    }
+                }
+                // rekordbox's count is its tally of cue edits (each add or
+                // removal is +1), which the app doesn't have. The nearest
+                // match here: the track's cue count, as if each cue was added
+                // once, a count already set staying, and empty until then.
+                if content_columns.contains("cueUpdateCount") {
+                    if track.cues.is_empty() {
+                        tx.execute(
+                            "UPDATE content SET cueUpdateCount = '' WHERE content_id = ?1 AND cueUpdateCount IS NULL",
+                            params![existing],
+                        )?;
+                    } else {
+                        tx.execute(
+                            "UPDATE content SET cueUpdateCount = ?2 WHERE content_id = ?1 AND COALESCE(cueUpdateCount, '') = ''",
+                            params![existing, track.cues.len() as i64],
+                        )?;
+                    }
+                }
+            }
+            existing
+        }
+        None => {
+            let id = insert_content_from_template(tx, track, Some(export_date_added))?;
+            inserted = true;
+            id
+        }
+    };
+
+    // The app owns the cues of tracks it exports from its library; a
+    // track carried over from the USB keeps the cue rows it has.
+    if track.from_library {
+        write_edb_cues_for_content(tx, content_id, &track.cues, content_columns)?;
+    }
+    Ok((content_id, inserted, updated))
 }
 
 /// Sets the `property` row's `numberOfContents` to the eDB's `content` row

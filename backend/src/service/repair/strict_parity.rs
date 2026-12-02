@@ -35,6 +35,8 @@ pub(super) struct StrictParityUpgradeApplyResult {
     pub(super) rebuilt_database: Option<staging::DbKind>,
     /// Play history sessions copied into the rebuilt database.
     pub(super) history_sessions_synced: usize,
+    /// Played tracks copied into the rebuilt database.
+    pub(super) played_tracks_copied: usize,
 }
 
 /// The database to rebuild from the other: the one the stick lacks while
@@ -220,6 +222,10 @@ pub(super) fn strict_parity_summary(result: &StrictParityUpgradeApplyResult) -> 
     let summary = match result.same_name_playlists_merged {
         0 => summary,
         count => tr::repair_strict_parity_same_name_merged(count, summary),
+    };
+    let summary = match result.played_tracks_copied {
+        0 => summary,
+        count => tr::repair_strict_parity_played_tracks(count, summary),
     };
     let summary = match result.history_sessions_synced {
         0 => summary,
@@ -972,10 +978,10 @@ pub(super) fn run_strict_parity_upgrade(
     // The playlists are in both databases now, so every played track that
     // is in one links by path.
     .and_then(|result| {
+        let synced = history::sync_play_history_in_session(usb_root, session)?;
         Ok(StrictParityUpgradeApplyResult {
-            history_sessions_synced: history::sync_history_into_rebuilt_database(
-                usb_root, session,
-            )?,
+            played_tracks_copied: synced.tracks,
+            history_sessions_synced: synced.sessions,
             ..result
         })
     });
@@ -1025,6 +1031,47 @@ fn align_edb_order_to_pdb(
         }
     }
     Ok(())
+}
+
+/// The played tracks only one database has ([`unshared_played_tracks`]) as
+/// the writers take them, merged like a playlist's tracks: (the PDB's, for
+/// the eDB; the eDB's, for the PDB). A history session is a playlist of its
+/// own, so its tracks go through the same merge as a playlist's.
+///
+/// [`unshared_played_tracks`]: crate::service::usb::history::unshared_played_tracks
+pub(super) fn played_tracks_to_copy(
+    usb_root: &std::path::Path,
+    parsed: &crate::pdb_reader::ParsedPdb,
+    edb_rows: &HashMap<i64, EdbContentFields>,
+    played: &crate::service::usb::history::UnsharedPlayedTracks,
+) -> (Vec<ExportManifestTrack>, Vec<ExportManifestTrack>) {
+    let file_rows = FilesByPath::new(parsed, edb_rows);
+    let pdb_by_id = parsed
+        .tracks
+        .iter()
+        .map(|t| (t.id, t))
+        .collect::<HashMap<_, _>>();
+    let to_edb = played
+        .pdb
+        .iter()
+        .filter_map(|id| pdb_by_id.get(id).copied())
+        .enumerate()
+        .map(|(i, track)| {
+            let file = file_rows.get(&track.track_file_path);
+            merged_manifest_track(usb_root, None, Some(track), file, parsed, i + 1)
+        })
+        .collect();
+    let to_pdb = played
+        .edb
+        .iter()
+        .filter_map(|id| edb_rows.get(id))
+        .enumerate()
+        .map(|(i, row)| {
+            let file = row.path.as_deref().and_then(|p| file_rows.get(p));
+            merged_manifest_track(usb_root, Some(row), None, file, parsed, i + 1)
+        })
+        .collect();
+    (to_edb, to_pdb)
 }
 
 fn collect_merge_write(
@@ -1141,6 +1188,7 @@ fn collect_merge_write(
             sort_order: Some(mpl.sort_order),
             placement: PlaylistPlacement::AsGiven,
             folders: Some(&mpl.folders),
+            tracks_only: false,
         })
         .collect();
 

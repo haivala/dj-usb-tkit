@@ -54,6 +54,92 @@ pub(crate) fn played_track_path_keys(
     keys
 }
 
+/// Played tracks only one database has a row for, matched by path: the
+/// PDB's by track id, the eDB's by `content_id`, each in history order, one
+/// per path. A history session is a playlist of its own, so the strict
+/// parity repair copies these to the other database like a playlist's
+/// tracks, and diagnostics count them as paths the databases disagree on.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct UnsharedPlayedTracks {
+    pub(crate) pdb: Vec<u32>,
+    pub(crate) edb: Vec<i64>,
+}
+
+impl UnsharedPlayedTracks {
+    pub(crate) fn len(&self) -> usize {
+        self.pdb.len() + self.edb.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// The [`UnsharedPlayedTracks`] of a stick with both databases.
+pub(crate) fn unshared_played_tracks(
+    parsed: &ParsedPdb,
+    conn: &rusqlite::Connection,
+) -> BackendResult<UnsharedPlayedTracks> {
+    use crate::edb::table_exists;
+    use crate::service::diagnostics::audio_path_key;
+    let mut out = UnsharedPlayedTracks::default();
+    if !table_exists(conn, "content") {
+        return Ok(out);
+    }
+    let edb_paths = {
+        let mut stmt = conn.prepare("SELECT path FROM content WHERE path IS NOT NULL")?;
+        stmt.query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let edb_keys = edb_paths
+        .iter()
+        .map(|p| audio_path_key(p))
+        .collect::<HashSet<_>>();
+    let pdb_keys = parsed
+        .tracks
+        .iter()
+        .map(|t| audio_path_key(&t.track_file_path))
+        .collect::<HashSet<_>>();
+
+    let track_by_id = parsed
+        .tracks
+        .iter()
+        .map(|t| (t.id, t))
+        .collect::<HashMap<_, _>>();
+    let (_, mut entries) = select_history_rows(&parsed.history_playlists, &parsed.history_entries);
+    entries.sort_by_key(|e| (e.playlist_id, e.entry_index));
+    let mut seen = HashSet::new();
+    for entry in &entries {
+        let Some(track) = entry.track_id.and_then(|id| track_by_id.get(&id)) else {
+            continue;
+        };
+        let key = audio_path_key(&track.track_file_path);
+        if !key.is_empty() && !edb_keys.contains(&key) && seen.insert(key) {
+            out.pdb.push(track.id);
+        }
+    }
+
+    if table_exists(conn, "history_content") {
+        let mut stmt = conn.prepare(
+            "SELECT hc.content_id, c.path FROM history_content hc \
+             JOIN content c ON c.content_id = hc.content_id WHERE c.path IS NOT NULL \
+             ORDER BY hc.history_id, hc.sequenceNo",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (content_id, path) in rows {
+            let key = audio_path_key(&path);
+            if !key.is_empty() && !pdb_keys.contains(&key) && seen.insert(key) {
+                out.edb.push(content_id);
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn select_history_rows(
     playlists: &[PdbHistoryPlaylistRow],
     entries: &[PdbHistoryEntryRow],

@@ -462,6 +462,7 @@ pub(super) fn write_pdb_fresh_with_overrides(
             sort_order: override_sort_order,
             placement: PlaylistPlacement::MoveToFront,
             folders: None,
+            tracks_only: false,
         }],
         session,
     )
@@ -535,6 +536,9 @@ pub(crate) struct PdbPlaylistWrite<'a> {
     /// only there, and a new row goes there (folders created where missing).
     /// `None` (an export): found by name anywhere, new rows at the top.
     pub folders: Option<&'a [crate::pdb_reader::PdbPlaylistTreeRow]>,
+    /// The manifest's tracks are written as track rows only, in no
+    /// playlist: the played tracks of a history session the PDB lacks.
+    pub tracks_only: bool,
 }
 
 /// The PDB folder at `folders` (outermost first, from the eDB's tree) in
@@ -1023,101 +1027,119 @@ pub(crate) fn build_pdb_for_playlists(
             sort_order: override_sort_order,
             placement,
             folders,
+            tracks_only,
         } = *write;
         let export_date_added = normalize_export_date(Some(&manifest.generated_at))
             .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
 
-        // The folder the playlist goes in: the eDB's tree for the repair, the
-        // library's folder path for an export. None (a top-level library
-        // playlist): matched by name in any folder, a new one at the top.
-        let parent_id = folders.map(|folders| {
-            ensure_pdb_folder_path(
-                &mut all_playlist_tree,
-                folders,
-                &mut next_playlist_id,
-                placement,
-            )
-        });
-        // The playlist's existing row: the one asked for by id, else the
-        // same-named one (in its folder, for the repair) with the lowest
-        // sort order.
-        let by_id = row_id.filter(|id| {
-            all_playlist_tree
-                .iter()
-                .any(|row| row.id == *id && !row.is_folder)
-        });
-        let same_name_ids: HashSet<u32> = match by_id {
-            Some(id) => HashSet::from([id]),
-            None => all_playlist_tree
-                .iter()
-                .filter(|row| {
-                    !row.is_folder
-                        && row.name == playlist.name
-                        && parent_id.is_none_or(|parent| row.parent_id == parent)
-                })
-                .map(|row| row.id)
-                .collect(),
-        };
-        let existing_playlist_pdb_id = by_id.or_else(|| {
-            all_playlist_tree
-                .iter()
-                .filter(|row| same_name_ids.contains(&row.id))
-                .min_by_key(|row| row.sort_order)
-                .map(|row| row.id)
-        });
-        let mut next_entry_index = 1u32;
-        if mirror_playlist_entries {
-            // Rebuilt from the manifest below.
-            all_playlist_entries.retain(|e| !same_name_ids.contains(&e.playlist_id));
-        } else if let Some(id) = existing_playlist_pdb_id {
-            // Keep existing entries for this playlist (additive)
-            next_entry_index = all_playlist_entries
-                .iter()
-                .filter(|e| e.playlist_id == id)
-                .map(|e| e.entry_index + 1)
-                .max()
-                .unwrap_or(1);
-        }
-
-        // ── Ensure playlist exists in tree ──────────────────────────────────
-        let playlist_pdb_id = if let Some(existing_id) = existing_playlist_pdb_id {
-            // Preserve the existing row identity. Its fixed-width sort_order is
-            // adjusted after this block for "exported playlist first"
-            // behavior without rewriting the t07 row body.
-            existing_id
+        // A history session's tracks: track rows only, no playlist row or
+        // entries (the history tables hold the session).
+        let (
+            playlist_pdb_id,
+            existing_playlist_pdb_id,
+            existing_playlist_track_ids,
+            mut next_entry_index,
+        ) = if tracks_only {
+            (0, None, HashSet::new(), 1u32)
         } else {
-            let requested_id = override_playlist_id.unwrap_or(next_playlist_id);
-            let id = if all_playlist_tree.iter().any(|row| row.id == requested_id) {
-                next_playlist_id
-            } else {
-                requested_id
-            };
-            let so = override_sort_order.unwrap_or(next_sort_order);
-            all_playlist_tree.push(PdbPlaylistTreeRow {
-                id,
-                parent_id: parent_id.unwrap_or(0),
-                sort_order: so,
-                is_folder: false,
-                name: playlist.name.clone(),
+            // The folder the playlist goes in: the eDB's tree for the repair, the
+            // library's folder path for an export. None (a top-level library
+            // playlist): matched by name in any folder, a new one at the top.
+            let parent_id = folders.map(|folders| {
+                ensure_pdb_folder_path(
+                    &mut all_playlist_tree,
+                    folders,
+                    &mut next_playlist_id,
+                    placement,
+                )
             });
-            next_playlist_id = next_playlist_id.max(id + 1);
-            next_sort_order = next_sort_order.max(so + 1);
-            id
-        };
-        if placement.moves_to_front(existing_playlist_pdb_id.is_some()) {
-            move_playlist_tree_row_to_front(&mut all_playlist_tree, playlist_pdb_id);
-        }
-        written_playlist_ids.insert(playlist_pdb_id);
+            // The playlist's existing row: the one asked for by id, else the
+            // same-named one (in its folder, for the repair) with the lowest
+            // sort order.
+            let by_id = row_id.filter(|id| {
+                all_playlist_tree
+                    .iter()
+                    .any(|row| row.id == *id && !row.is_folder)
+            });
+            let same_name_ids: HashSet<u32> = match by_id {
+                Some(id) => HashSet::from([id]),
+                None => all_playlist_tree
+                    .iter()
+                    .filter(|row| {
+                        !row.is_folder
+                            && row.name == playlist.name
+                            && parent_id.is_none_or(|parent| row.parent_id == parent)
+                    })
+                    .map(|row| row.id)
+                    .collect(),
+            };
+            let existing_playlist_pdb_id = by_id.or_else(|| {
+                all_playlist_tree
+                    .iter()
+                    .filter(|row| same_name_ids.contains(&row.id))
+                    .min_by_key(|row| row.sort_order)
+                    .map(|row| row.id)
+            });
+            let mut next_entry_index = 1u32;
+            if mirror_playlist_entries {
+                // Rebuilt from the manifest below.
+                all_playlist_entries.retain(|e| !same_name_ids.contains(&e.playlist_id));
+            } else if let Some(id) = existing_playlist_pdb_id {
+                // Keep existing entries for this playlist (additive)
+                next_entry_index = all_playlist_entries
+                    .iter()
+                    .filter(|e| e.playlist_id == id)
+                    .map(|e| e.entry_index + 1)
+                    .max()
+                    .unwrap_or(1);
+            }
 
-        // ── Existing playlist track IDs for dedup ───────────────────────────
-        let existing_playlist_track_ids: HashSet<u32> = if existing_playlist_pdb_id.is_some() {
-            all_playlist_entries
-                .iter()
-                .filter(|e| e.playlist_id == playlist_pdb_id)
-                .map(|e| e.track_id)
-                .collect()
-        } else {
-            HashSet::new()
+            // ── Ensure playlist exists in tree ──────────────────────────────────
+            let playlist_pdb_id = if let Some(existing_id) = existing_playlist_pdb_id {
+                // Preserve the existing row identity. Its fixed-width sort_order is
+                // adjusted after this block for "exported playlist first"
+                // behavior without rewriting the t07 row body.
+                existing_id
+            } else {
+                let requested_id = override_playlist_id.unwrap_or(next_playlist_id);
+                let id = if all_playlist_tree.iter().any(|row| row.id == requested_id) {
+                    next_playlist_id
+                } else {
+                    requested_id
+                };
+                let so = override_sort_order.unwrap_or(next_sort_order);
+                all_playlist_tree.push(PdbPlaylistTreeRow {
+                    id,
+                    parent_id: parent_id.unwrap_or(0),
+                    sort_order: so,
+                    is_folder: false,
+                    name: playlist.name.clone(),
+                });
+                next_playlist_id = next_playlist_id.max(id + 1);
+                next_sort_order = next_sort_order.max(so + 1);
+                id
+            };
+            if placement.moves_to_front(existing_playlist_pdb_id.is_some()) {
+                move_playlist_tree_row_to_front(&mut all_playlist_tree, playlist_pdb_id);
+            }
+            written_playlist_ids.insert(playlist_pdb_id);
+
+            // ── Existing playlist track IDs for dedup ───────────────────────────
+            let existing_playlist_track_ids: HashSet<u32> = if existing_playlist_pdb_id.is_some() {
+                all_playlist_entries
+                    .iter()
+                    .filter(|e| e.playlist_id == playlist_pdb_id)
+                    .map(|e| e.track_id)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            (
+                playlist_pdb_id,
+                existing_playlist_pdb_id,
+                existing_playlist_track_ids,
+                next_entry_index,
+            )
         };
 
         // ── Process manifest tracks ─────────────────────────────────────────
@@ -1651,6 +1673,9 @@ pub(crate) fn build_pdb_for_playlists(
             }
 
             // Add playlist entry
+            if tracks_only {
+                continue;
+            }
             if !mirror_playlist_entries
                 && existing_playlist_pdb_id.is_some()
                 && existing_playlist_track_ids.contains(&pdb_track_id)

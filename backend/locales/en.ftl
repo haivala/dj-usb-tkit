@@ -724,9 +724,11 @@ diagnostics-check-path-agreement-edb-only = { $count ->
     [one] { $count } eDB-only path
    *[other] { $count } eDB-only paths
 }
-diagnostics-check-path-agreement-history-only = { $count ->
-    [one] { $count } history-only track
-   *[other] { $count } history-only tracks
+# Of the paths above, the played tracks (in a history session, in no playlist) the
+# history sync copies to the database without them.
+diagnostics-check-path-agreement-played-tracks = { $count ->
+    [one] { $count } of them a played track, copied by "{ repair-fix-history-sync }"
+   *[other] { $count } of them played tracks, copied by "{ repair-fix-history-sync }"
 }
 diagnostics-check-beat-grid = Beat grid format
 diagnostics-check-beat-grid-not-exported = no tracks on this USB were exported by this app
@@ -986,10 +988,6 @@ diagnostics-warning-shared-analysis = shared analysis file: { $path } used by { 
 diagnostics-warning-bpm-key-mismatch = BPM/key differs between the PDB and the eDB: { $path }
 # $row: the PDB row, such as "track #12 (title)".
 diagnostics-warning-string-misalignment = misaligned string slot: { $row }
-# A track only a history session lists. $path: the track's file. $playlists: the sessions,
-# comma-separated.
-diagnostics-warning-history-only-track = history-only track: { $path } ({ $playlists })
-diagnostics-warning-history-only-track-unknown = history-only track: { $path } (unknown history playlist)
 # Event Log warnings for the stick's analysis folder. $path: the file or folder.
 diagnostics-warning-anlz-malformed = analysis entry malformed: { $path }
 diagnostics-warning-anlz-malformed-empty = analysis malformed entry is empty: { $path }
@@ -1109,8 +1107,8 @@ repair-fix-missing-audio = Remove Missing Audio References
 # $count: the files.
 repair-fix-missing-audio-description = Audio files no longer on the USB: { $count }. Removes their tracks from both databases (track and content rows, playlist entries). Tracks in a history playlist are kept. See Event Log for the file list.
 repair-fix-history-sync = Sync Play History Between Databases
-# $pdb: the sessions the PDB gets. $edb: the sessions the eDB gets.
-repair-fix-history-sync-description = Play history sessions only one database has, or has differently: { $pdb } to the PDB, { $edb } to the eDB. Writes each session the way USB History shows it to the other database: the PDB's copy when it has tracks, else the eDB's. Tracks are linked by file path, never by their numbers, which the two databases give on their own; a track the other database doesn't have is left out of its copy. An eDB session a player wrote with the PDB's track numbers is rewritten from the PDB's copy the same way. A session the PDB gets is appended on new pages, the way a player writes it.
+# $pdb: the sessions the PDB gets. $edb: the sessions the eDB gets. $tracks: played tracks copied first.
+repair-fix-history-sync-description = Play history sessions only one database has, or has differently: { $pdb } to the PDB, { $edb } to the eDB. Played tracks only one database has, in no playlist ({ $tracks }), are first copied to the other like a playlist's tracks, so no session leaves them out. Writes each session the way USB History shows it to the other database: the PDB's copy when it has tracks, else the eDB's. Tracks are linked by file path, never by their numbers, which the two databases give on their own. An eDB session a player wrote with the PDB's track numbers is rewritten from the PDB's copy the same way. A session the PDB gets is appended on new pages, the way a player writes it.
 repair-fix-strict-parity = Upgrade Export Data To Strict Parity
 # $summary: repair-strict-parity-summary, what a dry run would change.
 repair-fix-strict-parity-description = Collect the failing playlists from both eDB and PDB, merge metadata from both sides, and write both databases once through the export writers. { $summary }.
@@ -1135,8 +1133,14 @@ repair-strict-parity-summary = merged { $playlists ->
     [one] { $duplicates } duplicate entry
    *[other] { $duplicates } duplicate entries
 } removed
-# The same, when the database rebuilt from the other also got its play history.
-# $count: sessions copied; $summary: the line above.
+# The same, when played tracks only one database had (in a history session, in no
+# playlist of its own) were copied to the other. $count: tracks; $summary: the line above.
+repair-strict-parity-played-tracks = copied { $count ->
+    [one] { $count } played track
+   *[other] { $count } played tracks
+} to the database without them; { $summary }
+# The same, when the other database's play history was copied after the write (to a
+# rebuilt database, or after copying played tracks). $count: sessions copied; $summary: the line above.
 repair-strict-parity-history-synced = copied { $count ->
     [one] { $count } play history session
    *[other] { $count } play history sessions

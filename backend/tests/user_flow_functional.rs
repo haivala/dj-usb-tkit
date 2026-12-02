@@ -3927,7 +3927,10 @@ fn removing_a_playlist_keeps_a_track_only_the_edb_history_holds() {
     assert_eq!((data.tracks_removed, data.tracks_kept_shared), (0, 1));
     assert!(usb.join(media.trim_start_matches('/')).is_file());
     assert!(ext.is_file(), "its analysis stays");
-    assert_eq!(parse_pdb(&pdb_path(&usb)).expect("parse PDB").tracks.len(), 1);
+    assert_eq!(
+        parse_pdb(&pdb_path(&usb)).expect("parse PDB").tracks.len(),
+        1
+    );
     let (content, dangling): (i64, i64) = open_usb_edb(&usb)
         .query_row(
             "SELECT (SELECT COUNT(*) FROM content), \

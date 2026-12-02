@@ -8230,3 +8230,217 @@ fn rebuilding_a_missing_pdb_copies_the_edb_history() {
 fn rebuilding_a_missing_edb_copies_the_pdb_history() {
     assert_rebuild_copies_history("exportLibrary.db");
 }
+
+/// Applies every fix the preview offers, in one pass, and returns the
+/// preview it applied.
+fn repair_all(backend: &BackendCommands, usb: &Path) -> backend::models::RepairUsbDiagnosticsData {
+    let preview = preview_repair(backend, usb);
+    let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+        fix_names: Default::default(),
+        usb_root: Some(usb.to_string_lossy().to_string()),
+        apply: true,
+        selected_fix_ids: preview
+            .proposed_fixes
+            .iter()
+            .map(|fix| fix.id.clone())
+            .collect(),
+    });
+    assert!(repair.ok, "repair failed: {repair:?}");
+    let data = repair.data.expect("repair data").data;
+    assert!(data.failed_fixes.is_empty(), "{data:?}");
+    preview
+}
+
+/// The path agreement check of the stick's diagnostics.
+fn path_agreement(backend: &BackendCommands, usb: &Path) -> backend::models::DiagCheck {
+    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
+        usb_root: Some(usb.to_string_lossy().to_string()),
+    });
+    diagnostics
+        .data
+        .expect("diagnostics data")
+        .data
+        .section_groups
+        .into_iter()
+        .flat_map(|g| g.sections)
+        .flat_map(|s| s.checks)
+        .find(|c| c.label.contains("path agreement"))
+        .expect("path agreement check")
+}
+
+/// A played track only the PDB has (its playlist removed, the eDB row gone):
+/// diagnostics count it as a path the databases disagree on, the history
+/// sync alone copies it to the eDB with its session, and one pass leaves
+/// nothing to fix.
+#[test]
+fn history_sync_copies_a_played_track_only_the_pdb_has() {
+    let (_root, backend, usb, _target, control) = setup_two_playlist_strict_parity_fixture();
+    let pdb_path = vendor_db_dir(&usb).join("export.pdb");
+    let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
+    let parsed = parse_pdb(&pdb_path).expect("parse PDB");
+    let control_id = parsed
+        .playlist_tree
+        .iter()
+        .find(|row| row.name == control)
+        .expect("control playlist")
+        .id;
+    let played = parsed
+        .playlist_entries
+        .iter()
+        .find(|e| e.playlist_id == control_id)
+        .expect("control entry")
+        .track_id;
+    let played_path = parsed
+        .tracks
+        .iter()
+        .find(|t| t.id == played)
+        .expect("played track")
+        .track_file_path
+        .clone();
+    common::append_history_to_pdb(&pdb_path, 1, &[played]);
+    // Its playlist goes; the history keeps the track in both databases.
+    let removed = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
+        usb_root: Some(usb.to_string_lossy().to_string()),
+        playlist_id: None,
+        playlist_name: control.clone(),
+    });
+    assert!(removed.ok, "removal failed: {removed:?}");
+    // Then the eDB loses its row.
+    open_edb(&edb_path)
+        .execute("DELETE FROM content WHERE path = ?1", [&played_path])
+        .expect("drop the eDB row");
+
+    let check = path_agreement(&backend, &usb);
+    assert!(
+        matches!(check.status, backend::models::DiagStatus::Warn),
+        "{check:?}"
+    );
+    assert!(
+        check.detail.contains("1 of them a played track"),
+        "{check:?}"
+    );
+
+    let preview = repair_all(&backend, &usb);
+    let offered = preview
+        .proposed_fixes
+        .iter()
+        .map(|f| f.id.as_str())
+        .collect::<Vec<_>>();
+    assert!(offered.contains(&"sync_play_history"), "{offered:?}");
+    assert!(
+        !offered.contains(&"upgrade_export_data_to_strict_parity"),
+        "the history sync copies played tracks without parity: {offered:?}"
+    );
+
+    let conn = open_edb(&edb_path);
+    let content_id: i64 = conn
+        .query_row(
+            "SELECT content_id FROM content WHERE path = ?1",
+            [&played_path],
+            |row| row.get(0),
+        )
+        .expect("the played track is back in the eDB");
+    let in_history: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM history_content WHERE content_id = ?1",
+            [content_id],
+            |row| row.get(0),
+        )
+        .expect("eDB history entry");
+    assert_eq!(in_history, 1);
+    let sessions = usb_history_sessions(&backend, &usb);
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert!(sessions[0].2, "in both databases: {sessions:?}");
+    assert!(
+        preview_repair(&backend, &usb).proposed_fixes.is_empty(),
+        "one pass should leave nothing to fix"
+    );
+    assert!(
+        matches!(
+            path_agreement(&backend, &usb).status,
+            backend::models::DiagStatus::Pass
+        ),
+        "the databases agree"
+    );
+}
+
+/// A played track only the eDB has (a row of its own, in no playlist): the
+/// history sync writes it to the PDB as a track row with no playlist entry,
+/// then appends its session.
+#[test]
+fn history_sync_copies_a_played_track_only_the_edb_has() {
+    let (_root, backend, usb, _target, _control) = setup_two_playlist_strict_parity_fixture();
+    let pdb_path = vendor_db_dir(&usb).join("export.pdb");
+    let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
+    let conn = open_edb(&edb_path);
+    let (source_id, source_path): (i64, String) = conn
+        .query_row(
+            "SELECT content_id, path FROM content ORDER BY content_id LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("a track");
+    let played_path = format!(
+        "{}/Played Only.mp3",
+        source_path.rsplit_once('/').expect("folder").0
+    );
+    fs::copy(
+        usb.join(source_path.trim_start_matches('/')),
+        usb.join(played_path.trim_start_matches('/')),
+    )
+    .expect("copy audio");
+    conn.execute_batch(&format!(
+        "CREATE TEMP TABLE played AS SELECT * FROM content WHERE content_id = {source_id};
+         UPDATE played SET content_id = 9001, path = '{played_path}', title = 'Played Only', \
+             analysisDataFilePath = NULL;
+         INSERT INTO content SELECT * FROM played;
+         INSERT INTO history(history_id, sequenceNo, name, attribute, history_id_parent)
+           VALUES (1, 0, 'HISTORY 001', 0, 0);
+         INSERT INTO history_content(history_id, content_id, sequenceNo) VALUES (1, 9001, 1);"
+    ))
+    .expect("seed an eDB-only played track");
+    drop(conn);
+
+    let check = path_agreement(&backend, &usb);
+    assert!(
+        check.detail.contains("1 of them a played track"),
+        "{check:?}"
+    );
+
+    repair_all(&backend, &usb);
+
+    let parsed = parse_pdb(&pdb_path).expect("parse PDB");
+    let track = parsed
+        .tracks
+        .iter()
+        .find(|t| t.track_file_path == played_path)
+        .expect("the played track has a PDB row");
+    assert_eq!(track.title, "Played Only");
+    assert!(
+        !parsed
+            .playlist_entries
+            .iter()
+            .any(|e| e.track_id == track.id),
+        "in no playlist"
+    );
+    assert!(
+        parsed
+            .history_entries
+            .iter()
+            .any(|e| e.source_table == 12 && e.track_id == Some(track.id)),
+        "the PDB's session lists it"
+    );
+    let sessions = usb_history_sessions(&backend, &usb);
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert!(sessions[0].2, "in both databases: {sessions:?}");
+    assert_eq!(sessions[0].3.len(), 1);
+    assert!(sessions[0].3[0].ends_with(&played_path), "{sessions:?}");
+    let after = preview_repair(&backend, &usb);
+    assert!(
+        after.proposed_fixes.is_empty(),
+        "one pass should leave nothing to fix: {:?} {:?}",
+        after.proposed_fixes,
+        after.detected_issues
+    );
+    assert_no_pdb_structural_repairs(&backend, &usb);
+}

@@ -2316,6 +2316,7 @@ impl BackendService {
                     sort_order: u32::try_from(written.sort_order).ok(),
                     placement: layout.placement,
                     folders: folders.as_deref(),
+                    tracks_only: false,
                 })
                 .collect::<Vec<_>>();
             let WriteExportPdbResult {

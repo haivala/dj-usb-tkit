@@ -1123,6 +1123,7 @@ impl BackendService {
                     sort_order,
                     placement: PlaylistPlacement::MoveToFront,
                     folders: None,
+                    tracks_only: false,
                 }],
             )?;
         }

@@ -546,9 +546,9 @@ diagnostics-check-path-agreement-edb-only = { $count ->
     [one] { $count } chemin seulement dans l'eDB
    *[other] { $count } chemins seulement dans l'eDB
 }
-diagnostics-check-path-agreement-history-only = { $count ->
-    [one] { $count } morceau seulement dans l'historique
-   *[other] { $count } morceaux seulement dans l'historique
+diagnostics-check-path-agreement-played-tracks = { $count ->
+    [one] dont { $count } morceau joué, copié par « { repair-fix-history-sync } »
+   *[other] dont { $count } morceaux joués, copiés par « { repair-fix-history-sync } »
 }
 diagnostics-check-beat-grid = Format des beatgrids
 diagnostics-check-beat-grid-not-exported = aucun morceau de cette clé USB n'a été exporté par cette application
@@ -752,8 +752,6 @@ diagnostics-warning-long-waveform = forme d'onde étirée par l'analyse jusqu'à
 diagnostics-warning-shared-analysis = fichier d'analyse partagé : { $path } utilisé par { $tracks }
 diagnostics-warning-bpm-key-mismatch = BPM/tonalité différents entre la PDB et l'eDB : { $path }
 diagnostics-warning-string-misalignment = emplacement de chaîne mal aligné : { $row }
-diagnostics-warning-history-only-track = morceau seulement dans l'historique : { $path } ({ $playlists })
-diagnostics-warning-history-only-track-unknown = morceau seulement dans l'historique : { $path } (playlist d'historique inconnue)
 diagnostics-warning-anlz-malformed = entrée d'analyse mal formée : { $path }
 diagnostics-warning-anlz-malformed-empty = l'entrée d'analyse mal formée est vide : { $path }
 diagnostics-warning-anlz-empty = le fichier d'analyse semble vide : { $path }
@@ -847,7 +845,7 @@ repair-fix-relink-description = Morceaux pointant vers un fichier absent alors q
 repair-fix-missing-audio = Retirer les références audio manquantes
 repair-fix-missing-audio-description = Fichiers audio qui ne sont plus sur la clé USB : { $count }. Retire leurs morceaux des deux bases de données (lignes de morceaux et de contenu, entrées de playlists). Les morceaux d'une playlist d'historique sont conservés. Voir le Journal des événements pour la liste des fichiers.
 repair-fix-history-sync = Synchroniser l'historique de lecture entre les bases de données
-repair-fix-history-sync-description = Sessions d'historique de lecture qu'une seule base de données possède, ou possède différemment : { $pdb } vers la PDB, { $edb } vers l'eDB. Écrit chaque session dans l'autre base de données telle que l'Historique USB l'affiche : la copie de la PDB si elle contient des morceaux, sinon celle de l'eDB. Les morceaux sont reliés par chemin de fichier, jamais par leur numéro, que chaque base de données attribue de son côté ; un morceau absent de l'autre base de données est omis de sa copie. Une session de l'eDB qu'un lecteur a écrite avec les numéros de morceaux de la PDB est réécrite de la même façon depuis la copie de la PDB. Une session ajoutée à la PDB l'est sur de nouvelles pages, comme le fait un lecteur.
+repair-fix-history-sync-description = Sessions d'historique de lecture qu'une seule base de données possède, ou possède différemment : { $pdb } vers la PDB, { $edb } vers l'eDB. Les morceaux joués qu'une seule base de données possède, dans aucune playlist ({ $tracks }), sont d'abord copiés dans l'autre comme les morceaux d'une playlist, pour qu'aucune session ne les omette. Écrit chaque session dans l'autre base de données telle que l'Historique USB l'affiche : la copie de la PDB si elle contient des morceaux, sinon celle de l'eDB. Les morceaux sont reliés par chemin de fichier, jamais par leur numéro, que chaque base de données attribue de son côté. Une session de l'eDB qu'un lecteur a écrite avec les numéros de morceaux de la PDB est réécrite de la même façon depuis la copie de la PDB. Une session ajoutée à la PDB l'est sur de nouvelles pages, comme le fait un lecteur.
 repair-fix-strict-parity = Mettre les données d'export en parité stricte
 repair-fix-strict-parity-description = Rassemble les playlists en échec de l'eDB et de la PDB, fusionne les métadonnées des deux côtés et écrit une fois les deux bases de données avec les écrivains d'export. { $summary }.
 repair-fix-strict-parity-description-failed = Rassemble les playlists en échec de l'eDB et de la PDB, fusionne les métadonnées des deux côtés et écrit une fois les deux bases de données avec les écrivains d'export. Échec de la simulation : { $error }.
@@ -869,6 +867,10 @@ repair-strict-parity-summary = { $playlists ->
     [one] { $duplicates } entrée en double retirée
    *[other] { $duplicates } entrées en double retirées
 }
+repair-strict-parity-played-tracks = { $count ->
+    [one] { $count } morceau joué copié
+   *[other] { $count } morceaux joués copiés
+} vers la base qui ne l'avait pas ; { $summary }
 repair-strict-parity-history-synced = { $count ->
     [one] { $count } session d'historique copiée
    *[other] { $count } sessions d'historique copiées

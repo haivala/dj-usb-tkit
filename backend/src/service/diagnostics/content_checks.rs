@@ -102,7 +102,7 @@ pub(crate) fn diagnose_contents_integrity_db_only(
     edb_indexed_count: Option<usize>,
     pdb_only_count: usize,
     edb_only_count: usize,
-    history_only_count: usize,
+    played_tracks_one_db: usize,
 ) -> DiagSection {
     let mut checks = Vec::new();
 
@@ -151,8 +151,8 @@ pub(crate) fn diagnose_contents_integrity_db_only(
             tr::diagnostics_check_path_agreement_edb_only,
         ),
         (
-            history_only_count,
-            tr::diagnostics_check_path_agreement_history_only,
+            played_tracks_one_db,
+            tr::diagnostics_check_path_agreement_played_tracks,
         ),
     ]
     .into_iter()
@@ -164,14 +164,11 @@ pub(crate) fn diagnose_contents_integrity_db_only(
     } else {
         super::pdb_integrity::join_rendered(&parts, "; ")
     };
-    let mut agreement = DiagCheck::new(
+    let agreement = DiagCheck::new(
         tr::diagnostics_check_path_agreement(),
         disagreement_status,
         disagreement_detail,
     );
-    if history_only_count > 0 {
-        agreement = agreement.with_link("event-log");
-    }
     checks.push(agreement);
 
     let status = DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
