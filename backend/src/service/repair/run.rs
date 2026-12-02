@@ -1529,7 +1529,8 @@ impl BackendService {
                 // A track in a history playlist is never removed, even when
                 // its file is gone: the history is the record of what was
                 // played. Listed for the user instead.
-                let history_keys = missing_audio_history_keys(parsed, edb_conn.as_ref());
+                let history_keys =
+                    crate::service::usb::history::played_track_path_keys(parsed, edb_conn.as_ref());
                 let (in_history, removable): (Vec<String>, Vec<String>) = missing_audio_paths
                     .drain(..)
                     .partition(|p| history_keys.contains(&audio_path_key(p)));

@@ -134,9 +134,7 @@ fn match_moved_audio_does_not_relink_across_encodings() {
 }
 use crate::edb::ExportDbPlaylist;
 use crate::models::{DiagStatus, UsbParityPlaylistDetail};
-use crate::pdb_reader::{
-    ParsedPdb, PdbHistoryEntryRow, PdbPlaylistTreeRow, PdbTrackRow,
-};
+use crate::pdb_reader::{ParsedPdb, PdbHistoryEntryRow, PdbPlaylistTreeRow, PdbTrackRow};
 use crate::service::anlz::read_beatgrid_tempo_from_anlz;
 use crate::service::export_helpers::inspect_pdb_columns_playlist_order;
 use tempfile::tempdir;
@@ -2054,7 +2052,7 @@ fn history_test_track(id: u32, path: &str) -> PdbTrackRow {
 }
 
 #[test]
-fn missing_audio_history_keys_cover_pdb_history_tracks_only() {
+fn played_track_path_keys_cover_pdb_history_tracks_only() {
     let parsed = ParsedPdb {
         tracks: vec![
             history_test_track(1, "/Contents/Artist/Played.mp3"),
@@ -2068,7 +2066,7 @@ fn missing_audio_history_keys_cover_pdb_history_tracks_only() {
         }],
         ..ParsedPdb::default()
     };
-    let keys = missing_audio_history_keys(&parsed, None);
+    let keys = crate::service::usb::history::played_track_path_keys(&parsed, None);
     assert!(keys.contains(&audio_path_key("/Contents/ARTIST/Played.mp3")));
     assert!(!keys.contains(&audio_path_key("/Contents/Artist/Never Played.mp3")));
 }
@@ -3189,7 +3187,10 @@ fn history_session_appends_on_fresh_pages_like_a_cdj() {
         .filter(|row| row.source_table == 11)
         .map(|row| (row.id, row.name.clone()))
         .collect::<Vec<_>>();
-    assert_eq!(names, [(1, "HISTORY 001".into()), (2, "HISTORY 002".into())]);
+    assert_eq!(
+        names,
+        [(1, "HISTORY 001".into()), (2, "HISTORY 002".into())]
+    );
     let entries = parsed
         .history_entries
         .iter()

@@ -6583,6 +6583,23 @@ fn export_mirror_reexport_keeps_reused_analysis_and_artwork_files() {
 /// only ever checked bare row/file presence for the history-protected track).
 #[test]
 fn export_mirror_prune_keeps_history_protected_track_full_shape() {
+    assert_mirror_prune_keeps_history_protected_track_full_shape(HistoryDb::Pdb);
+}
+
+/// The same with the session only in the eDB, as a player writes it on some
+/// sticks: a track in either database's history stays.
+#[test]
+fn export_mirror_prune_keeps_edb_history_track_full_shape() {
+    assert_mirror_prune_keeps_history_protected_track_full_shape(HistoryDb::Edb);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HistoryDb {
+    Pdb,
+    Edb,
+}
+
+fn assert_mirror_prune_keeps_history_protected_track_full_shape(history_db: HistoryDb) {
     let root = tempdir().expect("temp root");
     let media = root.path().join("media");
     let usb = root.path().join("usb");
@@ -6780,7 +6797,25 @@ fn export_mirror_prune_keeps_history_protected_track_full_shape() {
 
     // Inject a device play-history entry for Beta, then drop Beta (history-
     // protected) and Gamma (plain removal) from the playlist. Alpha stays.
-    common::append_history_to_pdb(&pdb_path, 1, &[history_shape.pdb_id]);
+    match history_db {
+        HistoryDb::Pdb => common::append_history_to_pdb(&pdb_path, 1, &[history_shape.pdb_id]),
+        HistoryDb::Edb => {
+            open_edb(&edb_path)
+                .execute(
+                    "INSERT INTO history(history_id, sequenceNo, name, attribute, history_id_parent) \
+                     VALUES (1, 0, 'HISTORY 001', 0, 0)",
+                    [],
+                )
+                .expect("seed eDB history session");
+            open_edb(&edb_path)
+                .execute(
+                    "INSERT INTO history_content(history_id, content_id, sequenceNo) \
+                     SELECT 1, content_id, 1 FROM content WHERE path = ?1",
+                    [&history_shape.file_path],
+                )
+                .expect("seed eDB history entry");
+        }
+    }
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_id.clone(),
@@ -6830,21 +6865,23 @@ fn export_mirror_prune_keeps_history_protected_track_full_shape() {
             .is_some_and(|p| usb.join(p.trim_start_matches('/')) == history_shape.artwork_file),
         "history-protected track's PDB artwork row was tombstoned"
     );
-    assert!(
-        parsed
-            .history_entries
-            .iter()
-            .any(|h| h.track_id == Some(history_shape.pdb_id)),
-        "the injected history entry no longer resolves to the track after the in-place \
-         tombstone + sentinel-btree rebuild"
-    );
-    assert!(
-        parsed
-            .history_playlists
-            .iter()
-            .any(|hp| hp.name == "HISTORY 1"),
-        "the history playlist row disappeared from the PDB after the mirror export"
-    );
+    if history_db == HistoryDb::Pdb {
+        assert!(
+            parsed
+                .history_entries
+                .iter()
+                .any(|h| h.track_id == Some(history_shape.pdb_id)),
+            "the injected history entry no longer resolves to the track after the in-place \
+             tombstone + sentinel-btree rebuild"
+        );
+        assert!(
+            parsed
+                .history_playlists
+                .iter()
+                .any(|hp| hp.name == "HISTORY 1"),
+            "the history playlist row disappeared from the PDB after the mirror export"
+        );
+    }
     for f in &history_shape.analysis_files {
         assert!(
             f.exists(),

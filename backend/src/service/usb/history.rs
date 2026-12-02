@@ -22,6 +22,38 @@ use chrono::NaiveDate;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+/// `audio_path_key`s of the tracks in a play history: the PDB's history
+/// entries and the eDB's `history_content` rows, both databases always. A
+/// track in either history is never removed, whatever removes tracks.
+pub(crate) fn played_track_path_keys(
+    parsed: &ParsedPdb,
+    edb_conn: Option<&rusqlite::Connection>,
+) -> HashSet<String> {
+    use crate::service::diagnostics::audio_path_key;
+    let history_ids = parsed
+        .history_entries
+        .iter()
+        .filter_map(|e| e.track_id)
+        .collect::<HashSet<_>>();
+    let mut keys = parsed
+        .tracks
+        .iter()
+        .filter(|t| history_ids.contains(&t.id))
+        .map(|t| audio_path_key(&t.track_file_path))
+        .collect::<HashSet<_>>();
+    if let Some(conn) = edb_conn
+        && crate::edb::table_exists(conn, "history_content")
+        && crate::edb::table_exists(conn, "content")
+        && let Ok(mut stmt) = conn.prepare(
+            "SELECT c.path FROM history_content hc JOIN content c ON c.content_id = hc.content_id WHERE c.path IS NOT NULL",
+        )
+        && let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0))
+    {
+        keys.extend(rows.flatten().map(|p| audio_path_key(&p)));
+    }
+    keys
+}
+
 pub(crate) fn select_history_rows(
     playlists: &[PdbHistoryPlaylistRow],
     entries: &[PdbHistoryEntryRow],
@@ -219,8 +251,7 @@ pub(super) fn merge_history_sessions(
         .filter_map(|number| {
             let (p, e) = (pdb.remove(&number), edb.remove(&number));
             let in_both = p.is_some() && e.is_some();
-            let source =
-                history_session_source(p.as_ref(), e.as_ref(), |s| !s.tracks.is_empty())?;
+            let source = history_session_source(p.as_ref(), e.as_ref(), |s| !s.tracks.is_empty())?;
             let picked = match source {
                 HistoryDb::Pdb => p?,
                 HistoryDb::Edb => e?,

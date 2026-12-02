@@ -3885,6 +3885,61 @@ fn engine_db_export_merges_the_pdb_and_the_edb() {
     assert!(exported.contains(&"Only In The eDB".to_string()));
 }
 
+/// On a stick with both databases, a track only the eDB's play history holds
+/// (a session the player wrote to the eDB alone) stays when its playlist is
+/// removed: the audio, the PDB row and the eDB row the history points at.
+#[test]
+fn removing_a_playlist_keeps_a_track_only_the_edb_history_holds() {
+    let root = tempdir().expect("temp root");
+    let (backend, _data_dir, usb, _track_id, _playlist_id) =
+        export_one_track_with_cues(root.path(), Vec::new());
+    open_usb_edb(&usb)
+        .execute_batch(
+            "INSERT INTO history (history_id, sequenceNo, name, attribute, history_id_parent)
+               VALUES (1, 1, 'HISTORY 001', 0, 0);
+             INSERT INTO history_content (history_id, content_id, sequenceNo)
+               SELECT 1, content_id, 1 FROM content;",
+        )
+        .expect("seed eDB history");
+    let selected = backend.select_usb(SelectUsbRequest {
+        path: usb.to_string_lossy().to_string(),
+    });
+    assert!(selected.ok, "select failed: {selected:?}");
+    assert!(
+        parse_pdb(&pdb_path(&usb))
+            .expect("parse PDB")
+            .history_entries
+            .iter()
+            .all(|row| row.source_table != 12),
+        "the PDB has no history of its own"
+    );
+    let track = first_usb_playlist_track(&backend, &usb);
+    let media = track.usb_media_path.clone().expect("media path");
+    let ext = only_exported_ext(&usb);
+
+    let removed = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
+        usb_root: Some(usb.to_string_lossy().to_string()),
+        playlist_id: None,
+        playlist_name: "USB Cue Edit".to_string(),
+    });
+    assert!(removed.ok, "removal failed: {removed:?}");
+    let data = removed.data.expect("data");
+    assert_eq!((data.tracks_removed, data.tracks_kept_shared), (0, 1));
+    assert!(usb.join(media.trim_start_matches('/')).is_file());
+    assert!(ext.is_file(), "its analysis stays");
+    assert_eq!(parse_pdb(&pdb_path(&usb)).expect("parse PDB").tracks.len(), 1);
+    let (content, dangling): (i64, i64) = open_usb_edb(&usb)
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM content), \
+             (SELECT COUNT(*) FROM history_content hc \
+              WHERE NOT EXISTS (SELECT 1 FROM content c WHERE c.content_id = hc.content_id))",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("count content");
+    assert_eq!((content, dangling), (1, 0));
+}
+
 #[test]
 fn removing_a_playlist_from_an_edb_only_stick_removes_its_own_tracks() {
     let root = tempdir().expect("temp root");

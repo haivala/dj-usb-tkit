@@ -54,9 +54,12 @@ impl TrackIdMap {
             .iter()
             .map(|t| (t.id, t.track_file_path.clone()))
             .collect::<Vec<_>>();
-        let mut stmt = conn.prepare("SELECT content_id, path FROM content WHERE path IS NOT NULL")?;
+        let mut stmt =
+            conn.prepare("SELECT content_id, path FROM content WHERE path IS NOT NULL")?;
         let edb_paths = stmt
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
             .filter_map(|row| row.ok())
             .filter_map(|(id, path)| Some((u32::try_from(id).ok()?, path)))
             .collect::<Vec<_>>();

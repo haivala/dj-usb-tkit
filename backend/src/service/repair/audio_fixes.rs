@@ -95,37 +95,6 @@ fn folder_match_key(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `audio_path_key`s of the tracks in a history playlist: the PDB's history
-/// entries and the eDB's `history_content` rows. Their tracks are never
-/// removed by `remove_missing_audio_references`.
-pub(super) fn missing_audio_history_keys(
-    parsed: &ParsedPdb,
-    edb_conn: Option<&rusqlite::Connection>,
-) -> HashSet<String> {
-    let history_ids = parsed
-        .history_entries
-        .iter()
-        .filter_map(|e| e.track_id)
-        .collect::<HashSet<_>>();
-    let mut keys = parsed
-        .tracks
-        .iter()
-        .filter(|t| history_ids.contains(&t.id))
-        .map(|t| audio_path_key(&t.track_file_path))
-        .collect::<HashSet<_>>();
-    if let Some(conn) = edb_conn
-        && table_exists(conn, "history_content")
-        && table_exists(conn, "content")
-        && let Ok(mut stmt) = conn.prepare(
-            "SELECT c.path FROM history_content hc JOIN content c ON c.content_id = hc.content_id WHERE c.path IS NOT NULL",
-        )
-        && let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0))
-    {
-        keys.extend(rows.flatten().map(|p| audio_path_key(&p)));
-    }
-    keys
-}
-
 /// The `unindexed` files that are copies of an `indexed` on-disk file in the
 /// same folder: same size, then same bytes. Only same-size files are read.
 pub(super) fn find_duplicate_audio_copies(

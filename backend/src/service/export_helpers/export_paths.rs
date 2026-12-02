@@ -783,21 +783,29 @@ pub fn filter_prunable_stale_paths_for_playlist(
             }
         }
 
-        let sql = if table_exists(&conn, "image") {
-            r#"
-                SELECT pc.playlist_id, c.path, c.analysisDataFilePath, img.path
-                FROM playlist_content pc
-                JOIN content c ON c.content_id = pc.content_id
-                LEFT JOIN image img ON img.image_id = c.image_id
-                "#
+        let image = if table_exists(&conn, "image") {
+            (
+                "img.path",
+                "LEFT JOIN image img ON img.image_id = c.image_id",
+            )
         } else {
-            r#"
-                SELECT pc.playlist_id, c.path, c.analysisDataFilePath, NULL AS image_path
-                FROM playlist_content pc
-                JOIN content c ON c.content_id = pc.content_id
-                "#
+            ("NULL", "")
         };
-        let mut stmt = conn.prepare(sql)?;
+        let mut sql = format!(
+            "SELECT pc.playlist_id, c.path, c.analysisDataFilePath, {} \
+             FROM playlist_content pc JOIN content c ON c.content_id = pc.content_id {}",
+            image.0, image.1
+        );
+        // A track in the eDB's play history stays, like the PDB's below
+        // (-1: in no playlist, so never the one being mirrored).
+        if table_exists(&conn, "history_content") {
+            sql.push_str(&format!(
+                " UNION ALL SELECT -1, c.path, c.analysisDataFilePath, {} \
+                 FROM history_content hc JOIN content c ON c.content_id = hc.content_id {}",
+                image.0, image.1
+            ));
+        }
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([], |row| {
             Ok((
                 row.get::<_, i64>(0)?,

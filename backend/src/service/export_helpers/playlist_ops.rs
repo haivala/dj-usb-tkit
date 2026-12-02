@@ -321,14 +321,23 @@ pub fn remove_playlist_and_tracks_from_pdb_in(
         .filter(|e| target_track_ids.contains(&e.track_id))
         .map(|e| e.track_id)
         .collect();
-    // Also protect tracks referenced by history entries
-    for he in &parsed.history_entries {
-        if let Some(tid) = he.track_id
-            && target_track_ids.contains(&tid)
-        {
-            shared_track_ids.insert(tid);
-        }
-    }
+    // A track in either database's play history stays.
+    let played = crate::service::usb::history::played_track_path_keys(
+        &parsed,
+        session.edb()?.map(|conn| &*conn),
+    );
+    shared_track_ids.extend(
+        parsed
+            .tracks
+            .iter()
+            .filter(|t| target_track_ids.contains(&t.id))
+            .filter(|t| {
+                played.contains(&crate::service::diagnostics::audio_path_key(
+                    &t.track_file_path,
+                ))
+            })
+            .map(|t| t.id),
+    );
     let exclusive_track_ids: HashSet<u32> = target_track_ids
         .difference(&shared_track_ids)
         .copied()
@@ -543,11 +552,25 @@ pub fn remove_orphaned_dropped_tracks_from_dbs(
     // target playlist's entries are exactly the manifest, so a dropped track
     // that is still a member of another playlist (or in history) shows up here
     // and is left alone.
+    let played = crate::service::usb::history::played_track_path_keys(
+        &parsed,
+        session.edb()?.map(|conn| &*conn),
+    );
     let referenced_track_ids: HashSet<u32> = parsed
         .playlist_entries
         .iter()
         .map(|e| e.track_id)
-        .chain(parsed.history_entries.iter().filter_map(|h| h.track_id))
+        .chain(
+            parsed
+                .tracks
+                .iter()
+                .filter(|t| {
+                    played.contains(&crate::service::diagnostics::audio_path_key(
+                        &t.track_file_path,
+                    ))
+                })
+                .map(|t| t.id),
+        )
         .collect();
 
     let orphan_tracks: Vec<_> = parsed
@@ -592,22 +615,31 @@ pub fn remove_orphaned_dropped_tracks_from_dbs(
             .filter_map(|row| row.content_id)
             .collect::<Vec<i64>>();
         let has_playlist_content = table_exists(conn, "playlist_content");
-        for content_id in &to_delete {
+        let has_history_content = table_exists(conn, "history_content");
+        'rows: for content_id in &to_delete {
             // Never delete a content row still linked to any playlist. The
             // mirror write only unlinks dropped tracks from the target
             // playlist and never touches others, so this should not fire —
             // it is a guard against a path-normalisation mismatch with the
             // PDB-side check above.
-            if has_playlist_content {
-                let still_linked: Option<i64> = conn
-                    .query_row(
-                        "SELECT 1 FROM playlist_content WHERE content_id = ?1 LIMIT 1",
-                        params![content_id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if still_linked.is_some() {
-                    continue;
+            for (present, sql) in [
+                (
+                    has_playlist_content,
+                    "SELECT 1 FROM playlist_content WHERE content_id = ?1 LIMIT 1",
+                ),
+                // A played track stays, like the PDB's above.
+                (
+                    has_history_content,
+                    "SELECT 1 FROM history_content WHERE content_id = ?1 LIMIT 1",
+                ),
+            ] {
+                if present
+                    && conn
+                        .query_row(sql, params![content_id], |row| row.get::<_, i64>(0))
+                        .optional()?
+                        .is_some()
+                {
+                    continue 'rows;
                 }
             }
             result.removed_edb_content += conn.execute(

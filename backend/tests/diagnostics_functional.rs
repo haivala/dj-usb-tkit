@@ -8120,7 +8120,10 @@ fn repair_syncs_play_history_both_ways() {
         conn.execute_batch("DELETE FROM history_content; DELETE FROM history;")
             .expect("drop eDB history");
     }
-    assert_eq!(history_fix_ids(&preview_repair(&backend, &usb)), ["sync_play_history"]);
+    assert_eq!(
+        history_fix_ids(&preview_repair(&backend, &usb)),
+        ["sync_play_history"]
+    );
     let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
         fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
@@ -8204,7 +8207,10 @@ fn assert_rebuild_copies_history(file_name: &str) {
 
     let after = usb_history_sessions(&backend, &usb);
     assert_eq!(after.len(), 1, "{after:?}");
-    assert!(after[0].2, "the session should be in both databases: {after:?}");
+    assert!(
+        after[0].2,
+        "the session should be in both databases: {after:?}"
+    );
     assert_eq!(after[0].0, "HISTORY 001");
     assert_eq!(after[0].3, before[0].3);
     let again = preview_repair(&backend, &usb);
