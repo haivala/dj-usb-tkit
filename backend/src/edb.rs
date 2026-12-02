@@ -313,7 +313,19 @@ pub fn open_edb(path: &Path, warnings: &mut Vec<WarningEntry>) -> Option<rusqlit
 /// an eDB as [`open_edb`] unlocks it, else a rekordbox `master.db` with its
 /// key, else with the key in the `USB_DB_KEY` environment variable.
 pub fn open_rekordbox_db_for_tools(path: &Path) -> Result<rusqlite::Connection, String> {
-    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    open_rekordbox_db_for_tools_with(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
+
+/// [`open_rekordbox_db_for_tools`], read-write: for `sqlcipher_query`, whose
+/// statements may change the database.
+pub fn open_rekordbox_db_for_tools_rw(path: &Path) -> Result<rusqlite::Connection, String> {
+    open_rekordbox_db_for_tools_with(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+}
+
+fn open_rekordbox_db_for_tools_with(
+    path: &Path,
+    flags: rusqlite::OpenFlags,
+) -> Result<rusqlite::Connection, String> {
     if !path.is_file() {
         return Err(format!("{} is not a file", path.display()));
     }

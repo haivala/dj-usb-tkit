@@ -8444,3 +8444,87 @@ fn history_sync_copies_a_played_track_only_the_edb_has() {
     );
     assert_no_pdb_structural_repairs(&backend, &usb);
 }
+
+/// A FLAC played track only the eDB has, whose analysis lacks the FLAC seek
+/// data: the preview offers the seek data for it, since the history sync
+/// copies it to the PDB first, and one pass leaves nothing to fix.
+#[test]
+fn copied_flac_played_track_gets_seek_data_in_the_same_pass() {
+    use backend::service::anlz::{build_anlz_dat_file, build_anlz_ext_file};
+
+    let (_root, backend, usb, _target, _control) = setup_two_playlist_fixture([
+        "formats/track_format_flac.flac",
+        "formats/track_format_flac.flac",
+    ]);
+    let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
+    let conn = open_edb(&edb_path);
+    let (source_id, source_path): (i64, String) = conn
+        .query_row(
+            "SELECT content_id, path FROM content ORDER BY content_id LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("a track");
+    let played_path = format!(
+        "{}/Played Only.flac",
+        source_path.rsplit_once('/').expect("folder").0
+    );
+    fs::copy(
+        usb.join(source_path.trim_start_matches('/')),
+        usb.join(played_path.trim_start_matches('/')),
+    )
+    .expect("copy audio");
+    // Its own analysis, without the FLAC seek data.
+    let anlz_rel = "/PIONEER/USBANLZ/P0FF/0000F001/ANLZ0000.DAT";
+    let dat_path = usb.join(anlz_rel.trim_start_matches('/'));
+    fs::create_dir_all(dat_path.parent().expect("bundle dir")).expect("bundle dir");
+    let waveform = flat_waveform(400, 128);
+    fs::write(
+        &dat_path,
+        build_anlz_dat_file(&waveform, &played_path, Some(120.0), 200_000, None, &[]),
+    )
+    .expect("write DAT");
+    fs::write(
+        dat_path.with_extension("EXT"),
+        build_anlz_ext_file(&waveform, &played_path, Some(120.0), 200_000, None, &[]),
+    )
+    .expect("write EXT");
+    conn.execute_batch(&format!(
+        "CREATE TEMP TABLE played AS SELECT * FROM content WHERE content_id = {source_id};
+         UPDATE played SET content_id = 9001, path = '{played_path}', title = 'Played Only', \
+           analysisDataFilePath = '{anlz_rel}';
+         INSERT INTO content SELECT * FROM played;
+         INSERT INTO history(history_id, sequenceNo, name, attribute, history_id_parent)
+           VALUES (1, 0, 'HISTORY 001', 0, 0);
+         INSERT INTO history_content(history_id, content_id, sequenceNo) VALUES (1, 9001, 1);"
+    ))
+    .expect("seed an eDB-only played FLAC track");
+    drop(conn);
+
+    let preview = repair_all(&backend, &usb);
+    let offered = preview
+        .proposed_fixes
+        .iter()
+        .map(|f| f.id.as_str())
+        .collect::<Vec<_>>();
+    assert!(offered.contains(&"sync_play_history"), "{offered:?}");
+    assert!(
+        offered.contains(&"add_missing_flac_seek_data"),
+        "the copied track's seek data is offered with it: {offered:?}"
+    );
+    let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse PDB");
+    assert!(
+        parsed
+            .tracks
+            .iter()
+            .any(|t| t.track_file_path == played_path),
+        "the played track is in the PDB"
+    );
+    let after = preview_repair(&backend, &usb);
+    assert!(
+        after.proposed_fixes.is_empty(),
+        "one pass should leave nothing to fix: {:?} {:?}",
+        after.proposed_fixes,
+        after.detected_issues
+    );
+}

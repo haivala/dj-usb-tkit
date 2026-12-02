@@ -219,6 +219,32 @@ pub(super) fn apply_edb_history_sync(
     Ok(())
 }
 
+/// `(path, analysisDataFilePath)` of the eDB rows `content_ids`, in their
+/// order; a row without either is left out.
+pub(super) fn edb_track_paths(
+    conn: &rusqlite::Connection,
+    content_ids: &[i64],
+) -> Vec<(String, String)> {
+    let Ok(mut stmt) =
+        conn.prepare("SELECT path, analysisDataFilePath FROM content WHERE content_id = ?1")
+    else {
+        return Vec::new();
+    };
+    content_ids
+        .iter()
+        .filter_map(|id| {
+            stmt.query_row(params![id], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            })
+            .ok()
+        })
+        .filter_map(|(path, analysis)| Some((path?, analysis?)))
+        .collect()
+}
+
 /// What [`sync_play_history_in_session`] wrote.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct HistorySyncWritten {

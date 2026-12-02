@@ -943,13 +943,45 @@ impl BackendService {
         // apply. A file the apply had to skip is remembered (`SeekSkipMemory`)
         // and listed as unsupported instead of offered again.
         let seek_skips = SeekSkipMemory::open(&self.db.data_dir(), &usb_root);
+        // Played tracks only one database has: the history sync copies them
+        // (needs both databases). The eDB's go to the PDB before the FLAC
+        // seek data is added, so their seek data is found here too.
+        let unshared_played = match (
+            parsed_pdb.as_ref().filter(|_| staged_pdb_path.is_some()),
+            edb_conn.as_ref(),
+        ) {
+            (Some(parsed), Some(conn)) => {
+                crate::service::usb::history::unshared_played_tracks(parsed, conn)
+                    .unwrap_or_default()
+            }
+            _ => Default::default(),
+        };
+        let played_into_pdb = edb_conn
+            .as_ref()
+            .map(|conn| edb_track_paths(conn, &unshared_played.edb))
+            .unwrap_or_default();
         let missing_seek_data: Vec<(SeekFormat, Vec<MissingSeekData>)> =
             [SeekFormat::Mp3, SeekFormat::Flac]
                 .into_iter()
                 .map(|format| {
+                    let copied: &[(String, String)] = if format == SeekFormat::Flac {
+                        &played_into_pdb
+                    } else {
+                        &[]
+                    };
                     let missing = parsed_pdb
                         .as_ref()
-                        .map(|parsed| detect_missing_seek_data(&usb_root, parsed, format))
+                        .map(|parsed| {
+                            detect_missing_seek_data_of(
+                                &usb_root,
+                                parsed
+                                    .tracks
+                                    .iter()
+                                    .map(|t| (t.track_file_path.as_str(), t.anlz_path.as_str()))
+                                    .chain(copied.iter().map(|(a, b)| (a.as_str(), b.as_str()))),
+                                format,
+                            )
+                        })
                         .unwrap_or_default();
                     let (fixable, unfixable) =
                         partition_remembered_seek_skips(missing, &seek_skips);
@@ -1668,14 +1700,9 @@ impl BackendService {
         if let Some(parsed) = parsed_pdb.as_ref().filter(|_| staged_pdb_path.is_some())
             && let Some(conn) = edb_conn.as_ref()
         {
-            match plan_history_sync(parsed, conn).and_then(|plan| {
-                crate::service::usb::history::unshared_played_tracks(parsed, conn)
-                    .map(|played| (plan, played.len()))
-            }) {
-                Ok((plan, played)) => {
-                    history_sync = plan;
-                    unshared_played_tracks = played;
-                }
+            unshared_played_tracks = unshared_played.len();
+            match plan_history_sync(parsed, conn) {
+                Ok(plan) => history_sync = plan,
                 Err(err) => detected_issues.push(format!(
                     "play history could not be compared: {}",
                     err.english()
@@ -2717,6 +2744,34 @@ impl BackendService {
             progress.finish();
         }
 
+        let history_selected = selected.contains(SYNC_HISTORY_FIX_ID);
+        let history_found = unshared_played_tracks > 0
+            || !history_sync.pdb.is_empty()
+            || !history_sync.edb.is_empty();
+        if history_selected && history_found {
+            progress.start(&tr::repair_fix_history_sync());
+            // Planned again on the databases as the earlier fixes in this
+            // pass left them: they may have merged or removed tracks.
+            let written = pdb.on_file(|| sync_play_history_in_session(usb_root, &mut session));
+            match written {
+                Ok(written) => outcomes.applied(
+                    tr::repair_fix_history_sync(),
+                    Detail::File(format!(
+                        "played tracks copied {}, sessions written {}",
+                        written.tracks, written.sessions
+                    )),
+                ),
+                Err(err) => outcomes.failed(tr::repair_fix_history_sync(), &err),
+            }
+            progress.finish();
+        } else if history_selected {
+            outcomes.nothing_to_apply(tr::repair_fix_history_sync());
+        } else if history_found {
+            outcomes.not_selected(tr::repair_fix_history_sync());
+        }
+
+        // After the history sync: the played tracks it copied to the PDB get
+        // their seek data in the same pass.
         for (format, missing) in &missing_seek_data {
             let selected_format = selected.contains(format.fix_id());
             let found = !missing.is_empty();
@@ -2750,32 +2805,6 @@ impl BackendService {
             if selected_format && found {
                 progress.finish();
             }
-        }
-
-        let history_selected = selected.contains(SYNC_HISTORY_FIX_ID);
-        let history_found = unshared_played_tracks > 0
-            || !history_sync.pdb.is_empty()
-            || !history_sync.edb.is_empty();
-        if history_selected && history_found {
-            progress.start(&tr::repair_fix_history_sync());
-            // Planned again on the databases as the earlier fixes in this
-            // pass left them: they may have merged or removed tracks.
-            let written = pdb.on_file(|| sync_play_history_in_session(usb_root, &mut session));
-            match written {
-                Ok(written) => outcomes.applied(
-                    tr::repair_fix_history_sync(),
-                    Detail::File(format!(
-                        "played tracks copied {}, sessions written {}",
-                        written.tracks, written.sessions
-                    )),
-                ),
-                Err(err) => outcomes.failed(tr::repair_fix_history_sync(), &err),
-            }
-            progress.finish();
-        } else if history_selected {
-            outcomes.nothing_to_apply(tr::repair_fix_history_sync());
-        } else if history_found {
-            outcomes.not_selected(tr::repair_fix_history_sync());
         }
 
         // All selected fixes above changed only the staged copies (see

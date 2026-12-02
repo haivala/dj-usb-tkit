@@ -39,8 +39,9 @@
 
 ## Unreleased
 
-- **New feature:** Repair keeps the play history the same in the PDB and the eDB: a session only one of them has, or has differently, is copied to the other, matched by file path, so every player shows the same History. Tracks are linked by file path, so sessions a player wrote to the eDB with the PDB's track numbers, which made the eDB's history list the wrong tracks, are rewritten too. This runs with the other fixes instead of being an optional fix that only copied the PDB's history to the eDB. A track played from outside any playlist that only one database has is copied to the other first, so no session leaves it out. When the repair or an export rebuilds a missing PDB or eDB, the rebuilt database gets the other's play history in the same pass.
+- **New feature:** Repair keeps the play history the same in the PDB and the eDB: a session only one of them has, or has differently, is copied to the other, matched by file path, so every player shows the same History. Tracks are linked by file path, so sessions a player wrote to the eDB with the PDB's track numbers, which made the eDB's history list the wrong tracks, are rewritten too. This runs with the other fixes instead of being an optional fix that only copied the PDB's history to the eDB. A track played from outside any playlist that only one database has is copied to the other first, so no session leaves it out, and a FLAC track copied this way gets the seek data rekordbox writes in the same repair. When the repair or an export rebuilds a missing PDB or eDB, the rebuilt database gets the other's play history in the same pass.
 - **Fix:** On a USB with both a PDB and an eDB, removing a playlist or mirror-exporting one deleted a track that was in the eDB's play history but not the PDB's, leaving that history session pointing at a missing track. A track in either database's play history now stays.
+- **Chore:** The `sqlcipher_query` dev tool opens the database read-write, so it can run INSERT and UPDATE statements (several in one argument) on an encrypted eDB as well as queries.
 
 ## 0.7.2
 
