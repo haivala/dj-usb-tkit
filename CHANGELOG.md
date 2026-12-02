@@ -39,6 +39,9 @@
 
 ## Unreleased
 
+- **New feature:** Analysis measures each track's loudness (LUFS) and peak, and the FMT badge's tooltip shows them. Tracks analyzed earlier get them when reanalyzed.
+- **Improvement:** BPM and key detection use stratum-dsp 1.4, which finds a track's tempo more precisely and its key right more often, with stratum's own key settings. Tracks analyzed earlier keep their BPM and key until reanalyzed; the BPM's tooltip says "stratum-v4" for the new analysis.
+
 ## 0.7.3
 
 **Severity:** feature

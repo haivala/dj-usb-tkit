@@ -1534,12 +1534,14 @@ pub(crate) fn row_to_track(
     let bit_depth: Option<u8> = row.get(11)?;
     let bitrate_kbps: Option<u32> = row.get(12)?;
     let wav_extensible_kind: Option<String> = row.get("wav_extensible_kind").unwrap_or(None);
-    let format_compat = format_compat::compute_format_compat(
+    let format_compat = format_compat::compute_track_format_compat(
         format_ext.as_deref(),
         sample_rate_hz,
         bit_depth,
         bitrate_kbps,
         wav_extensible_kind.as_deref(),
+        row.get("loudness_lufs").unwrap_or(None),
+        row.get("peak_dbfs").unwrap_or(None),
     );
 
     let mut track = Track {

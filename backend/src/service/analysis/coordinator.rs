@@ -923,6 +923,8 @@ fn save_result(
                 .filter(|_| local.first_beat_estimated)
                 .map(|v| v as i64),
             local.key_source,
+            local.loudness.map(|l| l.lufs),
+            local.loudness.map(|l| l.peak_dbfs),
         ])?;
     Ok(())
 }

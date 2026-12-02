@@ -48,7 +48,11 @@ analysis keeps (step 1).
    file with no known length gets no waveform
    rather than one stretched to a made-up length; for it, the first 24M
    samples (about 9 minutes at 44.1 kHz, `BPM_KEY_MAX_SAMPLES`) are kept and
-   everything below is picked within them. These bins become rekordbox's waveform chunks (`PWAV`, `PWV2`–
+   everything below is picked within them. The same decode also measures the
+   track's loudness (`LoudnessMeter`): every channel, before the mix to mono,
+   through BS.1770's K-weighting, gated the BS.1770 way into integrated
+   loudness (LUFS), and the largest sample as the peak (dBFS). A file with no
+   known length gets no loudness, since only its start is decoded. These bins become rekordbox's waveform chunks (`PWAV`, `PWV2`–
    `PWV7`) and the track table's small waveform; see `docs/WAVEFORMS.md`.
 4. **The first pieces reach the screen.** As soon as the decode is done the
    row gets its cover (the file's embedded art, else a cover image in its
@@ -87,10 +91,11 @@ analysis keeps (step 1).
    `docs/USB_EXPORT.md`.
 8. **Saved, with where each value came from.** The coordinator saves the
    result in one transaction per track: BPM with `bpm_analyzer` (the engine
-   and its version, such as `stratum-v3` or `essentia`; see "stratum
+   and its version, such as `stratum-v4` or `essentia`; see "stratum
    versions" below), key with `key_source`, first
    beat with `first_beat_ms_source = 'estimated'` when this run placed it,
-   length, cover and the analysis files' path. A kept value keeps its source,
+   length, cover, the analysis files' path, and the loudness and peak
+   (`loudness_lufs`, `peak_dbfs`; the FMT badge's tooltip shows them). A kept value keeps its source,
    so the app always knows whether a value is its own detection, yours or an
    import's. The row then gets its BPM and key.
 
@@ -154,27 +159,24 @@ The key is detected from the strongest rolling 3 minutes of the track, scored
 as its waveform bins complete by their unscaled mid-band energy
 (`KEY_WINDOW_SECS`), where
 the harmony sits, rather than from intros, breakdowns or drum-only parts; a
-shorter track is used whole. Its key settings (`stratum_key_config`) were
-chosen with the opt-in `key_sweep` test on two sets of annotated keys:
-Temperley's key profiles, multi-scale voting, a bass-band blend, tuning
-compensation and a peak-based pitch profile. stratum's spectrogram time
-smoothing and harmonic mask are off: they took most of its key time without
-making the key more often right. The vendored stratum's
-`analyze_key` skips its onset, tempo and beat-tracking steps, and
-`analyze_bpm` its key step (`backend/vendor/stratum-dsp/VENDORED.md`).
+shorter track is used whole. The key settings are stratum's own: the opt-in
+`key_sweep` test, run on two sets of annotated keys, found no change to them
+that finds the right key more often on both. stratum's `analyze_key` skips its onset,
+tempo and beat-tracking steps, and `analyze_bpm` its key step.
 
 #### stratum versions
 
 A detected BPM is stored with the engine and the version of these steps in
 `bpm_analyzer`, and a detected key with the same in `key_source`. The BPM's
-tooltip shows it ("Analyzed with: stratum-v3"), and it tells which tracks an
+tooltip shows it ("Analyzed with: stratum-v4"), and it tells which tracks an
 analysis change leaves behind:
 
 | Value | Written by | What it is |
 | --- | --- | --- |
 | `stratum` | up to 0.3.3 | stratum's raw whole-BPM estimate, no refinement. On the first start of 0.7.0 these tracks lose their analysis and show as needing it (`0.6.7-stratum-v1-analysis`, `docs/APP_DATA_MODEL.md`) |
 | `stratum-v2` | 0.3.4 to 0.6.6 | the refinement above with the 3/2, 3/4, 2/3 and 4/3 tempo family, the precise tempo search and the first beat placed from the onsets |
-| `stratum-v3` | 0.7.0 on | `stratum-v2` plus the 5/4 and 4/5 relatives in the tempo family, which change the BPM of tracks stratum answered 5:4 off, and the key from the strongest 3 minutes ("Stratum key"). A `stratum-v2` track keeps its BPM and key until it's reanalyzed |
+| `stratum-v3` | 0.7.0 to 0.7.3 | `stratum-v2` plus the 5/4 and 4/5 relatives in the tempo family, which change the BPM of tracks stratum answered 5:4 off, and the key from the strongest 3 minutes ("Stratum key"). A `stratum-v2` track keeps its BPM and key until it's reanalyzed |
+| `stratum-v4` | 0.7.4 on | `stratum-v3`'s steps on stratum-dsp 1.4 from crates.io instead of the vendored 1.0.0, whose raw BPM is far more precise and whose key detection was reworked, with stratum's own key settings. A `stratum-v3` track keeps its BPM and key until it's reanalyzed |
 
 #### stratum speed by version
 

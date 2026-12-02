@@ -275,6 +275,8 @@ impl Db {
         ensure_tracks_column(&conn, "release_date_source", "TEXT")?;
         ensure_tracks_column(&conn, "file_created_at", "INTEGER")?;
         ensure_tracks_column(&conn, "cue_source", "TEXT")?;
+        ensure_tracks_column(&conn, "loudness_lufs", "REAL")?;
+        ensure_tracks_column(&conn, "peak_dbfs", "REAL")?;
         ensure_playlists_column(&conn, "last_exported_at", "TEXT")?;
         ensure_playlists_column(&conn, "last_exported_usb_root", "TEXT")?;
         ensure_playlists_column(&conn, "last_exported_track_count", "INTEGER")?;
@@ -338,6 +340,8 @@ const ALLOWED_TRACK_COLUMNS: &[&str] = &[
     "release_date_source",
     "file_created_at",
     "cue_source",
+    "loudness_lufs",
+    "peak_dbfs",
 ];
 const ALLOWED_PLAYLIST_COLUMNS: &[&str] = &[
     "last_exported_at",

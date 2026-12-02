@@ -10,6 +10,7 @@ pub mod essentia_runtime;
 pub mod i18n;
 pub mod job_conflicts;
 pub mod logging;
+mod loudness;
 pub mod metadata;
 pub mod metronome;
 pub mod models;

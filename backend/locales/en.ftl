@@ -1934,6 +1934,11 @@ system-resources = System: { $threads ->
         [one] { $threads } CPU thread
        *[other] { $threads } CPU threads
     }, { $total } RAM, { $available } available
+# The same when the system's memory can't be read.
+system-resources-ram-unknown = System: { $threads ->
+        [one] { $threads } CPU thread
+       *[other] { $threads } CPU threads
+    }, RAM unknown
 # $path: the app's data folder (library database, analysis files, settings).
 system-data-folder = App data folder: { $path }
 
@@ -2419,7 +2424,7 @@ playback-playing = Playing from { $source }: { $track }
 track-table-source-user = Manually set
 track-table-source-mixxx = From Mixxx
 track-table-source-rekordbox = From rekordbox
-# The same, for a BPM or key this app's analysis found. $analyzer: the analyzer's id, such as stratum-v3 or essentia.
+# The same, for a BPM or key this app's analysis found. $analyzer: the analyzer's id, such as stratum-v4 or essentia.
 track-table-source-analyzer = Analyzed with: { $analyzer }
 
 # The FMT badge for a file with no extension.
@@ -2429,6 +2434,9 @@ track-table-format-unknown = Unknown
 track-table-format-sample-rate = { NUMBER($khz) } kHz
 track-table-format-bit-depth = { $bits }-bit
 track-table-format-bitrate = { $kbps } kbps
+# $lufs: the track's integrated loudness. $db: its sample peak, dBFS.
+track-table-format-loudness = { NUMBER($lufs) } LUFS
+track-table-format-peak = peak { NUMBER($db) } dBFS
 
 ## track-row
 

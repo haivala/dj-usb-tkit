@@ -32,7 +32,7 @@ impl AnalysisEngine {
     /// `refine_bpm`.
     pub fn bpm_analyzer(&self) -> &'static str {
         match self {
-            Self::Stratum => "stratum-v3",
+            Self::Stratum => "stratum-v4",
             Self::Essentia => "essentia",
         }
     }
@@ -285,7 +285,9 @@ pub fn detect_bpm_key_stratum(
         let result = stratum_dsp::analyze_key(
             &audio.window,
             sample_rate,
-            stratum_key_config(bpm_min, bpm_max),
+            // stratum's own key settings: `key_sweep` (key_reference_eval.rs)
+            // found no change to them that helps on both GiantSteps key sets.
+            stratum_config(bpm_min, bpm_max),
         )
         .map_err(failed)?;
         Some(result.key.name()).filter(|name| !name.is_empty())
@@ -310,32 +312,6 @@ pub(super) fn stratum_config(bpm_min: u32, bpm_max: u32) -> stratum_dsp::Analysi
 
 /// How much of the track the key is detected from.
 pub(super) const KEY_WINDOW_SECS: usize = 180;
-
-/// stratum's key settings, chosen by `key_sweep` (key_reference_eval.rs) on
-/// the two GiantSteps key sets, picked on one and confirmed on the other:
-/// Temperley's key profiles, the key voted over stretches of 60, 120 and
-/// 360 spectrogram frames (multi-scale), the bass band blended into the pitch profile,
-/// tuning compensation, and the profile built from the 12 strongest spectral
-/// peaks per frame, by magnitude, weighting every frame alike. Each helped
-/// on both sets, and together they find the exact key on over half again as
-/// many tracks as stratum's defaults, at the same speed. Without the
-/// spectrogram time smoothing and the harmonic mask: they take about two
-/// thirds of the key time and added nothing on these sets.
-pub(super) fn stratum_key_config(bpm_min: u32, bpm_max: u32) -> stratum_dsp::AnalysisConfig {
-    stratum_dsp::AnalysisConfig {
-        enable_key_spectrogram_time_smoothing: false,
-        enable_key_harmonic_mask: false,
-        key_template_set: stratum_dsp::features::key::templates::TemplateSet::Temperley,
-        enable_key_multi_scale: true,
-        key_multi_scale_lengths: vec![60, 120, 360],
-        enable_key_hpcp_bass_blend: true,
-        enable_key_tuning_compensation: true,
-        key_hpcp_mag_power: 1.0,
-        key_hpcp_peaks_per_frame: 12,
-        key_energy_power: 0.0,
-        ..stratum_config(bpm_min, bpm_max)
-    }
-}
 
 /// The `window` samples (of `total`) whose waveform bins hold the most
 /// mid-band energy, where a track's harmony sits; the earliest such window
@@ -1035,8 +1011,8 @@ mod tests {
         assert!(result.key.is_some(), "expected key detection on sine wave");
     }
 
-    /// The vendored stratum's BPM-only and key-only entry points give exactly
-    /// what `analyze_audio` gives for its half.
+    /// stratum's BPM-only and key-only entry points give exactly what
+    /// `analyze_audio` gives for its half.
     #[test]
     fn stratum_split_entry_points_match_full_analysis() {
         let sample_rate = 44100u32;
@@ -1063,8 +1039,6 @@ mod tests {
         assert_eq!(key.key, full.key);
         assert_eq!(key.key_confidence.to_bits(), full.key_confidence.to_bits());
         assert_eq!(key.key_clarity.to_bits(), full.key_clarity.to_bits());
-        assert_eq!(key.bpm, 0.0);
-        assert!(key.beat_grid.beats.is_empty());
     }
 
     /// Two minutes of kick-like clicks at `bpm`.

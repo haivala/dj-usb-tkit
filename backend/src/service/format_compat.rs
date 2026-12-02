@@ -118,6 +118,30 @@ pub(crate) fn compute_format_compat(
     bitrate_kbps: Option<u32>,
     wav_extensible_kind: Option<&str>,
 ) -> FormatCompat {
+    compute_track_format_compat(
+        format_ext,
+        sample_rate_hz,
+        bit_depth,
+        bitrate_kbps,
+        wav_extensible_kind,
+        None,
+        None,
+    )
+}
+
+/// `compute_format_compat` for a library track, whose tooltip also gives
+/// the loudness and peak analysis measured, when it has them.
+pub(crate) fn compute_track_format_compat(
+    format_ext: Option<&str>,
+    sample_rate_hz: Option<u32>,
+    bit_depth: Option<u8>,
+    bitrate_kbps: Option<u32>,
+    wav_extensible_kind: Option<&str>,
+    loudness_lufs: Option<f64>,
+    peak_dbfs: Option<f64>,
+) -> FormatCompat {
+    let mut details = format_details(sample_rate_hz, bit_depth, bitrate_kbps);
+    details.extend(loudness_details(loudness_lufs, peak_dbfs));
     format_compat_verdict(
         format_ext,
         sample_rate_hz,
@@ -125,10 +149,19 @@ pub(crate) fn compute_format_compat(
         bitrate_kbps,
         wav_extensible_kind,
     )
-    .with_badge(
-        format_ext,
-        &format_details(sample_rate_hz, bit_depth, bitrate_kbps),
-    )
+    .with_badge(format_ext, &details)
+}
+
+/// The FMT tooltip's loudness parts: `["-8.4 LUFS", "peak -0.3 dBFS"]`.
+fn loudness_details(loudness_lufs: Option<f64>, peak_dbfs: Option<f64>) -> Vec<String> {
+    let mut parts = Vec::new();
+    if let Some(lufs) = loudness_lufs.filter(|v| v.is_finite()) {
+        parts.push(tr::track_table_format_loudness(Num::fixed(lufs, 1)).render());
+    }
+    if let Some(peak) = peak_dbfs.filter(|v| v.is_finite()) {
+        parts.push(tr::track_table_format_peak(Num::fixed(peak, 1)).render());
+    }
+    parts
 }
 
 fn format_compat_verdict(
@@ -324,6 +357,23 @@ mod tests {
 
     // The FMT cell shows these as they are: the badge, and a tooltip of the
     // technical details followed by the warning.
+    #[test]
+    fn a_measured_track_s_tooltip_gives_its_loudness_and_peak() {
+        let measured = compute_track_format_compat(
+            Some("flac"),
+            Some(44_100),
+            Some(16),
+            None,
+            None,
+            Some(-8.43),
+            Some(-0.27),
+        );
+        assert_eq!(
+            measured.tooltip.as_deref(),
+            Some("44.1 kHz · 16-bit · -8.4 LUFS · peak -0.3 dBFS")
+        );
+    }
+
     #[test]
     fn badge_and_tooltip_describe_the_file() {
         let plain = compute_format_compat(Some(" wav "), Some(44_100), Some(16), None, None);

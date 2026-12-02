@@ -157,7 +157,7 @@ pub(crate) const TRACK_COLS: &str = "id, title, artist, album, track_number, bpm
     file_size_bytes, format_ext, sample_rate_hz, bit_depth, bitrate_kbps, duration_ms, \
     artwork_path, waveform_peaks_path, bpm_analyzer, created_at, updated_at, \
     COALESCE(rekordbox_db_source, 0) AS rekordbox_db_source, wav_extensible_kind, tonality_source, \
-    COALESCE(mixxx_db_source, 0) AS mixxx_db_source, release_year, genre";
+    COALESCE(mixxx_db_source, 0) AS mixxx_db_source, release_year, genre, loudness_lufs, peak_dbfs";
 
 type ExistingTrackSnapshot = (
     String,
@@ -444,7 +444,9 @@ impl BackendService {
             .map(|n| n.get())
             .unwrap_or(1)
             .max(1);
-        let mut sys = sysinfo::System::new();
+        let Ok(mut sys) = sysinfo::System::new() else {
+            return crate::i18n::tr::system_resources_ram_unknown(cpu_threads);
+        };
         sys.refresh_memory();
         crate::i18n::tr::system_resources(
             cpu_threads,

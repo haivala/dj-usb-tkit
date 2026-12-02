@@ -246,8 +246,8 @@ mod platform {
 
     pub(super) fn read_drive_layout(usb_root: &Path) -> Option<DriveLayout> {
         let canon = std::fs::canonicalize(usb_root).ok();
-        let disks = sysinfo::Disks::new_with_refreshed_list();
-        let disk = disks.list().iter().find(|disk| {
+        let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
+        let disk = disks.iter().find(|disk| {
             let mount = disk.mount_point();
             mount == usb_root || canon.as_deref().is_some_and(|c| c == mount)
         })?;

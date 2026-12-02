@@ -48,9 +48,9 @@ Included notice files:
 
 The graph is primarily permissive licenses, with some weak-copyleft MPL-2.0 components in the ecosystem. MPL-2.0 dependencies are compatible with this AGPL project when combined as unmodified dependency files in a larger work; keep their notices and source-license terms intact, and keep dependency audits current for every release.
 
-### stratum-dsp (vendored)
+### stratum-dsp
 
-The BPM and key analysis engine, stratum-dsp 1.0.0 (`MIT OR Apache-2.0`, https://github.com/HLLMR/stratum-dsp), is vendored with the app's patches in `backend/vendor/stratum-dsp/` and used in place of the crates.io release through `[patch.crates-io]`. Its `LICENSE-MIT` and `LICENSE-APACHE` stay in that folder; `VENDORED.md` there lists what was changed.
+The BPM and key analysis engine, stratum-dsp (`MIT OR Apache-2.0`, https://github.com/HLLMR-VENTURES/stratum-dsp), is used unmodified from crates.io.
 
 ### LAME MP3 encoder
 

@@ -193,6 +193,8 @@ pub struct LocalAnalysisResult {
     pub artwork_path: Option<String>,
     pub waveform_peaks_path: Option<String>,
     pub waveform_preview: Option<Vec<u8>>,
+    /// Integrated loudness (LUFS) and sample peak (dBFS) of the whole track.
+    pub(crate) loudness: Option<crate::loudness::Loudness>,
 }
 
 // Re-export from anlz module

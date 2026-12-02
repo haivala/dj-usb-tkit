@@ -20,6 +20,7 @@ use super::{
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
+use crate::loudness::{Loudness, LoudnessMeter};
 use crate::models::WarningEntry;
 use image::imageops::FilterType;
 use lofty::file::TaggedFileExt;
@@ -91,6 +92,8 @@ const TRACK_ANALYSIS_UPDATE_SQL: &str = r#"
                     first_beat_ms_source = CASE
                         WHEN ?9 IS NOT NULL THEN 'estimated'
                         ELSE first_beat_ms_source END,
+                    loudness_lufs = COALESCE(?11, loudness_lufs),
+                    peak_dbfs = COALESCE(?12, peak_dbfs),
                     updated_at = ?6
                 WHERE id = ?7
                 "#;
@@ -971,7 +974,7 @@ fn available_system_memory_bytes() -> Option<u64> {
     {
         return Some(parsed);
     }
-    let mut sys = sysinfo::System::new();
+    let mut sys = sysinfo::System::new().ok()?;
     sys.refresh_memory();
     let bytes = sys.available_memory();
     (bytes > 0).then_some(bytes)
@@ -1103,6 +1106,7 @@ fn analyze_local_track_with_updates(
         key: detected_key,
         first_beat_ms,
         first_beat_estimated,
+        loudness,
     } = core;
     // A kept BPM / key wins over the detection, in the DB and in the beat grid
     // written below. `bpm_analyzer` / `key_source` stay unset for a kept value
@@ -1163,6 +1167,7 @@ fn analyze_local_track_with_updates(
         artwork_path: persisted_artwork,
         waveform_peaks_path,
         waveform_preview,
+        loudness,
     })
 }
 
@@ -1255,6 +1260,8 @@ pub(crate) struct CoreAnalysis {
     pub(crate) first_beat_ms: Option<u32>,
     /// Whether this analysis placed the first beat.
     pub(crate) first_beat_estimated: bool,
+    /// The whole track's loudness; see `DecodedForDetection::loudness`.
+    pub(crate) loudness: Option<Loudness>,
 }
 
 /// The analysis pipeline's core, which needs no library: decodes `path`
@@ -1272,6 +1279,7 @@ pub(crate) fn analyze_audio_core(
         audio,
         duration_ms,
         waveform,
+        loudness,
     } = decode_for_detection(path, waveform_detail_bins_for_duration)?;
     // The waveform's detail entries are a time axis: with no known length
     // there is no waveform, rather than one stretched to a made-up length.
@@ -1307,6 +1315,7 @@ pub(crate) fn analyze_audio_core(
         key: detected.key.filter(|_| request.detect_key),
         first_beat_ms,
         first_beat_estimated,
+        loudness,
     })
 }
 
@@ -1717,12 +1726,26 @@ pub(crate) fn decode_audio_mono_chunks(
     path: &Path,
     on_chunk: &mut dyn FnMut(&[f32], u32) -> bool,
 ) -> BackendResult<u32> {
-    let primary_err = match decode_audio_mono_chunks_rodio(path, on_chunk) {
+    decode_audio_mono_chunks_metered(path, None, on_chunk)
+}
+
+/// `decode_audio_mono_chunks`, also handing every frame, all its channels,
+/// to `meter` before the mix to mono.
+pub(crate) fn decode_audio_mono_chunks_metered(
+    path: &Path,
+    mut meter: Option<&mut LoudnessMeter>,
+    on_chunk: &mut dyn FnMut(&[f32], u32) -> bool,
+) -> BackendResult<u32> {
+    let primary_err = match decode_audio_mono_chunks_rodio(path, meter.as_deref_mut(), on_chunk) {
         Ok(rate) => return Ok(rate),
         Err(err) => err,
     };
+    // rodio gave up: the measurement starts over with Symphonia's decode.
+    if let Some(meter) = meter.as_deref_mut() {
+        *meter = LoudnessMeter::default();
+    }
 
-    match decode_audio_mono_chunks_symphonia(path, on_chunk) {
+    match decode_audio_mono_chunks_symphonia(path, meter, on_chunk) {
         Ok(rate) => Ok(rate),
         Err(fallback_err) => Err(BackendError::Internal(format!(
             "decoder error (rodio: {primary_err}; symphonia: {fallback_err})"
@@ -1735,6 +1758,7 @@ const DECODE_CHUNK_FRAMES: usize = 16_384;
 
 fn decode_audio_mono_chunks_rodio(
     path: &Path,
+    mut meter: Option<&mut LoudnessMeter>,
     on_chunk: &mut dyn FnMut(&[f32], u32) -> bool,
 ) -> Result<u32, String> {
     let file = File::open(path).map_err(|err| err.to_string())?;
@@ -1749,10 +1773,19 @@ fn decode_audio_mono_chunks_rodio(
     let inv_channels = 1.0f32 / channels as f32;
     // rodio Decoder yields i16 samples (-32768..32767); normalise to -1.0..1.0.
     let scale = 1.0 / i16::MAX as f32;
+    let mut frame = Vec::<f32>::with_capacity(channels);
     for sample in decoder {
-        acc += sample as f32 * scale;
+        let sample = sample as f32 * scale;
+        acc += sample;
         in_frame += 1;
+        if meter.is_some() {
+            frame.push(sample);
+        }
         if in_frame == channels {
+            if let Some(meter) = meter.as_deref_mut() {
+                meter.push_frame(&frame, sample_rate);
+                frame.clear();
+            }
             chunk.push(acc * inv_channels);
             acc = 0.0;
             in_frame = 0;
@@ -1780,6 +1813,7 @@ fn decode_audio_mono_chunks_rodio(
 
 fn decode_audio_mono_chunks_symphonia(
     path: &Path,
+    mut meter: Option<&mut LoudnessMeter>,
     on_chunk: &mut dyn FnMut(&[f32], u32) -> bool,
 ) -> Result<u32, String> {
     let source =
@@ -1855,6 +1889,11 @@ fn decode_audio_mono_chunks_symphonia(
         };
         sample_buffer_ref.copy_interleaved_ref(decoded);
         let inv_channels = 1.0f32 / channels as f32;
+        if let Some(meter) = meter.as_deref_mut() {
+            for frame in sample_buffer_ref.samples().chunks_exact(channels) {
+                meter.push_frame(frame, sample_rate);
+            }
+        }
 
         chunk.clear();
         chunk.extend(
@@ -2007,6 +2046,9 @@ pub(crate) struct DecodedForDetection {
     /// `bins_for(duration_ms)` bins over the track's length; `None` with no
     /// known length.
     pub(crate) waveform: Option<WaveformData>,
+    /// Measured over the whole track, all channels; `None` with no known
+    /// length (only the start is decoded then) or for silence.
+    pub(crate) loudness: Option<Loudness>,
 }
 
 /// A fixed-size ring of mono samples, returned in playback order.
@@ -2170,6 +2212,7 @@ pub(crate) fn decode_for_detection(
             },
             duration_ms: first.duration_ms,
             waveform: first.waveform,
+            loudness: None,
         });
     };
 
@@ -2182,7 +2225,8 @@ pub(crate) fn decode_for_detection(
     let mut beat_ring: Option<SampleRing> = None;
     let mut beat_tracker: Option<WindowTracker> = None;
     let mut previous_low = 0.0f32;
-    let sample_rate = decode_audio_mono_chunks(path, &mut |chunk, rate| {
+    let mut meter = LoudnessMeter::default();
+    let sample_rate = decode_audio_mono_chunks_metered(path, Some(&mut meter), &mut |chunk, rate| {
         let expected = duration_ms.saturating_mul(u64::from(rate)) / 1000;
         let window = KEY_WINDOW_SECS * rate as usize;
         let ring = ring.get_or_insert_with(|| SampleRing::new(window));
@@ -2236,6 +2280,7 @@ pub(crate) fn decode_for_detection(
         },
         duration_ms: Some(duration_ms),
         waveform,
+        loudness: meter.finish(),
     })
 }
 
@@ -2690,6 +2735,8 @@ mod tests {
               waveform_peaks_path TEXT,
               first_beat_ms INTEGER,
               first_beat_ms_source TEXT,
+              loudness_lufs REAL,
+              peak_dbfs REAL,
               updated_at TEXT NOT NULL
             );
             "#,
@@ -2872,6 +2919,8 @@ mod tests {
                     Option::<String>::None,
                     anchor,
                     Option::<String>::None,
+                    Option::<f64>::None,
+                    Option::<f64>::None,
                 ],
             )
             .expect("persist analysis");
@@ -2906,7 +2955,7 @@ mod tests {
         // A detected key comes with its source; a kept one is written
         // without, as `run_local_analysis` does.
         for (id, key, source) in [
-            ("reanalyzed", "C", Some("stratum-v3")),
+            ("reanalyzed", "C", Some("stratum-v4")),
             ("kept", "Am", None),
         ] {
             conn.execute(
@@ -2922,6 +2971,8 @@ mod tests {
                     Option::<String>::None,
                     Option::<i64>::None,
                     source,
+                    Option::<f64>::None,
+                    Option::<f64>::None,
                 ],
             )
             .expect("persist analysis");
@@ -2936,7 +2987,7 @@ mod tests {
         };
         assert_eq!(
             key("reanalyzed"),
-            ("C".to_string(), "stratum-v3".to_string())
+            ("C".to_string(), "stratum-v4".to_string())
         );
         assert_eq!(key("kept"), ("Am".to_string(), "rekordbox".to_string()));
     }

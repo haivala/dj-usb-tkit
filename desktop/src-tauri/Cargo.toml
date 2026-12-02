@@ -18,4 +18,4 @@ tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-glib = "0.18"
+glib = "0.22"

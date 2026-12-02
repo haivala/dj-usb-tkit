@@ -729,6 +729,22 @@ fn analyze_local_track_waveform_preview_comes_from_anlz_roundtrip() {
         preview.iter().any(|&v| v > 0),
         "waveform preview must have at least one non-zero value"
     );
+
+    // Analysis measured the whole track's loudness; the FMT tooltip gives it.
+    let tooltip = track.format_compat.tooltip.as_deref().unwrap_or("");
+    assert!(
+        tooltip.contains(" LUFS · peak ") && tooltip.ends_with(" dBFS"),
+        "FMT tooltip: {tooltip}"
+    );
+    let (lufs, peak): (f64, f64) = rusqlite::Connection::open(data_dir.join("backend.db"))
+        .expect("open db")
+        .query_row(
+            "SELECT loudness_lufs, peak_dbfs FROM tracks WHERE id = ?1",
+            [&track_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("loudness stored");
+    assert!((-40.0..0.0).contains(&lufs) && lufs < peak && peak <= 0.0, "{lufs} / {peak}");
 }
 
 #[test]

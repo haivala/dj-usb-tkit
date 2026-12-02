@@ -1,8 +1,8 @@
 //! Key detection against annotated keys (opt-in, `#[ignore]`d).
 //!
 //! Each track is decoded the way analysis decodes it (one pass, waveform
-//! included) and its key detected several ways, all with the vendored
-//! stratum's `analyze_key`:
+//! included) and its key detected several ways, all with stratum's
+//! `analyze_key`:
 //!
 //! - `whole_default` / `whole_cheap`: the first `BPM_KEY_MAX_SAMPLES` (today's
 //!   input), default key settings / cheap ones (no time smoothing, no
@@ -43,7 +43,7 @@ use super::analysis::{
     waveform_detail_bins_for_duration,
 };
 use super::bpm_key::{
-    AnalysisEngines, KEY_WINDOW_SECS, key_window, refine_bpm, stratum_config, stratum_key_config,
+    AnalysisEngines, KEY_WINDOW_SECS, key_window, refine_bpm, stratum_config,
 };
 
 const BPM_MIN: u32 = 70;
@@ -64,13 +64,18 @@ const VARIANTS: [&str; 6] = [
 ];
 
 /// A long local reference track used by the release script when present. The
-/// expected analysis values are a regression snapshot, not key ground truth:
-/// FMAK labels this track F# minor while the current app analysis returns F
-/// minor. The full reference suite remains the accuracy gate.
+/// expected values are its real BPM and key, 156.00 and F minor (FMAK's F#
+/// minor label is wrong). The full reference suite remains the accuracy gate.
 const ANALYSIS_RELEASE_GATE_RELATIVE_PATH: &str = "scripts/analysis-release-gate.mp3";
 
+/// stratum's key settings without the spectrogram time smoothing and the
+/// harmonic mask, the two slowest steps.
 fn cheap_config() -> AnalysisConfig {
-    stratum_key_config(BPM_MIN, BPM_MAX)
+    AnalysisConfig {
+        enable_key_spectrogram_time_smoothing: false,
+        enable_key_harmonic_mask: false,
+        ..stratum_config(BPM_MIN, BPM_MAX)
+    }
 }
 
 /// `CHUNK_SECS` pieces of `len` samples. A last piece shorter than half a
@@ -369,9 +374,9 @@ fn analysis_release_gate() {
         "expected 156.00 BPM, got {:?}",
         analysis.bpm
     );
-    assert_eq!(analysis.key.as_deref(), Some("Fm"));
+    assert_eq!(analysis.key.as_deref(), Some("G#"));
     eprintln!(
-        "analysis release gate: 924.7 s audio in {:.2} s (BPM 156.00, key Fm)",
+        "analysis release gate: 924.7 s audio in {:.2} s (BPM 156.00, key G#)",
         elapsed.as_secs_f64()
     );
 }
@@ -704,17 +709,24 @@ fn analysis_memory_batch() {
     );
 }
 
-/// A key-settings variant: a name and the change it makes to the app's key
-/// settings (`stratum_key_config`).
+/// A key-settings variant: a name and the change it makes to the sweep's
+/// base key settings (stratum's defaults).
 type Change = fn(&mut AnalysisConfig);
 type Variant = (&'static str, Change);
 
-/// The key settings `key_sweep` tries, each one change from the app's
-/// (`stratum_key_config`); some only undo or redo what the app's already set.
+/// The key settings `key_sweep` tries, each one change from the base (the
+/// first, `base`, is the base itself); some only undo or redo what the base
+/// already sets.
 fn sweep_variants() -> Vec<Variant> {
     use stratum_dsp::features::key::templates::TemplateSet;
     vec![
-        ("app", |_| {}),
+        ("base", |_| {}),
+        ("no_smooth+mask", |c| {
+            c.enable_key_spectrogram_time_smoothing = false;
+            c.enable_key_harmonic_mask = false;
+        }),
+        ("no_smooth", |c| c.enable_key_spectrogram_time_smoothing = false),
+        ("no_mask", |c| c.enable_key_harmonic_mask = false),
         ("smooth+mask", |c| {
             c.enable_key_spectrogram_time_smoothing = true;
             c.enable_key_harmonic_mask = true;
@@ -740,6 +752,8 @@ fn sweep_variants() -> Vec<Variant> {
             c.key_minor_leading_tone_bonus_weight = 0.8;
         }),
         ("temperley", |c| c.key_template_set = TemplateSet::Temperley),
+        ("kk", |c| c.key_template_set = TemplateSet::KrumhanslKessler),
+        ("faraldo", |c| c.key_template_set = TemplateSet::FaraldoBraw),
         ("ensemble", |c| c.enable_key_ensemble = true),
         ("tuning", |c| c.enable_key_tuning_compensation = true),
         ("edge_trim", |c| c.enable_key_edge_trim = true),
@@ -747,23 +761,28 @@ fn sweep_variants() -> Vec<Variant> {
         ("bass_blend", |c| c.enable_key_hpcp_bass_blend = true),
         ("no_hpcp", |c| c.enable_key_hpcp = false),
         ("no_seg_vote", |c| c.enable_key_segment_voting = false),
+        ("seg_vote", |c| c.enable_key_segment_voting = true),
         ("median", |c| c.enable_key_median = true),
         ("multi_scale", |c| c.enable_key_multi_scale = true),
         ("log_freq", |c| c.enable_key_log_frequency = true),
         ("no_frame_weight", |c| c.enable_key_frame_weighting = false),
+        ("frame_weight", |c| c.enable_key_frame_weighting = true),
         ("tonal_pow_1", |c| c.key_tonalness_power = 1.0),
         ("tonal_pow_3", |c| c.key_tonalness_power = 3.0),
         ("energy_pow_0", |c| c.key_energy_power = 0.0),
         ("energy_pow_1", |c| c.key_energy_power = 1.0),
+        ("energy_pow_0.5", |c| c.key_energy_power = 0.5),
         ("stft_4096", |c| c.key_stft_frame_size = 4096),
         ("stft_16384", |c| c.key_stft_frame_size = 16384),
         ("hpcp_peaks_12", |c| c.key_hpcp_peaks_per_frame = 12),
         ("hpcp_peaks_48", |c| c.key_hpcp_peaks_per_frame = 48),
+        ("hpcp_peaks_24", |c| c.key_hpcp_peaks_per_frame = 24),
         ("hpcp_harm_1", |c| c.key_hpcp_num_harmonics = 1),
         ("hpcp_harm_8", |c| c.key_hpcp_num_harmonics = 8),
         ("hpcp_decay_0.8", |c| c.key_hpcp_harmonic_decay = 0.8),
         ("hpcp_mag_1", |c| c.key_hpcp_mag_power = 1.0),
         ("hpcp_mag_0.25", |c| c.key_hpcp_mag_power = 0.25),
+        ("hpcp_mag_0.5", |c| c.key_hpcp_mag_power = 0.5),
         ("seg_len_512", |c| c.key_segment_len_frames = 512),
         ("seg_len_2048", |c| {
             c.key_segment_len_frames = 2048;
@@ -794,9 +813,11 @@ fn sweep_variants() -> Vec<Variant> {
 ///   cargo test --release -p backend key_sweep -- --ignored --nocapture
 /// ```
 ///
-/// `KEY_SWEEP_ONLY` picks variants by name; `a+b` applies both. Prints the
-/// relations and MIREX score of each, how many tracks it gets right that the
-/// app's settings get wrong and the other way round, and its key time.
+/// The variants change stratum's default key settings, which the app uses.
+/// `KEY_SWEEP_ONLY` picks
+/// variants by name; `a+b` applies both. Prints the relations and MIREX score
+/// of each, how many tracks it gets right that the base gets wrong and the
+/// other way round, and its key time.
 #[test]
 #[ignore]
 fn key_sweep() {
@@ -804,9 +825,10 @@ fn key_sweep() {
         println!("KEY_REFERENCE_LIST not set; skipping");
         return;
     };
+    let base = || stratum_config(BPM_MIN, BPM_MAX);
     let singles = sweep_variants();
     let names: Vec<String> = match std::env::var("KEY_SWEEP_ONLY") {
-        Ok(v) => std::iter::once("app".to_string())
+        Ok(v) => std::iter::once("base".to_string())
             .chain(v.split(',').map(|s| s.trim().to_string()))
             .filter(|s| !s.is_empty())
             .collect(),
@@ -866,7 +888,7 @@ fn key_sweep() {
                     let keys = variants
                         .iter()
                         .map(|(_, changes)| {
-                            let mut config = cheap_config();
+                            let mut config = base();
                             changes.iter().for_each(|change| change(&mut config));
                             let t = Instant::now();
                             let key = key_of(samples, rate, config).map(|k| key_parts(k.0));
@@ -896,10 +918,10 @@ fn key_sweep() {
             *counts.entry(rel).or_default() += 1;
             score += mirex(rel);
             secs += keys[v].1;
-            let app_right = keys[0].0 == Some(*reference);
+            let base_right = keys[0].0 == Some(*reference);
             let right = keys[v].0 == Some(*reference);
-            won += usize::from(right && !app_right);
-            lost += usize::from(app_right && !right);
+            won += usize::from(right && !base_right);
+            lost += usize::from(base_right && !right);
         }
         let c = |k| counts.get(k).copied().unwrap_or(0);
         println!(

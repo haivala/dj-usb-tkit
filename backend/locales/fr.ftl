@@ -1455,6 +1455,10 @@ system-resources = Système : { $threads ->
         [one] { $threads } thread processeur
        *[other] { $threads } threads processeur
     }, { $total } de RAM, { $available } disponibles
+system-resources-ram-unknown = Système : { $threads ->
+        [one] { $threads } thread processeur
+       *[other] { $threads } threads processeur
+    }, RAM inconnue
 system-data-folder = Dossier des données de l'app : { $path }
 
 ## settings
@@ -1810,6 +1814,8 @@ track-table-format-unknown = Inconnu
 track-table-format-sample-rate = { NUMBER($khz) } kHz
 track-table-format-bit-depth = { $bits } bits
 track-table-format-bitrate = { $kbps } kbps
+track-table-format-loudness = { NUMBER($lufs) } LUFS
+track-table-format-peak = crête { NUMBER($db) } dBFS
 
 ## track-row
 

@@ -331,11 +331,10 @@ pub(crate) fn suggest_drive_name(usb_root: &Path) -> Option<String> {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn suggest_drive_name(usb_root: &Path) -> Option<String> {
     let canon = std::fs::canonicalize(usb_root).ok()?;
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
 
     // Same "longest matching mount point wins" rule as the Linux path.
     let disk = disks
-        .list()
         .iter()
         .fold(None, |best: Option<&sysinfo::Disk>, disk| {
             let mount = disk.mount_point();
