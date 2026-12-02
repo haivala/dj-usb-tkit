@@ -33,6 +33,8 @@ pub(super) struct StrictParityUpgradeApplyResult {
     pub(super) pdb_playlists_inserted: usize,
     /// The database the collect phase created because the USB lacked it.
     pub(super) rebuilt_database: Option<staging::DbKind>,
+    /// Play history sessions copied into the rebuilt database.
+    pub(super) history_sessions_synced: usize,
 }
 
 /// The database to rebuild from the other: the one the stick lacks while
@@ -218,6 +220,10 @@ pub(super) fn strict_parity_summary(result: &StrictParityUpgradeApplyResult) -> 
     let summary = match result.same_name_playlists_merged {
         0 => summary,
         count => tr::repair_strict_parity_same_name_merged(count, summary),
+    };
+    let summary = match result.history_sessions_synced {
+        0 => summary,
+        count => tr::repair_strict_parity_history_synced(count, summary),
     };
     match result.rebuilt_database {
         Some(staging::DbKind::Pdb) => tr::repair_strict_parity_rebuilt_pdb(summary),
@@ -935,8 +941,9 @@ impl BackendService {
 /// session writes both staged databases back to the USB once at its end.
 ///
 /// A database missing from the USB (see [`missing_database`]) is created in
-/// the session as `initialize_usb` creates it and every playlist of the
-/// other merged into it; that is applied only, never previewed. A failed
+/// the session as `initialize_usb` creates it, every playlist of the other
+/// merged into it and the other's play history copied to it; that is
+/// applied only, never previewed. A failed
 /// rebuild drops the created database again.
 pub(super) fn run_strict_parity_upgrade(
     usb_root: &std::path::Path,
@@ -961,7 +968,17 @@ pub(super) fn run_strict_parity_upgrade(
     let result = match session.edb() {
         Ok(edb_conn) => collect_merge_write(usb_root, None, edb_conn, true),
         Err(err) => Err(err),
-    };
+    }
+    // The playlists are in both databases now, so every played track that
+    // is in one links by path.
+    .and_then(|result| {
+        Ok(StrictParityUpgradeApplyResult {
+            history_sessions_synced: history::sync_history_into_rebuilt_database(
+                usb_root, session,
+            )?,
+            ..result
+        })
+    });
     match result {
         Ok(result) => Ok(StrictParityUpgradeApplyResult {
             rebuilt_database: Some(kind),

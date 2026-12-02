@@ -3781,6 +3781,23 @@ fn assert_export_onto_one_database_stick_writes_both(keep: OnlyDb) {
         assert_eq!((detail.pdb_tracks, detail.edb_tracks), (1, 1), "{keep:?}");
     }
     assert!(!parity.playlist_details.is_empty(), "{keep:?}");
+    if keep == OnlyDb::Edb {
+        // The rebuilt PDB gets the eDB's history with its playlists.
+        let histories = backend
+            .fetch_usb_histories(FetchUsbHistoriesRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            })
+            .data
+            .expect("histories");
+        assert_eq!(
+            histories
+                .items
+                .iter()
+                .map(|h| (h.name.as_str(), h.track_count, h.in_both))
+                .collect::<Vec<_>>(),
+            [("HISTORY 001", 1, true)]
+        );
+    }
 }
 
 #[test]

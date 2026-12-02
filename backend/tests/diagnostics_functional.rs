@@ -8137,3 +8137,90 @@ fn repair_syncs_play_history_both_ways() {
     assert_eq!(after[0].3, expected_paths);
     assert!(history_fix_ids(&preview_repair(&backend, &usb)).is_empty());
 }
+
+/// A stick that lost one database while the other holds a play history
+/// session: the repair that rebuilds the missing database copies the
+/// session into it in the same pass, linked by path, and leaves nothing for
+/// a second pass.
+fn assert_rebuild_copies_history(file_name: &str) {
+    let (_root, backend, usb, _, _) = setup_two_playlist_strict_parity_fixture();
+    let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
+    {
+        let conn = open_edb(&edb_path);
+        let ids = {
+            let mut stmt = conn
+                .prepare("SELECT content_id FROM content ORDER BY content_id")
+                .expect("prepare content");
+            stmt.query_map([], |row| row.get::<_, i64>(0))
+                .expect("query content")
+                .collect::<Result<Vec<_>, _>>()
+                .expect("collect content")
+        };
+        conn.execute_batch(&format!(
+            "INSERT INTO history(history_id, sequenceNo, name, attribute, history_id_parent) \
+             VALUES (1, 0, 'HISTORY 001', 0, 0); \
+             INSERT INTO history_content(history_id, content_id, sequenceNo) \
+             VALUES (1, {b}, 1), (1, {a}, 2);",
+            a = ids[0],
+            b = ids[1],
+        ))
+        .expect("seed eDB history");
+    }
+    if file_name == "exportLibrary.db" {
+        // The PDB gets the session first, then the eDB goes.
+        let synced = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+            fix_names: Default::default(),
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            apply: true,
+            selected_fix_ids: vec![],
+        });
+        assert!(synced.ok, "history sync failed: {synced:?}");
+    }
+    let before = usb_history_sessions(&backend, &usb);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].3.len(), 2);
+    fs::remove_file(vendor_db_dir(&usb).join(file_name)).expect("delete database");
+
+    let preview = preview_repair(&backend, &usb);
+    let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+        fix_names: Default::default(),
+        usb_root: Some(usb.to_string_lossy().to_string()),
+        apply: true,
+        selected_fix_ids: preview
+            .proposed_fixes
+            .iter()
+            .map(|fix| fix.id.clone())
+            .collect(),
+    });
+    assert!(repair.ok, "repair failed: {repair:?}");
+    let data = repair.data.expect("repair data").data;
+    assert!(data.failed_fixes.is_empty(), "{data:?}");
+    assert!(
+        data.applied_fixes
+            .iter()
+            .any(|line| line.contains("copied 1 play history session")),
+        "{data:?}"
+    );
+
+    let after = usb_history_sessions(&backend, &usb);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert!(after[0].2, "the session should be in both databases: {after:?}");
+    assert_eq!(after[0].0, "HISTORY 001");
+    assert_eq!(after[0].3, before[0].3);
+    let again = preview_repair(&backend, &usb);
+    assert!(
+        again.proposed_fixes.is_empty(),
+        "one pass should leave nothing to fix: {:?}",
+        again.proposed_fixes
+    );
+}
+
+#[test]
+fn rebuilding_a_missing_pdb_copies_the_edb_history() {
+    assert_rebuild_copies_history("export.pdb");
+}
+
+#[test]
+fn rebuilding_a_missing_edb_copies_the_pdb_history() {
+    assert_rebuild_copies_history("exportLibrary.db");
+}

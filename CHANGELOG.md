@@ -39,7 +39,7 @@
 
 ## Unreleased
 
-- **New feature:** Repair keeps the play history the same in the PDB and the eDB: a session only one of them has, or has differently, is copied to the other, matched by file path, so every player shows the same History. Tracks are linked by file path, so sessions a player wrote to the eDB with the PDB's track numbers, which made the eDB's history list the wrong tracks, are rewritten too. This runs with the other fixes instead of being an optional fix that only copied the PDB's history to the eDB.
+- **New feature:** Repair keeps the play history the same in the PDB and the eDB: a session only one of them has, or has differently, is copied to the other, matched by file path, so every player shows the same History. Tracks are linked by file path, so sessions a player wrote to the eDB with the PDB's track numbers, which made the eDB's history list the wrong tracks, are rewritten too. This runs with the other fixes instead of being an optional fix that only copied the PDB's history to the eDB. When the repair or an export rebuilds a missing PDB or eDB, the rebuilt database gets the other's play history in the same pass.
 
 ## 0.7.2
 

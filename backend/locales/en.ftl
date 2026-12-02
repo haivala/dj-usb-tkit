@@ -1135,6 +1135,12 @@ repair-strict-parity-summary = merged { $playlists ->
     [one] { $duplicates } duplicate entry
    *[other] { $duplicates } duplicate entries
 } removed
+# The same, when the database rebuilt from the other also got its play history.
+# $count: sessions copied; $summary: the line above.
+repair-strict-parity-history-synced = copied { $count ->
+    [one] { $count } play history session
+   *[other] { $count } play history sessions
+}; { $summary }
 # The same, when one database was missing. $summary: the line above.
 repair-strict-parity-rebuilt-pdb = rebuilt the missing PDB from the eDB; { $summary }
 repair-strict-parity-rebuilt-edb = rebuilt the missing eDB from the PDB; { $summary }

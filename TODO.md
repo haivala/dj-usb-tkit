@@ -56,28 +56,6 @@ track only in eDB history and in no playlist could lose its audio, analysis
 and artwork files. "Remove Missing Audio References" already counts both
 histories.
 
-## Hardware: history sync (0.7.3)
-
-The repair's history sync (`sync_play_history`, one fix, ticked by default)
-copies play history sessions both ways, linking tracks by file path, and
-appends sessions to the PDB's `t11/t12` the way a CDJ-3000 does, which the
-app never did before. Check before release on a stick whose eDB holds
-sessions the PDB lacks, repaired with only this fix:
-
-- The NXS2 and the CDJ-3000 show the sessions in History with the right
-  tracks in play order.
-- Playing on the NXS2 adds its own next session after the app's pages
-  without errors, and the next repair copies that session to the eDB, after
-  which USB History shows every session in both databases.
-- rekordbox imports and exports the stick without calling it corrupted.
-
-## History sync after rebuilding a missing database
-
-A database the repair rebuilds starts without history: the sync is only
-offered when both databases are there when the preview runs, so copying the
-other database's sessions takes a second repair. Repairs should finish in one
-pass, so the sync should also run after the rebuild in the same apply.
-
 ## Hardware: dbVersion 10000 so players write history to both databases
 
 On the one `dbVersion` 10000 stick seen with history, the player wrote its

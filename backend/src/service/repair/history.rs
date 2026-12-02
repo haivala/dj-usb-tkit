@@ -216,6 +216,31 @@ pub(super) fn apply_edb_history_sync(
     Ok(())
 }
 
+/// The history sync for a database the strict parity repair has just
+/// rebuilt from the other, in `session`: the rebuild writes playlists only,
+/// and the sync fix is offered only when the preview saw both databases, so
+/// the rebuilt database gets the other's sessions here, in the same pass.
+/// Returns the sessions written.
+pub(super) fn sync_history_into_rebuilt_database(
+    usb_root: &std::path::Path,
+    session: &mut staging::UsbWriteSession<'_>,
+) -> BackendResult<usize> {
+    let pdb_path = staging::required_pdb(usb_root)?;
+    let mut bytes = std::fs::read(&pdb_path)?;
+    let Some(conn) = session.edb()? else {
+        return Ok(0);
+    };
+    let plan = plan_history_sync(&parse_pdb_bytes(&bytes)?, conn)?;
+    if !plan.edb.is_empty() {
+        apply_edb_history_sync(conn, &plan.edb)?;
+    }
+    if !plan.pdb.is_empty() {
+        apply_pdb_history_sync(&mut bytes, &plan.pdb)?;
+        std::fs::write(&pdb_path, &bytes)?;
+    }
+    Ok(plan.pdb.len() + plan.edb.len())
+}
+
 #[cfg(test)]
 pub(super) fn test_plan_from_sessions(
     pdb_sessions: &BTreeMap<u32, StoredHistorySession>,

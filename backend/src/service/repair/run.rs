@@ -1658,7 +1658,8 @@ impl BackendService {
             }
         }
 
-        // Needs both databases: a missing one is rebuilt without history.
+        // Needs both databases: a missing one gets the other's history when
+        // strict parity rebuilds it.
         if let Some(parsed) = parsed_pdb.as_ref().filter(|_| staged_pdb_path.is_some())
             && let Some(conn) = edb_conn.as_ref()
         {

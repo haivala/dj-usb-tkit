@@ -869,6 +869,10 @@ repair-strict-parity-summary = { $playlists ->
     [one] { $duplicates } entrée en double retirée
    *[other] { $duplicates } entrées en double retirées
 }
+repair-strict-parity-history-synced = { $count ->
+    [one] { $count } session d'historique copiée
+   *[other] { $count } sessions d'historique copiées
+} ; { $summary }
 repair-strict-parity-rebuilt-pdb = PDB manquante reconstruite depuis l'eDB ; { $summary }
 repair-strict-parity-rebuilt-edb = eDB manquante reconstruite depuis la PDB ; { $summary }
 repair-strict-parity-flattened-copies = { $count ->
