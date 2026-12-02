@@ -43,7 +43,7 @@ Known eDB rules:
   with `isVisible = 0` and `sequenceNo = 0`.
 - eDB `menuItem` remains the full category catalog; normal playlist export does
   not trim it.
-- Strict parity compares eDB against PDB, but parity reports do not mutate
+- Strict parity compares eDB against PDB, but the check does not mutate
   either database.
 
 ## Schema Layout

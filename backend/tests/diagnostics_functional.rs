@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    AddLibrarySelectionToPlaylistRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
-    DiagStatus, ExportToUsbOptions, ExportToUsbRequest, FetchUsbPlaylistsRequest,
-    InitializeUsbRequest, RemoveUsbPlaylistRequest, RepairUsbDiagnosticsRequest,
-    RunUsbDiagnosticsRequest, RunUsbParityReportRequest, ScanLibraryRequest,
-    UsbParityPlaylistDetail,
+    AddLibrarySelectionToPlaylistRequest, BrowseSourceFilesRequest, CheckUsbFilesRequest,
+    CreatePlaylistRequest, DiagStatus, ExportToUsbOptions, ExportToUsbRequest,
+    FetchUsbPlaylistsRequest, InitializeUsbRequest, RemoveUsbPlaylistRequest,
+    RepairUsbDiagnosticsRequest, RunUsbDiagnosticsData, RunUsbDiagnosticsRequest,
+    ScanLibraryRequest, UsbParityPlaylistDetail,
 };
 use backend::pdb_reader::parse_pdb;
 use common::fixture_audio_path;
@@ -97,42 +97,19 @@ fn create_previous_pdb_snapshot_with_header(
 }
 
 fn assert_no_pdb_structural_repairs(backend: &BackendCommands, usb: &Path) {
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: vec![],
     });
     assert!(preview.ok, "repair preview failed: {preview:?}");
-    let preview_data = preview.data.expect("preview data");
-    assert_eq!(
-        preview_data.data.status_text,
-        format!("Repair preview ready ({}ms)", preview_data.data.duration_ms)
-    );
-    assert_eq!(
-        preview_data.data.rows.len(),
-        preview_data
-            .data
-            .proposed_fixes
-            .iter()
-            .filter(|fix| !fix.bookkeeping)
-            .count()
-            + preview_data.data.unsupported_items.len()
-    );
+    let preview_data = preview.data.expect("check files data");
     let sent = serde_json::to_value(&preview_data).expect("serialize");
-    for field in [
-        "detectedIssues",
-        "proposedFixes",
-        "failedFixes",
-        "estimatedFileWrites",
-    ] {
+    for field in ["foundFixes", "unsupportedItems", "detectedIssues"] {
         assert!(sent.get(field).is_none(), "{field} isn't sent to the UI");
     }
     let structural: Vec<String> = preview_data
-        .data
-        .proposed_fixes
+        .found_fixes
         .iter()
-        .filter(|f| f.id.starts_with("repair_pdb_") && f.supported)
+        .filter(|f| f.id.starts_with("repair_pdb_"))
         .map(|f| format!("{} ({})", f.id, f.title))
         .collect();
     assert!(
@@ -452,12 +429,9 @@ fn repair_usb_diagnostics_with_progress_missing_root_returns_api_error() {
     let missing_usb = root.path().join("missing-usb");
 
     let mut progress_calls = 0usize;
-    let response = backend.repair_usb_diagnostics_with_progress(
-        RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
+    let response = backend.check_usb_files_with_progress(
+        CheckUsbFilesRequest {
             usb_root: Some(missing_usb.to_string_lossy().to_string()),
-            apply: false,
-            selected_fix_ids: Vec::new(),
         },
         |_, _, _| {
             progress_calls += 1;
@@ -592,18 +566,28 @@ fn setup_two_playlist_fixture(
     )
 }
 
+/// Every check in the report, whichever section it's shown in.
+fn all_checks(data: &RunUsbDiagnosticsData) -> Vec<&backend::models::DiagCheck> {
+    data.section_groups
+        .iter()
+        .flat_map(|group| &group.sections)
+        .flat_map(|section| &section.checks)
+        .collect()
+}
+
 fn parity_detail_for_playlist(
     backend: &BackendCommands,
     usb_root: &Path,
     playlist_name: &str,
 ) -> UsbParityPlaylistDetail {
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb_root.to_string_lossy().to_string()),
     });
     assert!(parity.ok, "parity failed: {parity:?}");
     parity
         .data
         .expect("parity data")
+        .data
         .playlist_details
         .into_iter()
         .find(|detail| detail.name == playlist_name)
@@ -880,28 +864,14 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
             )
         });
 
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
     assert!(parity.ok, "parity failed: {parity:?}");
-    let parity_data = parity.data.expect("parity data");
+    let parity_data = parity.data.expect("parity data").data;
     assert_eq!(
         parity_data.status_text,
-        format!("Parity report complete ({}ms)", parity_data.duration_ms)
-    );
-    assert_eq!(
-        parity_data.duration_text,
-        format!("Completed in {}ms", parity_data.duration_ms)
-    );
-    assert_eq!(
-        parity_data.status_label,
-        format!(
-            "Parity {}",
-            serde_json::to_value(parity_data.overall_status)
-                .unwrap()
-                .as_str()
-                .unwrap()
-        )
+        format!("Diagnostics complete ({}ms)", parity_data.duration_ms)
     );
     let parity_playlist = parity_data
         .playlist_details
@@ -914,11 +884,8 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
             )
         });
 
-    assert_eq!(diag_playlist.total_entries, imported_count);
-    assert_eq!(diag_playlist.resolved_entries, imported_count);
     assert_eq!(diag_playlist.pdb_entries, imported_count);
-    assert_eq!(diag_playlist.edb_entries, imported_count);
-    assert_eq!(diag_playlist.matched_entries, imported_count);
+    assert_eq!(diag_playlist.resolved_pdb_entries, imported_count);
 
     assert_eq!(parity_playlist.pdb_tracks, imported_count);
     assert_eq!(parity_playlist.edb_tracks, imported_count);
@@ -936,11 +903,11 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
 fn clean_export_fixture_reaches_full_strict_parity_pass() {
     let (_root, backend, usb, playlist_name) = setup_clean_strict_parity_fixture();
 
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
     assert!(parity.ok, "parity failed: {parity:?}");
-    let parity_data = parity.data.expect("parity data");
+    let parity_data = parity.data.expect("parity data").data;
 
     let playlist = parity_data
         .playlist_details
@@ -956,9 +923,8 @@ fn clean_export_fixture_reaches_full_strict_parity_pass() {
         "sort order should match: {playlist:?}"
     );
 
-    let identity_check = parity_data
-        .checks
-        .iter()
+    let identity_check = all_checks(&parity_data)
+        .into_iter()
         .find(|c| c.label == "Playlist identity parity")
         .expect("playlist identity parity check");
     assert!(
@@ -967,9 +933,8 @@ fn clean_export_fixture_reaches_full_strict_parity_pass() {
         identity_check
     );
 
-    let ordering_check = parity_data
-        .checks
-        .iter()
+    let ordering_check = all_checks(&parity_data)
+        .into_iter()
         .find(|c| c.label == "Playlist ordering parity")
         .expect("playlist ordering parity check");
     assert!(
@@ -979,7 +944,6 @@ fn clean_export_fixture_reaches_full_strict_parity_pass() {
     );
 
     let expected_pass_checks = [
-        "Overall player parity status",
         "Playlist identity parity",
         "Playlist membership parity",
         "Playlist ordering parity",
@@ -990,9 +954,8 @@ fn clean_export_fixture_reaches_full_strict_parity_pass() {
         "PDB dictionary id resolution",
     ];
     for label in expected_pass_checks {
-        let check = parity_data
-            .checks
-            .iter()
+        let check = all_checks(&parity_data)
+            .into_iter()
             .find(|c| c.label == label)
             .unwrap_or_else(|| panic!("missing parity check: {label}"));
         assert!(
@@ -1008,7 +971,7 @@ fn clean_export_fixture_reaches_full_strict_parity_pass() {
             backend::models::DiagStatus::Pass
         ),
         "clean fixture should now achieve full strict parity pass: {:?}",
-        parity_data.checks
+        parity_data.section_groups
     );
 
     assert!(
@@ -1040,31 +1003,11 @@ fn clean_export_fixture_reaches_full_strict_parity_pass() {
         "unexpected metadata mismatch samples: {playlist:?}"
     );
 
-    let required_section = parity_data
-        .checks
-        .iter()
-        .find(|c| c.label == "Parity-report section (required)")
-        .expect("required parity-report summary");
     assert!(
-        required_section.detail.contains("See parity summary rows"),
-        "required parity summary should point to structured summary rows: {:?}",
-        required_section
+        parity_data.summary.symptoms.is_empty() && !parity_data.summary.show_repair,
+        "strict fixture should read as ready: {:?}",
+        parity_data.summary
     );
-    for label in [
-        "PDB metadata gaps",
-        "Path mismatches",
-        "Unresolved PDB dictionary ids",
-    ] {
-        let row = parity_data
-            .summary_rows
-            .iter()
-            .find(|row| row.label == label)
-            .unwrap_or_else(|| panic!("missing summary row: {label}"));
-        assert_eq!(
-            row.count, 0,
-            "strict fixture summary row should be clean: {row:?}"
-        );
-    }
 }
 
 #[test]
@@ -1095,25 +1038,16 @@ fn diagnostics_and_repair_pdb_header_compatibility_without_previous_snapshot() {
         "unexpected header detail: {header_check:?}"
     );
 
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: Vec::new(),
     });
     assert!(preview.ok, "repair preview failed: {preview:?}");
     let preview_data = preview.data.expect("preview data");
-    assert!(!preview_data.data.usb_content_changed);
     let proposal = preview_data
-        .data
-        .proposed_fixes
+        .found_fixes
         .iter()
         .find(|fix| fix.id == PDB_HEADER_COMPATIBILITY_FIX_ID)
         .expect("header repair proposal");
-    assert!(
-        proposal.supported,
-        "proposal should be supported: {proposal:?}"
-    );
     assert!(
         proposal
             .description
@@ -1122,10 +1056,8 @@ fn diagnostics_and_repair_pdb_header_compatibility_without_previous_snapshot() {
     );
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![PDB_HEADER_COMPATIBILITY_FIX_ID.to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let repair_data = repair.data.expect("repair data");
@@ -1192,22 +1124,18 @@ fn diagnostics_and_repair_pdb_header_compatibility_ignores_backup_snapshot_drift
         "known-compatible value differing from a backup snapshot must not warn: {header_check:?}"
     );
 
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: Vec::new(),
     });
     assert!(preview.ok, "repair preview failed: {preview:?}");
     let preview_data = preview.data.expect("preview data");
     assert!(
         !preview_data
-            .data
-            .proposed_fixes
+            .found_fixes
             .iter()
             .any(|fix| fix.id == PDB_HEADER_COMPATIBILITY_FIX_ID),
         "no repair should be proposed for a known-compatible value: {:?}",
-        preview_data.data.proposed_fixes
+        preview_data.found_fixes
     );
     assert_eq!(read_pdb_header_compatibility_value(&pdb_path), 5);
 }
@@ -1237,42 +1165,37 @@ fn rekordbox_pdb_header_compatibility_value_4_never_warns_and_rides_along_with_a
         "value rekordbox writes must not warn: {header_check:?}"
     );
 
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: Vec::new(),
     });
     assert!(preview.ok, "repair preview failed: {preview:?}");
     let preview_data = preview.data.expect("preview data");
     let proposal = preview_data
-        .data
-        .proposed_fixes
+        .found_fixes
         .iter()
         .find(|fix| fix.id == PDB_HEADER_COMPATIBILITY_FIX_ID)
         .expect("header fix still proposed");
+    // Bookkeeping: it rides along with a repair but is no finding.
     assert!(
-        proposal.bookkeeping,
-        "value 4 must be bookkeeping: {proposal:?}"
+        preview_data.summary.symptoms.is_empty() && !preview_data.summary.show_repair,
+        "value 4 must not read as a problem: {proposal:?} {:?}",
+        preview_data.summary
     );
     assert!(
         !preview_data
-            .data
             .detected_issues
             .iter()
             .any(|issue| issue.contains("compatibility")),
         "value 4 must not count as an issue: {:#?}",
-        preview_data.data.detected_issues
+        preview_data.detected_issues
     );
     assert_eq!(read_pdb_header_compatibility_value(&pdb_path), 4);
 
     // A repair for something else normalizes the value too.
     break_page_footer(&pdb_path);
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![PDB_INCONSISTENT_FOOTERS_FIX_ID.to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair apply failed: {repair:?}");
     assert_eq!(read_pdb_header_compatibility_value(&pdb_path), 5);
@@ -1309,13 +1232,14 @@ fn strict_repair_preview_and_apply_repopulate_edb_for_exported_playlist_gap_case
     .expect("remove playlist entry from primary row");
     drop(conn);
 
-    let parity_before = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity_before = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
     assert!(parity_before.ok, "parity before failed: {parity_before:?}");
     let before_playlist = parity_before
         .data
         .expect("parity before data")
+        .data
         .playlist_details
         .into_iter()
         .find(|d| d.name == playlist_name)
@@ -1325,10 +1249,8 @@ fn strict_repair_preview_and_apply_repopulate_edb_for_exported_playlist_gap_case
     assert_eq!(before_playlist.only_in_pdb, 1);
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let repair_data = repair.data.expect("repair data");
@@ -1346,13 +1268,14 @@ fn strict_repair_preview_and_apply_repopulate_edb_for_exported_playlist_gap_case
         "strict repair should not report failed fixes: {repair_data:?}"
     );
 
-    let parity_after = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity_after = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
     assert!(parity_after.ok, "parity after failed: {parity_after:?}");
     let after_playlist = parity_after
         .data
         .expect("parity after data")
+        .data
         .playlist_details
         .into_iter()
         .find(|d| d.name == playlist_name)
@@ -1391,12 +1314,13 @@ fn strict_repair_replaces_placeholder_edb_dates_with_the_pdb_date() {
     drop(conn);
 
     let field_notes = || {
-        let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+        let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
             usb_root: usb_root.clone(),
         });
         parity
             .data
             .expect("parity data")
+            .data
             .playlist_details
             .into_iter()
             .find(|d| d.name == playlist_name)
@@ -1405,27 +1329,22 @@ fn strict_repair_replaces_placeholder_edb_dates_with_the_pdb_date() {
     };
     assert_eq!(field_notes(), 1, "the placeholder date should be noted");
 
-    let preview = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(backend::models::CheckUsbFilesRequest {
         usb_root: usb_root.clone(),
-        apply: false,
-        selected_fix_ids: Vec::new(),
     });
-    let preview = preview.data.expect("preview data").data;
+    let preview = preview.data.expect("preview data");
     assert!(
         preview
-            .proposed_fixes
+            .found_fixes
             .iter()
             .any(|fix| fix.id == "upgrade_export_data_to_strict_parity"),
         "a playlist with field notes should get the strict parity repair: {:?}",
-        preview.proposed_fixes
+        preview.found_fixes
     );
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: usb_root.clone(),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     let repair = repair.data.expect("repair data").data;
     assert!(repair.failed_fixes.is_empty(), "{:?}", repair.failed_fixes);
@@ -1452,10 +1371,8 @@ fn strict_repair_leaves_unrelated_playlists_unchanged() {
 
     let initial_repair =
         backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(
         initial_repair.ok,
@@ -1497,10 +1414,8 @@ fn strict_repair_leaves_unrelated_playlists_unchanged() {
     drop(conn);
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let repair_data = repair.data.expect("repair data");
@@ -1576,10 +1491,8 @@ fn strict_repair_syncs_all_edb_sort_orders_to_pdb() {
     drop(conn);
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
 
@@ -1633,10 +1546,8 @@ fn strict_repair_is_idempotent_after_successful_upgrade() {
 
     let first_repair =
         backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(first_repair.ok, "first repair failed: {first_repair:?}");
     let first_repair_data = first_repair.data.expect("first repair data");
@@ -1651,10 +1562,8 @@ fn strict_repair_is_idempotent_after_successful_upgrade() {
 
     let second_repair =
         backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(second_repair.ok, "second repair failed: {second_repair:?}");
     let second_repair_data = second_repair.data.expect("second repair data");
@@ -1667,12 +1576,8 @@ fn strict_repair_is_idempotent_after_successful_upgrade() {
         "second strict repair run should be a no-op after convergence: {second_repair_data:?}"
     );
     assert!(
-        second_repair_data
-            .data
-            .skipped_fixes
-            .iter()
-            .any(|line| line.contains("Upgrade Export Data To Strict Parity: nothing to apply")),
-        "second strict repair run should explicitly report nothing to apply: {second_repair_data:?}"
+        second_repair_data.data.proposed_fixes.is_empty(),
+        "second strict repair run should find nothing: {second_repair_data:?}"
     );
     assert!(
         second_repair_data.data.failed_fixes.is_empty(),
@@ -1741,10 +1646,8 @@ fn strict_repair_pdb_primary_repopulates_thin_edb_and_restores_strict_parity() {
     );
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let repair_data = repair.data.expect("repair data");
@@ -1810,10 +1713,8 @@ fn strict_repair_carries_the_edb_rating_and_colour_into_the_pdb() {
     assert_eq!(pdb_rating_colour(), (0, 0));
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let repair_data = repair.data.expect("repair data");
@@ -1884,18 +1785,12 @@ fn pdb_track_row_bytes(usb: &Path) -> Vec<(u32, String)> {
     rows
 }
 
-fn preview_repair(
-    backend: &BackendCommands,
-    usb: &Path,
-) -> backend::models::RepairUsbDiagnosticsData {
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+fn preview_repair(backend: &BackendCommands, usb: &Path) -> RunUsbDiagnosticsData {
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: vec![],
     });
     assert!(preview.ok, "preview failed: {preview:?}");
-    preview.data.expect("preview data").data
+    preview.data.expect("preview data")
 }
 
 /// Diagnostics of a stick with one database: the missing one is a warning
@@ -1932,28 +1827,17 @@ fn assert_one_database_diagnostics(backend: &BackendCommands, usb: &Path, file_n
             "{file_name} missing: {checks:?}"
         );
     }
-    let missing_line = if file_name == "export.pdb" {
-        "This USB has no database for older players"
-    } else {
-        "This USB has no database for newer players"
-    };
     assert!(
-        data.overview
-            .iter()
-            .any(|item| item.detail.contains(missing_line)),
-        "{:?}",
-        data.overview
+        data.summary.show_repair
+            && data
+                .summary
+                .symptoms
+                .iter()
+                .any(|line| line.contains("one of the two player databases is missing")),
+        "{file_name} missing: {:?}",
+        data.summary
     );
     // Both playlists resolve from whichever database is left.
-    let playlists = data
-        .overview
-        .iter()
-        .find(|item| item.title == "Playlists")
-        .expect("playlists row");
-    assert!(
-        matches!(playlists.status, Some(backend::models::DiagStatus::Pass)),
-        "{playlists:?}"
-    );
     assert_eq!(
         data.playlist_details.len(),
         2,
@@ -1980,13 +1864,13 @@ fn assert_strict_repair_rebuilds_missing(file_name: &str, applied_line: &str) {
     let preview = preview_repair(&backend, &usb);
     assert!(
         preview
-            .proposed_fixes
+            .found_fixes
             .iter()
             .any(|fix| fix.id == "upgrade_export_data_to_strict_parity"),
         "strict parity should be offered for the missing {file_name}: {preview:?}"
     );
     let offered = preview
-        .proposed_fixes
+        .found_fixes
         .iter()
         .map(|fix| fix.id.as_str())
         .collect::<Vec<_>>();
@@ -2008,14 +1892,8 @@ fn assert_strict_repair_rebuilds_missing(file_name: &str, applied_line: &str) {
 
     // Everything the preview offers, in one pass.
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: preview
-            .proposed_fixes
-            .iter()
-            .map(|fix| fix.id.clone())
-            .collect(),
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data").data;
@@ -2044,9 +1922,9 @@ fn assert_strict_repair_rebuilds_missing(file_name: &str, applied_line: &str) {
     // One apply pass is enough: nothing is left to fix.
     let after = preview_repair(&backend, &usb);
     assert!(
-        after.proposed_fixes.is_empty(),
+        after.found_fixes.is_empty(),
         "one pass should leave the {file_name}-less stick clean: {:?}",
-        after.proposed_fixes
+        after.found_fixes
     );
 }
 
@@ -2079,16 +1957,9 @@ fn strict_repair_rebuilds_a_missing_pdb_in_one_pass_with_placeholder_dates_and_m
     fs::remove_file(usb.join(gone.trim_start_matches('/'))).expect("delete one track's audio");
     fs::remove_file(vendor_db_dir(&usb).join("export.pdb")).expect("delete the PDB");
 
-    let preview = preview_repair(&backend, &usb);
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: preview
-            .proposed_fixes
-            .iter()
-            .map(|fix| fix.id.clone())
-            .collect(),
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data").data;
@@ -2102,9 +1973,9 @@ fn strict_repair_rebuilds_a_missing_pdb_in_one_pass_with_placeholder_dates_and_m
 
     let after = preview_repair(&backend, &usb);
     assert!(
-        after.proposed_fixes.is_empty(),
+        after.found_fixes.is_empty(),
         "one pass should leave nothing to fix: {:?}",
-        after.proposed_fixes
+        after.found_fixes
     );
 
     let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse PDB");
@@ -2154,10 +2025,8 @@ fn repair_removes_an_empty_duplicate_pdb_playlist_before_strict_parity() {
     drop(conn);
     fs::remove_file(usb.join(control_track.trim_start_matches('/'))).expect("delete audio");
     let removed = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["remove_missing_audio_references".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(removed.ok, "missing-audio removal failed: {removed:?}");
 
@@ -2187,21 +2056,16 @@ fn repair_removes_an_empty_duplicate_pdb_playlist_before_strict_parity() {
     );
 
     let preview = preview_repair(&backend, &usb);
-    let fix = preview
-        .proposed_fixes
-        .iter()
-        .find(|f| f.id == "remove_pdb_empty_duplicate_playlists")
-        .expect("empty duplicate playlist fix offered");
-    assert!(fix.always_applied, "{fix:?}");
-    let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: preview
-            .proposed_fixes
+    assert!(
+        preview
+            .found_fixes
             .iter()
-            .map(|fix| fix.id.clone())
-            .collect(),
+            .any(|f| f.id == "remove_pdb_empty_duplicate_playlists"),
+        "empty duplicate playlist fix offered"
+    );
+    let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+        usb_root: Some(usb.to_string_lossy().to_string()),
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data").data;
@@ -2209,9 +2073,9 @@ fn repair_removes_an_empty_duplicate_pdb_playlist_before_strict_parity() {
 
     let after = preview_repair(&backend, &usb);
     assert!(
-        after.proposed_fixes.is_empty(),
+        after.found_fixes.is_empty(),
         "one pass should leave nothing to fix: {:?}",
-        after.proposed_fixes
+        after.found_fixes
     );
     let parsed = parse_pdb(&pdb_path).expect("parse PDB");
     assert_eq!(parsed.playlist_tree.len(), 1);
@@ -2242,7 +2106,7 @@ fn strict_repair_is_not_offered_when_both_databases_are_missing() {
     let preview = preview_repair(&backend, &usb);
     assert!(
         !preview
-            .proposed_fixes
+            .found_fixes
             .iter()
             .any(|fix| fix.id == "upgrade_export_data_to_strict_parity"),
         "{preview:?}"
@@ -2254,10 +2118,8 @@ fn apply_strict_repair(
     usb: &Path,
 ) -> backend::models::RepairUsbDiagnosticsData {
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     repair.data.expect("repair data").data
@@ -2574,10 +2436,8 @@ fn strict_repair_avoids_playlist_id_collisions_with_existing_pdb_folders() {
     drop(conn);
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let repair_data = repair.data.expect("repair data");
@@ -2698,10 +2558,8 @@ fn strict_repair_preserves_existing_pdb_playlist_ids_for_matched_playlists() {
     drop_edb_membership(&usb, &playlist_b);
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
 
@@ -2860,10 +2718,8 @@ fn strict_repair_chooses_richer_side_when_membership_matches_but_metadata_differ
 
     let repair_pdb =
         backend_pdb.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb_pdb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(
         repair_pdb.ok,
@@ -2901,10 +2757,8 @@ fn strict_repair_chooses_richer_side_when_membership_matches_but_metadata_differ
 
     let repair_edb =
         backend_edb.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb_edb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(
         repair_edb.ok,
@@ -2958,10 +2812,8 @@ fn strict_repair_copies_exact_source_artwork_paths_where_one_side_lacks_artwork(
 
     let repair_pdb =
         backend_pdb.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb_pdb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(
         repair_pdb.ok,
@@ -3006,10 +2858,8 @@ fn strict_repair_copies_exact_source_artwork_paths_where_one_side_lacks_artwork(
     thin_first_pdb_track_row_fields(&pdb_path, true, true);
     let repair_edb =
         backend_edb.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb_edb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(
         repair_edb.ok,
@@ -3030,10 +2880,8 @@ fn strict_repair_copies_exact_source_artwork_paths_where_one_side_lacks_artwork(
     clear_first_pdb_track_artwork(&pdb_path);
     let repair_edb =
         backend_edb.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb_edb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(repair_edb.ok, "artwork fill repair failed: {repair_edb:?}");
     let (_track_id_after, _artwork_id_after, filled_pdb_artwork_path) =
@@ -3106,10 +2954,8 @@ fn strict_repair_restores_path_only_pdb_mismatch_from_edb() {
     );
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "path-only repair failed: {repair:?}");
     let repair_data = repair.data.expect("path-only repair data");
@@ -3168,10 +3014,8 @@ fn strict_repair_retains_small_and_medium_artwork_variants_together() {
     drop(conn);
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
 
@@ -3215,10 +3059,8 @@ fn strict_repair_restores_unresolved_pdb_dictionary_ids_from_edb() {
     );
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "dictionary-id repair failed: {repair:?}");
     let repair_data = repair.data.expect("dictionary-id repair data");
@@ -3250,10 +3092,8 @@ fn strict_repair_preserves_sharp_keys_from_edb() {
     thin_first_pdb_track_row_fields(&pdb_path, true, false);
 
     let repair = backend.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "sharp-key repair failed: {repair:?}");
 
@@ -3294,10 +3134,8 @@ fn strict_repair_source_selection_matrix_uses_supported_deltas() {
     thin_first_pdb_track_row_fields(&pdb_path, true, true);
     let repair_edb =
         backend_edb.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb_edb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(
         repair_edb.ok,
@@ -3351,10 +3189,8 @@ fn strict_repair_source_selection_matrix_uses_supported_deltas() {
     drop(conn);
     let repair_pdb =
         backend_pdb.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb_pdb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(
         repair_pdb.ok,
@@ -3416,10 +3252,8 @@ fn strict_repair_source_selection_matrix_uses_supported_deltas() {
     );
     let repair_none =
         backend_none.repair_usb_diagnostics(backend::models::RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb_none.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+            unindexed_playlist_name: None,
         });
     assert!(
         repair_none.ok,
@@ -3431,14 +3265,14 @@ fn strict_repair_source_selection_matrix_uses_supported_deltas() {
         "matrix neither case should not apply repair: {repair_none_data:?}"
     );
     // When no playlists exist on either side, parity has nothing to fail,
-    // so the merge fix is not proposed at all ("not selected" skip).
+    // so the merge fix is not found at all.
     assert!(
-        repair_none_data
+        !repair_none_data
             .data
-            .skipped_fixes
+            .proposed_fixes
             .iter()
-            .any(|line| line.contains("Upgrade Export Data To Strict Parity")),
-        "matrix neither case should skip strict repair: {repair_none_data:?}"
+            .any(|fix| fix.id == "upgrade_export_data_to_strict_parity"),
+        "matrix neither case should not find the strict repair: {repair_none_data:?}"
     );
 }
 
@@ -3544,52 +3378,26 @@ fn parity_report_overall_status_and_required_summary_use_strict_player_wording()
     .expect("remove one playlist member from eDB");
     drop(conn);
 
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
     assert!(parity.ok, "parity failed: {parity:?}");
-    let parity_data = parity.data.expect("parity data");
+    let parity_data = parity.data.expect("parity data").data;
 
-    let overall_check = parity_data
-        .checks
-        .iter()
-        .find(|c| c.label == "Overall player parity status")
-        .expect("overall player parity status check");
     assert!(
-        overall_check.detail.contains("playlists checked:")
-            && overall_check.detail.contains("failing playlists:"),
-        "overall strict parity summary should include playlist-level totals: {:?}",
-        overall_check
+        parity_data
+            .summary
+            .symptoms
+            .contains(&"1 playlist has different tracks depending on the player.".to_string()),
+        "{:?}",
+        parity_data.summary
     );
-
-    let required_section = parity_data
-        .checks
+    let playlist = parity_data
+        .playlist_details
         .iter()
-        .find(|c| c.label == "Parity-report section (required)")
-        .expect("required parity-report summary");
-    assert!(
-        required_section.detail.contains("See parity summary rows"),
-        "required section should point to structured summary rows: {:?}",
-        required_section
-    );
-    assert!(
-        !required_section.detail.contains("playlist-only-in-PDB")
-            && !required_section.detail.contains("playlist-only-in-eDB"),
-        "required section should not use outdated playlist-only wording: {:?}",
-        required_section
-    );
-    let membership_only_in_pdb = parity_data
-        .summary_rows
-        .iter()
-        .find(|row| row.label == "Membership only-in-PDB")
-        .expect("membership only-in-PDB summary row");
-    assert_eq!(membership_only_in_pdb.count, 1);
-    let membership_only_in_edb = parity_data
-        .summary_rows
-        .iter()
-        .find(|row| row.label == "Membership only-in-eDB")
-        .expect("membership only-in-eDB summary row");
-    assert_eq!(membership_only_in_edb.count, 0);
+        .find(|d| d.only_in_pdb == 1)
+        .expect("the playlist missing a member in the eDB");
+    assert_eq!(playlist.only_in_edb, 0, "{playlist:?}");
 }
 
 #[test]
@@ -3695,11 +3503,11 @@ fn parity_report_fails_when_membership_exists_only_in_pdb() {
     .expect("remove one playlist member from eDB");
     drop(conn);
 
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
     assert!(parity.ok, "parity failed: {parity:?}");
-    let parity_data = parity.data.expect("parity data");
+    let parity_data = parity.data.expect("parity data").data;
 
     let playlist = parity_data
         .playlist_details
@@ -3714,9 +3522,8 @@ fn parity_report_fails_when_membership_exists_only_in_pdb() {
         playlist
     );
 
-    let membership_check = parity_data
-        .checks
-        .iter()
+    let membership_check = all_checks(&parity_data)
+        .into_iter()
         .find(|c| c.label == "Playlist membership parity")
         .expect("membership parity check");
     assert!(
@@ -3913,15 +3720,15 @@ fn playlist_resolution_stays_passable_for_partial_cross_source_match() {
         .iter()
         .find(|d| d.name == playlist_name)
         .expect("playlist detail");
-    assert_eq!(playlist.total_entries, 2);
-    assert_eq!(playlist.resolved_entries, 2);
+    // Every entry resolves, but the databases disagree on the members.
     assert_eq!(playlist.pdb_entries, 2);
-    assert_eq!(playlist.edb_entries, 1);
-    assert_eq!(playlist.matched_entries, 1);
+    assert_eq!(playlist.resolved_pdb_entries, 2);
+    assert_eq!(playlist.edb_tracks, 1);
+    assert_eq!(playlist.matched_tracks, 1);
+    assert_eq!(playlist.matched_text, "1 (50%)");
     assert!(
-        matches!(playlist.status, backend::models::DiagStatus::Pass),
-        "partial cross-source matching should stay operationally passable when playlist entries still resolve: {:?}",
-        playlist
+        matches!(playlist.status, backend::models::DiagStatus::Fail),
+        "a playlist with different members per database fails: {playlist:?}"
     );
     let full_playlist = diagnostics_data
         .data
@@ -3929,13 +3736,12 @@ fn playlist_resolution_stays_passable_for_partial_cross_source_match() {
         .iter()
         .find(|d| d.name == full_playlist_name)
         .expect("full playlist detail");
-    assert_eq!(full_playlist.total_entries, 1);
-    assert_eq!(full_playlist.resolved_entries, 1);
     assert_eq!(full_playlist.pdb_entries, 1);
-    assert_eq!(full_playlist.edb_entries, 1);
-    assert_eq!(full_playlist.matched_entries, 1);
+    assert_eq!(full_playlist.resolved_pdb_entries, 1);
+    assert_eq!(full_playlist.edb_tracks, 1);
+    assert_eq!(full_playlist.matched_text, "1 (100%)");
     assert!(
-        matches!(full_playlist.status, backend::models::DiagStatus::Pass),
+        !matches!(full_playlist.status, backend::models::DiagStatus::Fail),
         "control playlist should stay fully resolved: {:?}",
         full_playlist
     );
@@ -4062,30 +3868,15 @@ fn playlist_resolution_warns_for_partially_resolved_playlist() {
         .iter()
         .find(|d| d.name == playlist_name)
         .expect("playlist detail");
-    assert_eq!(playlist.total_entries, 5);
-    assert_eq!(playlist.resolved_entries, 5);
+    // Every entry resolves; 4 of 5 are in both databases.
     assert_eq!(playlist.pdb_entries, 5);
-    assert_eq!(playlist.edb_entries, 4);
-    assert_eq!(playlist.matched_entries, 4);
+    assert_eq!(playlist.resolved_pdb_entries, 5);
+    assert_eq!(playlist.edb_tracks, 4);
+    assert_eq!(playlist.matched_tracks, 4);
+    assert_eq!(playlist.matched_text, "4 (80%)");
     assert!(
-        matches!(playlist.status, backend::models::DiagStatus::Pass),
-        "playlist resolution should stay operationally passable even when cross-source matching is partial: {:?}",
-        playlist
-    );
-    assert!(
-        (playlist.resolution_rate - 1.0).abs() < 0.0001,
-        "expected resolution rate of 1.0 for fully resolved playlist entries: {:?}",
-        playlist
-    );
-    assert!(
-        (playlist.pdb_match_rate - 0.8).abs() < 0.0001,
-        "expected PDB match rate of 0.8 for 4/5 matched cross-source entries: {:?}",
-        playlist
-    );
-    assert!(
-        (playlist.edb_match_rate - 1.0).abs() < 0.0001,
-        "expected eDB match rate of 1.0 when all eDB entries are matched: {:?}",
-        playlist
+        matches!(playlist.status, backend::models::DiagStatus::Fail),
+        "a playlist with different members per database fails: {playlist:?}"
     );
 
     let overall_resolution = diagnostics_data
@@ -4101,21 +3892,6 @@ fn playlist_resolution_warns_for_partially_resolved_playlist() {
             .contains("5/5 entries resolve (100.0%)"),
         "overall resolution check should match the observed operational coverage: {:?}",
         overall_resolution
-    );
-
-    let overlap_check = diagnostics_data
-        .data
-        .playlist_resolution
-        .checks
-        .iter()
-        .find(|c| c.label == "PDB vs eDB key overlap (informational)")
-        .expect("overlap check");
-    assert!(
-        overlap_check.detail.contains("matched 4 track keys")
-            && overlap_check.detail.contains("PDB 80.0% (4/5)")
-            && overlap_check.detail.contains("DB 80.0% (4/5)"),
-        "cross-source overlap check should explain partial matching without degrading operational resolution: {:?}",
-        overlap_check
     );
 }
 
@@ -4243,53 +4019,24 @@ fn parity_report_flags_player_quality_metadata_gaps_and_required_section() {
     })
     .expect("mutate export pdb");
 
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
     assert!(parity.ok, "parity failed: {parity:?}");
-    let parity_data = parity.data.expect("parity data");
+    let parity_data = parity.data.expect("parity data").data;
 
-    let overall_check = parity_data
-        .checks
-        .iter()
-        .find(|c| c.label == "Overall player parity status")
-        .expect("overall player parity status check");
     assert!(
-        overall_check.detail.contains("playlists checked:")
-            && overall_check.detail.contains("failing playlists:"),
-        "overall strict parity summary should include playlist-level totals: {:?}",
-        overall_check
+        parity_data
+            .summary
+            .symptoms
+            .iter()
+            .any(|line| line.contains("different details")),
+        "{:?}",
+        parity_data.summary
     );
 
-    let required_section = parity_data
-        .checks
-        .iter()
-        .find(|c| c.label == "Parity-report section (required)")
-        .expect("required parity-report summary");
-    assert!(
-        required_section.detail.contains("See parity summary rows"),
-        "required section should point to structured summary rows: {:?}",
-        required_section
-    );
-    let metadata_gaps = parity_data
-        .summary_rows
-        .iter()
-        .find(|row| row.label == "PDB metadata gaps")
-        .expect("PDB metadata gaps summary row");
-    assert!(
-        metadata_gaps.count >= 1,
-        "expected strict metadata gap count: {metadata_gaps:?}"
-    );
-    let membership_only_in_pdb = parity_data
-        .summary_rows
-        .iter()
-        .find(|row| row.label == "Membership only-in-PDB")
-        .expect("membership only-in-PDB summary row");
-    assert_eq!(membership_only_in_pdb.count, 0);
-
-    let metadata_check = parity_data
-        .checks
-        .iter()
+    let metadata_check = all_checks(&parity_data)
+        .into_iter()
         .find(|c| c.label == "PDB metadata completeness")
         .expect("PDB metadata completeness check");
     assert!(
@@ -4439,43 +4186,35 @@ fn read_write_pdb(pdb_path: &Path, mutate: impl FnOnce(&mut Vec<u8>, usize)) {
 }
 
 fn assert_fix_proposed(backend: &BackendCommands, usb: &Path, fix_id: &str) {
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: vec![],
     });
     assert!(preview.ok, "repair preview failed: {preview:?}");
     let data = preview.data.expect("preview data");
     assert!(
-        data.data.proposed_fixes.iter().any(|f| f.id == fix_id),
+        data.found_fixes.iter().any(|f| f.id == fix_id),
         "expected fix '{fix_id}' to be proposed: {:#?}",
-        data.data.proposed_fixes
+        data.found_fixes
     );
 }
 
 fn assert_fix_not_proposed(backend: &BackendCommands, usb: &Path, fix_id: &str) {
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: vec![],
     });
     assert!(preview.ok, "repair preview failed: {preview:?}");
     let data = preview.data.expect("preview data");
     assert!(
-        !data.data.proposed_fixes.iter().any(|f| f.id == fix_id),
+        !data.found_fixes.iter().any(|f| f.id == fix_id),
         "expected fix '{fix_id}' to no longer be proposed: {:#?}",
-        data.data.proposed_fixes
+        data.found_fixes
     );
 }
 
 fn apply_fix_and_assert_applied(backend: &BackendCommands, usb: &Path, fix_id: &str) {
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![fix_id.to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair apply failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -4600,42 +4339,6 @@ fn break_page_footer(pdb_path: &Path) {
     });
 }
 
-#[test]
-fn repair_pdb_fix_not_in_selected_ids_is_skipped_not_applied() {
-    let (_root, backend, usb, _playlist_name) = setup_clean_strict_parity_fixture();
-    break_page_footer(&vendor_db_dir(&usb).join("export.pdb"));
-    assert_fix_proposed(&backend, &usb, PDB_INCONSISTENT_FOOTERS_FIX_ID);
-
-    let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
-    });
-    assert!(repair.ok, "repair apply failed: {repair:?}");
-    let data = repair.data.expect("repair data");
-    assert!(
-        data.data
-            .skipped_fixes
-            .iter()
-            .any(|m| m.contains("Repair PDB Page Footers") && m.contains("not selected")),
-        "expected the unselected fix to be reported as skipped: {:#?}",
-        data.data.skipped_fixes
-    );
-    assert!(
-        !data
-            .data
-            .applied_fixes
-            .iter()
-            .any(|m| m.contains("Page Footers")),
-        "unselected fix must not have been applied: {:#?}",
-        data.data.applied_fixes
-    );
-
-    // The corruption must still be present since the fix wasn't applied.
-    assert_fix_proposed(&backend, &usb, PDB_INCONSISTENT_FOOTERS_FIX_ID);
-}
-
 // ── fix_empty_analysis_files ──────────────────────────────────────────────
 
 fn find_exported_anlz_dat(usb: &Path) -> PathBuf {
@@ -4667,10 +4370,8 @@ fn repair_fix_empty_analysis_files_regenerates_from_source_audio() {
     assert_fix_proposed(&backend, &usb, "fix_empty_analysis_files");
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["fix_empty_analysis_files".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -4713,10 +4414,8 @@ fn repair_fix_empty_analysis_files_skips_unmapped_stray_bundle() {
     fs::write(stray_dir.join("ANLZ0000.2EX"), []).expect("write empty stray 2EX");
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["fix_empty_analysis_files".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -4821,10 +4520,8 @@ fn repair_fix_bpm_key_mismatch_aligns_rows_to_the_newest_version_in_one_pass() {
 
     assert_fix_proposed(&backend, &usb, "fix_bpm_key_mismatch");
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["fix_bpm_key_mismatch".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -4838,11 +4535,15 @@ fn repair_fix_bpm_key_mismatch_aligns_rows_to_the_newest_version_in_one_pass() {
         data.data.applied_fixes
     );
 
-    // The analysis files are the BPM's source: unchanged.
-    assert_eq!(fs::read(&dat_path).expect("read DAT"), dat);
+    // The analysis files' beat grids are the BPM's source: unchanged (the
+    // repair's other fixes may update the rest of a bundle).
     assert_eq!(
-        fs::read(dat_path.with_extension("EXT")).expect("read EXT"),
-        ext
+        beat_grid_section(&fs::read(&dat_path).expect("read DAT")),
+        beat_grid_section(&dat)
+    );
+    assert_eq!(
+        beat_grid_section(&fs::read(dat_path.with_extension("EXT")).expect("read EXT")),
+        beat_grid_section(&ext)
     );
     let parsed = parse_pdb(&pdb_path).expect("parse pdb");
     let row = parsed
@@ -4910,10 +4611,8 @@ fn repair_fix_beat_grid_rewrites_pre_0_3_7_grids_once() {
 
     assert_fix_proposed(&backend, &usb, "update_app_analysis_files");
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["update_app_analysis_files".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -4963,38 +4662,6 @@ fn log_export_as_pre_versioning(usb: &Path) {
     fs::write(&log_path, serde_json::to_string(&value).unwrap()).expect("write log");
 }
 
-/// The link of the Analysis integrity check labelled `label`.
-fn analysis_check_link(backend: &BackendCommands, usb: &Path, label: &str) -> Option<String> {
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
-    diagnostics
-        .data
-        .expect("diagnostics data")
-        .data
-        .analysis_integrity
-        .checks
-        .into_iter()
-        .find(|c| c.label == label)
-        .and_then(|c| c.link)
-}
-
-fn analysis_check(backend: &BackendCommands, usb: &Path, label: &str) -> Option<(String, String)> {
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
-    assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
-    diagnostics
-        .data
-        .expect("diagnostics data")
-        .data
-        .analysis_integrity
-        .checks
-        .into_iter()
-        .find(|c| c.label == label)
-        .map(|c| (format!("{:?}", c.status), c.detail))
-}
-
 #[test]
 fn diagnostics_flag_outdated_beat_grids_only_on_tracks_last_exported_by_older_versions() {
     use backend::service::anlz::build_anlz_dat_file;
@@ -5022,40 +4689,39 @@ fn diagnostics_flag_outdated_beat_grids_only_on_tracks_last_exported_by_older_ve
         .join("dj_usb_tkit_export_log.v1.json");
     let log = fs::read_to_string(&log_path).expect("export log");
     assert!(log.contains("\"appVersion\""), "{log}");
-    let (status, detail) = analysis_check(&backend, &usb, "Beat grid format").expect("check");
-    assert_eq!(status, "Pass");
-    assert!(detail.contains("current format"), "{detail}");
+    let grid_line =
+        format!("analysis file out of date: {track_path} (beat grid in the pre-0.3.7 format");
+    assert!(outdated_grids(&backend, &usb).is_empty());
 
-    // The same export as a pre-0.3.7 app logged it: no appVersion.
+    // The same export as a pre-0.3.7 app logged it: no appVersion. Check
+    // files finds it; the card says how many, the Event Log names the track.
     log_export_as_pre_versioning(&usb);
-    let (status, detail) = analysis_check(&backend, &usb, "Beat grid format").expect("check");
-    assert_eq!(status, "Warn");
-    // The window says how many; the Event Log names the track.
+    let grids = outdated_grids(&backend, &usb);
     assert!(
-        detail.starts_with("Tracks with a beat grid in an outdated format")
-            && detail.contains("reject, so Beat Sync is unavailable on them: 1;")
-            && detail.ends_with("See Event Log for the list.")
-            && !detail.contains(&track_path),
-        "{detail}"
+        grids.len() == 1 && grids[0].starts_with(&grid_line),
+        "{grids:?}"
     );
+    let checked = preview_repair(&backend, &usb);
     assert!(
-        diagnostics_warnings(&backend, &usb)
-            .contains(&format!("beat grid in an outdated format: {track_path}")),
-        "{:#?}",
-        diagnostics_warnings(&backend, &usb)
+        checked
+            .summary
+            .symptoms
+            .contains(&"1 track shows a wrong waveform or beat grid.".to_string()),
+        "{:?}",
+        checked.summary
     );
-    assert_eq!(
-        analysis_check_link(&backend, &usb, "Beat grid format").as_deref(),
-        Some("event-log")
+    // Not read by the automatic check: it reads only the databases.
+    assert!(
+        !diagnostics_warnings(&backend, &usb)
+            .iter()
+            .any(|line| line.contains("beat grid"))
     );
 
     // Once fixed, the old export record alone isn't enough to flag it, and
     // the repair's own check after it already reads the rewritten grid.
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["update_app_analysis_files".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let after = repair
@@ -5064,31 +4730,55 @@ fn diagnostics_flag_outdated_beat_grids_only_on_tracks_last_exported_by_older_ve
         .data
         .diagnostics
         .expect("diagnostics after the repair");
-    let check = after
-        .analysis_integrity
-        .checks
-        .iter()
-        .find(|c| c.label == "Beat grid format")
-        .expect("check");
-    assert_eq!(format!("{:?}", check.status), "Pass", "{}", check.detail);
-    let (status, _) = analysis_check(&backend, &usb, "Beat grid format").expect("check");
-    assert_eq!(status, "Pass");
+    assert!(
+        !after
+            .summary
+            .symptoms
+            .iter()
+            .any(|l| l.contains("waveform or beat grid")),
+        "{:?}",
+        after.summary
+    );
+    assert!(outdated_grids(&backend, &usb).is_empty());
 
-    // No export log: nothing this app exported, still a line.
+    // No export log: nothing this app exported, nothing to update.
     fs::remove_file(&log_path).expect("remove log");
-    let (status, detail) = analysis_check(&backend, &usb, "Beat grid format").expect("check");
-    assert_eq!(status, "Pass");
-    assert_eq!(detail, "no tracks on this USB were exported by this app");
+    assert!(outdated_grids(&backend, &usb).is_empty());
 
     // An unreadable log: every track's .DAT is checked instead.
     fs::write(&dat_path, &old_dat).expect("write DAT");
     fs::write(&log_path, "not json").expect("write log");
-    let (status, detail) = analysis_check(&backend, &usb, "Beat grid format").expect("check");
-    assert_eq!(status, "Warn", "{detail}");
+    let grids = outdated_grids(&backend, &usb);
     assert!(
-        diagnostics_warnings(&backend, &usb)
-            .contains(&format!("beat grid in an outdated format: {track_path}"))
+        grids.len() == 1 && grids[0].starts_with(&grid_line),
+        "{grids:?}"
     );
+}
+
+/// An ANLZ file's beat grid section (PQTZ), tag header included.
+fn beat_grid_section(anlz: &[u8]) -> Option<Vec<u8>> {
+    let at = anlz.windows(4).position(|w| w == b"PQTZ")?;
+    let len = u32::from_be_bytes(anlz[at + 8..at + 12].try_into().expect("tag length")) as usize;
+    Some(anlz[at..at + len].to_vec())
+}
+
+/// The Event Log lines of [`outdated_analysis`] that name an old beat grid.
+fn outdated_grids(backend: &BackendCommands, usb: &Path) -> Vec<String> {
+    outdated_analysis(backend, usb)
+        .into_iter()
+        .filter(|line| line.contains("beat grid in the pre-0.3.7 format"))
+        .collect()
+}
+
+/// The Event Log lines Check files writes for analysis files this app
+/// wrote that are out of date.
+fn outdated_analysis(backend: &BackendCommands, usb: &Path) -> Vec<String> {
+    preview_repair(backend, usb)
+        .warnings
+        .into_iter()
+        .filter(|w| w.code == "usb.diagnostics.app-analysis")
+        .map(|w| w.message)
+        .collect()
 }
 
 /// The Event Log lines a diagnosis of `usb` writes.
@@ -5133,10 +4823,8 @@ fn repair_update_app_analysis_files_fills_an_empty_pvbr_once() {
     let mut progress = Vec::new();
     let repair = backend.repair_usb_diagnostics_with_progress(
         RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec!["update_app_analysis_files".to_string()],
+            unindexed_playlist_name: None,
         },
         |current, _, message| progress.push((current, message.to_string())),
     );
@@ -5260,39 +4948,29 @@ fn repair_remove_missing_audio_references_deletes_dangling_track_refs() {
 
     fs::remove_file(missing_file).expect("delete one referenced audio file");
 
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: vec![],
     });
     assert!(preview.ok, "preview failed: {preview:?}");
     let preview_data = preview.data.expect("preview data");
     assert!(
         preview_data
-            .data
             .detected_issues
             .iter()
             .any(|i| i.contains("missing audio")),
         "expected missing-audio issue detected: {:#?}",
-        preview_data.data.detected_issues
+        preview_data.detected_issues
     );
     let proposal = preview_data
-        .data
-        .proposed_fixes
+        .found_fixes
         .iter()
         .find(|f| f.id == "remove_missing_audio_references")
         .expect("remove_missing_audio_references should be proposed");
-    assert!(
-        proposal.supported,
-        "fix should be auto-supported: {proposal:?}"
-    );
+    let _ = proposal;
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["remove_missing_audio_references".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -5358,27 +5036,18 @@ fn repair_relinks_a_renamed_audio_file_instead_of_removing_it() {
         .expect("content row");
 
     let preview = backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: false,
-            selected_fix_ids: vec![],
         })
         .data
         .expect("preview data");
-    let ids: Vec<&str> = preview
-        .data
-        .proposed_fixes
-        .iter()
-        .map(|f| f.id.as_str())
-        .collect();
+    let ids: Vec<&str> = preview.found_fixes.iter().map(|f| f.id.as_str()).collect();
     assert!(ids.contains(&"relink_moved_audio"), "{ids:?}");
     assert!(!ids.contains(&"add_unindexed_audio_playlist"), "{ids:?}");
     assert!(!ids.contains(&"remove_missing_audio_references"), "{ids:?}");
     // The moved-audio pairs are in the Event Log, so the fix links to it.
     let relink = preview
-        .data
-        .proposed_fixes
+        .found_fixes
         .iter()
         .find(|f| f.id == "relink_moved_audio")
         .expect("relink fix");
@@ -5386,10 +5055,8 @@ fn repair_relinks_a_renamed_audio_file_instead_of_removing_it() {
 
     // Default selection: every supported fix.
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -5442,23 +5109,20 @@ fn repair_relinks_a_renamed_audio_file_instead_of_removing_it() {
     let failing = failing_parity_checks(&backend, &usb);
     assert!(failing.is_empty(), "{failing:#?}");
     let after = backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: false,
-            selected_fix_ids: vec![],
         })
         .data
         .expect("preview data");
     assert!(
-        !after.data.proposed_fixes.iter().any(|f| matches!(
+        !after.found_fixes.iter().any(|f| matches!(
             f.id.as_str(),
             "relink_moved_audio"
                 | "add_unindexed_audio_playlist"
                 | "remove_missing_audio_references"
         )),
         "{:#?}",
-        after.data.proposed_fixes
+        after.found_fixes
     );
 }
 
@@ -5482,10 +5146,8 @@ fn repair_removes_missing_and_adds_unrelated_unindexed_audio_in_one_pass() {
     );
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![],
+        unindexed_playlist_name: Some("Unindexed".to_string()),
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -5524,53 +5186,31 @@ fn repair_removes_missing_and_adds_unrelated_unindexed_audio_in_one_pass() {
     assert!(failing.is_empty(), "{failing:#?}");
 
     let after = backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: false,
-            selected_fix_ids: vec![],
         })
         .data
         .expect("preview data");
     assert!(
-        !after.data.proposed_fixes.iter().any(|f| matches!(
+        !after.found_fixes.iter().any(|f| matches!(
             f.id.as_str(),
             "relink_moved_audio"
                 | "add_unindexed_audio_playlist"
                 | "remove_missing_audio_references"
         )),
         "{:#?}",
-        after.data.proposed_fixes
+        after.found_fixes
     );
-}
-
-fn indexed_audio_presence_status(backend: &BackendCommands, usb: &Path) -> DiagStatus {
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
-    assert!(parity.ok, "parity failed: {parity:?}");
-    parity
-        .data
-        .expect("parity data")
-        .checks
-        .into_iter()
-        .find(|c| c.label == "Indexed audio file presence")
-        .expect("indexed audio file presence check")
-        .status
 }
 
 fn proposed_fix_ids(backend: &BackendCommands, usb: &Path) -> Vec<String> {
     backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: false,
-            selected_fix_ids: vec![],
         })
         .data
         .expect("preview data")
-        .data
-        .proposed_fixes
+        .found_fixes
         .into_iter()
         .map(|f| f.id)
         .collect()
@@ -5592,45 +5232,34 @@ fn repair_deletes_unindexed_copy_of_an_indexed_audio_file() {
     let copy = numbered_sibling(&original);
     fs::copy(&original, &copy).expect("copy exported audio");
 
-    // Parity reports the copy, and repair offers to delete it rather than
-    // add the same track to the "Unindexed" playlist.
-    assert!(matches!(
-        indexed_audio_presence_status(&backend, &usb),
-        DiagStatus::Warn
-    ));
+    // Check files finds the copy, and repair deletes it rather than
+    // adding the same track to the "Unindexed" playlist.
     let preview = backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: false,
-            selected_fix_ids: vec![],
         })
         .data
         .expect("preview data");
     let fix = preview
-        .data
-        .proposed_fixes
+        .found_fixes
         .iter()
         .find(|f| f.id == "remove_duplicate_audio_copies")
-        .unwrap_or_else(|| panic!("{:#?}", preview.data.proposed_fixes));
+        .unwrap_or_else(|| panic!("{:#?}", preview.found_fixes));
     assert!(fix.destructive);
     assert_eq!(fix.estimated_deletes, 1);
     assert_eq!(fix.link.as_deref(), Some("event-log"));
     assert!(
         !preview
-            .data
-            .proposed_fixes
+            .found_fixes
             .iter()
             .any(|f| f.id == "add_unindexed_audio_playlist"),
         "{:#?}",
-        preview.data.proposed_fixes
+        preview.found_fixes
     );
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -5671,11 +5300,7 @@ fn repair_adds_numbered_unindexed_audio_that_is_not_a_copy() {
     fs::copy(fixture_audio_path("embedded/track_embedded.mp3"), &sibling)
         .expect("copy other audio");
 
-    // Parity reports the file and repair offers a fix for it.
-    assert!(matches!(
-        indexed_audio_presence_status(&backend, &usb),
-        DiagStatus::Warn
-    ));
+    // Check files finds the file and offers a fix for it.
     let ids = proposed_fix_ids(&backend, &usb);
     assert!(
         ids.iter().any(|id| id == "add_unindexed_audio_playlist"),
@@ -5719,19 +5344,20 @@ fn strict_repair_and_unindexed_audio_fix_clear_parity_in_one_pass() {
     assert_eq!(parsed.tracks.len(), 2, "the unindexed file joined the PDB");
 }
 
-/// Parity report checks that are not Pass, as "label: detail".
+/// What Check files still finds: checks that are not Pass, as
+/// "label: detail", then the health card's lines.
 fn failing_parity_checks(backend: &BackendCommands, usb: &Path) -> Vec<String> {
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let checked = backend.check_usb_files(backend::models::CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
-    assert!(parity.ok, "parity failed: {parity:?}");
-    parity
-        .data
-        .expect("parity data")
-        .checks
+    assert!(checked.ok, "check files failed: {checked:?}");
+    let data = checked.data.expect("check files data");
+    all_checks(&data)
         .into_iter()
         .filter(|c| !matches!(c.status, DiagStatus::Pass))
         .map(|c| format!("{}: {}", c.label, c.detail))
+        .chain(data.summary.symptoms.iter().cloned())
+        .chain(data.summary.attention.iter().cloned())
         .collect()
 }
 
@@ -5739,10 +5365,8 @@ fn failing_parity_checks(backend: &BackendCommands, usb: &Path) -> Vec<String> {
 /// afterwards: what the report flags, one repair pass resolves.
 fn assert_one_repair_pass_clears_parity(backend: &BackendCommands, usb: &Path) {
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![],
+        unindexed_playlist_name: Some("Unindexed".to_string()),
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -5804,7 +5428,7 @@ fn repair_removes_edb_only_content_row_for_missing_file() {
     assert!(
         failing
             .iter()
-            .any(|c| c.starts_with("Indexed audio file presence")),
+            .any(|c| c.contains("its audio file is missing")),
         "{failing:#?}"
     );
     assert!(
@@ -5856,31 +5480,26 @@ fn repair_keeps_tracks_in_edb_history_when_their_file_is_missing() {
     fs::remove_file(&gone).expect("delete referenced audio file");
 
     let preview = backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: false,
-            selected_fix_ids: vec![],
         })
         .data
         .expect("preview data");
     assert!(
         !preview
-            .data
-            .proposed_fixes
+            .found_fixes
             .iter()
             .any(|f| f.id == "remove_missing_audio_references"),
         "{:#?}",
-        preview.data.proposed_fixes
+        preview.found_fixes
     );
     assert!(
         preview
-            .data
             .unsupported_items
             .iter()
             .any(|u| u.issue.contains("in a history playlist")),
         "{:#?}",
-        preview.data.unsupported_items
+        preview.unsupported_items
     );
 }
 
@@ -5905,10 +5524,6 @@ fn audio_written_twice_by_rekordbox_counts_both_copies_as_indexed() {
         .expect("point eDB at the copy");
     drop(conn);
 
-    assert!(matches!(
-        indexed_audio_presence_status(&backend, &usb),
-        DiagStatus::Pass
-    ));
     let ids = proposed_fix_ids(&backend, &usb);
     assert!(
         !ids.iter().any(|id| matches!(
@@ -6264,36 +5879,31 @@ fn repair_lists_mp3_whose_seek_data_cant_be_built_once_the_apply_skipped_it() {
     let middle = bytes.len() / 2;
     let corrupted = [&bytes[..middle], &vec![0u8; 128 * 1024], &bytes[middle..]].concat();
     fs::write(&audio, corrupted).expect("corrupt audio");
-    let request = |apply: bool| RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        apply,
-        selected_fix_ids: if apply {
-            vec!["update_app_analysis_files".to_string()]
-        } else {
-            vec![]
-        },
+    let usb_root = Some(usb.to_string_lossy().to_string());
+    let check = || {
+        backend
+            .check_usb_files(backend::models::CheckUsbFilesRequest {
+                usb_root: usb_root.clone(),
+            })
+            .data
+            .expect("check files data")
     };
-    let seek_fix_proposed = |data: &backend::models::RepairUsbDiagnosticsData| {
-        data.proposed_fixes
+    let seek_fix_proposed = |data: &backend::models::RunUsbDiagnosticsData| {
+        data.found_fixes
             .iter()
             .any(|f| f.id == "update_app_analysis_files")
     };
 
     // The preview reads no audio: every bundle without seek data is offered.
-    let preview = backend
-        .repair_usb_diagnostics(request(false))
-        .data
-        .expect("preview data");
-    assert!(
-        seek_fix_proposed(&preview.data),
-        "{:#?}",
-        preview.data.proposed_fixes
-    );
+    let preview = check();
+    assert!(seek_fix_proposed(&preview), "{:#?}", preview.found_fixes);
 
     // The apply's full read finds the damage and skips the file.
     let applied = backend
-        .repair_usb_diagnostics(request(true))
+        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+            usb_root: usb_root.clone(),
+            unindexed_playlist_name: None,
+        })
         .data
         .expect("apply data");
     assert!(
@@ -6314,26 +5924,18 @@ fn repair_lists_mp3_whose_seek_data_cant_be_built_once_the_apply_skipped_it() {
     );
 
     // Remembered: the next preview lists it instead of offering the fix again.
-    let preview = backend
-        .repair_usb_diagnostics(request(false))
-        .data
-        .expect("preview data");
+    let preview = check();
+    assert!(!seek_fix_proposed(&preview), "{:#?}", preview.found_fixes);
     assert!(
-        !seek_fix_proposed(&preview.data),
-        "{:#?}",
-        preview.data.proposed_fixes
-    );
-    assert!(
-        preview.data.unsupported_items.iter().any(|u| u
+        preview.unsupported_items.iter().any(|u| u
             .issue
             .contains("without seek data that can't be added")
             && u.link.as_deref() == Some("event-log")),
         "{:#?}",
-        preview.data.unsupported_items
+        preview.unsupported_items
     );
     assert!(
         preview
-            .data
             .warnings
             .iter()
             .any(|w| w.message.contains("zero-filled region")),
@@ -6342,15 +5944,8 @@ fn repair_lists_mp3_whose_seek_data_cant_be_built_once_the_apply_skipped_it() {
 
     // A replaced file is tried again.
     fs::write(&audio, &bytes).expect("restore audio");
-    let preview = backend
-        .repair_usb_diagnostics(request(false))
-        .data
-        .expect("preview data");
-    assert!(
-        seek_fix_proposed(&preview.data),
-        "{:#?}",
-        preview.data.proposed_fixes
-    );
+    let preview = check();
+    assert!(seek_fix_proposed(&preview), "{:#?}", preview.found_fixes);
 }
 
 // ── Remaining repair_usb_diagnostics_with_progress orchestrator branches ──
@@ -6370,27 +5965,22 @@ fn repair_detects_unindexed_audio_under_contents() {
         "99 Unindexed Stray.mp3",
     );
 
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: vec![],
     });
     assert!(preview.ok, "preview failed: {preview:?}");
     let data = preview.data.expect("preview data");
 
     assert!(
-        data.data
-            .detected_issues
+        data.detected_issues
             .iter()
             .any(|i| i.contains("missing from the canonical-path indexed set")),
         "expected unindexed-audio issue detected: {:#?}",
-        data.data.detected_issues
+        data.detected_issues
     );
     assert!(
-        data.data.proposed_fixes.iter().any(|f| {
+        data.found_fixes.iter().any(|f| {
             f.id == "add_unindexed_audio_playlist"
-                && f.supported
                 && !f.destructive
                 && f.description.contains(
                     "in no playlist (e.g. after restoring the databases from a backup): 1.",
@@ -6398,18 +5988,37 @@ fn repair_detects_unindexed_audio_under_contents() {
                 && f.link.as_deref() == Some("event-log")
         }),
         "expected the unindexed-audio playlist fix: {:#?}",
-        data.data.proposed_fixes
+        data.found_fixes
     );
-    // The row asks for the playlist's name, starting from "Unindexed".
-    let row = data
+    assert!(
+        data.summary
+            .symptoms
+            .contains(&"1 audio file on the USB doesn't show up on players.".to_string()),
+        "{:?}",
+        data.summary
+    );
+
+    // Repair USB asks for the playlist's name first, starting from
+    // "Unindexed", and writes nothing until it has one.
+    let pdb_before = fs::read(vendor_db_dir(&usb).join("export.pdb")).expect("read pdb");
+    let asked = backend
+        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            unindexed_playlist_name: None,
+        })
         .data
-        .rows
-        .iter()
-        .find(|row| row.id == "add_unindexed_audio_playlist")
-        .expect("unindexed-audio row");
-    let input = row.name_input.as_ref().expect("name input");
-    assert_eq!(input.label, "Playlist name");
-    assert_eq!(input.value, "Unindexed");
+        .expect("repair data")
+        .data;
+    let needed = asked.name_needed.clone().expect("asks for a name");
+    assert_eq!(
+        (needed.count, needed.default_name.as_str()),
+        (1, "Unindexed")
+    );
+    assert!(asked.applied_fixes.is_empty(), "{asked:?}");
+    assert_eq!(
+        fs::read(vendor_db_dir(&usb).join("export.pdb")).expect("read pdb"),
+        pdb_before
+    );
 }
 
 #[test]
@@ -6428,10 +6037,8 @@ fn repair_adds_unindexed_audio_to_usb_playlist_in_one_pass() {
     );
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["add_unindexed_audio_playlist".to_string()],
+        unindexed_playlist_name: Some("Unindexed".to_string()),
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -6535,22 +6142,18 @@ fn repair_adds_unindexed_audio_to_usb_playlist_in_one_pass() {
 
     // One pass is enough: a fresh preview no longer sees unindexed audio.
     let after = backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: false,
-            selected_fix_ids: vec![],
         })
         .data
         .expect("preview data");
     assert!(
         !after
-            .data
-            .proposed_fixes
+            .found_fixes
             .iter()
             .any(|f| f.id == "add_unindexed_audio_playlist"),
         "unindexed audio still reported: {:#?}",
-        after.data.detected_issues
+        after.detected_issues
     );
 }
 
@@ -6566,14 +6169,8 @@ fn repair_adds_unindexed_audio_to_the_playlist_name_typed_for_it() {
     );
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: [(
-            "add_unindexed_audio_playlist".to_string(),
-            "  Found On Stick  ".to_string(),
-        )]
-        .into(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["add_unindexed_audio_playlist".to_string()],
+        unindexed_playlist_name: Some("Found On Stick".to_string()),
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -6641,10 +6238,8 @@ fn repair_unindexed_audio_playlist_reuses_the_files_analysis_bundle() {
     let pdb_path = vendor_db_dir(&usb).join("export.pdb");
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["add_unindexed_audio_playlist".to_string()],
+        unindexed_playlist_name: Some("Unindexed".to_string()),
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -6675,20 +6270,17 @@ fn repair_reports_missing_audio_scan_skipped_when_contents_absent() {
 
     fs::remove_dir_all(usb.join("Contents")).expect("remove Contents directory");
 
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: vec![],
     });
     assert!(preview.ok, "preview failed: {preview:?}");
     let data = preview.data.expect("preview data");
     assert!(
-        data.data.warnings.iter().any(|w| w
+        data.warnings.iter().any(|w| w
             .message
             .contains("missing-audio scan skipped: Contents directory is absent or empty")),
         "expected the DB-only-snapshot warning: {:#?}",
-        data.data.warnings
+        data.warnings
     );
 }
 
@@ -6702,11 +6294,8 @@ fn repair_reports_parity_preview_unavailable_when_edb_unreadable() {
     let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
     fs::write(&edb_path, b"not a sqlite database").expect("corrupt eDB");
 
-    let preview = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let preview = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: vec![],
     });
     assert!(
         preview.ok,
@@ -6714,12 +6303,9 @@ fn repair_reports_parity_preview_unavailable_when_edb_unreadable() {
     );
     let data = preview.data.expect("preview data");
     assert!(
-        data.data
-            .warnings
-            .iter()
-            .any(|w| w.code == "edb.open.failed"),
+        data.warnings.iter().any(|w| w.code == "edb.open.failed"),
         "expected an eDB-unreadable warning: {:#?}",
-        data.data.warnings
+        data.warnings
     );
 }
 
@@ -6738,10 +6324,8 @@ fn repair_apply_reports_failure_when_pdb_is_read_only() {
     fs::set_permissions(&pdb_path, perms).expect("make pdb read-only");
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![PDB_DAMAGED_PAGE_HEADERS_FIX_ID.to_string()],
+        unindexed_playlist_name: None,
     });
 
     // Restore write permission before any assertion can early-return, so the
@@ -6796,10 +6380,8 @@ fn strict_repair_picks_up_pdb_only_playlist_with_no_edb_counterpart() {
     }
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data");
@@ -6847,10 +6429,8 @@ fn strict_repair_skips_orphaned_playlist_tree_entry_without_erroring() {
     });
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(
         repair.ok,
@@ -6900,10 +6480,8 @@ fn strict_repair_reports_failure_when_pdb_rewrite_cannot_be_written() {
     fs::set_permissions(&pdb_path, perms).expect("make pdb read-only");
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["upgrade_export_data_to_strict_parity".to_string()],
+        unindexed_playlist_name: None,
     });
 
     let mut perms = fs::metadata(&pdb_path).expect("pdb metadata").permissions();
@@ -6964,11 +6542,7 @@ fn repair_target_pdb_track(usb: &Path) -> (u32, String, String) {
 
 fn assert_no_damage_left(backend: &BackendCommands, usb: &Path) {
     let preview = preview_repair(backend, usb);
-    let ids: Vec<&str> = preview
-        .proposed_fixes
-        .iter()
-        .map(|f| f.id.as_str())
-        .collect();
+    let ids: Vec<&str> = preview.found_fixes.iter().map(|f| f.id.as_str()).collect();
     for id in [
         "merge_damaged_track_rows",
         "rebuild_damaged_track_rows",
@@ -7009,19 +6583,18 @@ fn damaged_track_rows_without_a_twin_are_rebuilt_even_when_not_selected() {
     drop(edb);
 
     let preview = preview_repair(&backend, &usb);
-    let rebuild = preview
-        .proposed_fixes
-        .iter()
-        .find(|f| f.id == "rebuild_damaged_track_rows")
-        .unwrap_or_else(|| panic!("no rebuild proposed: {:?}", preview.proposed_fixes));
-    assert!(rebuild.always_applied);
+    assert!(
+        preview
+            .found_fixes
+            .iter()
+            .any(|f| f.id == "rebuild_damaged_track_rows"),
+        "no rebuild proposed: {:?}",
+        preview.found_fixes
+    );
 
-    // An apply that selects none of the damage repairs still runs them.
     let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["fix_bpm_key_mismatch".to_string()],
+        unindexed_playlist_name: None,
     });
     let applied = applied.data.expect("apply").data;
     assert!(
@@ -7070,10 +6643,8 @@ fn damaged_track_rows_are_rebuilt_on_a_usb_without_an_edb() {
     fs::remove_file(vendor_db_dir(&usb).join("exportLibrary.db")).expect("remove the eDB");
 
     let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: Vec::new(),
+        unindexed_playlist_name: None,
     });
     let applied = applied.data.expect("apply").data;
     assert!(
@@ -7156,10 +6727,8 @@ fn apply_and_read_twins(
     ids: [i64; 2],
 ) -> Vec<(i64, String, i64)> {
     let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["fix_bpm_key_mismatch".to_string()],
+        unindexed_playlist_name: None,
     });
     let applied = applied.data.expect("apply").data;
     assert!(
@@ -7332,9 +6901,9 @@ fn assert_no_playlist_damage_left(backend: &BackendCommands, usb: &Path) {
         "upgrade_export_data_to_strict_parity",
     ] {
         assert!(
-            !next.proposed_fixes.iter().any(|f| f.id == id),
+            !next.found_fixes.iter().any(|f| f.id == id),
             "{id} still proposed: {:?}",
-            next.proposed_fixes
+            next.found_fixes
         );
     }
 }
@@ -7354,10 +6923,8 @@ fn remove_backup_pdbs(dir: &Path) {
 
 fn apply_default_repair(backend: &BackendCommands, usb: &Path) {
     let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: Vec::new(),
+        unindexed_playlist_name: None,
     });
     let applied = applied.data.expect("apply").data;
     assert!(
@@ -7374,12 +6941,14 @@ fn a_half_written_playlist_goes_and_damaged_names_come_back() {
     nul_damage_pdb_text(&usb, "Repair Target", 3);
 
     let preview = preview_repair(&backend, &usb);
-    let fix = preview
-        .proposed_fixes
-        .iter()
-        .find(|f| f.id == "repair_damaged_playlist_rows")
-        .unwrap_or_else(|| panic!("no playlist repair: {:?}", preview.proposed_fixes));
-    assert!(fix.always_applied);
+    assert!(
+        preview
+            .found_fixes
+            .iter()
+            .any(|f| f.id == "repair_damaged_playlist_rows"),
+        "no playlist repair: {:?}",
+        preview.found_fixes
+    );
     assert!(
         preview
             .warnings
@@ -7457,11 +7026,11 @@ fn playlists_sharing_an_id_without_a_half_written_one_are_left_alone() {
     let preview = preview_repair(&backend, &usb);
     assert!(
         !preview
-            .proposed_fixes
+            .found_fixes
             .iter()
             .any(|f| f.id == "repair_damaged_playlist_rows"),
         "{:?}",
-        preview.proposed_fixes
+        preview.found_fixes
     );
     assert!(
         preview
@@ -7517,11 +7086,10 @@ fn a_damaged_track_row_whose_file_is_gone_is_removed_even_when_missing_audio_is_
 
     let preview = preview_repair(&backend, &usb);
     let rebuild = preview
-        .proposed_fixes
+        .found_fixes
         .iter()
         .find(|f| f.id == "rebuild_damaged_track_rows")
-        .unwrap_or_else(|| panic!("no rebuild proposed: {:?}", preview.proposed_fixes));
-    assert!(rebuild.always_applied);
+        .unwrap_or_else(|| panic!("no rebuild proposed: {:?}", preview.found_fixes));
     assert_eq!(rebuild.estimated_deletes, 1);
     assert!(
         preview
@@ -7533,10 +7101,8 @@ fn a_damaged_track_row_whose_file_is_gone_is_removed_even_when_missing_audio_is_
     );
 
     let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["fix_bpm_key_mismatch".to_string()],
+        unindexed_playlist_name: None,
     });
     let applied = applied.data.expect("apply").data;
     assert!(
@@ -7558,7 +7124,7 @@ fn a_damaged_track_row_whose_file_is_gone_is_removed_even_when_missing_audio_is_
         "no NUL left in the PDB"
     );
     let next = preview_repair(&backend, &usb);
-    let ids: Vec<&str> = next.proposed_fixes.iter().map(|f| f.id.as_str()).collect();
+    let ids: Vec<&str> = next.found_fixes.iter().map(|f| f.id.as_str()).collect();
     for fix in ["rebuild_damaged_track_rows", "merge_damaged_track_rows"] {
         assert!(!ids.contains(&fix), "{fix} still proposed: {ids:?}");
     }
@@ -7656,10 +7222,8 @@ fn setup_repair_drawn_bundle() -> (TempDir, BackendCommands, PathBuf, PathBuf, V
 fn apply_app_analysis_fix(backend: &BackendCommands, usb: &Path) -> Vec<String> {
     assert_fix_proposed(backend, usb, "update_app_analysis_files");
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["update_app_analysis_files".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data").data;
@@ -7752,9 +7316,12 @@ fn repair_has_the_library_analyze_a_track_before_copying_its_waveform() {
 
 // ── update_app_analysis_files: long-track waveforms ─────────────────────────
 
-/// The "Long-track waveforms" check: (status, detail).
-fn long_waveforms_check(backend: &BackendCommands, usb: &Path) -> (String, String) {
-    analysis_check(backend, usb, "Long-track waveforms").expect("long-track waveforms check")
+/// What Check files says about stretched waveforms: the Event Log lines.
+fn stretched_waveforms(backend: &BackendCommands, usb: &Path) -> Vec<String> {
+    outdated_analysis(backend, usb)
+        .into_iter()
+        .filter(|line| line.contains("waveform stretched by analysis up to 0.6.6"))
+        .collect()
 }
 
 /// The fixture with a 10-minute track, exported by this build (still called
@@ -7864,24 +7431,16 @@ fn export_log_modes(usb: &Path) -> Vec<String> {
 #[test]
 fn a_long_track_old_versions_drew_stretched_is_redrawn_once_and_logged() {
     let (_root, backend, usb, dat, library_dat) = setup_long_track();
-    let (status, detail) = long_waveforms_check(&backend, &usb);
-    assert_eq!(status, "Warn", "{detail}");
-    // The window says how many; the Event Log names the track.
-    assert!(
-        detail.contains(": 1;") && !detail.contains("/Contents/"),
-        "{detail}"
-    );
+    // The Event Log names the track.
     let track_path = parse_pdb(&vendor_db_dir(&usb).join("export.pdb"))
         .expect("parse pdb")
         .tracks[0]
         .track_file_path
         .clone();
-    assert!(diagnostics_warnings(&backend, &usb).contains(&format!(
-        "waveform stretched by analysis up to 0.6.6: {track_path}"
-    )));
-    assert_eq!(
-        analysis_check_link(&backend, &usb, "Long-track waveforms").as_deref(),
-        Some("event-log")
+    let stretched = stretched_waveforms(&backend, &usb);
+    assert!(
+        stretched.len() == 1 && stretched[0].contains(&track_path),
+        "{stretched:?}"
     );
 
     apply_app_analysis_fix(&backend, &usb);
@@ -7890,22 +7449,18 @@ fn a_long_track_old_versions_drew_stretched_is_redrawn_once_and_logged() {
         export_log_modes(&usb).last().map(String::as_str),
         Some("waveform-redrawn")
     );
-    let (status, detail) = long_waveforms_check(&backend, &usb);
-    assert_eq!(status, "Pass", "{detail}");
+    assert!(stretched_waveforms(&backend, &usb).is_empty());
 }
 
 #[test]
 fn a_long_track_is_redrawn_on_a_usb_with_only_an_edb() {
     let (_root, backend, usb, dat, library_dat) = setup_long_track();
     fs::remove_file(vendor_db_dir(&usb).join("export.pdb")).expect("remove PDB");
-    let (status, detail) = long_waveforms_check(&backend, &usb);
-    assert_eq!(status, "Warn", "{detail}");
+    assert_eq!(stretched_waveforms(&backend, &usb).len(), 1);
 
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec!["update_app_analysis_files".to_string()],
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data").data;
@@ -7923,15 +7478,13 @@ fn a_long_track_is_redrawn_on_a_usb_with_only_an_edb() {
             .collect::<Vec<_>>()
     );
     assert_eq!(detail_waveform(&dat), detail_waveform(&library_dat));
-    let (status, detail) = long_waveforms_check(&backend, &usb);
-    assert_eq!(status, "Pass", "{detail}");
+    assert!(stretched_waveforms(&backend, &usb).is_empty());
 }
 
 #[test]
 fn exporting_again_puts_the_library_waveform_on_a_reused_bundle() {
     let (_root, backend, usb, dat, library_dat, playlist_name) = setup_long_track_in_playlist();
-    let (status, detail) = long_waveforms_check(&backend, &usb);
-    assert_eq!(status, "Warn", "{detail}");
+    assert_eq!(stretched_waveforms(&backend, &usb).len(), 1);
 
     let playlist_id = backend
         .list_playlists()
@@ -7958,8 +7511,7 @@ fn exporting_again_puts_the_library_waveform_on_a_reused_bundle() {
     // The stick's bundle, reused, now shows the library's waveform, and the
     // export logged that it synced it: nothing left to repair.
     assert_eq!(detail_waveform(&dat), detail_waveform(&library_dat));
-    let (status, detail) = long_waveforms_check(&backend, &usb);
-    assert_eq!(status, "Pass", "{detail}");
+    assert!(stretched_waveforms(&backend, &usb).is_empty());
     let preview = preview_repair(&backend, &usb);
     let reasons = preview
         .warnings
@@ -8019,9 +7571,9 @@ fn usb_history_sessions(
         .collect()
 }
 
-fn history_fix_ids(preview: &backend::models::RepairUsbDiagnosticsData) -> Vec<String> {
+fn history_fix_ids(preview: &RunUsbDiagnosticsData) -> Vec<String> {
     preview
-        .proposed_fixes
+        .found_fixes
         .iter()
         .filter(|f| f.id.contains("history"))
         .map(|f| f.id.clone())
@@ -8071,10 +7623,8 @@ fn repair_syncs_play_history_both_ways() {
     let preview = preview_repair(&backend, &usb);
     assert_eq!(history_fix_ids(&preview), ["sync_play_history"]);
     let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![],
+        unindexed_playlist_name: None,
     });
     assert!(applied.ok, "repair failed: {applied:?}");
 
@@ -8125,10 +7675,8 @@ fn repair_syncs_play_history_both_ways() {
         ["sync_play_history"]
     );
     let applied = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: vec![],
+        unindexed_playlist_name: None,
     });
     assert!(applied.ok, "repair failed: {applied:?}");
     assert_eq!(
@@ -8172,10 +7720,8 @@ fn assert_rebuild_copies_history(file_name: &str) {
     if file_name == "exportLibrary.db" {
         // The PDB gets the session first, then the eDB goes.
         let synced = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec![],
+            unindexed_playlist_name: None,
         });
         assert!(synced.ok, "history sync failed: {synced:?}");
     }
@@ -8184,16 +7730,9 @@ fn assert_rebuild_copies_history(file_name: &str) {
     assert_eq!(before[0].3.len(), 2);
     fs::remove_file(vendor_db_dir(&usb).join(file_name)).expect("delete database");
 
-    let preview = preview_repair(&backend, &usb);
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: preview
-            .proposed_fixes
-            .iter()
-            .map(|fix| fix.id.clone())
-            .collect(),
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data").data;
@@ -8215,9 +7754,9 @@ fn assert_rebuild_copies_history(file_name: &str) {
     assert_eq!(after[0].3, before[0].3);
     let again = preview_repair(&backend, &usb);
     assert!(
-        again.proposed_fixes.is_empty(),
+        again.found_fixes.is_empty(),
         "one pass should leave nothing to fix: {:?}",
-        again.proposed_fixes
+        again.found_fixes
     );
 }
 
@@ -8233,17 +7772,11 @@ fn rebuilding_a_missing_edb_copies_the_pdb_history() {
 
 /// Applies every fix the preview offers, in one pass, and returns the
 /// preview it applied.
-fn repair_all(backend: &BackendCommands, usb: &Path) -> backend::models::RepairUsbDiagnosticsData {
+fn repair_all(backend: &BackendCommands, usb: &Path) -> RunUsbDiagnosticsData {
     let preview = preview_repair(backend, usb);
     let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: true,
-        selected_fix_ids: preview
-            .proposed_fixes
-            .iter()
-            .map(|fix| fix.id.clone())
-            .collect(),
+        unindexed_playlist_name: None,
     });
     assert!(repair.ok, "repair failed: {repair:?}");
     let data = repair.data.expect("repair data").data;
@@ -8322,7 +7855,7 @@ fn history_sync_copies_a_played_track_only_the_pdb_has() {
 
     let preview = repair_all(&backend, &usb);
     let offered = preview
-        .proposed_fixes
+        .found_fixes
         .iter()
         .map(|f| f.id.as_str())
         .collect::<Vec<_>>();
@@ -8352,7 +7885,7 @@ fn history_sync_copies_a_played_track_only_the_pdb_has() {
     assert_eq!(sessions.len(), 1, "{sessions:?}");
     assert!(sessions[0].2, "in both databases: {sessions:?}");
     assert!(
-        preview_repair(&backend, &usb).proposed_fixes.is_empty(),
+        preview_repair(&backend, &usb).found_fixes.is_empty(),
         "one pass should leave nothing to fix"
     );
     assert!(
@@ -8437,9 +7970,9 @@ fn history_sync_copies_a_played_track_only_the_edb_has() {
     assert!(sessions[0].3[0].ends_with(&played_path), "{sessions:?}");
     let after = preview_repair(&backend, &usb);
     assert!(
-        after.proposed_fixes.is_empty(),
+        after.found_fixes.is_empty(),
         "one pass should leave nothing to fix: {:?} {:?}",
-        after.proposed_fixes,
+        after.found_fixes,
         after.detected_issues
     );
     assert_no_pdb_structural_repairs(&backend, &usb);
@@ -8522,7 +8055,7 @@ fn assert_copied_played_track_fixed_in_one_pass(audio: &str, ext: &str, seek_fix
 
     let preview = repair_all(&backend, &usb);
     let offered = preview
-        .proposed_fixes
+        .found_fixes
         .iter()
         .map(|f| f.id.as_str())
         .collect::<Vec<_>>();
@@ -8541,9 +8074,9 @@ fn assert_copied_played_track_fixed_in_one_pass(audio: &str, ext: &str, seek_fix
     );
     let after = preview_repair(&backend, &usb);
     assert!(
-        after.proposed_fixes.is_empty(),
+        after.found_fixes.is_empty(),
         "one pass should leave nothing to fix: {:?} {:?}",
-        after.proposed_fixes,
+        after.found_fixes,
         after.detected_issues
     );
 }

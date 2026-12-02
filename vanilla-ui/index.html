@@ -197,9 +197,6 @@
             </div>
             <div class="panel-header-actions hidden" id="usbDiagToolbar">
               <button data-action-group="usb" id="reDiagnoseBtn" data-text="ui-usb-re-diagnose"></button>
-              <button data-action-group="usb" id="runUsbParityBtn" data-text-tooltip="ui-usb-parity-report-tooltip" data-text="ui-usb-parity-report"></button>
-              <span class="usb-cfg-toolbar-sep"></span>
-              <button data-action-group="usb" id="previewRepairsBtn" data-text="ui-usb-preview-repairs"></button>
               <span class="usb-cfg-toolbar-sep"></span>
               <button id="usbBackupsBtn" data-text-tooltip="ui-usb-backups-tooltip" data-text="ui-common-backups"></button>
             </div>
@@ -255,29 +252,11 @@
             <summary class="usb-health-summary">
               <span class="usb-cfg-section-label" data-text="ui-usb-health-card"></span>
               <span id="diagOverallStatus" class="diag-badge"></span>
-              <span id="diagParityStatus" class="diag-badge"></span>
               <span class="muted" id="diagDuration"></span>
             </summary>
             <div class="usb-health-content">
               <div class="diag-card hidden" id="usbDiagnosticsCard">
-                <!-- Diagnostics report view (default) -->
-                <div id="diagReportView">
-                  <div id="diagSections"></div>
-                </div>
-
-                <!-- Repair preview view (replaces report when active) -->
-                <div id="diagRepairPanel" class="hidden">
-                  <p id="diagRepairSummary" class="diag-repair-summary"></p>
-                  <div id="diagRepairOverview"></div>
-                  <details class="diag-details diag-technical" id="diagRepairTechnical">
-                    <summary class="muted" data-text="ui-usb-repair-technical-details"></summary>
-                    <ul id="diagRepairFixes" class="diag-repair-list"></ul>
-                  </details>
-                  <div class="diag-repair-actions">
-                    <button id="diagBackToReportBtn" data-text="ui-usb-diag-back-to-report"></button>
-                    <button data-action-group="usb" id="applyRepairsBtn" disabled data-primary data-text="ui-usb-apply-repairs"></button>
-                  </div>
-                </div>
+                <div id="diagSections"></div>
               </div>
             </div>
           </details>
@@ -808,6 +787,20 @@
     </div>
   </div>
 
+  <!-- Repair USB asks this before it writes anything, when it would add
+       audio files no playlist lists to a new playlist. -->
+  <div class="confirm-overlay" id="repairNameOverlay" hidden>
+    <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="repairNameTitle">
+      <h3 id="repairNameTitle" data-text="ui-usb-repair-name-title"></h3>
+      <p class="muted" id="repairNameMessage"></p>
+      <input type="text" id="repairNameInput" maxlength="255" autocomplete="off" spellcheck="false" />
+      <div class="row confirm-actions">
+        <button id="repairNameCancelBtn" data-text="ui-common-cancel"></button>
+        <button id="repairNameOkBtn" data-primary data-text="ui-usb-repair-usb"></button>
+      </div>
+    </div>
+  </div>
+
   <div class="confirm-overlay" id="confirmOverlay" hidden>
     <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
       <h3 id="confirmTitle"></h3>
@@ -1144,11 +1137,31 @@
   <template id="tplUsbRecentItem">
     <span class="usb-cfg-recent-item"><button data-action-group="switch-usb" type="button" class="usb-cfg-recent-btn" style="direction: rtl; text-align: left;"></button><button data-action-group="switch-usb" type="button" class="usb-cfg-recent-prune-btn" data-text-tooltip="ui-usb-forget-tooltip">×</button></span>
   </template>
-  <template id="tplDiagOverviewItem">
-    <div class="diag-overview-item"><span class="diag-indicator"></span><div><div class="diag-overview-title"></div><div class="diag-overview-detail"></div></div></div>
+  <!-- The USB health card: verdict, what players show, then the next step.
+       Every line comes from the backend (UsbHealthSummary); empty parts hide. -->
+  <template id="tplUsbHealth">
+    <div class="usb-health-verdict">
+      <div class="usb-health-headline"><span class="diag-indicator"></span><span class="usb-health-headline-text"></span></div>
+      <p class="usb-health-consequence"></p>
+      <ul class="usb-health-lines usb-health-repaired"></ul>
+      <ul class="usb-health-lines usb-health-repair-failed"></ul>
+      <ul class="usb-health-lines usb-health-symptoms"></ul>
+      <ul class="usb-health-lines usb-health-attention"></ul>
+      <div class="usb-health-notes"></div>
+      <div class="usb-health-step usb-health-repair-row"><button data-action-group="usb" class="usb-health-repair-btn" data-primary data-text="ui-usb-repair-usb"></button><span class="muted usb-health-repair-hint"></span></div>
+      <div class="usb-health-unchecked">
+        <p class="muted usb-health-unchecked-text"></p>
+        <ul class="usb-health-lines muted usb-health-unchecked-items"></ul>
+        <div class="usb-health-step"><button data-action-group="usb" class="usb-health-check-files-btn" data-text="ui-usb-check-files"></button></div>
+      </div>
+    </div>
   </template>
-  <template id="tplDiagOverviewAction">
-    <button class="diag-overview-action" data-action-group="usb"></button>
+  <template id="tplUsbHealthLine"><li></li></template>
+  <template id="tplUsbHealthNote">
+    <div class="usb-health-note"><span class="usb-health-note-text"></span></div>
+  </template>
+  <template id="tplUsbHealthNoteAction">
+    <button class="usb-health-note-action" data-action-group="usb"></button>
   </template>
   <template id="tplDiagTechnical">
     <details class="diag-details diag-technical"><summary class="muted" data-text="ui-usb-repair-technical-details"></summary><div class="diag-technical-body"></div></details>
@@ -1164,16 +1177,10 @@
   </template>
   <template id="tplDiagLogLink"><button class="diag-log-link" data-text="ui-usb-diag-log-link"></button></template>
   <template id="tplDiagParityRow">
-    <tr><td><span class="diag-dot"></span></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td><td><span class="muted"></span></td></tr>
-  </template>
-  <template id="tplDiagParityIntro">
-    <div class="diag-intro"><h3 data-text="ui-usb-parity-report"></h3><p class="muted" data-text="ui-usb-parity-intro"></p></div>
+    <tr><td><span class="diag-dot"></span></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
   </template>
   <template id="tplDiagParityPlaylists">
-    <div class="diag-group"><div class="diag-group-title usb-cfg-section-label" data-text="ui-usb-playlists-compared"></div><div class="table-wrap"><table><thead><tr><th data-text="ui-usb-status"></th><th data-text="ui-usb-playlist"></th><th class="num" data-text="ui-usb-pdb"></th><th class="num" data-text="ui-usb-edb"></th><th class="num" data-text="ui-usb-matched"></th><th data-text="ui-usb-issues"></th></tr></thead><tbody></tbody></table></div></div>
-  </template>
-  <template id="tplRepairFix">
-    <li><input type="checkbox" class="diag-repair-fix-check" /><div class="diag-repair-fix-content"><div class="diag-repair-fix-title"><strong></strong></div><span class="diag-repair-fix-desc"></span><label class="diag-repair-fix-name hidden"><span class="diag-repair-fix-name-label"></span><input type="text" class="diag-repair-fix-name-input" maxlength="255" autocomplete="off" spellcheck="false" /></label><span class="diag-repair-fix-meta"></span></div></li>
+    <div class="diag-group"><div class="diag-group-title usb-cfg-section-label" data-text="ui-usb-playlists-compared"></div><div class="table-wrap"><table><thead><tr><th data-text="ui-usb-status"></th><th data-text="ui-usb-playlist"></th><th class="num" data-text="ui-usb-pdb"></th><th class="num" data-text="ui-usb-edb"></th><th class="num" data-text="ui-usb-matched"></th></tr></thead><tbody></tbody></table></div></div>
   </template>
   <template id="tplBackgroundColorChip">
     <button data-action-group="usb" type="button" class="bg-color-chip" role="radio"><span class="bg-color-chip-dot" aria-hidden="true"></span><span class="bg-color-chip-label"></span></button>

@@ -203,11 +203,6 @@ name = "run_usb_repair"
 path = "src/bin/run_usb_repair.rs"
 
 [[bin]]
-name = "run_strict_parity_repair"
-path = "src/bin/run_strict_parity_repair.rs"
-required-features = ["dev-tools"]
-
-[[bin]]
 name = "sqlcipher_query"
 path = "src/bin/sqlcipher_query.rs"
 required-features = ["dev-tools"]

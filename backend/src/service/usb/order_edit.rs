@@ -347,7 +347,6 @@ fn verify_saved_order(
                 &edb_playlists,
                 &RatingColourParity::default(),
                 &FieldNoteParity::default(),
-                None,
             );
             let track_edited: HashSet<String> = pending
                 .tracks

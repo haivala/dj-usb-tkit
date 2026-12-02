@@ -63,7 +63,7 @@ files and the app's own library updates are outside the database rollback.
 flowchart LR
     locate["locate_track(media path)<br/>looks in each present database"]
     both["In every present database<br/>write each one"]
-    one["In one of two present<br/>write there; log the gap for Preview Fixes"]
+    one["In one of two present<br/>write there; log the gap for Repair USB"]
     none["In neither<br/>refuse the edit; nothing is written"]
 
     locate --> both

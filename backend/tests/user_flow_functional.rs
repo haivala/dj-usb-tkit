@@ -16,7 +16,7 @@ use backend::models::{
     GetPlaylistExportSpaceRequest, GetPlaylistTracksRequest, GetTrackDetailRequest,
     GetUsbTrackDetailRequest, GetUsbTracksMetadataSummaryRequest, InitializeUsbRequest,
     InspectUsbTrackRequest, MaterializeSourceTrackRequest, RemoveUsbPlaylistRequest,
-    RunUsbParityReportRequest, SaveTrackAnalysisEditsRequest, SaveTrackMetadataEditsRequest,
+    RunUsbDiagnosticsRequest, SaveTrackAnalysisEditsRequest, SaveTrackMetadataEditsRequest,
     SaveUsbTrackAnalysisEditsRequest, SaveUsbTrackMetadataEditsRequest, ScanLibraryRequest,
     SelectUsbRequest, SetFrontendSettingRequest, SetUsbAudioFormatsRequest, TrackCueInput,
     UsbMetadataEditTrack, UsbTrack,
@@ -744,7 +744,10 @@ fn analyze_local_track_waveform_preview_comes_from_anlz_roundtrip() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .expect("loudness stored");
-    assert!((-40.0..0.0).contains(&lufs) && lufs < peak && peak <= 0.0, "{lufs} / {peak}");
+    assert!(
+        (-40.0..0.0).contains(&lufs) && lufs < peak && peak <= 0.0,
+        "{lufs} / {peak}"
+    );
 }
 
 #[test]
@@ -3736,20 +3739,23 @@ fn assert_one_database_stick_reads_and_edits(keep: OnlyDb) {
         "{keep:?}: nothing created yet"
     );
 
-    // The parity report names the missing database instead of failing.
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
-        usb_root: Some(usb_root.clone()),
-    });
-    let parity = parity
+    // The check names the missing database instead of failing.
+    let checked = backend
+        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
+            usb_root: Some(usb_root.clone()),
+        })
         .data
-        .unwrap_or_else(|| panic!("{keep:?}: parity report failed"));
+        .unwrap_or_else(|| panic!("{keep:?}: USB check failed"))
+        .data;
     assert!(
-        matches!(parity.overall_status, DiagStatus::Fail)
-            && parity.overview[0]
-                .detail
-                .contains("nothing to compare it with"),
+        checked.summary.show_repair
+            && checked
+                .summary
+                .symptoms
+                .iter()
+                .any(|line| line.contains("one of the two player databases is missing")),
         "{keep:?}: {:?}",
-        parity.overview
+        checked.summary
     );
 }
 
@@ -3784,11 +3790,12 @@ fn assert_export_onto_one_database_stick_writes_both(keep: OnlyDb) {
         "{keep:?}: both databases after the export"
     );
     let parity = backend
-        .run_usb_parity_report(RunUsbParityReportRequest {
+        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
             usb_root: Some(usb_root),
         })
         .data
-        .unwrap_or_else(|| panic!("{keep:?}: parity report"));
+        .unwrap_or_else(|| panic!("{keep:?}: USB check"))
+        .data;
     for detail in &parity.playlist_details {
         assert!(
             matches!(detail.status, DiagStatus::Pass),

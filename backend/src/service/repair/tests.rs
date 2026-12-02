@@ -41,18 +41,17 @@ fn match_moved_audio_pairs_by_fingerprint_then_file_name() {
 }
 
 #[test]
-fn fix_outcomes_record_covers_every_selected_found_combination() {
+fn fix_outcomes_record_runs_each_found_fix_and_skips_the_rest() {
     use super::run::{Detail, FixOutcomes, OutcomeKind};
     use crate::i18n::tr;
 
     let mut outcomes = FixOutcomes::default();
     let ok = || Ok(Detail::File("fixed 2 rows".to_string()));
-    outcomes.record(tr::repair_fix_header(), true, true, ok);
-    outcomes.record(tr::repair_fix_bpm_key(), true, true, || {
+    outcomes.record(tr::repair_fix_header(), true, ok);
+    outcomes.record(tr::repair_fix_bpm_key(), true, || {
         Err(BackendError::Internal("disk full".to_string()))
     });
-    outcomes.record(tr::repair_fix_relink(), true, false, ok);
-    outcomes.record(tr::repair_fix_unindexed(), false, true, ok);
+    outcomes.record(tr::repair_fix_relink(), false, ok);
 
     assert_eq!(
         outcomes.lines(OutcomeKind::Applied),
@@ -62,13 +61,8 @@ fn fix_outcomes_record_covers_every_selected_found_combination() {
         outcomes.lines(OutcomeKind::Failed),
         vec!["Fix BPM/Key Mismatch failed: internal error: disk full"]
     );
-    assert_eq!(
-        outcomes.lines(OutcomeKind::Skipped),
-        vec![
-            "Relink Moved Audio Files: nothing to apply",
-            "Add Unindexed Audio to a Playlist: not selected"
-        ]
-    );
+    // Not found: not run, and nothing to report.
+    assert!(outcomes.lines(OutcomeKind::Skipped).is_empty());
 }
 
 #[test]
@@ -77,10 +71,10 @@ fn fix_outcomes_event_log_names_a_fix_without_its_file_format_detail() {
     use crate::i18n::tr;
 
     let mut outcomes = FixOutcomes::default();
-    outcomes.record(tr::repair_fix_page_headers(), true, true, || {
+    outcomes.record(tr::repair_fix_page_headers(), true, || {
         Ok(Detail::File("patched 3 pages".to_string()))
     });
-    outcomes.record(tr::repair_fix_relink(), true, true, || {
+    outcomes.record(tr::repair_fix_relink(), true, || {
         Ok(Detail::Text(tr::repair_outcome_detail_relinked(1)))
     });
     let mut warnings = Vec::new();
@@ -167,7 +161,9 @@ fn make_strict_repair_detail(name: &str) -> UsbParityPlaylistDetail {
         sample_only_in_edb: Vec::new(),
         sample_metadata_mismatches: Vec::new(),
         status: DiagStatus::Pass,
-        issue_labels: Vec::new(),
+        pdb_entries: 0,
+        resolved_pdb_entries: 0,
+        matched_text: String::new(),
     }
 }
 
@@ -518,10 +514,8 @@ fn repair_apply_batches_local_writes_and_flushes_pdb_to_usb_once() {
     let result = service
         .repair_usb_diagnostics_with_progress(
             RepairUsbDiagnosticsRequest {
-                fix_names: Default::default(),
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
-                apply: true,
-                selected_fix_ids: vec![PDB_HEADER_COMPATIBILITY_FIX_ID.to_string()],
+                unindexed_playlist_name: None,
             },
             |current, _, message| progress_messages.push((current, message.to_string())),
         )
@@ -542,7 +536,7 @@ fn repair_apply_batches_local_writes_and_flushes_pdb_to_usb_once() {
             .iter()
             .filter(|(_, message)| message.starts_with("USB: Applying "))
             .count(),
-        2, // The generic apply stage and the one selected fix.
+        1, // The one fix found.
     );
     assert!(
         progress_messages
@@ -1240,16 +1234,16 @@ fn diagnostics_fail_misaligned_long_ascii_until_the_user_repairs() {
         "{check:?}"
     );
     assert!(check.detail.contains("long ASCII"), "{}", check.detail);
-    let older = report
-        .overview
-        .iter()
-        .find(|item| item.title == "Older Pioneer players")
-        .expect("older players line");
     assert!(
-        matches!(older.status, Some(crate::models::DiagStatus::Fail)),
-        "{older:?}"
+        report
+            .summary
+            .symptoms
+            .iter()
+            .any(|line| line.contains("damage that can make players freeze")),
+        "{:?}",
+        report.summary
     );
-    assert!(older.detail.contains("Preview Fixes"), "{}", older.detail);
+    assert!(report.summary.show_repair);
     assert_eq!(std::fs::read(vendor_pdb_path(&usb_root)).unwrap(), bytes);
 }
 
@@ -2070,120 +2064,22 @@ fn played_track_path_keys_cover_pdb_history_tracks_only() {
     assert!(!keys.contains(&audio_path_key("/Contents/Artist/Never Played.mp3")));
 }
 
-fn proposal(id: &str, supported: bool) -> RepairFixProposal {
-    RepairFixProposal {
-        id: id.to_string(),
-        title: id.to_string(),
-        description: String::new(),
-        supported,
-        destructive: false,
-        estimated_writes: 0,
-        estimated_deletes: 0,
-        always_applied: fix_always_applied(id),
-        bookkeeping: fix_is_bookkeeping(id),
-        link: None,
-        name_input: None,
-    }
-}
-
 #[test]
-fn every_shown_fix_has_a_plain_language_overview_line() {
+fn every_fix_but_bookkeeping_and_the_merge_has_its_own_symptom_line() {
+    use crate::service::diagnostics::Symptom;
     for id in REPAIR_FIX_DISPLAY_ORDER {
-        if !fix_is_bookkeeping(id) {
-            let (summary, items) = repair_overview(&[proposal(id, true)], &[]);
-            assert!(summary.contains("1 problem "), "{id}: {summary}");
-            assert!(
-                !items[0].detail.contains("other errors"),
-                "{id} has no overview line"
-            );
+        let symptom = overview::fix_symptom(id);
+        match *id {
+            PDB_STALE_SENTINEL_BTREE_FIX_ID | STRICT_PARITY_UPGRADE_FIX_ID => {
+                assert_eq!(symptom, None, "{id}")
+            }
+            PDB_HEADER_COMPATIBILITY_FIX_ID => assert_eq!(symptom, Some(Symptom::Irregular)),
+            _ => assert!(
+                symptom.is_some_and(|s| s != Symptom::Irregular),
+                "{id} has no symptom line"
+            ),
         }
     }
-}
-
-#[test]
-fn repair_overview_groups_fixes_by_area_and_flags_what_it_cant_fix() {
-    let (summary, items) = repair_overview(&[], &[]);
-    assert_eq!(summary, "No issues found.");
-    assert!(items.is_empty());
-
-    let fixes = [
-        proposal(PDB_TRUNCATED_TABLE_CHAIN_FIX_ID, true),
-        proposal(PDB_TORN_GROWTH_PAGES_FIX_ID, true),
-        proposal(PDB_STALE_SENTINEL_BTREE_FIX_ID, true),
-        proposal(BPM_KEY_MISMATCH_FIX_ID, true),
-    ];
-    let unsupported = [RepairUnsupportedItem {
-        issue: "2 malformed USBANLZ entries".to_string(),
-        reason: "Inspect the Event Log.".to_string(),
-        link: None,
-    }];
-    let (summary, items) = repair_overview(&fixes, &unsupported);
-    // Bookkeeping is neither counted nor shown.
-    assert_eq!(
-        summary,
-        "Apply Fixes repairs 3 problems on this USB. The databases are backed up first."
-    );
-    let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
-    assert_eq!(
-        titles,
-        [
-            "Older Pioneer players",
-            "Waveforms & beat grids",
-            "Needs your attention",
-        ]
-    );
-    // Two fixes with the same plain-language line show it once.
-    assert_eq!(
-        items[0].detail,
-        "Repairs damage left in the player database by an interrupted export."
-    );
-    assert!(matches!(items[2].status, Some(DiagStatus::Fail)));
-    assert!(items[2].detail.starts_with("1 problem can't be fixed"));
-
-    let (summary, _) = repair_overview(&[], &unsupported);
-    assert_eq!(summary, "Nothing here can be fixed automatically.");
-}
-
-#[test]
-fn repair_rows_are_ready_to_show() {
-    let fixes = [
-        proposal(BPM_KEY_MISMATCH_FIX_ID, true),
-        RepairFixProposal {
-            always_applied: true,
-            ..proposal("always", true)
-        },
-        RepairFixProposal {
-            bookkeeping: true,
-            ..proposal("bookkeeping", true)
-        },
-        proposal("manual", false),
-    ];
-    let unsupported = [RepairUnsupportedItem {
-        issue: "2 malformed entries".to_string(),
-        reason: "Inspect the Event Log.".to_string(),
-        link: Some("event-log".to_string()),
-    }];
-
-    let rows = run::repair_rows(&fixes, &unsupported);
-    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        [
-            BPM_KEY_MISMATCH_FIX_ID,
-            "always",
-            "manual",
-            "unsupported:2 malformed entries"
-        ]
-    );
-
-    assert!(rows[0].selectable && rows[0].checked && !rows[0].locked);
-    assert!(rows[0].locked_tooltip.is_none());
-    assert!(rows[1].selectable && rows[1].checked && rows[1].locked);
-    assert!(rows[1].locked_tooltip.is_some());
-    assert!(!rows[2].selectable && !rows[2].checked && !rows[2].locked);
-    assert!(!rows[3].selectable);
-    assert_eq!(rows[3].meta_text, "✗ preview-only · safe");
-    assert_eq!(rows[3].link.as_deref(), Some("event-log"));
 }
 
 #[test]
@@ -2405,10 +2301,8 @@ fn edb_playlist_tracks(usb_root: &Path, path: &str) -> Vec<String> {
 fn apply_strict_parity(service: &BackendService, usb_root: &Path) {
     let data = service
         .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
             usb_root: Some(usb_root.to_string_lossy().to_string()),
-            apply: true,
-            selected_fix_ids: vec![STRICT_PARITY_UPGRADE_FIX_ID.to_string()],
+            unindexed_playlist_name: None,
         })
         .expect("repair apply");
     assert!(
@@ -3059,16 +2953,6 @@ fn app_analysis_check_finds_stretched_exports_from_the_export_log() {
         .collect::<Vec<_>>();
     rest.sort_unstable();
     assert!(rest.is_empty(), "{rest:?}");
-
-    // The diagnostics find the same tracks.
-    let mut diagnosed = service
-        .tracks_with_maybe_stretched_waveforms(&usb_root, &parsed)
-        .expect("diagnose")
-        .into_iter()
-        .map(|row| row.id)
-        .collect::<Vec<_>>();
-    diagnosed.sort_unstable();
-    assert_eq!(diagnosed, vec![1, 2, 3]);
 }
 
 fn stored_sessions(

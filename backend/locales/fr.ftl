@@ -25,7 +25,6 @@ usb-initialized = Clé USB initialisée
 usb-drive-renamed = Clé renommée en { $name }.
 usb-drive-name-unchanged = Nom de la clé inchangé.
 
-
 usb-progress-resolving-root = USB : recherche de la racine
 usb-progress-parsing-pdb = USB : lecture de la PDB
 usb-progress-reading-edb = USB : lecture de l'eDB
@@ -271,13 +270,10 @@ diagnostics-health-warnings = État de la clé USB : avertissements
 diagnostics-health-issues = État de la clé USB : problèmes détectés
 diagnostics-complete = Diagnostics terminés ({ $ms } ms)
 diagnostics-duration = Terminé en { $ms } ms
-parity-complete = Rapport de parité terminé ({ $ms } ms)
-parity-status-label = Parité { $status }
 
 diagnostics-group-databases = Bases de données
 diagnostics-group-library = Bibliothèque
 diagnostics-group-low-level = Bas niveau
-diagnostics-group-comparison = Comparaison
 diagnostics-group-drive = Support
 diagnostics-section-pdb = PDB
 diagnostics-section-edb = eDB
@@ -287,139 +283,13 @@ diagnostics-section-player-counters = Compteurs du lecteur
 diagnostics-section-page-format = Format des pages
 diagnostics-section-drive-format = Partitions et système de fichiers
 
-diagnostics-area-older-players = Anciens lecteurs Pioneer
-diagnostics-area-newer-players = Nouveaux lecteurs Pioneer
 diagnostics-area-playlists = Playlists
 diagnostics-area-track-details = Détails des morceaux
-diagnostics-area-music-files = Fichiers audio
-diagnostics-area-analysis = Formes d'onde et beatgrids
-diagnostics-area-engine = Lecteurs Denon / Numark
-diagnostics-area-drive = Clé USB
-diagnostics-preview-fixes-hint = « Aperçu des corrections » montre ce qui peut être réparé.
 
-diagnostics-overview-pdb-missing = Cette clé USB n'a pas de base de données pour les anciens lecteurs, ils risquent donc de ne pas afficher sa musique.
 diagnostics-overview-pdb-unreadable = La base de données des lecteurs est absente ou illisible, ces lecteurs n'afficheront donc aucune musique.
-diagnostics-overview-pdb-ready = Prête : { $playlists ->
-    [one] { $playlists } playlist
-   *[other] { $playlists } playlists
-}, { $tracks ->
-    [one] { $tracks } morceau
-   *[other] { $tracks } morceaux
-}.
-diagnostics-overview-pdb-track-count = Ces lecteurs afficheront 0 ou 1 morceau : une partie de la base de données des lecteurs ne correspond pas à la musique de cette clé USB.
-diagnostics-overview-pdb-irregular = Lisible, mais certaines parties de la base de données des lecteurs sont irrégulières et les logiciels DJ de bureau peuvent s'en plaindre.
-diagnostics-overview-pdb-errors = La base de données des lecteurs contient des erreurs qui peuvent figer ces lecteurs ou leur faire afficher de mauvaises données.
-diagnostics-overview-edb-missing = Cette clé USB n'a pas de base de données pour les nouveaux lecteurs, ils risquent donc de ne pas afficher sa musique.
-diagnostics-overview-edb-not-yet = Cette clé USB n'a pas encore de base de données pour les nouveaux lecteurs.
 diagnostics-overview-edb-unreadable = La base de données que lisent les nouveaux lecteurs ne peut pas être ouverte, ils risquent donc de ne pas afficher la musique de cette clé USB.
-diagnostics-overview-edb-pdb-only = { $count ->
-    [one] { $count } morceau manque dans la base de données que lisent les nouveaux lecteurs, il risque donc de ne pas y apparaître.
-   *[other] { $count } morceaux manquent dans la base de données que lisent les nouveaux lecteurs, ils risquent donc de ne pas y apparaître.
-}
-diagnostics-overview-edb-edb-only = { $count ->
-    [one] { $count } morceau n'est que dans la base de données des nouveaux lecteurs, les anciens lecteurs Pioneer ne l'afficheront donc pas.
-   *[other] { $count } morceaux ne sont que dans la base de données des nouveaux lecteurs, les anciens lecteurs Pioneer ne les afficheront donc pas.
-}
-diagnostics-overview-edb-bpm-key = Certains morceaux peuvent afficher un BPM ou une tonalité différents sur les nouveaux lecteurs et sur les anciens.
-diagnostics-overview-edb-analysis = Certains morceaux peuvent n'avoir ni forme d'onde ni beatgrid sur les nouveaux lecteurs.
-diagnostics-overview-edb-irregular = Certaines parties de la base de données des nouveaux lecteurs sont irrégulières.
-diagnostics-overview-edb-ready = Prête : { $count ->
-    [one] { $count } morceau
-   *[other] { $count } morceaux
-}.
-diagnostics-overview-playlists-ready = Tous les morceaux de vos { $count ->
-    [one] { $count } playlist
-   *[other] { $count } playlists
-} sont trouvés.
-diagnostics-overview-playlists-missing = { $count ->
-    [one] { $count } morceau de vos playlists est introuvable.
-   *[other] { $count } morceaux de vos playlists sont introuvables.
-}
-diagnostics-overview-playlists-mismatch = Certaines données de playlists ne concordent pas entre les bases de données.
-diagnostics-overview-analysis-ready = Tous les morceaux ont leurs données de forme d'onde et de beatgrid.
-diagnostics-overview-analysis-problems = Les données de forme d'onde ou de beatgrid de certains morceaux sont absentes ou obsolètes.
-diagnostics-overview-engine-off = Désactivée pour cette clé USB. Nécessaire uniquement pour les lecteurs Denon Prime / Numark Mixstream : activez « Bibliothèque Engine DJ » pour cette clé USB.
-diagnostics-overview-engine-out-of-date = Obsolète : le prochain export la met à jour. D'ici là, le lecteur importe la PDB et analyse à nouveau chaque morceau.
-diagnostics-overview-engine-ready = Prête.
 diagnostics-action-engine-write = Écrire la bibliothèque Engine DJ maintenant
-diagnostics-overview-drive-ready = Partitionnée et formatée comme les lecteurs l'attendent.
 diagnostics-overview-drive-layout = Partitionnée ou formatée d'une façon que tous les lecteurs ne lisent pas. Si un lecteur propose de formater cette clé USB ou ne l'affiche pas, reformatez-la comme l'indique « Partitions et système de fichiers » ci-dessous.
-
-parity-overview-playlist-ids = { $count ->
-    [one] { $count } playlist ne concorde pas entre les deux bases de données.
-   *[other] { $count } playlists ne concordent pas entre les deux bases de données.
-}
-parity-overview-only-in-pdb = { $count ->
-    [one] { $count } morceau de playlist n'est que dans la base de données que lisent les anciens lecteurs Pioneer.
-   *[other] { $count } morceaux de playlists ne sont que dans la base de données que lisent les anciens lecteurs Pioneer.
-}
-parity-overview-only-in-edb = { $count ->
-    [one] { $count } morceau de playlist n'est que dans la base de données que lisent les nouveaux lecteurs Pioneer.
-   *[other] { $count } morceaux de playlists ne sont que dans la base de données que lisent les nouveaux lecteurs Pioneer.
-}
-parity-overview-order = { $count ->
-    [one] { $count } playlist est dans un ordre différent selon le lecteur.
-   *[other] { $count } playlists sont dans un ordre différent selon le lecteur.
-}
-parity-overview-duplicates = { $count ->
-    [one] { $count } morceau est listé deux fois dans une playlist sur les anciens lecteurs Pioneer.
-   *[other] { $count } morceaux sont listés deux fois dans une playlist sur les anciens lecteurs Pioneer.
-}
-parity-overview-pdb-details = { $count ->
-    [one] { $count } morceau n'a pas tous ses détails sur les anciens lecteurs Pioneer.
-   *[other] { $count } morceaux n'ont pas tous leurs détails sur les anciens lecteurs Pioneer.
-}
-parity-overview-edb-details = { $count ->
-    [one] { $count } morceau n'a pas tous ses détails dans la base de données que lisent les nouveaux lecteurs Pioneer.
-   *[other] { $count } morceaux n'ont pas tous leurs détails dans la base de données que lisent les nouveaux lecteurs Pioneer.
-}
-parity-overview-dictionary = { $count ->
-    [one] { $count } morceau renvoie à un artiste, un album ou une tonalité absent des anciens lecteurs Pioneer.
-   *[other] { $count } morceaux renvoient à un artiste, un album ou une tonalité absent des anciens lecteurs Pioneer.
-}
-parity-overview-artwork = { $count ->
-    [one] { $count } morceau a une pochette sur un type de lecteur Pioneer mais pas sur l'autre.
-   *[other] { $count } morceaux ont une pochette sur un type de lecteur Pioneer mais pas sur l'autre.
-}
-parity-overview-rating-colour = { $count ->
-    [one] { $count } morceau a une note ou une couleur différente sur les anciens lecteurs Pioneer.
-   *[other] { $count } morceaux ont une note ou une couleur différente sur les anciens lecteurs Pioneer.
-}
-parity-overview-files-missing = { $count ->
-    [one] { $count } fichier audio manque sur la clé USB, ce morceau ne sera donc pas lu.
-   *[other] { $count } fichiers audio manquent sur la clé USB, ces morceaux ne seront donc pas lus.
-}
-parity-overview-files-extra = { $count ->
-    [one] { $count } fichier audio de la clé USB n'est dans aucune playlist.
-   *[other] { $count } fichiers audio de la clé USB ne sont dans aucune playlist.
-}
-parity-overview-paths = { $count ->
-    [one] { $count } morceau pointe vers un fichier audio ou de forme d'onde différent selon le lecteur.
-   *[other] { $count } morceaux pointent vers un fichier audio ou de forme d'onde différent selon le lecteur.
-}
-parity-overview-pdb-missing = Cette clé USB a une eDB mais pas de PDB, il n'y a donc rien à comparer.
-parity-overview-edb-missing = Cette clé USB a une PDB mais pas d'eDB, il n'y a donc rien à comparer.
-parity-overview-playlists-ready = Les deux bases de données ont les mêmes { $count ->
-    [one] { $count } playlist
-   *[other] { $count } playlists
-}, avec les mêmes morceaux dans le même ordre.
-parity-overview-tracks-ready = Chaque morceau de playlist a des détails complets et la même pochette dans les deux bases de données.
-parity-overview-files-ready = Le fichier audio de chaque morceau de playlist est sur la clé USB, et les deux bases de données pointent vers les mêmes fichiers.
-
-parity-issue-only-in-pdb = +PDB { $count }
-parity-issue-only-in-edb = +eDB { $count }
-parity-issue-duplicates = doublons PDB { $count }
-parity-issue-pdb-gaps = lacunes PDB { $count }
-parity-issue-edb-gaps = lacunes eDB { $count }
-parity-issue-path-mismatch = chemins différents { $count }
-parity-issue-dictionary = problèmes de dict. { $count }
-parity-issue-artwork = pochettes différentes { $count }
-parity-issue-rating-colour = note/couleur différente { $count }
-parity-issue-field-notes = notes de champs { $count }
-parity-issue-same-name-copies = copies de même nom { $count }
-parity-issue-in-one-database = dans une seule base
-parity-issue-sort-mismatch = tri différent
-parity-issue-order-mismatch = ordre différent
 
 diagnostics-check-pdb-exists = PDB présente
 diagnostics-check-pdb-exists-found = Trouvée
@@ -555,13 +425,6 @@ diagnostics-check-path-agreement-played-tracks = { $count ->
     [one] dont { $count } morceau joué, copié par « { repair-fix-history-sync } »
    *[other] dont { $count } morceaux joués, copiés par « { repair-fix-history-sync } »
 }
-diagnostics-check-beat-grid = Format des beatgrids
-diagnostics-check-beat-grid-not-exported = aucun morceau de cette clé USB n'a été exporté par cette application
-diagnostics-check-beat-grid-current = toutes les beatgrids que cette application a écrites sur cette clé USB sont au format actuel
-diagnostics-check-beat-grid-outdated = Morceaux dont la beatgrid est dans un format obsolète que certains lecteurs (p. ex. le XDJ-AZ) refusent, si bien que le Beat Sync n'y est pas disponible : { $count } ; réexportez ou lancez la réparation (update_app_analysis_files) pour corriger. Voir le Journal des événements pour la liste.
-diagnostics-check-long-waveforms = Formes d'onde des morceaux longs
-diagnostics-check-long-waveforms-ok = aucun morceau de plus d'environ 9 minutes n'a de forme d'onde tracée par l'analyse jusqu'à 0.6.6
-diagnostics-check-long-waveforms-stretched = Morceaux de plus d'environ 9 minutes dont l'analyse jusqu'à 0.6.6 a tracé la forme d'onde étirée, si bien que le son apparaît plus tard qu'il ne joue et que la fin manque : { $count } ; lancez la réparation (update_app_analysis_files) pour corriger. Voir le Journal des événements pour la liste.
 diagnostics-check-pdb-analysis = Références d'analyse PDB
 diagnostics-check-pdb-analysis-detail = { $with }/{ $total } lignes de morceaux avec chemin d'analyse ; { $refs ->
     [one] { $refs } référence de bundle unique
@@ -588,20 +451,11 @@ diagnostics-check-overall-resolution-detail = { $resolved }/{ $total } entrées 
     [one] { $playlists } playlist
    *[other] { $playlists } playlists
 }
-diagnostics-check-db-only-playlists = Playlists seulement dans la base
-diagnostics-check-db-only-playlists-detail = { $count ->
-    [one] { $count } playlist
-   *[other] { $count } playlists
-} dans l'eDB mais pas dans la PDB. Voir le Journal des événements pour la liste.
 diagnostics-check-unresolved-playlists = Playlists non résolues
 diagnostics-check-unresolved-playlists-detail = { $count ->
     [one] { $count } playlist
    *[other] { $count } playlists
 } avec des entrées dont le morceau manque. Voir le Journal des événements pour la liste.
-diagnostics-check-key-overlap = Recouvrement des clés PDB et eDB (pour information)
-diagnostics-check-key-overlap-detail = { $matched } clés de morceaux concordantes ; PDB { NUMBER($pdbshare) } % ({ $matched }/{ $pdb }), DB { NUMBER($edbshare) } % ({ $matched }/{ $edb })
-diagnostics-check-operational = Interprétation opérationnelle
-diagnostics-check-operational-detail = OK/attention signifie ici utilisable en pratique ; la parité stricte peut quand même échouer sur la même clé USB
 diagnostics-warning-playlist-unresolved = { $playlist } : { $resolved }/{ $total } entrées résolues ({ NUMBER($percent) } %)
 
 diagnostics-check-history-page = Page d'historique PDB
@@ -675,10 +529,6 @@ diagnostics-drive-not-first = C'est la partition { $number } de la clé ; les le
 diagnostics-drive-more-partitions = La clé a { $count } partitions ; les lecteurs ne regardent que la première.
 diagnostics-drive-fs-smaller = Le système de fichiers fait { $filesystem } dans une partition de { $partition }.
 
-diagnostics-check-parity-overall = État global de parité des lecteurs
-diagnostics-check-parity-overall-detail = playlists vérifiées : { $playlists }, playlists en échec : { $failing }, id de playlists différents : { $ids }
-diagnostics-check-parity-section = Section du rapport de parité (obligatoire)
-diagnostics-check-parity-section-detail = Voir les lignes de synthèse de parité pour le décompte par catégorie.
 diagnostics-check-parity-identity = Parité de l'identité des playlists
 diagnostics-check-parity-identity-detail = { $count ->
     [one] { $count } playlist
@@ -688,23 +538,6 @@ diagnostics-check-parity-membership = Parité du contenu des playlists
 diagnostics-check-parity-membership-detail = écarts de contenu : seulement-dans-PDB={ $pdb }, seulement-dans-eDB={ $edb }
 diagnostics-check-parity-ordering = Parité de l'ordre des playlists
 diagnostics-check-parity-ordering-detail = ordre des entrées différent={ $entries }, ordre de tri des playlists différent={ $playlists }
-diagnostics-check-parity-files = Présence des fichiers audio indexés
-diagnostics-check-parity-files-ok = les { $total } fichiers audio indexés sont présents, aucun fichier non indexé
-diagnostics-check-parity-files-missing = { $missing } sur { $total ->
-    [one] { $total } fichier audio indexé
-   *[other] { $total } fichiers audio indexés
-} absent(s) de la clé USB
-diagnostics-check-parity-files-extra = { $extra ->
-    [one] { $extra } fichier audio
-   *[other] { $extra } fichiers audio
-} sur la clé USB référencé(s) dans aucune playlist (total indexé={ $total })
-diagnostics-check-parity-files-both = { $missing } sur { $total ->
-    [one] { $total } fichier indexé
-   *[other] { $total } fichiers indexés
-} absent(s) ; { $extra ->
-    [one] { $extra } fichier non indexé
-   *[other] { $extra } fichiers non indexés
-} sur la clé USB
 diagnostics-check-parity-duplicates = Entrées PDB en double
 diagnostics-check-parity-duplicates-detail = { $count ->
     [one] { $count } entrée de playlist PDB en double détectée
@@ -745,16 +578,9 @@ diagnostics-progress-checking-pdb-integrity = USB : vérification de l'intégri
 diagnostics-progress-checking-database-access = USB : vérification de l'accès aux bases de données
 diagnostics-progress-checking-contents-integrity = USB : vérification de l'intégrité du contenu (base seule)
 diagnostics-progress-checking-analysis-references = USB : vérification des références d'analyse
-diagnostics-progress-checking-playlist-resolution = USB : vérification de la résolution des playlists
-diagnostics-progress-checking-audio-files = USB : vérification de la présence des fichiers audio indexés
 diagnostics-progress-comparing-playlist-sources = USB : comparaison des sources des playlists
-diagnostics-progress-finalizing-parity-report = USB : finalisation du rapport de parité
-diagnostics-progress-resolving-playlist = Résolution de la playlist { $playlist }
 
-diagnostics-warning-missing-audio = fichier audio indexé absent de la clé USB : { $path }
 diagnostics-warning-unindexed-audio = fichier audio non indexé : { $path }
-diagnostics-warning-beat-grid-outdated = beatgrid dans un format obsolète : { $path }
-diagnostics-warning-long-waveform = forme d'onde étirée par l'analyse jusqu'à 0.6.6 : { $path }
 diagnostics-warning-shared-analysis = fichier d'analyse partagé : { $path } utilisé par { $tracks }
 diagnostics-warning-bpm-key-mismatch = BPM/tonalité différents entre la PDB et l'eDB : { $path }
 diagnostics-warning-string-misalignment = emplacement de chaîne mal aligné : { $row }
@@ -766,44 +592,8 @@ diagnostics-warning-anlz-walk-failed = impossible de parcourir le dossier d'anal
 
 ## repair
 
-repair-preview-ready = Aperçu de la réparation prêt ({ $ms } ms)
 repair-apply-complete = Réparation appliquée : { $applied } appliquée(s), { $failed } en échec ({ $ms } ms)
 repair-apply-complete-refreshed = Réparation appliquée : { $applied } appliquée(s), { $failed } en échec ({ $ms } ms). Diagnostics actualisés.
-
-repair-overview-interrupted-export = Répare les dégâts laissés dans la base de données des lecteurs par un export interrompu.
-repair-overview-track-count = Corrige les anciens lecteurs qui affichent 0 ou 1 morceau sur cette clé USB.
-repair-overview-rekordbox-corrupted = Corrige les erreurs qui font signaler la clé USB comme corrompue par rekordbox.
-repair-overview-header = Corrige un réglage de la base de données que certains lecteurs refusent.
-repair-overview-string-alignment = Réécrit les textes de morceaux et d'albums qui peuvent figer les lecteurs pendant la navigation ou empêcher la liste des morceaux de s'ouvrir.
-repair-overview-artist-names = Réécrit les noms d'artistes qui peuvent figer les lecteurs ou disparaître sur les lecteurs Denon / Numark.
-repair-overview-history = Copie chaque session d'historique de lecture dans la base de données qui ne l'a pas, pour que tous les lecteurs affichent le même historique.
-repair-overview-strict-parity = Rend chaque playlist identique sur les anciens et les nouveaux lecteurs.
-repair-overview-duplicate-entries = Retire les morceaux listés deux fois par erreur dans une playlist.
-repair-overview-footer-transaction = Corrige les données de playlists et de morceaux modifiées par une ancienne version de cette application, qui font planter rekordbox ou lui font perdre ses playlists lors de l'export suivant.
-repair-overview-page-headers = Répare les pages que rekordbox a laissées à moitié écrites en plantant pendant un export.
-repair-overview-damaged-tracks = Répare les morceaux dont rekordbox a endommagé le nom de fichier ou le titre en plantant, en gardant leurs playlists et leur historique.
-repair-overview-damaged-playlists = Répare les playlists que rekordbox a endommagées en plantant : rend les noms endommagés et supprime une playlist à moitié écrite qui a pris la place d'une autre.
-repair-overview-empty-duplicate-playlists = Supprime les copies vides de playlists qui portent le même nom qu'une playlist avec des morceaux.
-repair-overview-relink = Reconnecte les morceaux aux fichiers audio renommés ou déplacés sur la clé USB.
-repair-overview-unindexed = Place les fichiers audio qui ne sont dans aucune playlist dans une playlist que vous nommez.
-repair-overview-duplicate-copies = Supprime les copies en trop de fichiers audio qui ne sont dans aucune playlist.
-repair-overview-missing-audio = Retire les morceaux dont le fichier audio n'est plus sur la clé USB. L'historique de lecture les conserve.
-repair-overview-empty-analysis = Reconstruit les formes d'onde et beatgrids manquantes.
-repair-overview-app-analysis = Met à jour les formes d'onde, beatgrids et autres données d'analyse écrites par d'anciennes versions de l'application, pour que les lecteurs affichent la forme d'onde de chaque morceau et que le Beat Sync fonctionne.
-repair-overview-bpm-key = Fait afficher le même BPM et la même tonalité à tous les lecteurs.
-repair-overview-flac-seek = Ajoute les données dont les lecteurs ont besoin pour sauter à n'importe quel point des morceaux FLAC.
-repair-overview-other = Corrige d'autres erreurs dans la base de données des lecteurs.
-repair-overview-needs-attention = Demande votre attention
-repair-overview-not-fixable = { $count ->
-    [one] { $count } problème ne peut pas être corrigé automatiquement
-   *[other] { $count } problèmes ne peuvent pas être corrigés automatiquement
-} — « Détails techniques » indique quoi faire.
-repair-summary-no-issues = Aucun problème détecté.
-repair-summary-nothing-fixable = Rien ici ne peut être corrigé automatiquement.
-repair-summary = « Appliquer les corrections » répare { $count ->
-    [one] { $count } problème
-   *[other] { $count } problèmes
-} sur cette clé USB. Les bases de données sont d'abord sauvegardées.
 
 repair-fix-empty-analysis = Corriger les fichiers d'analyse vides
 repair-fix-empty-analysis-description = Régénère les bundles DAT/EXT/2EX manquants ou vides quand l'audio source est retrouvable.
@@ -923,22 +713,6 @@ repair-unsupported-history-audio = { $count ->
 } d'une playlist d'historique avec des fichiers audio manquants
 repair-unsupported-history-audio-reason = Les morceaux d'une playlist d'historique ne sont pas retirés. Recopiez les fichiers sur la clé USB (le Journal des événements les liste).
 
-repair-meta-supported = ✓ pris en charge
-repair-meta-preview-only = ✗ aperçu seulement
-repair-meta-destructive = destructif
-repair-meta-safe = sans risque
-repair-meta-writes = { $count ->
-    [one] { $count } écriture
-   *[other] { $count } écritures
-}
-repair-meta-deletes = { $count ->
-    [one] { $count } suppression
-   *[other] { $count } suppressions
-}
-repair-meta-always-applied = toujours appliqué
-repair-meta-always-applied-tooltip = Toujours appliqué — nécessaire pour que les autres réparations se terminent sans risque
-
-
 repair-fix-stale-btree = Réparer l'index B-tree sentinelle obsolète
 repair-fix-footer-transaction = Réparer les pieds de page de la PDB
 repair-fix-footer-transaction-description = Réécrit les champs de pied de page u5/num_rl sur { $count ->
@@ -973,17 +747,124 @@ progress-detail-count-playlist-speed = { $done }/{ $total } · playlist { $index
 progress-detail-bytes = { $done }/{ $total } Mo
 progress-detail-bytes-speed = { $done }/{ $total } Mo · { $speed } Mo/s
 
-repair-progress-baseline = USB : diagnostics de référence
-repair-progress-parity = USB : préparation des indications de parité
-repair-progress-collect = USB : recherche des réparations possibles
-repair-progress-apply = USB : application des corrections choisies
+# The USB health card: the verdict, then what players show, in plain words.
+usb-health-ready = Prête à jouer
+usb-health-needs-repair = Cette clé USB doit être réparée
+usb-health-needs-attention = Demande votre attention
+usb-health-consequence-library = Certains lecteurs afficheront une bibliothèque différente des autres.
+usb-health-consequence-damage = Les lecteurs peuvent se figer ou perdre des playlists tant qu'elle n'est pas réparée.
+usb-health-repair-backup = Une sauvegarde est faite d'abord.
+usb-health-unchecked = Les fichiers audio et de forme d'onde n'ont pas été vérifiés, car c'est lent.
+usb-health-unchecked-repair = Réparer l'USB les vérifie et les corrige quand même. Vérifier les fichiers recherche :
+usb-health-unchecked-ready = Vérifier les fichiers recherche :
+usb-health-unchecked-audio = les fichiers audio manquants, déplacés, copiés deux fois, ou qui n'apparaissent pas sur les lecteurs
+usb-health-unchecked-waveforms = les formes d'onde fausses ou vides
+usb-health-unchecked-bpm = un BPM ou une tonalité qui ne correspond pas à la grille de battements
+usb-health-unchecked-seek = les morceaux qui sautent quand on avance dedans
+usb-health-engine-behind = La bibliothèque Engine DJ est en retard ; le prochain export la met à jour.
+usb-attention-no-database = Cette clé USB n'a pas de base de données pour lecteurs. Exportez-y d'abord.
+usb-repaired-line = Corrigé : { $line }
+usb-repair-failed-line = Impossible de corriger : { $line }
+usb-repaired-missing-audio-removed = { $count ->
+    [one] { $count } morceau dont le fichier audio manque a été retiré des bases de données.
+   *[other] { $count } morceaux dont le fichier audio manque ont été retirés des bases de données.
+}
+usb-repaired-duplicates-deleted = { $count ->
+    [one] { $count } fichier audio en double a été supprimé de la clé USB.
+   *[other] { $count } fichiers audio en double ont été supprimés de la clé USB.
+}
+usb-repair-name-needed = { $count ->
+    [one] { $count } fichier audio est sur cette clé USB, mais aucun lecteur ne le liste. Réparer l'USB l'ajoute à une nouvelle playlist pour qu'on puisse le trouver et le jouer. Nommez la playlist, ou gardez le nom proposé.
+   *[other] { $count } fichiers audio sont sur cette clé USB, mais aucun lecteur ne les liste. Réparer l'USB les ajoute à une nouvelle playlist pour qu'on puisse les trouver et les jouer. Nommez la playlist, ou gardez le nom proposé.
+}
+usb-symptom-damage = La clé USB a des dommages qui peuvent figer les lecteurs ou leur faire perdre des playlists.
+usb-symptom-database-missing = Certains lecteurs n'afficheront aucune musique : l'une des deux bases de données des lecteurs manque.
+usb-symptom-playlists-missing = { $count ->
+    [one] { $count } playlist manque sur certains lecteurs.
+   *[other] { $count } playlists manquent sur certains lecteurs.
+}
+usb-symptom-playlist-tracks = { $count ->
+    [one] { $count } playlist a des morceaux différents selon le lecteur.
+   *[other] { $count } playlists ont des morceaux différents selon le lecteur.
+}
+usb-symptom-playlist-order = { $count ->
+    [one] { $count } playlist se joue dans un ordre différent selon le lecteur.
+   *[other] { $count } playlists se jouent dans un ordre différent selon le lecteur.
+}
+usb-symptom-playlist-position = { $count ->
+    [one] { $count } playlist est à une autre place dans la liste selon le lecteur.
+   *[other] { $count } playlists sont à une autre place dans la liste selon le lecteur.
+}
+usb-symptom-duplicate-entries = { $count ->
+    [one] { $count } playlist affiche un morceau ou une playlist deux fois sur certains lecteurs.
+   *[other] { $count } playlists affichent un morceau ou une playlist deux fois sur certains lecteurs.
+}
+usb-symptom-tracks-missing = { $count ->
+    [one] { $count } morceau manque sur certains lecteurs.
+   *[other] { $count } morceaux manquent sur certains lecteurs.
+}
+usb-symptom-track-count = Certains lecteurs affichent un mauvais nombre de morceaux.
+usb-symptom-history = { $count ->
+    [one] { $count } session d'historique manque sur certains lecteurs.
+   *[other] { $count } sessions d'historique manquent sur certains lecteurs.
+}
+usb-symptom-track-details = { $count ->
+    [one] { $count } morceau affiche des détails différents (artiste, album, pochette…) selon le lecteur.
+   *[other] { $count } morceaux affichent des détails différents (artiste, album, pochette…) selon le lecteur.
+}
+usb-symptom-bpm-key = { $count ->
+    [one] { $count } morceau affiche un BPM ou une tonalité différents selon le lecteur.
+   *[other] { $count } morceaux affichent un BPM ou une tonalité différents selon le lecteur.
+}
+usb-symptom-missing-text = { $count ->
+    [one] { $count } morceau affiche un texte illisible ou manquant sur certains lecteurs.
+   *[other] { $count } morceaux affichent un texte illisible ou manquant sur certains lecteurs.
+}
+usb-symptom-missing-audio = { $count ->
+    [one] { $count } morceau ne peut pas être joué : son fichier audio manque.
+   *[other] { $count } morceaux ne peuvent pas être joués : leur fichier audio manque.
+}
+usb-symptom-moved-audio = { $count ->
+    [one] { $count } morceau ne peut pas être joué : son fichier audio a été déplacé ou renommé.
+   *[other] { $count } morceaux ne peuvent pas être joués : leur fichier audio a été déplacé ou renommé.
+}
+usb-symptom-duplicate-audio = { $count ->
+    [one] { $count } fichier audio est deux fois sur la clé USB.
+   *[other] { $count } fichiers audio sont deux fois sur la clé USB.
+}
+usb-symptom-unlisted-audio = { $count ->
+    [one] { $count } fichier audio de la clé USB n'apparaît pas sur les lecteurs.
+   *[other] { $count } fichiers audio de la clé USB n'apparaissent pas sur les lecteurs.
+}
+usb-symptom-empty-analysis = { $count ->
+    [one] { $count } morceau n'a ni forme d'onde ni grille de battements.
+   *[other] { $count } morceaux n'ont ni forme d'onde ni grille de battements.
+}
+usb-symptom-wrong-analysis = { $count ->
+    [one] { $count } morceau affiche une forme d'onde ou une grille de battements fausse.
+   *[other] { $count } morceaux affichent une forme d'onde ou une grille de battements fausse.
+}
+usb-symptom-flac-seek = { $count ->
+    [one] { $count } morceau FLAC saute ou se bloque quand on avance dedans.
+   *[other] { $count } morceaux FLAC sautent ou se bloquent quand on avance dedans.
+}
+usb-symptom-irregular = Des parties des bases de données des lecteurs sont irrégulières ; un logiciel DJ de bureau peut s'en plaindre.
+diagnostics-matched-percent = { $matched } ({ $percent } %)
+repair-name-needed-status = Réparer l'USB a besoin d'un nom pour la playlist des fichiers audio non listés.
+repair-check-group = Fichiers audio et d'analyse
+repair-check-section = Ce que Réparer l'USB corrige
+repair-check-nothing-found = Rien trouvé
+repair-check-nothing-found-detail = Réparer l'USB n'a rien à corriger sur cette clé USB.
+repair-progress-name-needed = USB : en attente du nom de la playlist
+
+repair-progress-baseline = USB : vérification des bases de données
+repair-progress-collect = USB : vérification des fichiers audio et d'analyse
+repair-progress-apply = USB : réparation
 repair-progress-backup = USB : sauvegarde des bases de données avant réparation
 repair-progress-backup-file = USB : sauvegarde des bases de données avant réparation — { $file }
 repair-progress-open = USB : ouverture des bases de données à réparer
 repair-progress-save = USB : enregistrement des bases de données réparées
-repair-progress-rerun = USB : nouveaux diagnostics après réparation
 repair-progress-applied = USB : réparation appliquée
-repair-progress-preview-ready = USB : aperçu de la réparation prêt
 repair-progress-applying = USB : application de { $fix }
 repair-progress-finished = USB : { $fix } terminé
 repair-progress-applying-file = USB : application de { $fix } — { $file }
@@ -1038,7 +919,6 @@ repair-log-skipped = réparation ignorée : { $outcome }
 repair-log-failed = échec de la réparation : { $outcome }
 repair-outcome-applied = { $fix } : { $detail }
 repair-outcome-nothing-to-apply = { $fix } : rien à appliquer
-repair-outcome-not-selected = { $fix } : non sélectionnée
 repair-outcome-failed = Échec de { $fix } : { $error }
 repair-outcome-not-saved = { $outcome } (non enregistré sur la clé USB)
 repair-outcome-not-run = { $fix } : non exécutée, les bases de données réparées n'ont pas été enregistrées
@@ -1129,8 +1009,8 @@ job-export-playlists-to-usb-started = USB : export des playlists
 job-export-to-usb-completed = USB : export terminé
 job-run-usb-diagnostics-started = USB : diagnostics en cours
 job-run-usb-diagnostics-completed = USB : diagnostics terminés
-job-run-usb-parity-report-started = USB : rapport de parité en cours
-job-run-usb-parity-report-completed = USB : rapport de parité terminé
+job-check-usb-files-started = USB : vérification des fichiers
+job-check-usb-files-completed = USB : vérification des fichiers terminée
 job-repair-usb-diagnostics-started = USB : préparation des corrections
 job-repair-usb-diagnostics-completed = USB : préparation des corrections terminée
 job-initialize-usb-started = USB : initialisation de la structure
@@ -1367,7 +1247,6 @@ export-refused-not-analyzed = Export bloqué : { $missing } sur { $total ->
 export-refused-read-only = La clé USB est en lecture seule. Remontez-la en lecture-écriture avant l'export.
 export-refused-manifest = Export bloqué : échec de la vérification des invariants du manifeste.
 export-refused-manifest-after-prune = Export terminé avec des erreurs : le nettoyage des fichiers obsolètes a supprimé un fichier que la playlist exportée utilise encore — les bases de données USB ont été écrites ; restaurez la sauvegarde faite avant l'export.
-
 
 export-progress-preparing = USB : préparation de l'export
 export-progress-finalizing-export-metadata = USB : finalisation des métadonnées d'export
@@ -1763,7 +1642,6 @@ track-detail-saved-usb = Détails enregistrés sur la clé USB pour { $count ->
    *[other] { $count } morceaux
 }
 
-
 track-detail-progress-checking-tracks = USB : vérification des morceaux
 track-detail-progress-writing-pdb = USB : écriture de la PDB
 track-detail-progress-writing-edb = USB : écriture de l'eDB
@@ -1784,7 +1662,6 @@ track-detail-cues-saved-usb = { $count ->
     [one] { $count } cue enregistré
    *[other] { $count } cues enregistrés
 } sur la clé USB
-
 
 track-detail-cues-progress-checking-track = USB : vérification du morceau
 track-detail-cues-progress-writing-analysis-files = USB : écriture des fichiers d'analyse
@@ -2437,13 +2314,11 @@ ui-tracklist-export-title = Exporter la tracklist
 
 ## ui-usb
 
-ui-usb-apply-repairs = Appliquer les corrections
 ui-usb-settings = Réglages de la clé USB
 ui-usb-audio-formats = Formats audio
 ui-usb-engine-library = Bibliothèque Engine DJ
 ui-usb-engine-library-players = Denon Prime / Numark Mixstream
 ui-usb-backups-tooltip = Lister, restaurer et supprimer les sauvegardes des bases de données de cette clé USB
-ui-usb-diag-back-to-report = Retour au rapport
 ui-usb-diag-log-link = → journal des événements
 ui-usb-drag-to-set-tooltip = Glisser pour définir l'ordre de préférence
 ui-usb-edb = eDB
@@ -2453,15 +2328,13 @@ ui-usb-health-unknown = État de la clé USB : inconnu
 ui-usb-empty-heading = Branchez une clé USB pour la parcourir et exporter
 ui-usb-init-hint = Aucune structure External library trouvée.
 ui-usb-initialize-usb = Initialiser la structure USB
-ui-usb-issues = Problèmes
 ui-usb-matched = Concordants
-ui-usb-parity-intro = Vérifie que les anciens et les nouveaux lecteurs Pioneer voient les mêmes playlists et les mêmes morceaux sur cette clé USB.
-ui-usb-parity-report = Rapport de parité
-ui-usb-parity-report-tooltip = Vérifier que l'ancienne (PDB) et la nouvelle (eDB) base de données de la clé USB concordent
 ui-usb-pdb = PDB
 ui-usb-playlist = Playlist
-ui-usb-preview-repairs = Aperçu des corrections
 ui-usb-re-diagnose = Rediagnostiquer la clé USB
+ui-usb-check-files = Vérifier les fichiers
+ui-usb-repair-usb = Réparer l'USB
+ui-usb-repair-name-title = Nommer la playlist
 ui-usb-recent = Clés USB récentes
 ui-usb-repair-technical-details = Détails techniques
 ui-usb-root-path = Aucune clé USB sélectionnée
@@ -2471,6 +2344,8 @@ ui-usb-title = Navigateur USB
 
 ui-usb-auto-diagnostics-failed = Échec des diagnostics automatiques : { $error }
 ui-usb-diagnostics-running = Diagnostics de la clé USB en cours...
+ui-usb-check-files-running = Vérification des fichiers audio et d'analyse...
+ui-usb-repair-running = Réparation de la clé USB...
 ui-usb-export-running = Export de { $name } vers la clé USB...
 ui-usb-export-playlists-running = { $count ->
     [one] Export de { $count } playlist vers la clé USB...
@@ -2480,9 +2355,6 @@ ui-usb-export-starting = Démarrage de l'export USB...
 ui-usb-export-failed = Échec de l'export : { $error }. Voir le Journal des événements pour les détails.
 ui-usb-export-failed-unknown = Échec de l'export USB
 ui-usb-forget-path-aria-label = Supprimer { $path }
-ui-usb-parity-running = Rapport de parité USB en cours...
-ui-usb-repair-applying = Application des corrections USB prises en charge...
-ui-usb-repair-previewing = Aperçu des corrections USB...
 
 ## ui-usb-history
 

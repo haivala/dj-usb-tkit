@@ -10,14 +10,6 @@ import {
   renderUsbOrderEditControls
 } from "./order_edit.mjs";
 
-// Preview Fixes and Apply Fixes are off when their report says there's
-// nothing to do. (A running job blocks them through their action group.)
-export function updateUsbHealthButtons(ctx) {
-  const { state, el } = ctx;
-  el.previewRepairsBtn.disabled = !state.repairPreviewOffered;
-  el.applyRepairsBtn.disabled = state.selectedRepairFixIds.size === 0;
-}
-
 // Index the backend's per-playlist `playlistUsbExportStatus` (see
 // PlaylistUsbExportStatus in backend/src/models/usb.rs) by playlist id, for O(1)
 // lookup while rendering. The backend computes same-name-on-USB and
@@ -83,12 +75,11 @@ function fillDiagRow(tr, status, values) {
   return tr;
 }
 
+// The report: the health card (`UsbHealthSummary`), then Technical details.
+// The automatic check, Check files and a repair's own check all render here.
 export function renderDiagnosticsReport(ctx, data) {
-  const { state, el, document } = ctx;
+  const { el } = ctx;
   el.usbDiagnosticsCard.classList.remove("hidden");
-  showDiagReportView(ctx);
-  state.repairPreviewOffered = true;
-  updateUsbHealthButtons(ctx);
   ctx.updateUsbHealthDot(data.overallStatus, data.healthText);
 
   el.usbHealthCard.classList.remove("is-loading");
@@ -96,55 +87,92 @@ export function renderDiagnosticsReport(ctx, data) {
 
   el.diagOverallStatus.textContent = data.statusLabel;
   el.diagOverallStatus.className = `diag-badge diag-${data.overallStatus.toLowerCase()}`;
-  clearParityBadge(el);
   el.diagDuration.textContent = data.durationText;
 
-  el.diagSections.replaceChildren();
-  renderReportBody(ctx, data);
+  el.diagSections.replaceChildren(renderHealthSummary(ctx, data.summary));
+  renderTechnicalDetails(ctx, data);
 }
 
-// The backend's row buttons (`DiagOverviewAction`), by `id`: the command each
+// The verdict's mark, as a check status's.
+const VERDICT_STATUS = { READY: "PASS", NEEDS_REPAIR: "FAIL", NEEDS_ATTENTION: "WARN" };
+
+// The backend's note buttons (`DiagOverviewAction`), by `id`: the command each
 // runs.
-const OVERVIEW_ACTIONS = {
+const NOTE_ACTIONS = {
   write_usb_engine_library: (ctx) => ctx.writeUsbEngineLibrary(),
 };
 
-// The backend's plain-language summary rows (`DiagOverviewItem`), shared by
-// the diagnostics, parity and repair-preview views. A row with an `action`
-// gets its button.
-function renderOverviewRows(ctx, container, overview) {
-  for (const entry of overview) {
-    const row = cloneTemplate(container.ownerDocument, "tplDiagOverviewItem");
-    const status = entry.status ? entry.status.toLowerCase() : "na";
-    row.classList.add(`diag-check-${status}`);
-    row.querySelector(".diag-indicator").textContent = entry.status ? diagStatusIcon(entry.status) : "–";
-    row.querySelector(".diag-overview-title").textContent = entry.title;
-    const detail = row.querySelector(".diag-overview-detail");
-    detail.textContent = entry.detail;
-    const run = entry.action && OVERVIEW_ACTIONS[entry.action.id];
-    if (run) {
-      const button = cloneTemplate(container.ownerDocument, "tplDiagOverviewAction");
-      button.textContent = entry.action.label;
-      button.addEventListener("click", () => {
-        run(ctx).catch((err) => {
-          console.error(err);
-          ctx.emitStatus(errorText(err));
-        });
-      });
-      detail.after(button);
-    }
-    container.appendChild(row);
-  }
+// One `<li>` per line; the list hides when there are none.
+function fillLines(list, lines) {
+  list.replaceChildren(...lines.map((line) => {
+    const li = cloneTemplate(list.ownerDocument, "tplUsbHealthLine");
+    li.textContent = line;
+    return li;
+  }));
+  list.hidden = lines.length === 0;
 }
 
-// Plain-language summary rows, then the checks grouped into boxes under a
-// collapsed "Technical details". Both are backend-owned
-// (service::diagnostics::{diagnostics_overview, parity_overview, regroup_sections}).
-// Returns the technical body so a report can append its own extras.
-function renderReportBody(ctx, data) {
-  const { el, document } = ctx;
-  renderOverviewRows(ctx, el.diagSections, data.overview);
+function runFromButton(ctx, button, run) {
+  button.addEventListener("click", () => {
+    run().catch((err) => {
+      console.error(err);
+      ctx.emitStatus(errorText(err));
+    });
+  });
+}
 
+// Headline, what players show, then the next step: every line and which
+// buttons show are the backend's (service::diagnostics::usb_health_summary).
+function renderHealthSummary(ctx, summary) {
+  const { document } = ctx;
+  const card = cloneTemplate(document, "tplUsbHealth");
+  const status = VERDICT_STATUS[summary.verdict];
+  const headline = card.querySelector(".usb-health-headline");
+  headline.classList.add(`diag-check-${status.toLowerCase()}`);
+  headline.querySelector(".diag-indicator").textContent = diagStatusIcon(status);
+  headline.querySelector(".usb-health-headline-text").textContent = summary.headline;
+  const consequence = card.querySelector(".usb-health-consequence");
+  consequence.textContent = summary.consequence ?? "";
+  consequence.hidden = summary.consequence === null;
+
+  fillLines(card.querySelector(".usb-health-repaired"), summary.repaired);
+  fillLines(card.querySelector(".usb-health-repair-failed"), summary.repairFailed);
+  fillLines(card.querySelector(".usb-health-symptoms"), summary.symptoms);
+  fillLines(card.querySelector(".usb-health-attention"), summary.attention);
+
+  const notes = card.querySelector(".usb-health-notes");
+  for (const note of summary.notes) {
+    const row = cloneTemplate(document, "tplUsbHealthNote");
+    row.querySelector(".usb-health-note-text").textContent = note.text;
+    const run = note.action && NOTE_ACTIONS[note.action.id];
+    if (run) {
+      const button = cloneTemplate(document, "tplUsbHealthNoteAction");
+      button.textContent = note.action.label;
+      runFromButton(ctx, button, () => run(ctx));
+      row.appendChild(button);
+    }
+    notes.appendChild(row);
+  }
+  notes.hidden = summary.notes.length === 0;
+
+  const repairRow = card.querySelector(".usb-health-repair-row");
+  repairRow.hidden = !summary.showRepair;
+  repairRow.querySelector(".usb-health-repair-hint").textContent = summary.repairHint ?? "";
+  runFromButton(ctx, repairRow.querySelector(".usb-health-repair-btn"), () => ctx.repairUsb());
+
+  const unchecked = card.querySelector(".usb-health-unchecked");
+  unchecked.hidden = summary.uncheckedText === null;
+  unchecked.querySelector(".usb-health-unchecked-text").textContent = summary.uncheckedText ?? "";
+  fillLines(unchecked.querySelector(".usb-health-unchecked-items"), summary.uncheckedItems);
+  runFromButton(ctx, unchecked.querySelector(".usb-health-check-files-btn"), () => ctx.checkUsbFiles());
+  return card;
+}
+
+// The checks grouped into boxes under a collapsed "Technical details", then
+// the per-playlist table. Both are backend-owned
+// (service::diagnostics::regroup_sections, build_usb_parity_comparison).
+function renderTechnicalDetails(ctx, data) {
+  const { el, document } = ctx;
   const technical = cloneTemplate(document, "tplDiagTechnical");
   const technicalBody = technical.querySelector(".diag-technical-body");
   el.diagSections.appendChild(technical);
@@ -161,55 +189,20 @@ function renderReportBody(ctx, data) {
       parent.appendChild(div);
     }
   }
-  return technicalBody;
-}
-
-export function renderParityReport(ctx, data) {
-  const { state, el, document } = ctx;
-  el.usbDiagnosticsCard.classList.remove("hidden");
-  showDiagReportView(ctx);
-  state.repairPreviewOffered = true;
-  updateUsbHealthButtons(ctx);
-  // Its own badge next to the health one: the health badge keeps matching
-  // the USB health dot.
-  el.diagParityStatus.textContent = data.statusLabel;
-  el.diagParityStatus.className = `diag-badge diag-${data.overallStatus.toLowerCase()}`;
-  el.diagDuration.textContent = data.durationText;
-
-  el.diagSections.replaceChildren(cloneTemplate(document, "tplDiagParityIntro"));
-  const technicalBody = renderReportBody(ctx, data);
 
   if (data.playlistDetails.length) {
     const box = cloneTemplate(document, "tplDiagParityPlaylists");
     const tbody = box.querySelector("tbody");
     for (const pd of data.playlistDetails) {
-      // Backend-owned: `issueLabels` is built in Rust
-      // (service::diagnostics::parity_issue_labels). The frontend renders them.
       tbody.appendChild(fillDiagRow(cloneTemplate(document, "tplDiagParityRow"), pd.status, [
         pd.name,
         pd.pdbTracks,
         pd.edbTracks,
-        pd.matchedTracks,
-        pd.issueLabels.join(", "),
+        pd.matchedText,
       ]));
     }
     technicalBody.appendChild(box);
   }
-}
-
-function clearParityBadge(el) {
-  el.diagParityStatus.textContent = "";
-  el.diagParityStatus.className = "diag-badge";
-}
-
-export function showDiagReportView(ctx) {
-  ctx.el.diagReportView.classList.remove("hidden");
-  ctx.el.diagRepairPanel.classList.add("hidden");
-}
-
-function showDiagRepairView(ctx) {
-  ctx.el.diagReportView.classList.add("hidden");
-  ctx.el.diagRepairPanel.classList.remove("hidden");
 }
 
 // Blanks the diagnostics report content back to an empty/unknown state
@@ -218,21 +211,12 @@ function showDiagRepairView(ctx) {
 // edit, export, backup restore, ...) but the same drive is still selected --
 // the stale report should disappear, not the whole panel.
 function resetDiagnosticsContent(ctx) {
-  const { state, el } = ctx;
+  const { el } = ctx;
   ctx.updateUsbHealthDot(null);
   el.diagSections.replaceChildren();
   el.diagOverallStatus.textContent = "";
   el.diagOverallStatus.className = "diag-badge";
-  clearParityBadge(el);
   el.diagDuration.textContent = "";
-  el.diagRepairSummary.textContent = "";
-  el.diagRepairSummary.className = "diag-repair-summary";
-  el.diagRepairOverview.replaceChildren();
-  el.diagRepairFixes.replaceChildren();
-  state.repairPreviewOffered = false;
-  state.selectedRepairFixIds = new Set();
-  updateUsbHealthButtons(ctx);
-  showDiagReportView(ctx);
 }
 
 // Clears a stale diagnostics report in place -- the DBs changed but the same
@@ -252,66 +236,6 @@ export function hideUsbDiagnostics(ctx) {
   el.usbHealthCard.classList.remove("is-loading");
 }
 
-export function renderRepairPreview(ctx, data) {
-  const { state, el, document } = ctx;
-  el.usbDiagnosticsCard.classList.remove("hidden");
-
-  el.diagRepairSummary.textContent = data.summary;
-  el.diagRepairSummary.className = data.overview.length === 0
-    ? "diag-repair-summary diag-repair-summary-clean"
-    : "diag-repair-summary";
-  el.diagRepairOverview.replaceChildren();
-  renderOverviewRows(ctx, el.diagRepairOverview, data.overview);
-  el.diagRepairTechnical.open = false;
-  el.diagRepairTechnical.classList.toggle("hidden", data.rows.length === 0);
-
-  state.selectedRepairFixIds = new Set(data.rows.filter((row) => row.checked).map((row) => row.id));
-  // Names typed into rows that ask for one (e.g. the playlist a fix fills),
-  // by fix id; Apply sends them back.
-  state.repairFixNames = new Map();
-  el.diagRepairFixes.replaceChildren();
-  for (const row of data.rows) {
-    const li = cloneTemplate(document, "tplRepairFix");
-    li.className = row.selectable
-      ? "diag-repair-fix-supported diag-repair-fix-with-select"
-      : "diag-repair-fix-unsupported";
-    const checkbox = li.querySelector(".diag-repair-fix-check");
-    if (row.selectable) {
-      checkbox.checked = row.checked;
-      checkbox.disabled = row.locked;
-      if (row.lockedTooltip) checkbox.title = row.lockedTooltip;
-      checkbox.addEventListener("change", () => {
-        if (checkbox.checked) state.selectedRepairFixIds.add(row.id);
-        else state.selectedRepairFixIds.delete(row.id);
-        updateUsbHealthButtons(ctx);
-      });
-    } else {
-      checkbox.remove();
-    }
-    li.querySelector(".diag-repair-fix-title strong").textContent = row.title;
-    const desc = li.querySelector(".diag-repair-fix-desc");
-    desc.textContent = row.description;
-    appendEventLogLink(ctx, desc, row.link);
-    if (row.nameInput) {
-      const field = li.querySelector(".diag-repair-fix-name");
-      field.classList.remove("hidden");
-      field.querySelector(".diag-repair-fix-name-label").textContent = row.nameInput.label;
-      const input = field.querySelector(".diag-repair-fix-name-input");
-      input.value = row.nameInput.value;
-      state.repairFixNames.set(row.id, input.value);
-      input.addEventListener("input", () => state.repairFixNames.set(row.id, input.value));
-    }
-    li.querySelector(".diag-repair-fix-meta").textContent = row.metaText;
-    el.diagRepairFixes.appendChild(li);
-  }
-
-  showDiagRepairView(ctx);
-  if (data.nothingToFix) state.repairPreviewOffered = false;
-  updateUsbHealthButtons(ctx);
-  // A passing USB keeps Health & Diagnostics collapsed; open it when the
-  // preview has fixes to show.
-  if (!data.nothingToFix) el.usbHealthCard.open = true;
-}
 export function loadUsbRootFromStorage(ctx) {
   const { state, el, localStorage } = ctx;
   try {
@@ -746,49 +670,77 @@ export async function runUsbDiagnostics(ctx, { openReport = false } = {}) {
   }
 }
 
-export async function runUsbParityReport(ctx) {
+// Check files: the check plus what reading the stick's audio and analysis
+// files finds. Writes nothing.
+export async function checkUsbFiles(ctx) {
   const { state, emitStatus } = ctx;
-  emitStatus(t("ui-usb-parity-running"));
-  try {
-    const data = await ctx.command("run_usb_parity_report", {
-      usbRoot: state.usbRoot
-    });
-    renderParityReport(ctx, data);
-    emitStatus(data.statusText);
-  } finally {
-    // Only ever run from its button: show the result, whatever it is.
-    ctx.el.usbHealthCard.open = true;
-  }
-}
-
-export async function previewUsbRepairs(ctx) {
-  const { state, emitStatus } = ctx;
-  emitStatus(t("ui-usb-repair-previewing"));
-  const data = await ctx.command("repair_usb_diagnostics", {
-    usbRoot: state.usbRoot
-  });
-  renderRepairPreview(ctx, data);
+  emitStatus(t("ui-usb-check-files-running"));
+  const data = await ctx.command("check_usb_files", { usbRoot: state.usbRoot });
+  renderDiagnosticsReport(ctx, data);
+  ctx.el.usbHealthCard.open = true;
   emitStatus(data.statusText);
 }
 
-export async function applyUsbRepairs(ctx) {
+// Repair USB: every fix found, after a backup, then the check again. When it
+// would add unlisted audio to a new playlist, the backend first asks for the
+// playlist's name (`nameNeeded`) and writes nothing; Cancel repairs nothing.
+export async function repairUsb(ctx) {
   const { state, emitStatus } = ctx;
-  emitStatus(t("ui-usb-repair-applying"));
-  const selectedFixIds = Array.from(state.selectedRepairFixIds);
-  const fixNames = Object.fromEntries(state.repairFixNames ?? []);
-  const data = await ctx.command("repair_usb_diagnostics", {
-    usbRoot: state.usbRoot,
-    apply: true,
-    selectedFixIds,
-    fixNames
-  });
+  emitStatus(t("ui-usb-repair-running"));
+  let data = await ctx.command("repair_usb_diagnostics", { usbRoot: state.usbRoot });
+  if (data.nameNeeded) {
+    emitStatus(data.statusText);
+    const name = await openRepairNameDialog(ctx, data.nameNeeded);
+    if (name === null) return;
+    emitStatus(t("ui-usb-repair-running"));
+    data = await ctx.command("repair_usb_diagnostics", {
+      usbRoot: state.usbRoot,
+      unindexedPlaylistName: name
+    });
+  }
   if (data.usbContentChanged) usbContentChanged(ctx);
   ctx.applyPlaylistsState(data);
   await ctx.renderCurrentPlaylistTracksFromState();
   if (data.diagnostics) {
     renderDiagnosticsReport(ctx, data.diagnostics);
+    ctx.el.usbHealthCard.open = true;
   }
   emitStatus(data.statusText);
+}
+
+// The playlist name Repair USB asks for (`RepairNameNeeded`): resolves to the
+// name, or null when closed without one.
+function openRepairNameDialog(ctx, needed) {
+  const { el } = ctx;
+  const dialog = createDialogLifecycle(el.repairNameOverlay, {
+    onClose() {
+      el.repairNameOkBtn.removeEventListener("click", onOk);
+      el.repairNameCancelBtn.removeEventListener("click", onCancel);
+      el.repairNameInput.removeEventListener("input", onInput);
+      el.repairNameInput.removeEventListener("keydown", onEnter);
+    },
+  });
+  const name = () => el.repairNameInput.value.trim();
+  const onOk = () => {
+    if (name()) dialog.close(name());
+  };
+  const onCancel = () => dialog.close();
+  const onInput = () => {
+    el.repairNameOkBtn.disabled = !name();
+  };
+  const onEnter = (event) => {
+    if (event.key === "Enter") onOk();
+  };
+  el.repairNameMessage.textContent = needed.message;
+  el.repairNameInput.value = needed.defaultName;
+  el.repairNameOkBtn.disabled = false;
+  el.repairNameOkBtn.addEventListener("click", onOk);
+  el.repairNameCancelBtn.addEventListener("click", onCancel);
+  el.repairNameInput.addEventListener("input", onInput);
+  el.repairNameInput.addEventListener("keydown", onEnter);
+  const result = dialog.open(el.repairNameInput);
+  el.repairNameInput.select();
+  return result;
 }
 
 // The backend already saved it; this only brings the open UI in line.

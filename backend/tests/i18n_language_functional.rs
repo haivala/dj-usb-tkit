@@ -15,10 +15,9 @@ use std::time::Duration;
 use backend::commands::BackendCommands;
 use backend::i18n::{self, ENGLISH, TEST_LANGUAGE, tr};
 use backend::models::{
-    AnalyzeNewTracksRequest, CreatePlaylistRequest, DeletePlaylistRequest,
-    FetchUsbHistoriesRequest, InitializeUsbRequest, RepairUsbDiagnosticsRequest,
-    RunUsbDiagnosticsData, RunUsbDiagnosticsRequest, RunUsbParityReportData,
-    RunUsbParityReportRequest, ScanLibraryRequest, SelectUsbRequest, SetFrontendSettingRequest,
+    AnalyzeNewTracksRequest, CheckUsbFilesRequest, CreatePlaylistRequest, DeletePlaylistRequest,
+    FetchUsbHistoriesRequest, InitializeUsbRequest, RunUsbDiagnosticsData,
+    RunUsbDiagnosticsRequest, ScanLibraryRequest, SelectUsbRequest, SetFrontendSettingRequest,
     SetLanguageRequest,
 };
 use backend::service::analysis_event_payload;
@@ -299,25 +298,19 @@ fn diagnostics_report_follows_the_language() {
         });
         response.data.expect("diagnostics data").data
     };
-    // What the report's layout decides: which boxes and columns, and each overview row's
-    // status. The overview finds its columns by their (translated) titles.
+    // What the report's layout decides: which boxes and columns, and the verdict.
     let shape = |data: &RunUsbDiagnosticsData| {
         let columns: Vec<String> = data
             .section_groups
             .iter()
             .flat_map(|g| g.sections.iter().map(|s| format!("{:?}", s.status)))
             .collect();
-        let rows: Vec<String> = data
-            .overview
-            .iter()
-            .map(|item| format!("{:?}", item.status))
-            .collect();
-        (columns, rows)
+        (columns, format!("{:?}", data.summary.verdict))
     };
 
     let english = run();
-    assert!(!english.overview.is_empty() && !english.section_groups.is_empty());
-    assert_eq!(english.overview[0].title, "Older Pioneer players");
+    assert!(!english.section_groups.is_empty());
+    assert!(!english.summary.headline.is_empty());
 
     assert!(save_language(&backend, TEST_LANGUAGE).ok);
     let switched = run();
@@ -340,99 +333,65 @@ fn diagnostics_report_follows_the_language() {
             }
         }
     }
-    for item in &switched.overview {
-        assert!(is_test_language(&item.title), "{:?}", item.title);
-        assert!(is_test_language(&item.detail), "{:?}", item.detail);
-    }
+    assert_summary_in_test_language(&switched.summary);
 
-    // An audio file in no playlist: the preview offers a fix for it.
+    // An audio file in no playlist: Check files finds it.
     let contents = usb.join("Contents");
     std::fs::create_dir_all(&contents).expect("create Contents");
     std::fs::write(contents.join("stray.mp3"), [0u8; 64]).expect("write stray file");
-    let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
+    let repair = backend.check_usb_files(CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
-        apply: false,
-        selected_fix_ids: Vec::new(),
     });
-    let repair = repair.data.expect("repair preview");
+    let checked = repair.data.expect("check files");
     assert!(
-        is_test_language(&repair.data.summary),
+        !checked.summary.symptoms.is_empty(),
         "{:?}",
-        repair.data.summary
+        checked.summary
     );
-    assert!(!repair.data.rows.is_empty(), "{repair:?}");
-    for row in &repair.data.rows {
-        for text in [&row.title, &row.description] {
-            assert!(is_test_language(text), "{row:?}");
-        }
-        // The details line's parts, joined with " · ".
-        for part in row.meta_text.split(" · ") {
-            assert!(is_test_language(part), "{row:?}");
-        }
+    assert_summary_in_test_language(&checked.summary);
+}
+
+/// Every line of the health card is translated text.
+fn assert_summary_in_test_language(summary: &backend::models::UsbHealthSummary) {
+    let lines = [&summary.headline]
+        .into_iter()
+        .chain(&summary.consequence)
+        .chain(&summary.symptoms)
+        .chain(&summary.attention)
+        .chain(summary.notes.iter().map(|note| &note.text))
+        .chain(&summary.unchecked_text)
+        .chain(&summary.unchecked_items);
+    for line in lines {
+        assert!(is_test_language(line), "{line:?}");
     }
 }
 
 #[test]
-fn parity_report_follows_the_language() {
+fn playlist_table_follows_the_language() {
     let _test = LanguageTest::start();
     let (_root, backend, usb, playlist_name) = parity_fixture::setup_clean_strict_parity_fixture();
-    let run = || -> RunUsbParityReportData {
-        let response = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let run = || -> RunUsbDiagnosticsData {
+        let response = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
         });
-        response.data.expect("parity data")
-    };
-    // What the report's layout decides, as in the diagnostics test.
-    let shape = |data: &RunUsbParityReportData| {
-        let columns: Vec<String> = data
-            .section_groups
-            .iter()
-            .flat_map(|g| g.sections.iter().map(|s| format!("{:?}", s.status)))
-            .collect();
-        let rows: Vec<String> = data
-            .overview
-            .iter()
-            .map(|item| format!("{:?}", item.status))
-            .collect();
-        (format!("{:?}", data.overall_status), columns, rows)
+        response.data.expect("diagnostics data").data
     };
 
     let english = run();
-    assert!(!english.overview.is_empty() && !english.section_groups.is_empty());
     assert_eq!(english.playlist_details.len(), 1);
+    assert_eq!(english.playlist_details[0].matched_text, "1 (100%)");
 
     assert!(save_language(&backend, TEST_LANGUAGE).ok);
     let switched = run();
-    assert_eq!(shape(&switched), shape(&english));
-    for text in [
-        &switched.status_text,
-        &switched.duration_text,
-        &switched.status_label,
-    ] {
-        assert!(is_test_language(text), "{text:?}");
-    }
-    for group in &switched.section_groups {
-        assert!(is_test_language(&group.title), "{:?}", group.title);
-        for section in &group.sections {
-            assert!(is_test_language(&section.title), "{:?}", section.title);
-            for check in &section.checks {
-                for text in [&check.label, &check.detail] {
-                    assert!(is_test_language(text), "{check:?}");
-                }
-            }
-        }
-    }
-    for item in &switched.overview {
-        assert!(is_test_language(&item.title), "{:?}", item.title);
-        assert!(is_test_language(&item.detail), "{:?}", item.detail);
-    }
-    // The playlist's row: its name is data, its issue badges are text.
+    // The playlist's row: its name is data, its matched column is text.
     let playlist = &switched.playlist_details[0];
     assert_eq!(playlist.name, playlist_name);
-    for label in &playlist.issue_labels {
-        assert!(is_test_language(label), "{label:?}");
-    }
+    assert!(
+        is_test_language(&playlist.matched_text),
+        "{:?}",
+        playlist.matched_text
+    );
+    assert_summary_in_test_language(&switched.summary);
 }
 
 #[test]

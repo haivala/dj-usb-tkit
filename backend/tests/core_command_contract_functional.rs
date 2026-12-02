@@ -15,9 +15,9 @@ use backend::models::{
     InitializeUsbRequest, ListUsbBackupsRequest, MoveUsbPlaylistRequest, PlayResolvedTrackRequest,
     PruneUsbDeviceRequest, RemoveTracksFromPlaylistRequest, RemoveUsbPlaylistRequest,
     RenamePlaylistRequest, ReorderPlaylistTracksRequest, ResolveTrackIdentityRequest,
-    RestoreUsbBackupRequest, RunUsbDiagnosticsRequest, RunUsbParityReportRequest,
-    SaveTrackAnalysisEditsRequest, ScanLibraryRequest, ScanRekordboxDbRequest, SelectUsbRequest,
-    SetPlaybackMetronomeRequest, SetUsbDeviceNameRequest, TrackCueInput, UsbOrderEditRequest,
+    RestoreUsbBackupRequest, RunUsbDiagnosticsRequest, SaveTrackAnalysisEditsRequest,
+    ScanLibraryRequest, ScanRekordboxDbRequest, SelectUsbRequest, SetPlaybackMetronomeRequest,
+    SetUsbDeviceNameRequest, TrackCueInput, UsbOrderEditRequest,
 };
 use backend::service::usb::vendor_compat::DEFAULT_USB_EDB_KEY;
 use tempfile::tempdir;
@@ -1007,24 +1007,20 @@ fn set_playback_metronome_turns_on_only_with_a_usable_bpm() {
 }
 
 #[test]
-fn run_usb_parity_report_with_progress_returns_api_failure_for_missing_root() {
+fn check_usb_files_with_progress_returns_api_failure_for_missing_root() {
     let root = tempdir().expect("temp root");
     let data_dir = root.path().join("data");
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     let missing_usb = root.path().join("missing-usb");
 
-    let mut progress_events = 0usize;
-    let response = backend.run_usb_parity_report_with_progress(
-        RunUsbParityReportRequest {
+    let response = backend.check_usb_files_with_progress(
+        backend::models::CheckUsbFilesRequest {
             usb_root: Some(missing_usb.to_string_lossy().to_string()),
         },
-        |_, _, _| {
-            progress_events += 1;
-        },
+        |_, _, _| {},
     );
 
     assert!(!response.ok, "missing root should fail: {response:?}");
-    let _ = progress_events;
 }
 
 #[test]

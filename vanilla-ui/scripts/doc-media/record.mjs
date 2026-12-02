@@ -631,12 +631,13 @@ function scenes(fixture) {
       },
     },
     {
-      // docs/EXTERNAL_LIBRARIES.md: Import under New, tick two rekordbox
-      // playlists in the grouped list and every Mixxx crate with its group's
-      // box; rekordbox's differing track data is taken, and the first opens
-      // as a new playlist.
+      // docs/EXTERNAL_LIBRARIES.md: Import under New, tick a rekordbox
+      // playlist and a rekordbox folder with its box (both its playlists),
+      // and every Mixxx crate with its group's box; rekordbox's differing
+      // track data is taken, the folder's playlists land in the same folder
+      // in the sidebar, and the first opens as a new playlist.
       name: "import-playlist",
-      caption: "Importing two rekordbox playlists and all Mixxx crates, taking rekordbox's track data",
+      caption: "Importing a rekordbox playlist, a rekordbox folder and all Mixxx crates, taking rekordbox's track data",
       editor: false,
       opts: {
         importConflicts: {
@@ -648,7 +649,8 @@ function scenes(fixture) {
         externalLibraries: {
           rekordbox: [
             { id: "3924571", name: "Friday Set", kind: "playlist", titles: ["Low Orbit", "Sauna Talk", "Pier Lights", "White Nights", "Afterglow"] },
-            { id: "1180562", name: "Sets / Warmup", kind: "playlist", titles: ["Northbound", "Driftwood", "Frost Line"] },
+            { id: "1180562", name: "Opening", folder: "Sets", kind: "playlist", titles: ["Northbound", "Driftwood", "Frost Line"] },
+            { id: "1180563", name: "Closing", folder: "Sets", kind: "playlist", titles: ["Last Ferry", "Afterglow"] },
             { id: "8841207", name: "HISTORY 2026-09-19", kind: "history", titles: ["Frost Line", "Last Ferry"] },
           ],
           mixxx: [
@@ -665,11 +667,12 @@ function scenes(fixture) {
         await record(async () => {
           await page.waitForTimeout(600);
           await clickOn(page, page.locator("#importPlaylistBtn"), 900);
-          // Tick two rekordbox lists, then every Mixxx crate with its
-          // group's box, and import them together.
+          // Tick a rekordbox playlist and a rekordbox folder (its box ticks
+          // both its playlists), then every Mixxx crate with its group's
+          // box, and import them together.
           const pick = (index) => page.locator("#playlistImportList input[data-group]").nth(index);
           await clickOn(page, pick(0), 700);
-          await clickOn(page, pick(1), 700);
+          await clickOn(page, page.locator("#playlistImportList input[data-folder-group]").first(), 700);
           const mixxxCrates = page.locator("#playlistImportList .playlist-import-column")
             .filter({ has: page.locator(".playlist-import-column-title", { hasText: "Mixxx" }) })
             .locator(".check-list-group", { hasText: "Crates" })
@@ -971,10 +974,10 @@ function shots(fixture) {
       },
     },
     {
-      // docs/DIAGNOSTICS_REPAIRS.md: the diagnostics report of the exported
-      // USB.
+      // docs/DIAGNOSTICS_REPAIRS.md: the check of the exported USB: ready to
+      // play, and what Check files reads.
       name: "usb-diagnostics",
-      caption: "Health & Diagnostics: the USB's databases checked area by area",
+      caption: "Health & Diagnostics: a USB that's ready to play, and what Check files reads",
       opts: {},
       async run(page) {
         await openHealthCard(page);
@@ -984,31 +987,36 @@ function shots(fixture) {
       },
     },
     {
-      // The diagnostics report of the damaged copy (see usb-repair-preview):
-      // warnings in the summary, Technical details open.
+      // The check of the damaged copy (see usb-check-files), scrolled to
+      // Technical details, open: the checks grouped by area.
       name: "usb-diagnostics-details",
-      caption: "Health & Diagnostics: a summary per player, and the checks under Technical details",
+      caption: "Health & Diagnostics: the checks under Technical details, grouped by area",
       opts: { brokenUsb: true },
       async run(page) {
         await openHealthCard(page);
         await waitProgressHidden(page);
         await page.locator("#diagSections .diag-technical").evaluate((details) => { details.open = true; });
+        // Scrolled to Technical details, with the end of the card above it.
+        await page.locator("#diagSections .diag-technical").evaluate((details) => {
+          const body = document.getElementById("usbPanelBody");
+          body.scrollTop += details.getBoundingClientRect().top - body.getBoundingClientRect().top - 120;
+        });
         await page.mouse.move(VIEWPORT.width - 2, VIEWPORT.height - 2);
         await page.waitForTimeout(500);
       },
     },
     {
-      // docs/DIAGNOSTICS_REPAIRS.md: the fixes proposed for a copy of that
-      // USB with a renamed audio file, an emptied analysis file and a
-      // playlist entry missing from the eDB.
-      name: "usb-repair-preview",
-      caption: "Preview Fixes for a damaged USB: what Apply Fixes repairs, before anything is changed",
+      // docs/DIAGNOSTICS_REPAIRS.md: the check of a copy of that USB with
+      // a renamed audio file, an emptied analysis file and a playlist entry
+      // missing from the eDB, before Check files: what players show, Repair
+      // USB, and what Check files reads.
+      name: "usb-check-files",
+      caption: "A damaged USB: what players show, Repair USB, and Check files for the audio and analysis files",
       opts: { brokenUsb: true },
       async run(page) {
         await openHealthCard(page);
-        await page.locator("#previewRepairsBtn").click();
-        await page.locator("#diagRepairOverview .diag-overview-item").first().waitFor();
         await waitProgressHidden(page);
+        await page.locator("#diagSections .usb-health-check-files-btn").waitFor();
         await page.mouse.move(VIEWPORT.width - 2, VIEWPORT.height - 2);
         await page.waitForTimeout(500);
       },

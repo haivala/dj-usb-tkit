@@ -93,9 +93,21 @@ export function initTooltips({ document, window }) {
     hideTooltip();
   });
 
+  // Whether the last press was a key's: focus shows a tooltip only then. A
+  // dialog gives focus back to the button that opened it when it closes; after
+  // a click that isn't keyboard focus, so the tooltip stays hidden. (Engines
+  // differ on `:focus-visible` for such focus, so it isn't used.)
+  let keyboardFocus = true;
+  document.addEventListener("keydown", () => { keyboardFocus = true; }, true);
+  // A click hides the tooltip; it shows again on the next hover.
+  document.addEventListener("pointerdown", () => {
+    keyboardFocus = false;
+    hideTooltip();
+  }, true);
+
   document.addEventListener("focusin", (event) => {
     const target = closestTooltipTarget(event.target);
-    if (!target) return;
+    if (!target || !keyboardFocus) return;
     showTooltip(target);
   });
 

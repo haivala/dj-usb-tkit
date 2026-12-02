@@ -1,6 +1,6 @@
-//! USB repair: detects export-data issues on a stick and applies the fixes the
-//! user selects. `run` drives one repair pass; the other submodules hold the
-//! detectors and apply functions it calls.
+//! Check files and Repair USB: detect export-data issues on a stick and apply
+//! every fix found. `run` drives one pass; `overview` words what it found;
+//! the other submodules hold the detectors and apply functions it calls.
 
 use super::analysis::detect_track_duration_ms;
 use super::anlz::{
@@ -12,10 +12,10 @@ use super::anlz::{
 use super::anlz_seek::{SeekIndexSkip, seek_index_for_audio_reporting};
 use super::cues::collapse_anlz_cues;
 use super::diagnostics::{
-    AnalysisOwnership, BpmKeyMismatch, audio_path_key, build_meta_key, collect_edb_audio_paths,
-    detect_bpm_key_mismatches, normalize_analysis_path_for_identity,
+    AnalysisOwnership, BpmKeyMismatch, Findings, RepairReport, audio_path_key, build_meta_key,
+    collect_edb_audio_paths, detect_bpm_key_mismatches, normalize_analysis_path_for_identity,
     normalize_pdb_path_for_edb_lookup, scan_analysis_ownership, scan_audio_presence,
-    track_identity_key,
+    track_identity_key, with_findings,
 };
 use super::export::APP_CONTENT_LINK_ID;
 use super::export_helpers::pdb_encoding::ARTIST_SHORT_ASCII_NAME_OFFSET;
@@ -42,11 +42,12 @@ use crate::edb::{
 use crate::error::{BackendError, BackendResult};
 use crate::logging::{self, Level};
 use crate::models::{
-    DiagOverviewItem, DiagStatus, GetUsbPlayerMenuConfigData, GetUsbPlayerMenuConfigRequest,
-    RepairFixProposal, RepairNameInput, RepairRow, RepairUnsupportedItem, RepairUsbDiagnosticsData,
-    RepairUsbDiagnosticsRequest, RunUsbDiagnosticsRequest, RunUsbParityReportRequest,
-    UpdateUsbPlayerMenuConfigData, UpdateUsbPlayerMenuConfigRequest, UsbParityPlaylistDetail,
-    UsbPlayerMenuEdit, UsbPlayerMenuItem, WarningEntry,
+    CheckUsbFilesRequest, DiagCheck, DiagSection, DiagSectionGroup, DiagStatus,
+    GetUsbPlayerMenuConfigData, GetUsbPlayerMenuConfigRequest, RepairFixProposal, RepairNameNeeded,
+    RepairUnsupportedItem, RepairUsbDiagnosticsData, RepairUsbDiagnosticsRequest,
+    RunUsbDiagnosticsData, RunUsbDiagnosticsRequest, UpdateUsbPlayerMenuConfigData,
+    UpdateUsbPlayerMenuConfigRequest, UsbParityPlaylistDetail, UsbPlayerMenuEdit,
+    UsbPlayerMenuItem, WarningEntry,
 };
 use crate::pdb_page;
 use crate::pdb_reader::{ParsedPdb, parse_pdb, parse_pdb_bytes, pdb_page_size};
@@ -113,33 +114,6 @@ const DAMAGED_TRACK_ROWS_FIX_ID: &str = "merge_damaged_track_rows";
 const REBUILD_DAMAGED_TRACK_ROWS_FIX_ID: &str = "rebuild_damaged_track_rows";
 const DAMAGED_PLAYLISTS_FIX_ID: &str = "repair_damaged_playlist_rows";
 
-/// Fixes for damage a USB can't be used with: broken page structure and rows
-/// a crashed rekordbox write left behind. Not optional: every apply runs
-/// them, before any optional fix, whatever was selected, and the editor
-/// locks their checkbox (`RepairFixProposal.always_applied`). Strict parity,
-/// including rebuilding a missing database, then works on repaired rows.
-/// Kept in lockstep with `REPAIR_FIX_DISPLAY_ORDER` and the apply block.
-fn fix_always_applied(fix_id: &str) -> bool {
-    matches!(
-        fix_id,
-        PDB_TRUNCATED_TABLE_CHAIN_FIX_ID
-            | PDB_TORN_GROWTH_PAGES_FIX_ID
-            | PDB_DAMAGED_PAGE_HEADERS_FIX_ID
-            | DAMAGED_TRACK_ROWS_FIX_ID
-            | REBUILD_DAMAGED_TRACK_ROWS_FIX_ID
-            | DAMAGED_PLAYLISTS_FIX_ID
-            | PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID
-    )
-}
-
-/// Page state real rekordbox exports carry and that players and rekordbox
-/// read fine, so it is never reported as an issue; the fix normalizes it
-/// whenever a repair runs. Surfaced as `RepairFixProposal.bookkeeping`.
-/// rekordbox's own page footers and flags are not on this list: rewriting
-/// them made rekordbox 6 crash (docs/PDB.md "Page Footer Conventions").
-fn fix_is_bookkeeping(fix_id: &str) -> bool {
-    matches!(fix_id, PDB_STALE_SENTINEL_BTREE_FIX_ID)
-}
 const PDB_TRACK_STRING_ALIGNMENT_FIX_ID: &str = "repair_pdb_track_string_alignment";
 const RELINK_MOVED_AUDIO_FIX_ID: &str = "relink_moved_audio";
 const UNINDEXED_AUDIO_PLAYLIST_FIX_ID: &str = "add_unindexed_audio_playlist";
@@ -147,13 +121,13 @@ const DUPLICATE_AUDIO_COPIES_FIX_ID: &str = "remove_duplicate_audio_copies";
 const PDB_ALBUM_STRING_ALIGNMENT_FIX_ID: &str = "repair_pdb_album_string_alignment";
 const PDB_ARTIST_NAME_LAYOUT_FIX_ID: &str = "repair_pdb_artist_name_layout";
 
-/// The order proposed fixes are shown and applied in (see the apply block in
-/// `run.rs`, kept in sync by hand). The `fix_always_applied` fixes come
-/// first, in the order they must run: the page structure before anything
-/// reads rows (torn growth before anything grows the file, since its
-/// truncation boundary was worked out on the file as it was), then damaged
-/// track rows, damaged playlist rows, then empty duplicate playlists. Every optional
-/// fix comes after them.
+/// The order proposed fixes are listed and applied in (see the apply block in
+/// `run.rs`, kept in sync by hand). The damage repairs come first, in the
+/// order they must run: the page structure before anything reads rows (torn
+/// growth before anything grows the file, since its truncation boundary was
+/// worked out on the file as it was), then damaged track rows, damaged
+/// playlist rows, then empty duplicate playlists. Every other fix comes after
+/// them.
 const REPAIR_FIX_DISPLAY_ORDER: &[&str] = &[
     PDB_TRUNCATED_TABLE_CHAIN_FIX_ID,
     PDB_TORN_GROWTH_PAGES_FIX_ID,
@@ -185,10 +159,3 @@ const REPAIR_FIX_DISPLAY_ORDER: &[&str] = &[
     BPM_KEY_MISMATCH_FIX_ID,
     MISSING_FLAC_SEEK_DATA_FIX_ID,
 ];
-
-fn strict_repair_force_all_enabled() -> bool {
-    std::env::var("STRICT_REPAIR_ALL")
-        .ok()
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
-}

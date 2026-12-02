@@ -420,12 +420,13 @@ test("the window shows before the source folders are read", async ({ page }) => 
   await expect(page.locator("#sourceChipsContainer .source-chip")).toHaveCount(1);
 });
 
-test("tooltips show after a hover delay and on focus, Escape and leaving hide them, and they stay inside the window", async ({ page }) => {
+test("tooltips show after a hover delay and on keyboard focus, a click, Escape and leaving hide them, and they stay inside the window", async ({ page }) => {
   await page.addInitScript(() => window.__e2eBackend.install());
   await page.goto("/");
   await page.evaluate(() => {
     document.body.insertAdjacentHTML("beforeend",
       '<button id="tipTarget" data-tooltip="Full detail text" style="position:fixed;left:300px;top:300px">Hover me</button>' +
+      '<button id="tipDialogButton" style="position:fixed;left:300px;top:400px">In a dialog</button>' +
       '<span id="tipEdge" data-tooltip="A tooltip far wider than the little space to the left of its target" style="position:fixed;left:2px;top:5px">x</span>');
   });
   const tip = page.locator("#app-tooltip");
@@ -443,6 +444,27 @@ test("tooltips show after a hover delay and on focus, Escape and leaving hide th
   await expect(tip).toHaveClass(/app-tooltip--visible/);
   await page.keyboard.press("Escape");
   await expect(tip).not.toHaveClass(/app-tooltip--visible/);
+
+  // A click hides it; focus given back after a click (as a dialog the button
+  // opened gives it back from its own button when it closes) doesn't show it
+  // again.
+  const giveFocusBack = () => page.evaluate(() => {
+    document.getElementById("tipDialogButton").focus();
+    document.getElementById("tipTarget").focus();
+  });
+  await target.hover();
+  await expect(tip).toHaveClass(/app-tooltip--visible/);
+  await target.click();
+  await expect(tip).not.toHaveClass(/app-tooltip--visible/);
+  await page.mouse.move(600, 600);
+  await giveFocusBack();
+  await page.waitForTimeout(300);
+  await expect(tip).not.toHaveClass(/app-tooltip--visible/);
+  // After keyboard use, the same focus is keyboard focus and shows it.
+  await page.keyboard.press("Shift");
+  await giveFocusBack();
+  await expect(tip).toHaveClass(/app-tooltip--visible/);
+  await page.keyboard.press("Escape");
 
   await page.locator("#tipEdge").hover();
   await expect(tip).toHaveClass(/app-tooltip--visible/);

@@ -61,7 +61,6 @@ usb-initialized = USB initialized
 usb-drive-renamed = Drive renamed to { $name }.
 usb-drive-name-unchanged = Drive name unchanged.
 
-
 # The progress bar while the job runs.
 usb-progress-resolving-root = USB: Resolving root
 usb-progress-parsing-pdb = USB: Parsing PDB
@@ -171,7 +170,6 @@ usb-playlists-selected = USB playlist selected: { $name } ({ $count ->
 # What the dialog asks before removing a playlist from the stick.
 # $name: the playlist's name.
 usb-playlists-remove-confirm = Remove USB playlist "{ $name }" from the stick?
-
 
 # Event Log notes while reading or removing the stick's playlists.
 # $count: how many playlists. $names: their names, comma-separated.
@@ -397,16 +395,11 @@ diagnostics-health-issues = USB health: issues found
 # The status line after diagnostics, and the report's header. $ms: how long it took, in milliseconds.
 diagnostics-complete = Diagnostics complete ({ $ms }ms)
 diagnostics-duration = Completed in { $ms }ms
-# The same for the parity report. $ms: how long it took, in milliseconds.
-parity-complete = Parity report complete ({ $ms }ms)
-# The parity report's badge. $status: diagnostics-status-pass, -warn or -fail.
-parity-status-label = Parity { $status }
 
 # The diagnostics report's boxes, and the columns in them.
 diagnostics-group-databases = Databases
 diagnostics-group-library = Library
 diagnostics-group-low-level = Low-level
-diagnostics-group-comparison = Comparison
 diagnostics-group-drive = Drive
 diagnostics-section-pdb = PDB
 diagnostics-section-edb = eDB
@@ -416,172 +409,130 @@ diagnostics-section-player-counters = Player counters
 diagnostics-section-page-format = Page format
 diagnostics-section-drive-format = Partitions & filesystem
 
-# The overview rows' titles, above the diagnostics, parity and repair reports: what a DJ cares about.
-diagnostics-area-older-players = Older Pioneer players
-diagnostics-area-newer-players = Newer Pioneer players
 diagnostics-area-playlists = Playlists
 diagnostics-area-track-details = Track details
-diagnostics-area-music-files = Music files
-diagnostics-area-analysis = Waveforms & beat grids
-diagnostics-area-engine = Denon / Numark players
-diagnostics-area-drive = USB drive
-# After an overview row's problems, when a repair can fix them.
-diagnostics-preview-fixes-hint = Preview Fixes shows what can be repaired.
 
-# The diagnostics overview's "Older Pioneer players" row.
-diagnostics-overview-pdb-missing = This USB has no database for older players, so they may not show this USB's music.
 diagnostics-overview-pdb-unreadable = The player database is missing or can't be read, so these players won't show any music.
-# $playlists, $tracks: what the player database holds.
-diagnostics-overview-pdb-ready = Ready: { $playlists ->
-    [one] { $playlists } playlist
-   *[other] { $playlists } playlists
-}, { $tracks ->
-    [one] { $tracks } track
-   *[other] { $tracks } tracks
-}.
-diagnostics-overview-pdb-track-count = These players will show 0 or 1 tracks: part of the player database doesn't match the music on this USB.
-diagnostics-overview-pdb-irregular = Readable, but parts of the player database are irregular and desktop DJ software may complain.
-diagnostics-overview-pdb-errors = The player database has errors that can make these players freeze or show wrong data.
-# The "Newer Pioneer players" row.
-diagnostics-overview-edb-missing = This USB has no database for newer players, so they may not show this USB's music.
-diagnostics-overview-edb-not-yet = This USB has no database for newer players yet.
 diagnostics-overview-edb-unreadable = The database newer players read can't be opened, so they may not show this USB's music.
-# $count: the tracks only the older players' database has.
-diagnostics-overview-edb-pdb-only = { $count ->
-    [one] { $count } track is missing from the database newer players read, so it may not show up there.
-   *[other] { $count } tracks are missing from the database newer players read, so they may not show up there.
-}
-# $count: the tracks only the newer players' database has.
-diagnostics-overview-edb-edb-only = { $count ->
-    [one] { $count } track is only in the newer players' database, so older Pioneer players won't show it.
-   *[other] { $count } tracks are only in the newer players' database, so older Pioneer players won't show them.
-}
-diagnostics-overview-edb-bpm-key = Some tracks may show a different BPM or key on newer players than on older ones.
-diagnostics-overview-edb-analysis = Some tracks may have no waveform or beat grid on newer players.
-diagnostics-overview-edb-irregular = Parts of the newer players' database are irregular.
-# $count: the tracks the newer players' database holds.
-diagnostics-overview-edb-ready = Ready: { $count ->
-    [one] { $count } track
-   *[other] { $count } tracks
-}.
-# The "Playlists" row. $count: the playlists.
-diagnostics-overview-playlists-ready = Every track in your { $count ->
-    [one] { $count } playlist
-   *[other] { $count } playlists
-} is found.
-# $count: the playlist tracks that can't be found.
-diagnostics-overview-playlists-missing = { $count ->
-    [one] { $count } track in your playlists can't be found.
-   *[other] { $count } tracks in your playlists can't be found.
-}
-diagnostics-overview-playlists-mismatch = Some playlist data doesn't line up between the databases.
-# The "Waveforms & beat grids" row.
-diagnostics-overview-analysis-ready = Every track has waveform and beat grid data.
-diagnostics-overview-analysis-problems = Some tracks' waveform or beat grid data is missing or outdated.
-# The "Denon / Numark players" row: off for this USB, out of date or not written yet (with the
-# diagnostics-action-engine-write button), or ready.
-diagnostics-overview-engine-off = Off for this USB. Only needed for Denon Prime / Numark Mixstream players: turn on "Engine DJ library" for this USB.
-diagnostics-overview-engine-out-of-date = Out of date: the next export updates it. Until then the player imports the PDB and analyzes every track again.
-diagnostics-overview-engine-ready = Ready.
 # The "Denon / Numark players" row's button: writes the library now.
 diagnostics-action-engine-write = Write Engine DJ Library Now
-# The diagnostics overview's "USB drive" row, shown when the USB is a mounted USB device.
-diagnostics-overview-drive-ready = Partitioned and formatted the way players expect.
 diagnostics-overview-drive-layout = Partitioned or formatted in a way not every player reads. If a player asks to format this USB or doesn't show it, reformat it as "Partitions & filesystem" below describes.
 
-# The parity report's overview rows: one sentence per problem kind.
-# $count: the playlists whose ids differ.
-parity-overview-playlist-ids = { $count ->
-    [one] { $count } playlist doesn't line up between the two databases.
-   *[other] { $count } playlists don't line up between the two databases.
+# The USB health card (`usb_health_summary`): one headline, what the user will notice at the
+# player, and one action.
+usb-health-ready = Ready to play
+usb-health-needs-repair = This USB needs repair
+usb-health-needs-attention = Needs your attention
+# Under "This USB needs repair" when the two databases disagree.
+usb-health-consequence-library = Some players will show a different library than others.
+usb-health-consequence-damage = Players can freeze or lose playlists until it's repaired.
+# Next to the Repair USB button.
+usb-health-repair-backup = A backup is made first.
+# The block shown until Check files has run.
+usb-health-unchecked = Audio and waveform files haven't been checked, because it's slow.
+usb-health-unchecked-repair = Repair USB checks and fixes them anyway. Check files looks for:
+usb-health-unchecked-ready = Check files looks for:
+usb-health-unchecked-audio = audio files that are missing, moved, copied twice, or don't show up on players
+usb-health-unchecked-waveforms = waveforms that are wrong or empty
+usb-health-unchecked-bpm = BPM or key that doesn't match the beat grid
+usb-health-unchecked-seek = tracks that skip when you jump ahead
+# A line with its own button: the Engine DJ library is behind.
+usb-health-engine-behind = The Engine DJ library is behind; the next export updates it.
+# "Needs your attention": what Repair USB can't fix, as instructions.
+usb-attention-no-database = This USB has no player database. Export to it first.
+# After a repair: what it changed, in the symptom lines' words. $line: a symptom line.
+usb-repaired-line = Fixed: { $line }
+# $line: a symptom line the repair couldn't fix.
+usb-repair-failed-line = Couldn't fix: { $line }
+# $count: playlist entries removed because their audio file is missing.
+usb-repaired-missing-audio-removed = { $count ->
+    [one] Removed { $count } track whose audio file is missing from the databases.
+   *[other] Removed { $count } tracks whose audio file is missing from the databases.
 }
-# $count: the playlist tracks only the older players' database has.
-parity-overview-only-in-pdb = { $count ->
-    [one] { $count } playlist track is only in the database older Pioneer players read.
-   *[other] { $count } playlist tracks are only in the database older Pioneer players read.
+# $count: duplicate audio files deleted from the USB.
+usb-repaired-duplicates-deleted = { $count ->
+    [one] Deleted { $count } duplicate audio file from the USB.
+   *[other] Deleted { $count } duplicate audio files from the USB.
 }
-# $count: the playlist tracks only the newer players' database has.
-parity-overview-only-in-edb = { $count ->
-    [one] { $count } playlist track is only in the database newer Pioneer players read.
-   *[other] { $count } playlist tracks are only in the database newer Pioneer players read.
+# The name dialog Repair USB opens first. $count: the unlisted audio files.
+usb-repair-name-needed = { $count ->
+    [one] { $count } audio file is on this USB, but no player lists it. Repair USB adds it to a new playlist so it can be found and played. Name the playlist, or keep the suggested name.
+   *[other] { $count } audio files are on this USB, but no player lists them. Repair USB adds them to a new playlist so they can be found and played. Name the playlist, or keep the suggested name.
 }
-# $count: the playlists in a different order.
-parity-overview-order = { $count ->
-    [one] { $count } playlist is in a different order depending on the player.
-   *[other] { $count } playlists are in a different order depending on the player.
-}
-# $count: the tracks listed twice.
-parity-overview-duplicates = { $count ->
-    [one] { $count } track is listed twice in a playlist on older Pioneer players.
-   *[other] { $count } tracks are listed twice in a playlist on older Pioneer players.
-}
-# $count: the tracks with missing details.
-parity-overview-pdb-details = { $count ->
-    [one] { $count } track is missing track details on older Pioneer players.
-   *[other] { $count } tracks are missing track details on older Pioneer players.
-}
-# $count: the tracks with missing details.
-parity-overview-edb-details = { $count ->
-    [one] { $count } track is missing track details in the database newer Pioneer players read.
-   *[other] { $count } tracks are missing track details in the database newer Pioneer players read.
-}
-# $count: the tracks with a missing artist, album or key.
-parity-overview-dictionary = { $count ->
-    [one] { $count } track refers to an artist, album or key that's missing on older Pioneer players.
-   *[other] { $count } tracks refer to an artist, album or key that's missing on older Pioneer players.
-}
-# $count: the tracks whose artwork differs.
-parity-overview-artwork = { $count ->
-    [one] { $count } track has artwork on one kind of Pioneer player but not the other.
-   *[other] { $count } tracks have artwork on one kind of Pioneer player but not the other.
-}
-# $count: the tracks whose rating or colour differs.
-parity-overview-rating-colour = { $count ->
-    [one] { $count } track has a different rating or colour on older Pioneer players.
-   *[other] { $count } tracks have a different rating or colour on older Pioneer players.
-}
-# $count: the missing audio files.
-parity-overview-files-missing = { $count ->
-    [one] { $count } audio file is missing from the USB, so that track won't play.
-   *[other] { $count } audio files are missing from the USB, so those tracks won't play.
-}
-# $count: the audio files in no playlist.
-parity-overview-files-extra = { $count ->
-    [one] { $count } audio file on the USB isn't in any playlist.
-   *[other] { $count } audio files on the USB aren't in any playlist.
-}
-# $count: the tracks whose files differ.
-parity-overview-paths = { $count ->
-    [one] { $count } track points to a different audio or waveform file depending on the player.
-   *[other] { $count } tracks point to a different audio or waveform file depending on the player.
-}
-# The parity report on a USB with only one of the two databases.
-parity-overview-pdb-missing = This USB has an eDB but no PDB, so there's nothing to compare it with.
-parity-overview-edb-missing = This USB has a PDB but no eDB, so there's nothing to compare it with.
-# The rows' text when there's no problem. $count: the playlists.
-parity-overview-playlists-ready = Both databases have the same { $count ->
-    [one] { $count } playlist
-   *[other] { $count } playlists
-}, with the same tracks in the same order.
-parity-overview-tracks-ready = Every playlist track has complete details and the same artwork in both databases.
-parity-overview-files-ready = Every playlist track's audio file is on the USB, and both databases point to the same files.
 
-# The parity report's playlist rows: short badges for each problem. $count: the tracks it affects.
-parity-issue-only-in-pdb = +PDB { $count }
-parity-issue-only-in-edb = +eDB { $count }
-parity-issue-duplicates = dup PDB { $count }
-parity-issue-pdb-gaps = PDB gaps { $count }
-parity-issue-edb-gaps = eDB gaps { $count }
-parity-issue-path-mismatch = path mismatch { $count }
-parity-issue-dictionary = dict issues { $count }
-parity-issue-artwork = art mismatch { $count }
-parity-issue-rating-colour = rating/colour mismatch { $count }
-parity-issue-field-notes = field notes { $count }
-parity-issue-same-name-copies = same-name copies { $count }
-# The same, for a playlist-wide problem.
-parity-issue-in-one-database = in one database only
-parity-issue-sort-mismatch = sort mismatch
-parity-issue-order-mismatch = order mismatch
+# One symptom line per finding: what the user will notice at the player.
+usb-symptom-damage = The USB has damage that can make players freeze or lose playlists.
+usb-symptom-database-missing = Some players won't show any music: one of the two player databases is missing.
+usb-symptom-playlists-missing = { $count ->
+    [one] { $count } playlist is missing on some players.
+   *[other] { $count } playlists are missing on some players.
+}
+usb-symptom-playlist-tracks = { $count ->
+    [one] { $count } playlist has different tracks depending on the player.
+   *[other] { $count } playlists have different tracks depending on the player.
+}
+usb-symptom-playlist-order = { $count ->
+    [one] { $count } playlist plays in a different order depending on the player.
+   *[other] { $count } playlists play in a different order depending on the player.
+}
+usb-symptom-playlist-position = { $count ->
+    [one] { $count } playlist is in a different place in the list depending on the player.
+   *[other] { $count } playlists are in a different place in the list depending on the player.
+}
+usb-symptom-duplicate-entries = { $count ->
+    [one] { $count } playlist shows a track or playlist twice on some players.
+   *[other] { $count } playlists show a track or playlist twice on some players.
+}
+usb-symptom-tracks-missing = { $count ->
+    [one] { $count } track is missing on some players.
+   *[other] { $count } tracks are missing on some players.
+}
+usb-symptom-track-count = Some players show the wrong number of tracks.
+usb-symptom-history = { $count ->
+    [one] { $count } play history session is missing on some players.
+   *[other] { $count } play history sessions are missing on some players.
+}
+usb-symptom-track-details = { $count ->
+    [one] { $count } track shows different details (artist, album, artwork…) depending on the player.
+   *[other] { $count } tracks show different details (artist, album, artwork…) depending on the player.
+}
+usb-symptom-bpm-key = { $count ->
+    [one] { $count } track shows a different BPM or key depending on the player.
+   *[other] { $count } tracks show a different BPM or key depending on the player.
+}
+usb-symptom-missing-text = { $count ->
+    [one] { $count } track shows garbled or missing text on some players.
+   *[other] { $count } tracks show garbled or missing text on some players.
+}
+usb-symptom-missing-audio = { $count ->
+    [one] { $count } track can't be played: its audio file is missing.
+   *[other] { $count } tracks can't be played: their audio file is missing.
+}
+usb-symptom-moved-audio = { $count ->
+    [one] { $count } track can't be played: its audio file was moved or renamed.
+   *[other] { $count } tracks can't be played: their audio file was moved or renamed.
+}
+usb-symptom-duplicate-audio = { $count ->
+    [one] { $count } audio file is on the USB twice.
+   *[other] { $count } audio files are on the USB twice.
+}
+usb-symptom-unlisted-audio = { $count ->
+    [one] { $count } audio file on the USB doesn't show up on players.
+   *[other] { $count } audio files on the USB don't show up on players.
+}
+usb-symptom-empty-analysis = { $count ->
+    [one] { $count } track has no waveform or beat grid.
+   *[other] { $count } tracks have no waveform or beat grid.
+}
+usb-symptom-wrong-analysis = { $count ->
+    [one] { $count } track shows a wrong waveform or beat grid.
+   *[other] { $count } tracks show a wrong waveform or beat grid.
+}
+usb-symptom-flac-seek = { $count ->
+    [one] { $count } FLAC track skips or stalls when you jump ahead.
+   *[other] { $count } FLAC tracks skip or stall when you jump ahead.
+}
+usb-symptom-irregular = Parts of the player databases are irregular; desktop DJ software may complain.
 
 # The diagnostics report's checks: each check's label, then what it found. The words in
 # code style (num_rl, nrs, u5, page_flags, tranrf, empty_candidate, playlist_tree, ACTV,
@@ -740,15 +691,6 @@ diagnostics-check-path-agreement-played-tracks = { $count ->
     [one] { $count } of them a played track, copied by "{ repair-fix-history-sync }"
    *[other] { $count } of them played tracks, copied by "{ repair-fix-history-sync }"
 }
-diagnostics-check-beat-grid = Beat grid format
-diagnostics-check-beat-grid-not-exported = no tracks on this USB were exported by this app
-diagnostics-check-beat-grid-current = every beat grid this app wrote to this USB is in the current format
-# $count: the tracks.
-diagnostics-check-beat-grid-outdated = Tracks with a beat grid in an outdated format that some players (e.g. the XDJ-AZ) reject, so Beat Sync is unavailable on them: { $count }; re-export or run the repair (update_app_analysis_files) to fix. See Event Log for the list.
-diagnostics-check-long-waveforms = Long-track waveforms
-diagnostics-check-long-waveforms-ok = no track longer than about 9 minutes has a waveform analysis up to 0.6.6 drew
-# $count: the tracks.
-diagnostics-check-long-waveforms-stretched = Tracks longer than about 9 minutes whose waveform analysis up to 0.6.6 drew stretched, so the sound shows later than it plays and the end is missing: { $count }; run the repair (update_app_analysis_files) to fix. See Event Log for the list.
 diagnostics-check-pdb-analysis = PDB analysis refs
 # $with: the track rows with an analysis path. $total: all track rows. $refs: the different analysis files they point to.
 diagnostics-check-pdb-analysis-detail = { $with }/{ $total } track rows with analysis paths; { $refs ->
@@ -773,29 +715,20 @@ diagnostics-warning-playlist-edb-only = { $playlist }: present in eDB only ({ $c
     [one] { $count } entry
    *[other] { $count } entries
 }), missing from PDB
+# The playlist table's matched column. $matched: tracks in both databases. $percent: their share of the larger side, such as 98.
+diagnostics-matched-percent = { $matched } ({ $percent }%)
 diagnostics-check-overall-resolution = Overall resolution
 # $resolved: the playlist rows whose track exists. $total: all playlist rows. $percent: the share, such as 98.5. $playlists: the playlists.
 diagnostics-check-overall-resolution-detail = { $resolved }/{ $total } entries resolve ({ NUMBER($percent) }%) across { $playlists ->
     [one] { $playlists } playlist
    *[other] { $playlists } playlists
 }
-diagnostics-check-db-only-playlists = DB-only playlists
-# $count: the playlists.
-diagnostics-check-db-only-playlists-detail = { $count ->
-    [one] { $count } playlist
-   *[other] { $count } playlists
-} in eDB but not in PDB. See Event Log for the list.
 diagnostics-check-unresolved-playlists = Unresolved playlists
 # $count: the playlists with entries whose track is missing.
 diagnostics-check-unresolved-playlists-detail = { $count ->
     [one] { $count } playlist
    *[other] { $count } playlists
 } with entries whose track is missing. See Event Log for the list.
-diagnostics-check-key-overlap = PDB vs eDB key overlap (informational)
-# $matched: the tracks both databases list. $pdbshare, $edbshare: their share of each database's tracks, such as 98.5. $pdb, $edb: each database's tracks.
-diagnostics-check-key-overlap-detail = matched { $matched } track keys; PDB { NUMBER($pdbshare) }% ({ $matched }/{ $pdb }), DB { NUMBER($edbshare) }% ({ $matched }/{ $edb })
-diagnostics-check-operational = Operational interpretation
-diagnostics-check-operational-detail = pass/warn here means operationally usable; strict parity may still fail on the same USB
 # Event Log line for a playlist with missing tracks. $playlist: its name. $resolved: its rows whose track exists. $total: its rows. $percent: the share, such as 98.5.
 diagnostics-warning-playlist-unresolved = { $playlist }: { $resolved }/{ $total } entries resolve ({ NUMBER($percent) }%)
 
@@ -892,12 +825,6 @@ diagnostics-drive-more-partitions = The drive has { $count } partitions; players
 # $filesystem, $partition: sizes, such as 7.5 GB.
 diagnostics-drive-fs-smaller = The filesystem is { $filesystem } in a { $partition } partition.
 
-# The parity report's checks.
-diagnostics-check-parity-overall = Overall player parity status
-# $playlists: the playlists checked. $failing: those that fail. $ids: those whose ids differ.
-diagnostics-check-parity-overall-detail = playlists checked: { $playlists }, failing playlists: { $failing }, playlist id mismatches: { $ids }
-diagnostics-check-parity-section = Parity-report section (required)
-diagnostics-check-parity-section-detail = See parity summary rows for category counts.
 diagnostics-check-parity-identity = Playlist identity parity
 # $count: the playlists.
 diagnostics-check-parity-identity-detail = { $count ->
@@ -910,27 +837,6 @@ diagnostics-check-parity-membership-detail = membership deltas: only-in-PDB={ $p
 diagnostics-check-parity-ordering = Playlist ordering parity
 # $entries: the playlists whose tracks are in a different order. $playlists: those sorted differently.
 diagnostics-check-parity-ordering-detail = entry-order mismatches={ $entries }, playlist-sort-order mismatches={ $playlists }
-diagnostics-check-parity-files = Indexed audio file presence
-# $total: the audio files the databases list.
-diagnostics-check-parity-files-ok = all { $total } indexed audio files present, no unindexed files
-# $missing: the listed files not on the USB. $total: the files the databases list.
-diagnostics-check-parity-files-missing = { $missing } of { $total ->
-    [one] { $total } indexed audio file
-   *[other] { $total } indexed audio files
-} missing from USB
-# $extra: the audio files no playlist lists. $total: the files the databases list.
-diagnostics-check-parity-files-extra = { $extra ->
-    [one] { $extra } audio file
-   *[other] { $extra } audio files
-} on USB not referenced in any playlist (total indexed={ $total })
-# $missing, $total, $extra: as above.
-diagnostics-check-parity-files-both = { $missing } of { $total ->
-    [one] { $total } indexed file
-   *[other] { $total } indexed files
-} missing; { $extra ->
-    [one] { $extra } unindexed file
-   *[other] { $extra } unindexed files
-} on USB
 diagnostics-check-parity-duplicates = Duplicate PDB entries
 # $count: the duplicate playlist rows.
 diagnostics-check-parity-duplicates-detail = { $count ->
@@ -980,21 +886,9 @@ diagnostics-progress-checking-pdb-integrity = USB: Checking PDB integrity
 diagnostics-progress-checking-database-access = USB: Checking database access
 diagnostics-progress-checking-contents-integrity = USB: Checking contents integrity (DB-only)
 diagnostics-progress-checking-analysis-references = USB: Checking analysis references
-diagnostics-progress-checking-playlist-resolution = USB: Checking playlist resolution
-diagnostics-progress-checking-audio-files = USB: Checking indexed audio file presence
 diagnostics-progress-comparing-playlist-sources = USB: Comparing playlist sources
-diagnostics-progress-finalizing-parity-report = USB: Finalizing parity report
-# $playlist: its name.
-diagnostics-progress-resolving-playlist = Resolving playlist { $playlist }
 
-# Event Log warnings from diagnostics and the parity report. $path: a file on the stick.
-diagnostics-warning-missing-audio = indexed audio file missing from USB: { $path }
 diagnostics-warning-unindexed-audio = unindexed audio file: { $path }
-# $path: the analysis file. $tracks: the track files that name it, comma-separated.
-# $path: the track's USB path.
-diagnostics-warning-beat-grid-outdated = beat grid in an outdated format: { $path }
-# $path: the track's USB path.
-diagnostics-warning-long-waveform = waveform stretched by analysis up to 0.6.6: { $path }
 diagnostics-warning-shared-analysis = shared analysis file: { $path } used by { $tracks }
 # $path: the track's USB path.
 diagnostics-warning-bpm-key-mismatch = BPM/key differs between the PDB and the eDB: { $path }
@@ -1011,50 +905,16 @@ diagnostics-warning-anlz-walk-failed = failed to walk USBANLZ analysis directory
 ## repair
 
 # The status line when the repair preview is ready. $ms: how long it took, in milliseconds.
-repair-preview-ready = Repair preview ready ({ $ms }ms)
+repair-name-needed-status = Repair USB needs a name for the playlist of unlisted audio files.
+# Check files' section under Technical details: each fix Repair USB would run.
+repair-check-group = Audio and analysis files
+repair-check-section = What Repair USB fixes
+repair-check-nothing-found = Nothing found
+repair-check-nothing-found-detail = Repair USB has nothing to fix on this USB.
 # The status line after applying fixes. $applied, $failed: the fixes. $ms: how long it took.
 repair-apply-complete = Repair apply complete: { $applied } applied, { $failed } failed ({ $ms }ms)
 # The same, when diagnostics ran again after the fixes.
 repair-apply-complete-refreshed = Repair apply complete: { $applied } applied, { $failed } failed ({ $ms }ms). Diagnostics refreshed.
-
-# The repair preview's overview: what Apply Fixes changes, one sentence per kind of fix, under the diagnostics-area-* rows.
-repair-overview-interrupted-export = Repairs damage left in the player database by an interrupted export.
-repair-overview-track-count = Fixes older players showing 0 or 1 tracks on this USB.
-repair-overview-rekordbox-corrupted = Fixes errors that make rekordbox report the USB as corrupted.
-repair-overview-header = Fixes a database setting some players don't accept.
-repair-overview-string-alignment = Rewrites track and album text that can freeze players while browsing or stop the track list from opening.
-repair-overview-artist-names = Rewrites artist names that can freeze players or go missing on Denon / Numark players.
-repair-overview-history = Copies each play history session to the database that lacks it, so every player shows the same history.
-repair-overview-strict-parity = Makes every playlist the same on older and newer players.
-repair-overview-duplicate-entries = Removes tracks listed twice in a playlist by mistake.
-repair-overview-footer-transaction = Fixes playlist and track data an older version of this app changed, which makes rekordbox crash or lose its playlists on its next export.
-repair-overview-page-headers = Repairs pages rekordbox left half-written when it crashed during an export.
-repair-overview-damaged-tracks = Repairs tracks whose file name or title rekordbox damaged when it crashed, keeping their playlists and play history.
-repair-overview-damaged-playlists = Repairs playlists rekordbox damaged when it crashed: gives damaged names back and removes a half-written playlist that took another playlist's place.
-repair-overview-empty-duplicate-playlists = Removes empty copies of playlists that have the same name as a playlist with tracks.
-repair-overview-relink = Reconnects tracks to music files that were renamed or moved on the USB.
-repair-overview-unindexed = Puts music files that are in no playlist into a playlist you name.
-repair-overview-duplicate-copies = Deletes extra copies of music files that are in no playlist.
-repair-overview-missing-audio = Removes tracks whose music file is no longer on the USB. Play history keeps them.
-repair-overview-empty-analysis = Rebuilds missing waveforms and beat grids.
-repair-overview-app-analysis = Updates waveforms, beat grids and other analysis data that older app versions wrote, so players show each track's own waveform and Beat Sync works.
-repair-overview-bpm-key = Makes every player show the same BPM and key.
-repair-overview-flac-seek = Adds the data players need to jump to any point in FLAC tracks.
-repair-overview-other = Fixes other errors in the player database.
-# The row for what the repair can't fix, and its text. $count: the problems.
-repair-overview-needs-attention = Needs your attention
-repair-overview-not-fixable = { $count ->
-    [one] { $count } problem can't be fixed automatically
-   *[other] { $count } problems can't be fixed automatically
-} — Technical details says what to do.
-# The headline above the repair overview.
-repair-summary-no-issues = No issues found.
-repair-summary-nothing-fixable = Nothing here can be fixed automatically.
-# $count: the problems Apply Fixes repairs.
-repair-summary = Apply Fixes repairs { $count ->
-    [one] { $count } problem
-   *[other] { $count } problems
-} on this USB. The databases are backed up first.
 
 # The repair preview's fix list: each fix's title, then what it does. The words in code style
 # (DAT, EXT, 2EX, ANLZ, PPTH, PVBR, PVB2, tt=…, u5, num_rl, nrs, empty_candidate,
@@ -1213,25 +1073,6 @@ repair-unsupported-history-audio = { $count ->
 } in a history playlist with missing audio files
 repair-unsupported-history-audio-reason = Tracks in a history playlist are not removed. Copy the files back to the USB (Event Log lists them).
 
-# A fix row's details line, its parts joined with " · ".
-repair-meta-supported = ✓ supported
-repair-meta-preview-only = ✗ preview-only
-repair-meta-destructive = destructive
-repair-meta-safe = safe
-# $count: the files the fix writes or deletes.
-repair-meta-writes = { $count ->
-    [one] { $count } write
-   *[other] { $count } writes
-}
-repair-meta-deletes = { $count ->
-    [one] { $count } delete
-   *[other] { $count } deletes
-}
-repair-meta-always-applied = always applied
-# The tooltip on an always-applied fix's ticked checkbox.
-repair-meta-always-applied-tooltip = Always applied — required for other repairs to complete safely
-
-
 # The fix rekordbox's bookkeeping needs, run with every repair and never listed: its title shows
 # in the apply progress. Its description is for the CLI tool only and stays English.
 repair-fix-stale-btree = Repair Stale Sentinel B-Tree Index
@@ -1279,18 +1120,16 @@ progress-detail-bytes = { $done }/{ $total } MB
 progress-detail-bytes-speed = { $done }/{ $total } MB · { $speed } MB/s
 
 # The progress bar while repairing.
-repair-progress-baseline = USB: Running diagnostics baseline
-repair-progress-parity = USB: Building parity guidance
-repair-progress-collect = USB: Collecting repair opportunities
-repair-progress-apply = USB: Applying selected fixes
+repair-progress-baseline = USB: Checking the databases
+repair-progress-collect = USB: Checking audio and analysis files
+repair-progress-apply = USB: Repairing
 repair-progress-backup = USB: Backing up databases before repair
 # $file: the database being copied: PDB or eDB.
 repair-progress-backup-file = USB: Backing up databases before repair — { $file }
 repair-progress-open = USB: Opening repair databases
 repair-progress-save = USB: Saving repaired databases
-repair-progress-rerun = USB: Re-running diagnostics after repair
 repair-progress-applied = USB: Repair apply complete
-repair-progress-preview-ready = USB: Repair preview ready
+repair-progress-name-needed = USB: Waiting for the playlist name
 # $fix: the fix's title (repair-fix-…), here and below.
 repair-progress-applying = USB: Applying { $fix }
 repair-progress-finished = USB: Finished { $fix }
@@ -1377,7 +1216,6 @@ repair-log-failed = repair failed: { $outcome }
 # $fix: the fix's title. $detail: one of the repair-outcome-detail-* lines.
 repair-outcome-applied = { $fix }: { $detail }
 repair-outcome-nothing-to-apply = { $fix }: nothing to apply
-repair-outcome-not-selected = { $fix }: not selected
 # $error: the reason.
 repair-outcome-failed = { $fix } failed: { $error }
 # $outcome: the fix's repair-outcome-applied line, which the USB never got.
@@ -1480,8 +1318,8 @@ job-export-playlists-to-usb-started = USB: Exporting playlists
 job-export-to-usb-completed = USB: Export complete
 job-run-usb-diagnostics-started = USB: Running diagnostics
 job-run-usb-diagnostics-completed = USB: Diagnostics complete
-job-run-usb-parity-report-started = USB: Running parity report
-job-run-usb-parity-report-completed = USB: Parity report complete
+job-check-usb-files-started = USB: Checking files
+job-check-usb-files-completed = USB: File check complete
 job-repair-usb-diagnostics-started = USB: Planning repair fixes
 job-repair-usb-diagnostics-completed = USB: Repair planning complete
 job-initialize-usb-started = USB: Initializing structure
@@ -1808,7 +1646,6 @@ export-refused-not-analyzed = Export blocked: { $missing } of { $total ->
 export-refused-read-only = USB is read-only. Remount as read-write before export.
 export-refused-manifest = Export blocked: manifest invariant check failed.
 export-refused-manifest-after-prune = Export finished with errors: the stale-file prune removed a file the exported playlist still references — the USB databases were written; restore from the pre-export backup.
-
 
 # The progress bar while the job runs.
 export-progress-preparing = USB: Preparing export
@@ -2178,6 +2015,7 @@ playlist-folder-delete-confirm = Delete the folder "{ $name }"?
 playlist-folder-delete-confirm-items = Delete the folder "{ $name }"?
 
     What it holds moves up one level. No playlist is deleted.
+
 # The tooltips of a folder's arrow in the sidebar.
 playlist-folder-collapse = Collapse
 playlist-folder-expand = Expand
@@ -2186,6 +2024,7 @@ playlist-folder-expand = Expand
 playlist-delete-confirm = Delete "{ $name }"?
 
     This removes the app playlist and its app playlist-track links.
+
 # The same, for a playlist that was exported to a USB before.
 playlist-delete-confirm-exported = Delete "{ $name }"?
 
@@ -2363,7 +2202,6 @@ track-detail-saved-usb = Saved track details for { $count ->
    *[other] { $count } tracks
 } to USB
 
-
 # The progress bar while the job runs.
 track-detail-progress-checking-tracks = USB: Checking tracks
 track-detail-progress-writing-pdb = USB: Writing PDB
@@ -2390,7 +2228,6 @@ track-detail-cues-saved-usb = Saved { $count ->
     [one] { $count } cue
    *[other] { $count } cues
 } to USB
-
 
 # The progress bar while the job runs.
 track-detail-cues-progress-checking-track = USB: Checking track
@@ -2750,6 +2587,7 @@ ui-library-remove-folder-confirm = Remove source folder?
     { $path }
 
     All tracks from this folder will be removed from the library. Tracks that are in a local playlist will also be removed from those playlists. Tracks that are also inside another source folder stay in the library.
+
 # Importing the tracks of rekordbox's desktop library (master.db) or of Mixxx's library:
 # the status line and the progress bar while it runs, and the status line when it fails.
 # $error: the backend's message.
@@ -3196,7 +3034,6 @@ ui-tracklist-export-title = Export Tracklist
 
 ## ui-usb
 
-ui-usb-apply-repairs = Apply Fixes
 # The USB page's accordion holding the USB's own settings (audio formats, Engine DJ library).
 ui-usb-settings = USB settings
 ui-usb-audio-formats = Audio formats
@@ -3204,7 +3041,6 @@ ui-usb-engine-library = Engine DJ library
 # The section's one checkbox: the players the library is for (product names, kept as they are).
 ui-usb-engine-library-players = Denon Prime / Numark Mixstream
 ui-usb-backups-tooltip = List, restore and delete backups of this USB's databases
-ui-usb-diag-back-to-report = Back to Report
 ui-usb-diag-log-link = → event log
 ui-usb-drag-to-set-tooltip = Drag to set the order of preference
 ui-usb-edb = eDB
@@ -3216,15 +3052,13 @@ ui-usb-health-unknown = USB health: unknown
 ui-usb-empty-heading = Connect a USB drive to browse and export
 ui-usb-init-hint = No External library structure found.
 ui-usb-initialize-usb = Initialize USB Structure
-ui-usb-issues = Issues
 ui-usb-matched = Matched
-ui-usb-parity-intro = Checks that older and newer Pioneer players see the same playlists and tracks on this USB.
-ui-usb-parity-report = Parity Report
-ui-usb-parity-report-tooltip = Check that the USB's legacy (PDB) and new (eDB) databases agree
 ui-usb-pdb = PDB
 ui-usb-playlist = Playlist
-ui-usb-preview-repairs = Preview Fixes
 ui-usb-re-diagnose = Rediagnose USB
+ui-usb-check-files = Check files
+ui-usb-repair-usb = Repair USB
+ui-usb-repair-name-title = Name the playlist
 ui-usb-recent = Recent USBs
 ui-usb-repair-technical-details = Technical details
 ui-usb-root-path = No USB selected
@@ -3236,6 +3070,8 @@ ui-usb-title = USB Browser
 # $error: why they failed.
 ui-usb-auto-diagnostics-failed = Auto-diagnostics failed: { $error }
 ui-usb-diagnostics-running = Running USB diagnostics...
+ui-usb-check-files-running = Checking audio and analysis files...
+ui-usb-repair-running = Repairing the USB...
 # The status line while a playlist is exported.
 # $name: the playlist's name.
 ui-usb-export-running = Exporting { $name } to USB...
@@ -3252,9 +3088,6 @@ ui-usb-export-failed-unknown = USB export failed
 # The aria-label of the button that deletes a recent USB.
 # $path: the USB's folder.
 ui-usb-forget-path-aria-label = Delete { $path }
-ui-usb-parity-running = Running USB parity report...
-ui-usb-repair-applying = Applying supported USB repair fixes...
-ui-usb-repair-previewing = Previewing USB repair fixes...
 
 ## ui-usb-history
 

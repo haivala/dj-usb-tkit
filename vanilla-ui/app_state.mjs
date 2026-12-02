@@ -160,11 +160,6 @@ export function createInitialState() {
     analysisWaitingTrackIds: new Set(),
     analysisWaitingTooltip: "",
     deletingPlaylistId: null,
-    selectedRepairFixIds: new Set(),
-    // Whether Preview Fixes is offered: a report is shown and the last
-    // preview didn't find nothing to fix.
-    repairPreviewOffered: false,
-    repairFixNames: new Map(),
     startupPhase: true
   };
   Object.defineProperty(state, "selectedTrackIds", {

@@ -176,7 +176,7 @@ pub fn command_block(command: &str) -> Option<CommandBlock> {
         | "save_usb_track_metadata_edits"
         | "initialize_usb"
         | "run_usb_diagnostics"
-        | "run_usb_parity_report"
+        | "check_usb_files"
         | "repair_usb_diagnostics" => By(Usb),
 
         "scan_rekordbox_db"

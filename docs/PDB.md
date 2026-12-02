@@ -844,7 +844,7 @@ fine.
 
 Rows an older build wrote misaligned stay as they are until the string repairs
 are applied; diagnostics reports them as a FAIL ("Track/album string
-alignment"), so the user sees they need Preview Fixes.
+alignment"), so the user sees they need Repair USB.
 
 **The writer pads before any slot whose encoded bytes start with a long-form
 marker (`0x90` UTF-16 or `0x40` long ASCII)**, uniformly across all 21 slots, plus slot 20 unconditionally
@@ -923,7 +923,7 @@ same, field for field, as export writes an item in that folder
 (`edit_order_moves_write_the_rows_export_writes`), so moves need no hardware
 test of their own. Before anything is written back, the staged copies are
 checked: every placed row at its place and in its folder in each database,
-and each edited playlist's tracks in the same order, by the parity report.
+and each edited playlist's tracks in the same order, by the check's playlist comparison.
 `fetch_usb_playlists` orders each folder's items by the PDB's places, and the
 eDB's for the items only it holds.
 
@@ -1071,7 +1071,7 @@ PDB participates in strict parity validation with eDB. Core checks include:
 - media path and analysis path consistency;
 - artist, album, key, and artwork dictionary id resolution.
 
-A USB can be playable while still failing strict parity. Parity reports do not
+A USB can be playable while still failing strict parity. The check does not
 mutate databases. Repairs are explicit actions.
 
 ## Known Unknowns

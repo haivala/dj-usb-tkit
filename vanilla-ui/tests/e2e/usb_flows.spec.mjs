@@ -123,7 +123,7 @@ function installTauriMock(page, mode) {
     };
 
     // The USB's Engine DJ library setting, and whether it's written for the
-    // stick's PDB; the diagnostics' Denon / Numark row follows both.
+    // stick's PDB; the health card's Engine note follows both.
     window.__engineLibraryCalls = [];
     const engineLibrary = { enabled: false, written: false };
     const engineLibraryData = () => ({
@@ -131,25 +131,24 @@ function installTauriMock(page, mode) {
       writable: true,
       hint: "Rebuilt whenever this app changes this USB",
     });
-    const engineRow = () => {
-      if (!engineLibrary.enabled) return { title: "Denon / Numark players", status: null, detail: "Off for this USB." };
-      if (engineLibrary.written) return { title: "Denon / Numark players", status: "PASS", detail: "Ready." };
-      return {
-        title: "Denon / Numark players",
-        status: "WARN",
-        detail: "Out of date: the next export updates it.",
-        action: { id: "write_usb_engine_library", label: "Write Engine DJ Library Now" },
-      };
-    };
+    const engineNotes = () => (engineLibrary.enabled && !engineLibrary.written ? [{
+      text: "The Engine DJ library is behind: Denon and Numark players show it as it was.",
+      action: { id: "write_usb_engine_library", label: "Write Engine DJ Library Now" },
+    }] : []);
 
     const diagnosticsPayload = {
       overallStatus: "WARN",
       statusLabel: "WARN", healthText: "USB health: warnings",
-      overview: [
-        { title: "Older Pioneer players", status: "PASS", detail: "Ready: 1 playlists, 3 tracks." },
-        { title: "Waveforms & beat grids", status: "WARN", detail: "Some tracks' waveform or beat grid data is missing or outdated." },
-        { title: "Denon / Numark players", status: null, detail: "Off for this USB." }
-      ],
+      summary: {
+        verdict: "NEEDS_REPAIR",
+        headline: "Needs repair",
+        consequence: "Players may show this USB wrongly until it's repaired.",
+        symptoms: ["1 track shows no waveform"],
+        showRepair: true,
+        repairHint: "The databases are backed up first.",
+        uncheckedText: "Audio and analysis files haven't been checked:",
+        uncheckedItems: ["Missing audio files"]
+      },
       sectionGroups: [
         {
           title: "Databases",
@@ -179,18 +178,7 @@ function installTauriMock(page, mode) {
         }
       ],
       playlistDetails: [
-        {
-          name: "Warmup",
-          totalEntries: 3,
-          resolvedEntries: 3,
-          resolutionRate: 1,
-          status: "PASS",
-          pedbEntries: 3,
-          edbEntries: 3,
-          matchedEntries: 3,
-          pedbMatchRate: 1,
-          edbMatchRate: 1
-        }
+        { name: "Warmup", status: "PASS", pdbTracks: 3, edbTracks: 3, matchedText: "3 (100%)" }
       ],
       warnings: [],
       durationMs: 10,
@@ -211,7 +199,7 @@ function installTauriMock(page, mode) {
         return { ok: true, data: { playlistId: "p-new", name: payload?.request?.name } };
       }
       if (command === "run_usb_diagnostics") {
-        return { ok: true, data: { ...diagnosticsPayload, overview: [...diagnosticsPayload.overview.slice(0, -1), engineRow()] } };
+        return backend.ok(backend.usbDiagnostics({ ...diagnosticsPayload, summary: { ...diagnosticsPayload.summary, notes: engineNotes() } }));
       }
       if (command === "set_usb_engine_library") {
         window.__engineLibraryCalls.push(payload.request);
@@ -223,17 +211,21 @@ function installTauriMock(page, mode) {
         engineLibrary.written = true;
         return backend.ok({ warnings: [], statusText: "Engine DJ library written (tracks: 3, analyzed: 3, playlists: 1)" });
       }
-      if (command === "run_usb_parity_report") {
-        return backend.ok({
+      if (command === "check_usb_files") {
+        return backend.ok(backend.usbDiagnostics({
           overallStatus: "FAIL",
-          statusLabel: "Parity FAIL",
-          statusText: "Parity report complete",
+          statusLabel: "FAIL",
+          statusText: "Files checked",
           durationText: "Completed in 1ms",
-          overview: [
-            { title: "Playlists", status: "PASS", detail: "Both databases have the same 1 playlists, with the same tracks in the same order." },
-            { title: "Track details", status: "FAIL", detail: "1 tracks are missing track details on older Pioneer players." },
-            { title: "Music files", status: "FAIL", detail: "1 tracks point to a different audio or waveform file depending on the player." }
-          ],
+          summary: {
+            verdict: "NEEDS_ATTENTION",
+            headline: "Needs your attention",
+            symptoms: ["1 track shows no waveform"],
+            attention: ["1 track's audio file is missing"],
+            showRepair: true,
+            repairHint: "The databases are backed up first.",
+            filesChecked: true
+          },
           sectionGroups: [
             {
               title: "Comparison",
@@ -249,129 +241,32 @@ function installTauriMock(page, mode) {
                       link: "event-log"
                     }
                   ]
-                },
-                {
-                  title: "Music files",
-                  status: "FAIL",
-                  checks: [
-                    {
-                      label: "Media and analysis path parity",
-                      status: "FAIL",
-                      detail: "1 playlist-linked track with media/analysis path mismatches"
-                    }
-                  ]
                 }
               ]
             }
           ],
           playlistDetails: [
-            {
-              name: "Warmup",
-              pdbTracks: 3,
-              edbTracks: 3,
-              matchedTracks: 3,
-              onlyInPdb: 0,
-              onlyInEdb: 0,
-              orderMismatch: false,
-              pdbDuplicateEntries: 0,
-              pdbMissingCoreMetadata: 1,
-              edbMissingCoreMetadata: 0,
-              artworkMismatchTracks: 1,
-              pathMismatchTracks: 1,
-              dictionaryIdIssueTracks: 1,
-              playlistInBoth: true,
-              sortOrderMatch: true,
-              sampleOnlyInPdb: [],
-              sampleOnlyInEdb: [],
-              sampleMetadataMismatches: ["Track A [analysisPath, artworkPath, artistDictId, pdbRequiredMetadata]"],
-              status: "FAIL",
-              // Backend-computed (service::diagnostics::parity_issue_labels).
-              issueLabels: ["PDB gaps 1", "path mismatch 1", "dict issues 1", "art mismatch 1"]
-            }
-          ],
-          warnings: [],
-          durationMs: 10
-        });
+            { name: "Warmup", status: "FAIL", pdbTracks: 3, edbTracks: 2, matchedText: "2 (67%)" }
+          ]
+        }));
       }
       if (command === "repair_usb_diagnostics") {
-        if (payload?.request?.apply) {
-          window.__repairApplyRequest = payload.request;
-          return backend.ok({
-            appliedFixes: payload.request.selectedFixIds || [],
-            failedFixes: [],
-            warnings: [],
-            durationMs: 1,
-            diagnostics: diagnosticsPayload,
-            usbContentChanged: (payload.request.selectedFixIds || []).length > 0
-          });
+        window.__repairRequests = [...(window.__repairRequests || []), payload.request];
+        if (!payload.request.unindexedPlaylistName) {
+          return backend.ok(backend.repair({
+            statusText: "Name the playlist for the unlisted audio.",
+            nameNeeded: { message: "2 audio files on this USB aren't in any playlist.", defaultName: "Unindexed" }
+          }));
         }
-        return backend.ok({
-          summary: "Apply Fixes repairs 4 problems on this USB. The databases are backed up first.",
-          overview: [
-            { title: "Older Pioneer players", status: "WARN", detail: "Repairs damage left in the player database by an interrupted export." },
-            { title: "Waveforms & beat grids", status: "WARN", detail: "Updates waveforms." },
-            { title: "Needs your attention", status: "FAIL", detail: "1 problem can't be fixed automatically." }
-          ],
-          detectedIssues: [
-            "1 table with a declared last page beyond the physical end of the file",
-            "PDB shows signs of a torn additive-growth write",
-            "1 PDB history/columns page with wrong u5/num_rl shape"
-          ],
-          rows: [
-            {
-              id: "repair_pdb_truncated_table_chain",
-              title: "Repair Truncated Table Chain",
-              description: "Structural prerequisite fix.",
-              metaText: "✓ supported · safe · always applied",
-              selectable: true,
-              checked: true,
-              locked: true,
-              lockedTooltip: "Always applied"
-            },
-            {
-              id: "repair_pdb_torn_growth_pages",
-              title: "Repair Torn Growth Pages (Interrupted Export)",
-              description: "Structural prerequisite fix.",
-              metaText: "✓ supported · safe · always applied",
-              selectable: true,
-              checked: true,
-              locked: true,
-              lockedTooltip: "Always applied"
-            },
-            {
-              id: "repair_pdb_wrong_history_page_shape",
-              title: "Repair PDB History/Columns Page Footer Shape",
-              description: "Ordinary structural fix, not a prerequisite.",
-              metaText: "✓ supported · safe",
-              selectable: true,
-              checked: true,
-              locked: false
-            },
-            {
-              id: "add_unindexed_audio_playlist",
-              title: "Add Unindexed Audio to a Playlist",
-              description: "Adds each to the USB playlist named below.",
-              metaText: "✓ supported · safe",
-              selectable: true,
-              checked: true,
-              locked: false,
-              nameInput: { label: "Playlist name", value: "Unindexed" }
-            },
-            {
-              id: "unsupported:malformed",
-              title: "2 malformed USBANLZ entry/entries",
-              description: "Inspect Event Log entries tagged 'analysis entry malformed'.",
-              metaText: "✗ preview-only · safe",
-              selectable: false,
-              checked: false,
-              locked: false,
-              link: "event-log"
-            }
-          ],
-          estimatedFileWrites: 3,
-          estimatedFileDeletes: 0,
-          warnings: []
-        });
+        return backend.ok(backend.repair({
+          statusText: "USB repaired",
+          usbContentChanged: true,
+          diagnostics: backend.usbDiagnostics({
+            ...diagnosticsPayload,
+            overallStatus: "PASS",
+            summary: { verdict: "READY", headline: "Ready to play", repaired: ["Added 2 tracks to the playlist Found On Stick"] }
+          })
+        }));
       }
       if (command === "select_usb") {
         const path = String(payload?.request?.path || "");
@@ -566,30 +461,42 @@ test("USB initialize", async ({ page }) => {
   await expect(page.locator("#reDiagnoseBtn")).toBeVisible();
 });
 
-test("a repair preview with nothing to fix hides the list and turns Preview Fixes off", async ({ page }) => {
+test("a ready USB shows its headline with Check files and no Repair USB", async ({ page }) => {
   await installTauriMock(page, "valid");
   await page.addInitScript(() => {
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
-      if (command === "repair_usb_diagnostics" && !payload?.request?.apply) {
-        return { ok: true, data: { summary: "Nothing to repair.", overview: [], rows: [], nothingToFix: true } };
+    backend.override(async (command) => {
+      if (command === "run_usb_diagnostics") {
+        return backend.ok(backend.usbDiagnostics({
+          // connectUsb waits for this badge; the card follows the summary.
+          overallStatus: "WARN", statusLabel: "WARN",
+          summary: {
+            headline: "Ready to play",
+            uncheckedText: "Audio and analysis files haven't been checked:",
+            uncheckedItems: ["Missing audio files", "Damaged analysis files"]
+          }
+        }));
       }
     });
   });
   await page.goto("/");
   await connectUsb(page);
   await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
-  await page.locator("#previewRepairsBtn").click();
-  await expect(page.locator("#diagRepairSummary")).toHaveText("Nothing to repair.");
-  await expect(page.locator("#diagRepairTechnical")).toBeHidden();
-  await expect(page.locator("#previewRepairsBtn")).toBeDisabled();
-  await expect(page.locator("#applyRepairsBtn")).toBeDisabled();
+  const card = page.locator("#diagSections .usb-health-verdict");
+  await expect(card.locator(".usb-health-headline")).toHaveClass(/diag-check-pass/);
+  await expect(card.locator(".usb-health-headline-text")).toHaveText("Ready to play");
+  await expect(card.locator(".usb-health-consequence")).toBeHidden();
+  await expect(card.locator(".usb-health-symptoms")).toBeHidden();
+  await expect(card.locator(".usb-health-notes")).toBeHidden();
+  await expect(card.locator(".usb-health-repair-btn")).toBeHidden();
+  await expect(card.locator(".usb-health-unchecked-items li")).toHaveText(["Missing audio files", "Damaged analysis files"]);
+  await expect(card.locator(".usb-health-check-files-btn")).toBeVisible();
 });
 
 // USB playlist removal confirm path handles cancel and confirm; the Event Log header button counts
 // errors logged while closed; the log shows console warnings and CSP events, not console.log or
 // startup's developer lines, with one filter option per source; an open Event Log updates live: new
-// entries on top, repeats coalesce, rows are kept; Diagnostics and parity render without warning
+// entries on top, repeats coalesce, rows are kept; Diagnostics and Check files render without warning
 // panel; USB audio formats: ticks and drag order are saved, and the last ticked format can't be
 // unticked.
 test("USB playlist removal and the Event Log", async ({ page }) => {
@@ -721,20 +628,23 @@ test("USB playlist removal and the Event Log", async ({ page }) => {
       node.open = true;
     });
     await page.locator("#reDiagnoseBtn").click();
-    await expect(page.locator("#diagSections .diag-overview-title")).toHaveText([
-      "Older Pioneer players",
-      "Waveforms & beat grids",
-      "Denon / Numark players"
-    ]);
-    await expect(page.locator("#diagSections .diag-overview-item.diag-check-na .diag-indicator")).toHaveText("–");
+    // The health card: headline, what players show, the repair and the files left unchecked.
+    const card = page.locator("#diagSections .usb-health-verdict");
+    await expect(card.locator(".usb-health-headline")).toHaveClass(/diag-check-fail/);
+    await expect(card.locator(".usb-health-headline-text")).toHaveText("Needs repair");
+    await expect(card.locator(".usb-health-symptoms li")).toHaveText(["1 track shows no waveform"]);
+    await expect(card.locator(".usb-health-attention")).toBeHidden();
+    await expect(card.locator(".usb-health-repair-btn")).toHaveText("Repair USB");
+    await expect(card.locator(".usb-health-repair-hint")).toHaveText("The databases are backed up first.");
+    await expect(card.locator(".usb-health-unchecked-items li")).toHaveText(["Missing audio files"]);
     const technical = page.locator("#diagSections .diag-technical");
     await expect(technical).not.toHaveAttribute("open");
     await technical.locator("summary").click();
-    await expect(page.locator("#diagSections .diag-group-title")).toHaveText(["Databases", "Library"]);
+    // The check compares the playlists too.
+    await expect(page.locator("#diagSections .diag-group-title")).toHaveText(["Databases", "Library", "Playlists compared"]);
     await expect(page.locator("#diagSections .diag-group").first().locator(".diag-section-title")).toHaveText(["PDB", "Engine DJ"]);
     await expect(page.locator("#diagSections")).toContainText("Overall resolution");
     await expect(page.locator("#diagSections")).toContainText("Kept up to date");
-    await expect(page.locator("#diagSections")).not.toContainText("Playlists compared");
     await expect(page.locator("#diagRawWarnings")).toHaveCount(0);
     await expect(page.locator("#eventLogDot")).toBeHidden();
     // The health dots show the result, with the backend's text.
@@ -745,43 +655,30 @@ test("USB playlist removal and the Event Log", async ({ page }) => {
     await page.locator("#eventLogBtn").click();
     await page.locator('.nav-item[data-view="usb"]').click();
 
-    await page.locator("#runUsbParityBtn").click();
-    // Parity report: heading, plain-language rows, then the collapsed technical details
-    await expect(page.locator("#diagSections .diag-intro h3")).toHaveText("Parity Report");
-    // The parity result gets its own badge; the health badge stays as diagnostics left it.
-    await expect(page.locator("#diagParityStatus")).toHaveText("Parity FAIL");
-    await expect(page.locator("#diagOverallStatus")).toHaveText("WARN");
-    await expect(page.locator("#diagSections .diag-overview-title")).toHaveText([
-      "Playlists",
-      "Track details",
-      "Music files"
-    ]);
-    await expect(page.locator("#diagSections .diag-overview-item.diag-check-fail")).toHaveCount(2);
-    const parityTechnical = page.locator("#diagSections .diag-technical");
-    await expect(parityTechnical).not.toHaveAttribute("open");
-    await parityTechnical.locator("summary").click();
+    await card.locator(".usb-health-check-files-btn").click();
+    // Check files: what reading the files found, and no more unchecked block.
+    await expect(page.locator("#diagOverallStatus")).toHaveText("FAIL");
+    await expect(card.locator(".usb-health-headline")).toHaveClass(/diag-check-warn/);
+    await expect(card.locator(".usb-health-attention li")).toHaveText(["1 track's audio file is missing"]);
+    await expect(card.locator(".usb-health-unchecked")).toBeHidden();
+    const filesTechnical = page.locator("#diagSections .diag-technical");
+    await expect(filesTechnical).not.toHaveAttribute("open");
+    await filesTechnical.locator("summary").click();
     await expect(page.locator("#diagSections .diag-group-title")).toHaveText(["Comparison", "Playlists compared"]);
-    await expect(parityTechnical).toContainText("PDB metadata completeness");
-    // Diagnostics content should not leak into parity
-    await expect(page.locator("#diagSections")).not.toContainText("Databases");
-    await expect(page.locator("#diagSections")).not.toContainText("Older Pioneer players");
-    // Per-playlist comparison table
-    const playlistRows = parityTechnical.locator("tbody");
-    await expect(playlistRows).toContainText("Warmup");
-    await expect(playlistRows).toContainText("path mismatch 1");
-    await expect(playlistRows).toContainText("dict issues 1");
-    await expect(playlistRows).toContainText("PDB gaps 1");
+    await expect(filesTechnical).toContainText("PDB metadata completeness");
+    // Per-playlist comparison table: no Issues column; Matched is the backend's text.
+    const playlistRow = filesTechnical.locator("tbody tr");
+    await expect(playlistRow.locator("td")).toHaveText(["", "Warmup", "3", "2", "2 (67%)"]);
     // A check that links to the Event Log puts a dot on the header button until the log is opened.
     const eventLogDot = page.locator("#eventLogDot");
     await expect(eventLogDot).toBeVisible();
-    await parityTechnical.locator(".diag-log-link").click();
+    await filesTechnical.locator(".diag-log-link").click();
     await expect(page.locator("#panel-event-log")).toHaveClass(/active/);
     await expect(eventLogDot).toBeHidden();
     await page.locator('.nav-item[data-view="usb"]').click();
-    // Back to diagnostics: the parity badge goes away with the parity report.
+    // Rediagnose goes back to the databases-only check.
     await page.locator("#reDiagnoseBtn").click();
-    await expect(page.locator("#diagSections .diag-intro")).toHaveCount(0);
-    await expect(page.locator("#diagParityStatus")).toBeEmpty();
+    await expect(card.locator(".usb-health-unchecked")).toBeVisible();
     await expect(page.locator("#diagRawWarnings")).toHaveCount(0);
   }
 
@@ -846,11 +743,10 @@ test("the USB's Engine DJ library setting, and the diagnostics' button that writ
   await expect(page.locator("#usbEngineLibraryRow .usb-cfg-setting-name")).toHaveText("Denon Prime / Numark Mixstream");
   await expect(box).not.toBeChecked();
   await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
-  const engineRow = page.locator("#diagSections .diag-overview-item", { hasText: "Denon / Numark players" });
-  await expect(engineRow).toContainText("Off for this USB.");
-  await expect(engineRow.locator(".diag-overview-action")).toHaveCount(0);
+  const notes = page.locator("#diagSections .usb-health-note");
+  await expect(notes).toHaveCount(0);
 
-  // On: saved on the stick, then the diagnostics again, which offer to write
+  // On: saved on the stick, then the check again, whose note offers to write
   // it now rather than at the next export.
   await box.check();
   await expect.poll(() => page.evaluate(() => window.__engineLibraryCalls)).toEqual([
@@ -858,11 +754,11 @@ test("the USB's Engine DJ library setting, and the diagnostics' button that writ
   ]);
   await expect(box).toBeChecked();
   await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
-  const writeNow = engineRow.locator(".diag-overview-action");
+  await expect(notes).toContainText("The Engine DJ library is behind");
+  const writeNow = notes.locator(".usb-health-note-action");
   await expect(writeNow).toHaveText("Write Engine DJ Library Now");
   await writeNow.click();
-  await expect(engineRow).toContainText("Ready.");
-  await expect(engineRow.locator(".diag-overview-action")).toHaveCount(0);
+  await expect(notes).toHaveCount(0);
   await expect(page.locator("#statusText")).toContainText("Engine DJ library written (tracks: 3, analyzed: 3, playlists: 1)");
   expect(await page.evaluate(() => window.__engineLibraryCalls.at(-1))).toEqual({ write: "/Volumes/USB-TEST" });
 });
@@ -1070,18 +966,14 @@ test("USB sub-nav reveal/hide and fallback to USB panel", async ({ page }) => {
   await expect(page.locator("#panel-usb")).toHaveClass(/active/);
 });
 
-test("Rediagnose USB and Parity Report open Health & Diagnostics whatever the result", async ({ page }) => {
+test("Rediagnose USB opens Health & Diagnostics whatever the result", async ({ page }) => {
   await installTauriMock(page, "valid");
-  // A passing diagnostics run, which the automatic run on USB select leaves
-  // collapsed, and a failing parity report run.
+  // A passing check, which the automatic run on USB select leaves collapsed.
   await page.addInitScript(() => {
     const backend = window.__e2eBackend;
     backend.override(async (command, request, payload, next) => {
       const result = await next();
       if (command === "run_usb_diagnostics") result.data = { ...result.data, overallStatus: "PASS", statusLabel: "PASS", healthText: "USB health: good" };
-      if (command === "run_usb_parity_report" && window.__failParity) {
-        return { ok: false, error: { code: "PARITY_FAILED", message: "parity failed" } };
-      }
       return result;
     });
   });
@@ -1095,102 +987,57 @@ test("Rediagnose USB and Parity Report open Health & Diagnostics whatever the re
   await page.locator("#reDiagnoseBtn").click();
   await expect(usbHealthCard).toHaveAttribute("open");
   await expect(usbHealthCard).not.toHaveClass(/is-loading/);
-
-  await usbHealthCard.evaluate((node) => { node.open = false; });
-  await page.locator("#runUsbParityBtn").click();
-  await expect(usbHealthCard).toHaveAttribute("open");
-  await expect(page.locator("#diagSections .diag-intro h3")).toHaveText("Parity Report");
-
-  await usbHealthCard.evaluate((node) => { node.open = false; });
-  await page.evaluate(() => { window.__failParity = true; });
-  await page.locator("#runUsbParityBtn").click();
-  await expect(usbHealthCard).toHaveAttribute("open");
 });
 
-// Repair preview shows the backend's rows and locks structural-prerequisite fix checkboxes; the
-// Engine fix turns the setting on.
-test("repair preview", async ({ page }) => {
+// Repair USB asks for the unlisted audio's playlist name when the backend
+// needs one: Cancel repairs nothing, OK sends the name, then the re-check shows.
+test("Repair USB and its playlist name dialog", async ({ page }) => {
   await installTauriMock(page, "valid");
   await countPlaylistFetches(page);
   await page.goto("/");
 
   await openUsb(page);
 
-  // Load playlists first -- a successful repair apply must clear them, since
-  // an applied fix may have rewritten the PDB playlist tree they came from.
+  // Load playlists first -- a repair that changed the USB must clear them,
+  // since it may have rewritten the PDB playlist tree they came from.
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
   await expect(page.locator('[data-usb-playlist="usb-1"]')).toBeVisible();
   await page.locator('.nav-item[data-view="usb"]').click();
 
-  const usbHealthCard = page.locator("#usbHealthCard");
-  await usbHealthCard.evaluate((node) => {
-    node.open = true;
+  await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
+  const card = page.locator("#diagSections .usb-health-verdict");
+  const dialog = page.locator("#repairNameOverlay");
+  const input = page.locator("#repairNameInput");
+  const ok = page.locator("#repairNameOkBtn");
+
+  await card.locator(".usb-health-repair-btn").click();
+  await expect(dialog).toBeVisible();
+  await expect(page.locator("#repairNameMessage")).toHaveText("2 audio files on this USB aren't in any playlist.");
+  await expect(input).toHaveValue("Unindexed");
+  await page.locator("#repairNameCancelBtn").click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => window.__repairRequests)).toEqual([{ usbRoot: "/Volumes/USB-TEST" }]);
+  await expect(card.locator(".usb-health-headline-text")).toHaveText("Needs repair");
+
+  await card.locator(".usb-health-repair-btn").click();
+  await expect(dialog).toBeVisible();
+  // No name, no repair.
+  await input.fill("  ");
+  await expect(ok).toBeDisabled();
+  await input.fill("Found On Stick");
+  await expect(ok).toBeEnabled();
+  await ok.click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => window.__repairRequests.at(-1))).toEqual({
+    usbRoot: "/Volumes/USB-TEST",
+    unindexedPlaylistName: "Found On Stick"
   });
-  await page.locator("#reDiagnoseBtn").click();
-  // Collapsed (as on a passing USB): a preview with fixes opens it.
-  await usbHealthCard.evaluate((node) => { node.open = false; });
-  await page.locator("#previewRepairsBtn").click();
-  await expect(usbHealthCard).toHaveAttribute("open");
-
-  // Plain-language headline and rows first; the fix list is collapsed under
-  // Technical details.
-  await expect(page.locator("#diagRepairSummary")).toHaveText(/repairs 4 problems/);
-  await expect(page.locator("#diagRepairOverview .diag-overview-title")).toHaveText([
-    "Older Pioneer players",
-    "Waveforms & beat grids",
-    "Needs your attention"
-  ]);
-  await expect(page.locator("#diagRepairOverview .diag-overview-item.diag-check-fail")).toHaveCount(1);
-  const repairTechnical = page.locator("#diagRepairTechnical");
-  await expect(repairTechnical).not.toHaveAttribute("open");
-  await expect(page.locator("#diagRepairFixes")).toBeHidden();
-  await repairTechnical.locator("summary").click();
-
-  const truncatedChainCheckbox = page
-    .locator("#diagRepairFixes li", { hasText: "Repair Truncated Table Chain" })
-    .locator(".diag-repair-fix-check");
-  const tornGrowthCheckbox = page
-    .locator("#diagRepairFixes li", { hasText: "Repair Torn Growth Pages" })
-    .locator(".diag-repair-fix-check");
-  const controlCheckbox = page
-    .locator("#diagRepairFixes li", { hasText: "Repair PDB History/Columns Page Footer Shape" })
-    .locator(".diag-repair-fix-check");
-
-  await expect(truncatedChainCheckbox).toBeChecked();
-  await expect(truncatedChainCheckbox).toBeDisabled();
-  await expect(tornGrowthCheckbox).toBeChecked();
-  await expect(tornGrowthCheckbox).toBeDisabled();
-
-  // Control: an ordinary (non-prerequisite) fix stays interactive.
-  await expect(controlCheckbox).toBeChecked();
-  await expect(controlCheckbox).toBeEnabled();
-  await controlCheckbox.uncheck();
-  await expect(controlCheckbox).not.toBeChecked();
-
-  // Items whose details the Event Log lists link to it; the others don't. A row
-  // that can't be chosen has no checkbox.
-  const malformedItem = page.locator("#diagRepairFixes li", { hasText: "malformed USBANLZ" });
-  await expect(malformedItem.locator(".diag-repair-fix-check")).toHaveCount(0);
-  await expect(malformedItem.locator(".diag-repair-fix-meta")).toHaveText("✗ preview-only · safe");
-  await expect(malformedItem.locator(".diag-log-link")).toBeVisible();
-  await expect(page.locator("#diagRepairFixes li", { hasText: "Repair PDB History/Columns Page Footer Shape" }).locator(".diag-log-link")).toHaveCount(0);
-
-  // A fix that asks for a name shows a field with the backend's label and
-  // default; the others have none. What's typed goes back with Apply.
-  const unindexedFix = page.locator("#diagRepairFixes li", { hasText: "Add Unindexed Audio to a Playlist" });
-  await expect(unindexedFix.locator(".diag-repair-fix-name-label")).toHaveText("Playlist name");
-  const playlistName = unindexedFix.locator(".diag-repair-fix-name-input");
-  await expect(playlistName).toHaveValue("Unindexed");
-  await expect(page.locator("#diagRepairFixes li", { hasText: "Repair Truncated Table Chain" }).locator(".diag-repair-fix-name")).toBeHidden();
-  await playlistName.fill("Found On Stick");
-
-  // The repair response carries fresh diagnostics; assert on the settled state
-  // rather than the transient status text.
-  await page.locator("#applyRepairsBtn").click();
+  await expect(card.locator(".usb-health-headline-text")).toHaveText("Ready to play");
+  await expect(card.locator(".usb-health-repaired li")).toHaveText(["Added 2 tracks to the playlist Found On Stick"]);
+  await expect(card.locator(".usb-health-repair-btn")).toBeHidden();
+  await expect(card.locator(".usb-health-check-files-btn")).toBeHidden();
+  await expect(page.locator("#statusText")).toContainText("USB repaired");
   expect(await page.evaluate(() => window.__playlistFetches)).toBe(1);
-  expect(await page.evaluate(() => window.__repairApplyRequest.fixNames)).toEqual({
-    add_unindexed_audio_playlist: "Found On Stick"
-  });
 
   // The repair cleared the list, so opening the page reads it again.
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
@@ -1198,7 +1045,7 @@ test("repair preview", async ({ page }) => {
   expect(await page.evaluate(() => window.__playlistFetches)).toBe(2);
 });
 
-test("a repair whose diagnostics re-run failed still applies the export status it returns", async ({ page }) => {
+test("a repair whose check re-run failed still applies the export status it returns", async ({ page }) => {
   await installTauriMock(page, "valid");
   await page.addInitScript(() => {
     window.__playlistLoads = 0;
@@ -1206,11 +1053,16 @@ test("a repair whose diagnostics re-run failed still applies the export status i
     backend.seed({ playlists: [{ id: "pl-1", name: "Local Set" }] });
     backend.override(async (command, request, payload, next) => {
       if (command === "list_playlists") window.__playlistLoads += 1;
-      if (command === "repair_usb_diagnostics" && payload?.request?.apply) {
+      if (command === "run_usb_diagnostics") {
+        return backend.ok(backend.usbDiagnostics({
+          overallStatus: "WARN", statusLabel: "WARN",
+          summary: { verdict: "NEEDS_REPAIR", headline: "Needs repair", showRepair: true }
+        }));
+      }
+      if (command === "repair_usb_diagnostics") {
         return backend.ok({
-          appliedFixes: payload.request.selectedFixIds,
           usbContentChanged: true,
-          statusText: "Repair apply complete: 1 applied",
+          statusText: "USB repaired",
           playlists: [{ id: "pl-1", name: "Local Set", source: "local" }],
           playlistUsbExportStatus: [{ playlistId: "pl-1", playlistName: "Local Set", usbSelected: true, sameNameExistsOnUsb: true, markLabel: "On this USB" }]
         });
@@ -1222,12 +1074,10 @@ test("a repair whose diagnostics re-run failed still applies the export status i
   const mark = page.locator('#navPlaylistList .nav-playlist-item[data-playlist-id="pl-1"] .nav-playlist-status');
   await expect(mark).not.toHaveClass(/exported/);
   await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
-  await page.locator("#previewRepairsBtn").click();
-  await expect(page.locator("#applyRepairsBtn")).toBeEnabled();
   // The repair must not need a second command to refresh the export status.
   const loadsBeforeRepair = await page.evaluate(() => window.__playlistLoads);
-  await page.locator("#applyRepairsBtn").click();
-  await expect(page.locator("#statusText")).toContainText("Repair apply complete");
+  await page.locator("#diagSections .usb-health-repair-btn").click();
+  await expect(page.locator("#statusText")).toContainText("USB repaired");
   await expect(page.locator("#statusText")).not.toContainText("Diagnostics refreshed");
   // The same USB is still selected, so its diagnostics panel stays.
   await expect(page.locator("#usbDiagnosticsCard")).toBeVisible();
@@ -1884,7 +1734,7 @@ test("a running job blocks its action groups", async ({ page }) => {
   const counts = () => page.evaluate(() => ({ picks: window.__picks, validates: window.__validates }));
   const blocked = (blockedActions) => page.evaluate((b) => window.__emitBlockedActions(b), blockedActions);
   // Each Health & Diagnostics button starts a job on the stick.
-  const health = ["#reDiagnoseBtn", "#runUsbParityBtn", "#previewRepairsBtn", "#applyRepairsBtn"]
+  const health = ["#reDiagnoseBtn", "#diagSections .usb-health-repair-btn", "#diagSections .usb-health-check-files-btn"]
     .map((selector) => page.locator(selector));
   const healthEnabled = () => Promise.all(health.map((button) => button.isEnabled()));
   await expect(recent).toBeEnabled();
@@ -2092,17 +1942,24 @@ test("restoring a backup", async ({ page }) => {
   expect(await page.evaluate(() => window.__playlistReads)).toBe(2);
 });
 
-test("applying repairs that change nothing keeps the loaded USB playlists and shows the refreshed report", async ({ page }) => {
+test("a repair that changes nothing keeps the loaded USB playlists and shows the refreshed report", async ({ page }) => {
   await installTauriMock(page, "valid");
   await countPlaylistFetches(page);
   await page.addInitScript(() => {
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
-      if (command === "repair_usb_diagnostics" && payload?.request?.apply) {
-        return {
-          ok: true,
-          data: { failedFixes: payload.request.selectedFixIds, usbContentChanged: false, statusText: "Repair apply complete: 0 applied", diagnostics: { overallStatus: "FAIL", statusLabel: "FAIL", healthText: "USB health: issues found" } }
-        };
+    backend.override(async (command) => {
+      if (command === "run_usb_diagnostics") {
+        return backend.ok(backend.usbDiagnostics({
+          overallStatus: "WARN", statusLabel: "WARN",
+          summary: { verdict: "NEEDS_REPAIR", headline: "Needs repair", showRepair: true }
+        }));
+      }
+      if (command === "repair_usb_diagnostics") {
+        return backend.ok(backend.repair({
+          usbContentChanged: false,
+          statusText: "Repair finished: nothing changed",
+          diagnostics: backend.usbDiagnostics({ overallStatus: "FAIL", statusLabel: "FAIL", healthText: "USB health: issues found" })
+        }));
       }
     });
   });
@@ -2113,9 +1970,8 @@ test("applying repairs that change nothing keeps the loaded USB playlists and sh
   await page.locator('.nav-item[data-view="usb"]').click();
 
   await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
-  await page.locator("#previewRepairsBtn").click();
-  await page.locator("#applyRepairsBtn").click();
-  await expect(page.locator("#statusText")).toContainText("Repair apply complete: 0 applied");
+  await page.locator("#diagSections .usb-health-repair-btn").click();
+  await expect(page.locator("#statusText")).toContainText("Repair finished: nothing changed");
   await expect(page.locator("#diagOverallStatus")).toHaveText("FAIL");
 
   // Coming back keeps the open playlist and its table, with no new fetch.
@@ -2333,11 +2189,14 @@ test("in the test language, the USB pages, Backups, Event Log and Settings show 
   await connectUsb(page);
   await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
   await check.collect();
-  await page.locator("#previewRepairsBtn").click();
-  await expect(page.locator("#diagRepairSummary")).toHaveText(/repairs 4 problems/);
-  await page.locator("#diagRepairTechnical summary").click();
-  await expect(page.locator("#diagRepairFixes")).toBeVisible();
+  await page.locator("#diagSections .usb-health-check-files-btn").click();
+  await expect(page.locator("#diagSections .usb-health-attention")).toBeVisible();
+  await page.locator("#diagSections .diag-technical summary").click();
+  await expect(page.locator("#diagSections tbody")).toBeVisible();
+  await page.locator("#diagSections .usb-health-repair-btn").click();
+  await expect(page.locator("#repairNameOverlay")).toBeVisible();
   await check.collect();
+  await page.locator("#repairNameCancelBtn").click();
 
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
   await page.locator('[data-usb-playlist="usb-1"]').click();

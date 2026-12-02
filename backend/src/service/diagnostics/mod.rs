@@ -1,17 +1,17 @@
-//! USB diagnostics and parity report. `run` holds the entry points; the other
-//! submodules hold the checks and the display layout they feed.
+//! The USB check. `run` holds the entry point, `summary` turns findings into
+//! the health card; the other submodules hold the checks and the display
+//! layout they feed.
 
 use super::BackendService;
 use super::export_helpers::{load_table_columns, table_exists};
 use super::usb::vendor_compat::vendor_edb_path;
 use crate::edb::{ExportDbPlaylist, open_edb_from_usb_root};
-use crate::error::{BackendError, BackendResult};
+use crate::error::BackendResult;
 use crate::logging::{self, Level};
 use crate::models::{
-    DiagCheck, DiagCountsSummary, DiagOverviewAction, DiagOverviewItem, DiagSection,
-    DiagSectionGroup, DiagStatus, DiagSummaryRow, PlayerCounterSnapshot, PlayerPageSignal,
-    PlayerTableSignal, PlaylistDiagEntry, RunUsbDiagnosticsData, RunUsbDiagnosticsRequest,
-    RunUsbParityReportData, RunUsbParityReportRequest, UsbParityPlaylistDetail, UsbTrack,
+    DiagCheck, DiagCountsSummary, DiagOverviewAction, DiagSection, DiagSectionGroup, DiagStatus,
+    DiagSummaryRow, PlayerCounterSnapshot, PlayerPageSignal, PlayerTableSignal,
+    RunUsbDiagnosticsData, RunUsbDiagnosticsRequest, UsbParityPlaylistDetail, UsbTrack,
     WarningEntry,
 };
 use crate::service::usb::history::is_named_history_playlist;
@@ -35,6 +35,7 @@ mod paths;
 mod pdb_integrity;
 mod player_counters;
 mod run;
+mod summary;
 #[cfg(test)]
 mod tests;
 
@@ -48,3 +49,4 @@ pub(crate) use parity::*;
 pub(crate) use paths::*;
 pub(crate) use pdb_integrity::*;
 use player_counters::*;
+pub(crate) use summary::*;

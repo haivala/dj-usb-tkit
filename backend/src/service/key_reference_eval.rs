@@ -42,9 +42,7 @@ use super::analysis::{
     BPM_KEY_MAX_SAMPLES, CoreRequest, analyze_audio_core, first_pass,
     waveform_detail_bins_for_duration,
 };
-use super::bpm_key::{
-    AnalysisEngines, KEY_WINDOW_SECS, key_window, refine_bpm, stratum_config,
-};
+use super::bpm_key::{AnalysisEngines, KEY_WINDOW_SECS, key_window, refine_bpm, stratum_config};
 
 const BPM_MIN: u32 = 70;
 const BPM_MAX: u32 = 180;
@@ -725,7 +723,9 @@ fn sweep_variants() -> Vec<Variant> {
             c.enable_key_spectrogram_time_smoothing = false;
             c.enable_key_harmonic_mask = false;
         }),
-        ("no_smooth", |c| c.enable_key_spectrogram_time_smoothing = false),
+        ("no_smooth", |c| {
+            c.enable_key_spectrogram_time_smoothing = false
+        }),
         ("no_mask", |c| c.enable_key_harmonic_mask = false),
         ("smooth+mask", |c| {
             c.enable_key_spectrogram_time_smoothing = true;

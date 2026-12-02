@@ -1665,20 +1665,28 @@ main {
   padding: 10px 0;
 }
 
-.usb-health-summary {
+/* The health card's and Technical details' fold arrow: the small one the
+   page's other folding sections have. */
+.usb-health-summary,
+.diag-details > summary {
   cursor: pointer;
   list-style: none;
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.usb-health-summary {
   padding: 4px 0;
 }
 
-.usb-health-summary::-webkit-details-marker {
+.usb-health-summary::-webkit-details-marker,
+.diag-details > summary::-webkit-details-marker {
   display: none;
 }
 
-.usb-health-summary::before {
+.usb-health-summary::before,
+.diag-details > summary::before {
   content: '\25B6';
   font-size: 8px;
   line-height: 0;
@@ -1689,7 +1697,8 @@ main {
   transition: transform 150ms ease;
 }
 
-.usb-health-card[open] > .usb-health-summary::before {
+.usb-health-card[open] > .usb-health-summary::before,
+.diag-details[open] > summary::before {
   transform: rotate(90deg);
 }
 
@@ -3788,8 +3797,18 @@ td button[data-action]:disabled,
   border-left: 3px solid var(--diag-warn);
 }
 
+/* As far from USB settings as USB settings is from the health card (its
+   margin plus the card's padding). */
 .usb-cfg-recent-bar {
   margin-top: 4px;
+  margin-bottom: 20px;
+}
+
+/* The USB page's folding sections: their content starts under the section
+   label (past its arrow and gap), as the health card's lines do. */
+.usb-cfg-recent-bar .source-body-inner,
+.usb-cfg-setting-bar .source-body-inner {
+  padding-left: 18px;
 }
 
 .usb-cfg-recent-list {
@@ -4085,27 +4104,73 @@ td button[data-action]:disabled,
   border-radius: 0 4px 4px 0;
   background: var(--bg-raised);
 }
-.diag-overview-item {
-  display: flex;
-  gap: 2px;
-  padding: 6px 0;
+/* The health card: headline, what players show, then the next step. */
+.usb-health-verdict {
   max-width: 80ch;
 }
-.diag-overview-item .diag-indicator {
-  flex: 0 0 1.4em;
-  font-size: 0.95em;
+.usb-health-verdict [hidden] {
+  display: none;
 }
-.diag-check-na .diag-indicator { color: var(--muted); }
-.diag-overview-title {
+.usb-health-headline {
+  display: flex;
+  align-items: baseline;
   font-weight: 600;
-  font-size: 0.95em;
 }
-.diag-overview-detail {
-  font-size: 0.85em;
+.usb-health-headline .diag-indicator {
+  flex: 0 0 1.4em;
+  margin-right: 0;
+}
+.usb-health-consequence {
+  margin: 2px 0 0 1.4em;
+  font-size: 0.9em;
   color: var(--ink-secondary);
 }
-.diag-overview-action {
-  margin-top: 6px;
+.usb-health-lines {
+  margin: 8px 0 0 1.4em;
+  padding-left: 1.1em;
+  font-size: 0.9em;
+}
+.usb-health-lines li {
+  padding: 1px 0;
+}
+.usb-health-attention {
+  color: var(--diag-warn);
+}
+.usb-health-repair-failed {
+  color: var(--diag-fail);
+}
+.usb-health-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 8px 0 0 1.4em;
+  font-size: 0.9em;
+}
+.usb-health-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 10px 0 0 1.4em;
+}
+.usb-health-repair-hint {
+  font-size: 0.85em;
+}
+.usb-health-unchecked {
+  margin-top: 14px;
+}
+.usb-health-unchecked-text {
+  margin: 0 0 0 1.4em;
+  font-size: 0.85em;
+}
+/* Smaller text on the items, not the list: the list's em indent then matches
+   the other lines'. 0.85em of the card's text, inside the lines' 0.9em. */
+.usb-health-unchecked-items {
+  margin-top: 2px;
+}
+.usb-health-unchecked-items li {
+  font-size: calc(0.85em / 0.9);
 }
 /* A group is one box; its sections sit side by side as equal columns and
    wrap to fewer columns when the panel is narrow. */
@@ -4135,20 +4200,6 @@ td button[data-action]:disabled,
   margin: 0 0 6px 0;
   font-size: 0.95em;
   font-weight: 600;
-}
-
-.diag-intro {
-  margin: 0 0 6px;
-  max-width: 80ch;
-}
-.diag-intro h3 {
-  margin: 0;
-  font-size: 0.95em;
-  font-weight: 600;
-}
-.diag-intro p {
-  margin: 2px 0 0;
-  font-size: 0.85em;
 }
 
 .diag-dot {
@@ -4192,116 +4243,6 @@ td button[data-action]:disabled,
 
 .diag-details {
   margin-top: 12px;
-}
-
-/* ── Repair preview panel ────────────────────── */
-
-.diag-repair-summary {
-  font-weight: 600;
-  font-size: 0.9em;
-  color: var(--ink);
-  padding: 8px 12px;
-  background: var(--diag-warn-bg);
-  border-left: 3px solid var(--diag-warn);
-  border-radius: 0 6px 6px 0;
-  margin-bottom: 10px;
-}
-
-.diag-repair-list {
-  list-style: none;
-  padding: 0;
-  margin: 0 0 10px 0;
-}
-
-.diag-repair-list li {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 12px;
-  font-size: 0.85em;
-  color: var(--ink-secondary);
-  border-left: 3px solid var(--line);
-  margin-bottom: 4px;
-  border-radius: 0 4px 4px 0;
-  background: var(--bg-raised);
-}
-
-.diag-repair-fix-with-select {
-  display: grid !important;
-  grid-template-columns: 24px 1fr;
-  column-gap: 8px;
-  align-items: center;
-}
-
-.diag-repair-fix-check {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  justify-self: center;
-  align-self: center;
-}
-
-.diag-repair-fix-check:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.diag-repair-fix-content {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.diag-repair-list li strong {
-  color: var(--ink);
-  font-size: 0.95em;
-}
-
-.diag-repair-fix-desc {
-  color: var(--ink-secondary);
-}
-
-.diag-repair-fix-content .diag-log-link {
-  align-self: flex-start;
-  margin-left: 0;
-}
-
-.diag-repair-fix-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 2px 0;
-  color: var(--ink-secondary);
-}
-
-.diag-repair-fix-name-input {
-  flex: 0 1 260px;
-  min-width: 0;
-}
-
-.diag-repair-fix-meta {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 0.85em;
-  color: var(--muted);
-}
-
-.diag-repair-fix-supported {
-  border-left-color: var(--diag-pass) !important;
-}
-
-.diag-repair-fix-unsupported {
-  border-left-color: var(--muted) !important;
-  opacity: 0.7;
-}
-
-.diag-repair-summary-clean {
-  background: var(--diag-pass-bg) !important;
-  border-left-color: var(--diag-pass) !important;
-  color: var(--diag-pass) !important;
-}
-
-.diag-repair-actions {
-  margin-top: 10px;
 }
 
 /* ── Settings Drawer ─────────────────────────── */

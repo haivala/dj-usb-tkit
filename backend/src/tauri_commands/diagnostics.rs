@@ -5,8 +5,8 @@ use crate::commands::BackendCommands;
 use crate::i18n::tr;
 use crate::job_conflicts::JobType;
 use crate::models::{
-    ApiResponse, RepairUsbDiagnosticsData, RepairUsbDiagnosticsRequest, RunUsbDiagnosticsData,
-    RunUsbDiagnosticsRequest, RunUsbParityReportData, RunUsbParityReportRequest,
+    ApiResponse, CheckUsbFilesRequest, RepairUsbDiagnosticsData, RepairUsbDiagnosticsRequest,
+    RunUsbDiagnosticsData, RunUsbDiagnosticsRequest,
 };
 use tauri::{AppHandle, State};
 
@@ -33,20 +33,20 @@ pub async fn run_usb_diagnostics(
 }
 
 #[tauri::command]
-pub async fn run_usb_parity_report(
+pub async fn check_usb_files(
     app: AppHandle,
     state: State<'_, BackendCommands>,
-    request: RunUsbParityReportRequest,
-) -> Result<ApiResponse<RunUsbParityReportData>, String> {
+    request: CheckUsbFilesRequest,
+) -> Result<ApiResponse<RunUsbDiagnosticsData>, String> {
     let commands = state.inner().clone();
     run_usb_job_with_progress(
         &app,
         JobType::Diagnostics,
-        "run_usb_parity_report",
-        tr::job_run_usb_parity_report_started(),
-        tr::job_run_usb_parity_report_completed(),
+        "check_usb_files",
+        tr::job_check_usb_files_started(),
+        tr::job_check_usb_files_completed(),
         move |mut progress| {
-            commands.run_usb_parity_report_with_progress(request, move |c, t, m| {
+            commands.check_usb_files_with_progress(request, move |c, t, m| {
                 progress(c, t, m);
             })
         },

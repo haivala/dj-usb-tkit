@@ -1012,7 +1012,7 @@ fn main() {
             backend::tauri_commands::export::export_to_usb,
             backend::tauri_commands::export::export_playlists_to_usb,
             backend::tauri_commands::diagnostics::run_usb_diagnostics,
-            backend::tauri_commands::diagnostics::run_usb_parity_report,
+            backend::tauri_commands::diagnostics::check_usb_files,
             backend::tauri_commands::diagnostics::repair_usb_diagnostics,
             backend::tauri_commands::import::detect_external_rekordbox_db,
             backend::tauri_commands::import::detect_external_mixxx_db,

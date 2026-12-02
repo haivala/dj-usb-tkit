@@ -1,7 +1,6 @@
 //! eDB coverage helpers: indexed paths, strict raw coverage, ratings, history rows.
 
 use super::*;
-use crate::i18n::tr;
 
 /// Audio paths the eDB `content` table indexes, as written (`path`, or
 /// `FolderPath` + `FileNameL` in older schemas). Match them with
@@ -85,50 +84,6 @@ pub(crate) fn collect_edb_audio_paths(conn: &rusqlite::Connection) -> Vec<String
         out.push(full);
     }
     out
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct StrictRawCoverageParity {
-    pub missing_count: usize,
-    pub extra_count: usize,
-    pub status: DiagStatus,
-    pub detail: String,
-}
-
-pub(crate) fn evaluate_strict_raw_coverage_parity(
-    missing_count: usize,
-    extra_count: usize,
-    total_indexed: usize,
-) -> StrictRawCoverageParity {
-    let warn_threshold = std::cmp::max(5, total_indexed / 20);
-    let missing_status = if missing_count == 0 {
-        DiagStatus::Pass
-    } else if missing_count <= warn_threshold {
-        DiagStatus::Warn
-    } else {
-        DiagStatus::Fail
-    };
-    let extra_status = if extra_count == 0 {
-        DiagStatus::Pass
-    } else if extra_count <= warn_threshold {
-        DiagStatus::Warn
-    } else {
-        DiagStatus::Fail
-    };
-    let status = DiagStatus::worst(&missing_status, &extra_status);
-    let detail = match (missing_count, extra_count) {
-        (0, 0) => tr::diagnostics_check_parity_files_ok(total_indexed),
-        (m, 0) => tr::diagnostics_check_parity_files_missing(m, total_indexed),
-        (0, e) => tr::diagnostics_check_parity_files_extra(e, total_indexed),
-        (m, e) => tr::diagnostics_check_parity_files_both(m, total_indexed, e),
-    }
-    .render();
-    StrictRawCoverageParity {
-        missing_count,
-        extra_count,
-        status,
-        detail,
-    }
 }
 
 /// Playlist tracks whose star rating or colour differs between the eDB and

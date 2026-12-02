@@ -1,45 +1,50 @@
 # Diagnostics and Repairs
 
-This document describes USB diagnostics, strict parity reports, and repair
-actions implemented by this repository.
+This document describes the USB check, Check files, and the repairs
+implemented by this repository.
 
 ## How Diagnostics and Repairs Work
 
-Diagnostics read a USB export and report whether the databases, media paths,
-analysis references, playlists, and player menu state look usable. Diagnostics
-do not write to the USB.
+Selecting a USB runs the check (`run_usb_diagnostics`). It reads only the PDB
+and the eDB, and compares their playlists (see "What Strict Parity Means"). It
+writes nothing to the USB.
 
-![Health & Diagnostics: the USB's databases checked area by area](assets/usb-diagnostics.png)
+![Health & Diagnostics: a USB that's ready to play, and what Check files reads](assets/usb-diagnostics.png)
 
-The report opens with one plain-language line per player family and area. The
-individual checks sit under a collapsed **Technical details**, grouped into
-Drive (only for a USB device), Databases (PDB, eDB and Engine DJ side by
-side), Library and Low-level:
+The result shows under Health & Diagnostics on the USB Browser page, as a
+health card:
 
-![Health & Diagnostics: a summary per player, and the checks under Technical details](assets/usb-diagnostics-details.png)
+- a headline: **Ready to play**, **Needs repair** or **Needs your
+  attention**;
+- what players show because of each problem found, one line each, in player
+  terms ("N tracks show no waveform"), never fix names or table numbers;
+- under "Needs your attention", what no repair can fix, such as a drive
+  partitioned unlike [USB_PREPARE.md](USB_PREPARE.md) or a missing audio file
+  of a track in a history playlist;
+- notes that are no problem for the USB, such as an Engine DJ library that is
+  behind, with the button that deals with it ("Write Engine DJ Library Now");
+- **Repair USB**, only when the USB has something a repair fixes;
+- what the check didn't read (the audio files under `Contents/` and the
+  analysis files under `USBANLZ`), with a **Check files** button.
 
-Repairs are separate explicit actions. A repair request can run in preview mode
-or apply mode. Preview mode reports proposed fixes, unsupported issues,
-estimated writes, and estimated deletes. Apply mode writes only selected fixes,
-or the default supported set when no `selectedFixIds` are supplied.
+The individual checks sit under a collapsed **Technical details**, grouped
+into Drive (only for a USB device), Databases (PDB, eDB and Engine DJ side by
+side), Library and Low-level, followed by the per-playlist comparison table:
 
-There are two report types:
+![Health & Diagnostics: the checks under Technical details, grouped by area](assets/usb-diagnostics-details.png)
 
-- `run_usb_diagnostics`: operational USB health and import/export readiness.
-- `run_usb_parity_report`: strict PDB/eDB comparison for reproducible player
-  compatibility.
+**Check files** (`check_usb_files`) runs the check plus what reading the
+stick's files finds: missing, moved and unlisted audio, empty or damaged
+analysis files, outdated beat grids and waveforms, missing FLAC seek data.
+It writes nothing either.
 
-In the app, both live on the USB Browser page: once a USB is selected,
-**Rediagnose USB**, **Parity Report** and **Preview Fixes** sit next to the
-page title, and the report shows under Health & Diagnostics (it scrolls; the
-title row stays). The Parity Report opens with a short explanation of what it
-compares (whether older and newer players see the same playlists and tracks)
-and what a FAIL means. Preview Fixes replaces the report with the proposed
-fixes, each with its own checkbox, and **Apply Fixes** runs the checked ones.
+**Repair USB** (`repair_usb_diagnostics`) backs the databases up, runs every
+fix Check files finds, in the order under "Repair Flow", and then checks the
+USB again; the card then lists what was repaired and what failed. There is no
+selection: a fix that is found runs. When the repair would add unlisted audio
+to a new playlist, it first asks for that playlist's name.
 
-Operational diagnostics and strict parity are not the same thing. A USB can be
-usable on hardware while strict parity still reports differences between PDB
-and eDB.
+**Rediagnose USB** next to the page title runs the check again.
 
 ## What Strict Parity Means
 
@@ -49,16 +54,16 @@ newer ones; desktop DJ software validates both. See
 `docs/PDB.md` "How PDB Works" and `docs/eDB.md` "How eDB Works" for why the
 app keeps both instead of one.
 
-Operational diagnostics (`run_usb_diagnostics`) only asks whether *each*
-database, taken on its own, looks structurally sound and playable. Strict
-parity (`run_usb_parity_report`) asks a stricter, narrower question: does
+The check's database checks ask whether *each* database, taken on its own,
+looks structurally sound and playable. Its playlist comparison asks a
+stricter, narrower question: does
 eDB's view of the library — playlists, membership, order, per-track
 metadata, media/analysis paths, dictionary-id resolution — match PDB's view,
-field for field. See `## Diagnostic Scope` below for exactly what each report
+field for field. See `## Diagnostic Scope` below for exactly what each part
 checks.
 
 These can disagree. A USB can play back correctly on the exact hardware you
-tested (passing operational diagnostics) while still failing strict parity —
+tested (passing the database checks) while still failing strict parity —
 for example, eDB has a playlist entry PDB doesn't, or a track's BPM differs
 between the two files. That gap might not visibly break playback on the one
 player you tried, but it is a real divergence: since different players treat
@@ -66,32 +71,33 @@ different files as authoritative, the same USB can behave differently
 depending on which one it lands on. Strict parity exists to catch that class
 of problem before it surfaces as a hardware-specific bug report.
 
-Strict parity is read-only as a report. `upgrade_export_data_to_strict_parity`
-is the separate, explicit repair action that reconciles differences by
+The comparison only reads. `upgrade_export_data_to_strict_parity` is the
+repair that reconciles differences by
 merging and rewriting both databases to match — see "Repair Flow" below.
 
 ## Diagnostic Scope
 
-`run_usb_diagnostics` checks these areas:
+The check (`run_usb_diagnostics`, and Check files with it) covers these
+areas:
 
 | Area | What it checks |
 | --- | --- |
-| USB drive | Only when the selected folder is exactly the mount point of a USB device; a folder used as a USB, or a folder on a stick, gets no check. Warns when the drive differs from [USB_PREPARE.md](USB_PREPARE.md)'s layout: a filesystem other than FAT32 or HFS+, a partition table other than MBR (or none), the USB not being the drive's first partition or the drive having more than one, and a filesystem under 90% of its partition. Linux reads `/proc/mounts`, udev's database and sysfs, all without root; Windows and macOS check only the filesystem type. The Event Log names each difference. No repair: Preview Fixes lists it as unsupported |
+| USB drive | Only when the selected folder is exactly the mount point of a USB device; a folder used as a USB, or a folder on a stick, gets no check. Warns when the drive differs from [USB_PREPARE.md](USB_PREPARE.md)'s layout: a filesystem other than FAT32 or HFS+, a partition table other than MBR (or none), the USB not being the drive's first partition or the drive having more than one, and a filesystem under 90% of its partition. Linux reads `/proc/mounts`, udev's database and sysfs, all without root; Windows and macOS check only the filesystem type. The Event Log names each difference. No repair: it is listed under "Needs your attention" |
 | PDB integrity | `export.pdb` exists, parses, has expected header/page state, and has parseable playlists/history |
 | eDB access | encrypted DB can be opened, required tables can be read, and history counts can be inspected |
-| Contents integrity | PDB and eDB indexed media-path sets agree at DB level, matched by the same path key as the parity report's raw audio coverage |
+| Contents integrity | PDB and eDB indexed media-path sets agree at DB level, matched by the same path key as Check files' raw audio coverage |
 | Analysis integrity | PDB/eDB analysis-path references exist in database rows |
-| Shared analysis files (under Analysis integrity) | Database-only: warns when several PDB track rows point at the same analysis bundle, so players can show one track's waveform and beat grid for another. The Event Log lists each bundle and its tracks. Points to `update_app_analysis_files`; the repair preview also reads each bundle's `PPTH` (see "Analysis file ownership") |
-| Beat grid format (under Analysis integrity) | Always shown. Warns about tracks whose latest export on the stick was written by an app version before 0.3.7 (an export-log record without `appVersion`) and whose `.DAT` still has the old `PQTZ` header. Only those tracks' `.DAT` files are read, and only their first 4 KB. Passes with "no tracks on this USB were exported by this app" when the stick has no export log. When the log can't be read, every track's `.DAT` is checked (first 4 KB each) instead. The window gives the count and links to the Event Log, which names each track. Points to `update_app_analysis_files` or a re-export |
-| Long-track waveforms (under Analysis integrity) | Always shown. Warns about tracks at least as long as analysis up to 0.6.6 decoded (24M samples, about 9 minutes at 44.1 kHz) whose waveform it drew stretched: the stick's export log lists them in an export by 0.6.6 or earlier and in no `waveform-redrawn` record (see "App-written analysis files"). Reads only the export log and the PDB or eDB; works on a stick with either database. The window gives the count and links to the Event Log, which names each track. Points to `update_app_analysis_files` |
+| Shared analysis files (under Analysis integrity) | Database-only: warns when several PDB track rows point at the same analysis bundle, so players can show one track's waveform and beat grid for another. The Event Log lists each bundle and its tracks. Points to `update_app_analysis_files`; Check files also reads each bundle's `PPTH` (see "Analysis file ownership") |
+| Beat grid format (under Analysis integrity, Check files only) | Warns about tracks whose latest export on the stick was written by an app version before 0.3.7 (an export-log record without `appVersion`) and whose `.DAT` still has the old `PQTZ` header. Only those tracks' `.DAT` files are read, and only their first 4 KB. Passes with "no tracks on this USB were exported by this app" when the stick has no export log. When the log can't be read, every track's `.DAT` is checked (first 4 KB each) instead. The window gives the count and links to the Event Log, which names each track. Points to `update_app_analysis_files` or a re-export |
+| Long-track waveforms (under Analysis integrity, Check files only) | Warns about tracks at least as long as analysis up to 0.6.6 decoded (24M samples, about 9 minutes at 44.1 kHz) whose waveform it drew stretched: the stick's export log lists them in an export by 0.6.6 or earlier and in no `waveform-redrawn` record (see "App-written analysis files"). Reads only the export log and the PDB or eDB; works on a stick with either database. The window gives the count and links to the Event Log, which names each track. Points to `update_app_analysis_files` |
 | Playlist resolution | playlist rows resolve to tracks across PDB and eDB |
-| Engine DJ library | By the USB's "Engine DJ library" setting (`docs/ENGINE_DJ.md`). Off: a passing note, "Not on this USB" (turn it on before using the USB in an Engine player) or, with a library, that this app leaves it as it is. On: warns when `Engine Library/Database2/m.db` is missing, or its `lastRekordBoxLibraryImportReadCounter` differs from the `export.pdb` header sequence (e.g. after an export from rekordbox itself); the next export updates it, and the overview row's "Write Engine DJ Library Now" button writes it at once. Not a repair fix |
+| Engine DJ library | By the USB's "Engine DJ library" setting (`docs/ENGINE_DJ.md`). Off: a passing note, "Not on this USB" (turn it on before using the USB in an Engine player) or, with a library, that this app leaves it as it is. On: warns when `Engine Library/Database2/m.db` is missing, or its `lastRekordBoxLibraryImportReadCounter` differs from the `export.pdb` header sequence (e.g. after an export from rekordbox itself); the next export updates it. The health card shows it as a note, not a problem, with a "Write Engine DJ Library Now" button that writes it at once. Not a repair fix |
 
-Operational diagnostics are deliberately DB-focused. They do not walk every
-file in `PIONEER/USBANLZ` or validate every analysis file. Repair preview may
-run an explicit ANLZ scan when looking for empty or malformed analysis bundles.
+The automatic check is deliberately DB-focused: it reads no file under
+`Contents/` or `PIONEER/USBANLZ`. Check files reads them, and so do the
+repair's own detectors.
 
-`run_usb_parity_report` does deeper comparison:
+The playlist comparison checks:
 
 | Area | What it checks |
 | --- | --- |
@@ -102,37 +108,37 @@ run an explicit ANLZ scan when looking for empty or malformed analysis bundles.
 | Paths | media path and analysis path parity |
 | Artwork | artwork presence on both sides |
 | PDB dictionaries | artist, album, key, and artwork ids resolve when linked metadata exists |
-| Raw audio coverage | "Indexed audio file presence": every path a PDB track row or eDB `content` row holds exists under `Contents/`, and every audio file there is held by one of them. Paths match exactly except for a trailing space before the extension and letter case (FAT32/exFAT); a `-1`/`-2` suffix makes a different file, since rekordbox can write a track twice as `Track.mp3` and `Track-1.mp3`. The repair's audio fixes use the same scan |
+| Raw audio coverage (Check files only) | "Indexed audio file presence": every path a PDB track row or eDB `content` row holds exists under `Contents/`, and every audio file there is held by one of them. Paths match exactly except for a trailing space before the extension and letter case (FAT32/exFAT); a `-1`/`-2` suffix makes a different file, since rekordbox can write a track twice as `Track.mp3` and `Track-1.mp3`. The repair's audio fixes use the same scan |
 | Rating and colour | a playlist track's star rating and colour match between the eDB and its PDB row (bytes 89/88). A mismatch is a warning: the "Track details" row and the overall parity status show Warn, not Fail. The playlist is counted for "Upgrade Export Data To Strict Parity", which carries the eDB's values into the PDB |
 
-Every finding of the parity report has a repair or an entry under
-"Unsupported and Manual Cases", and one pass of the default fixes leaves the
-report clean.
+Every finding of the comparison has a repair or an entry under
+"Unsupported and Manual Cases", and one Repair USB leaves it clean.
 
 Strict parity can match tracks by normalized media path, analysis path, metadata
 fallback, or id fallback depending on which data is available.
 
 ## Repair Flow
 
-`repair_usb_diagnostics` runs operational diagnostics first, then strict parity
-preview, then builds a repair catalog from the current findings.
+`repair_usb_diagnostics` (`{ usbRoot, unindexedPlaylistName? }`) runs the
+check and Check files' detectors, then builds the repair catalog from what
+they find. Every fix found runs; the request selects none.
 
-When `apply=false`, no files are changed.
+![A damaged USB: what players show, Repair USB, and Check files for the audio and analysis files](assets/usb-check-files.png)
 
-![Preview Fixes for a USB with a renamed audio file, an emptied analysis file and a playlist entry missing from the eDB: what Apply Fixes repairs](assets/usb-repair-preview.png)
+When `add_unindexed_audio_playlist` is found and the request has no
+`unindexedPlaylistName`, nothing is written: the answer carries `nameNeeded`
+(the message and the default name, `Unindexed`), and the app asks for the
+name in a dialog, then sends the request again with it. Cancel repairs
+nothing.
 
-When `apply=true`:
+Otherwise:
 
 - database backups are created before repair writes;
-- selected fixes are applied if `selectedFixIds` is non-empty;
-- if `selectedFixIds` is empty, all supported non-optional fixes are selected;
-- the damage repairs are not optional: `repair_pdb_truncated_table_chain`,
+- the damage repairs run first, in this order: `repair_pdb_truncated_table_chain`,
   `repair_pdb_torn_growth_pages`, `repair_pdb_damaged_page_headers`,
   `merge_damaged_track_rows`, `rebuild_damaged_track_rows`,
   `repair_damaged_playlist_rows` and
-  `remove_pdb_empty_duplicate_playlists` are added to every apply whatever
-  `selectedFixIds` holds, the desktop UI locks their checkboxes
-  (`always_applied`), and they run first, in that order, before any optional fix:
+  `remove_pdb_empty_duplicate_playlists`:
   - `repair_pdb_truncated_table_chain` because additive track appends hard-fail
     while a table's chain is unreachable;
   - `repair_pdb_torn_growth_pages` before anything grows the file, because its
@@ -150,18 +156,18 @@ When `apply=true`:
     leaves it);
   - `remove_pdb_empty_duplicate_playlists` because strict parity matches
     playlists by folder path and name;
-- the optional fixes follow: `fix_empty_analysis_files`, then
+- the other fixes follow: `fix_empty_analysis_files`, then
   `repair_pdb_t19_template_state` (before strict parity upgrade, so its additive
   write finds `t19` already counting the tracks and leaves it alone), then strict
   parity upgrade; all other structural PDB page repairs run *after* strict
   parity upgrade, and `repair_pdb_page_footer_transaction` is detected again on
   the PDB strict parity left;
-- rekordbox bookkeeping fixes (see below) are added to every apply, whatever
-  `selectedFixIds` holds;
-- report commands still remain read-only.
+- rekordbox bookkeeping fixes (see below) run with every repair;
+- the check and Check files remain read-only.
 
-Repair results are returned as applied fixes, skipped fixes, failed fixes,
-warnings, estimated writes, and estimated deletes.
+The answer carries applied, skipped and failed fixes, warnings, and
+`diagnostics`: the check of the repaired USB, whose health card lists what was
+repaired and what failed, in the same player terms as the symptoms.
 
 ## App-written analysis files
 
@@ -200,7 +206,7 @@ them:
   `waveformsSynced`, so exporting again clears a track. Once the repair has
   replaced a track's waveform it appends one `waveform-redrawn` record (its
   own `mode`) listing the tracks, which clears them too; every reader of
-  exports skips those records. The diagnostics' "Long-track waveforms" check
+  exports skips those records. Check files' "Long-track waveforms" check
   (under Analysis integrity) reports the same tracks.
 
 The new waveform comes from the library track the stick's track is, matched
@@ -233,9 +239,9 @@ The current code can propose these repair IDs:
 | --- | --- | --- |
 | `upgrade_export_data_to_strict_parity` | PDB and eDB playlist parity failures, including playlists whose only difference is artwork presence or a track's rating/colour; a USB that has only one of the two databases | Creates a missing PDB or eDB as `initialize_usb` does (see "Missing database" below), merges playlists from both databases (matched by folder path and name), keeps their folders, creating any folder the other database lacks (empty ones too), preserves membership from both sides, rewrites PDB and eDB through the export writers, removes stale duplicate PDB playlist-entry rows, and puts eDB playlists and folders in the PDB's `t07.sort_order` order, numbered 0..n per folder (folders and playlists together) as rekordbox numbers them |
 | `fix_empty_analysis_files` | empty USB analysis files with resolvable source audio | Draws `DAT/EXT/2EX` bundles for the affected analysis directory with the library's analysis pipeline (`analyze_audio_core`, `write_track_bundle`): the waveform at detail resolution over the whole track, the track's PDB/eDB tempo kept with its first beat placed from the audio (a tempo detected when the databases have none), rekordbox's MP3 seek index and, as repairs always have, a FLAC's `PVB2`. The audio is analysed in the one analysis queue (the coordinator's, after whatever is waiting, under its worker budget; paused and cancelled with it). A track whose audio has no known length is reported as failed |
-| `update_app_analysis_files` | tracks whose analysis bundle this app wrote and that is out of date (see "App-written analysis files") | Gives each what it lacks, in one pass: a waveform in place of a coarse or stretched one (from the library's bundle, else drawn from the stick's audio by the analysis pipeline), a bundle of its own when it shares one (the next free `ANLZnnnn` in its hash folder, drawn from its audio with its PDB tempo, with the library track's cues when the library has it, moved by a transcode's offset; its PDB row and eDB `analysisDataFilePath` point there; marked in the Event Log), the `PPTH` naming it, the beat grid in rekordbox's format (rebuilt from the grid it holds, beat times within 1 ms; a grid that isn't one constant tempo is skipped with `usb.repair.beat-grid.skipped`) and an MP3's `PVBR` (as the MP3 seek data has always been built: byte for byte as rekordbox, a file that can't be reproduced exactly skipped with `usb.repair.seek-data.skipped`, remembered, and listed as unsupported in later previews). BPM, beat positions, cues and what players wrote (`PVB2`) are kept. A track that fails is named with `usb.repair.app-analysis.failed`; the others are still done. Re-detected at apply time, so bundles regenerated by `fix_empty_analysis_files` in the same pass are covered. Runs before `fix_bpm_key_mismatch` |
-| `fix_bpm_key_mismatch` | tracks whose eDB `content.bpmx100` or key differs from the PDB `tempo_x100` / key, or whose ANLZ beat-grid tempo (`.DAT`/`.EXT`) differs from the PDB tempo. The automatic diagnosis shows only the database part, as the "BPM/key consistency" check under Analysis Files; the ANLZ files are read only by the repair preview/apply | Rebuilds `PQTZ`/`PQT2` from the PDB tempo and length (the audio file's own length when the PDB has none; with neither, the grid is left alone and a warning names the track) with `apply_analysis_edits_to_anlz` (keeping the bundle's first beat, cues, waveforms and any rekordbox `PSSI`), and sets eDB `bpmx100` and `key_id` from the PDB (key names match sharp/flat-insensitively, as on export). Mismatches are re-detected at apply time, so one pass leaves nothing behind. A track using a bundle that isn't its own (shared, not the owner) is left to `update_app_analysis_files`, which gives it its own: rebuilding the grid for it would break it for the owner, and the next scan would flag the owner |
-| `add_missing_flac_seek_data` | FLAC tracks whose `.EXT` has no `PVB2`. Only the bundles are read for the preview | Parses each FLAC on the USB and appends `PVB2` to the `.EXT`. For long tracks about 98% of its entries match rekordbox's (the rest are one frame later). From 0.7.3 analysis writes the same `PVB2`, so this fix finds only bundles from older app versions or other software. Files that don't parse cleanly are skipped and logged like the MP3 fix |
+| `update_app_analysis_files` | tracks whose analysis bundle this app wrote and that is out of date (see "App-written analysis files") | Gives each what it lacks, in one pass: a waveform in place of a coarse or stretched one (from the library's bundle, else drawn from the stick's audio by the analysis pipeline), a bundle of its own when it shares one (the next free `ANLZnnnn` in its hash folder, drawn from its audio with its PDB tempo, with the library track's cues when the library has it, moved by a transcode's offset; its PDB row and eDB `analysisDataFilePath` point there; marked in the Event Log), the `PPTH` naming it, the beat grid in rekordbox's format (rebuilt from the grid it holds, beat times within 1 ms; a grid that isn't one constant tempo is skipped with `usb.repair.beat-grid.skipped`) and an MP3's `PVBR` (as the MP3 seek data has always been built: byte for byte as rekordbox, a file that can't be reproduced exactly skipped with `usb.repair.seek-data.skipped`, remembered, and listed as unsupported by later file checks). BPM, beat positions, cues and what players wrote (`PVB2`) are kept. A track that fails is named with `usb.repair.app-analysis.failed`; the others are still done. Re-detected at apply time, so bundles regenerated by `fix_empty_analysis_files` in the same pass are covered. Runs before `fix_bpm_key_mismatch` |
+| `fix_bpm_key_mismatch` | tracks whose eDB `content.bpmx100` or key differs from the PDB `tempo_x100` / key, or whose ANLZ beat-grid tempo (`.DAT`/`.EXT`) differs from the PDB tempo. The automatic diagnosis shows only the database part, as the "BPM/key consistency" check under Analysis Files; the ANLZ files are read only by Check files and the repair | Rebuilds `PQTZ`/`PQT2` from the PDB tempo and length (the audio file's own length when the PDB has none; with neither, the grid is left alone and a warning names the track) with `apply_analysis_edits_to_anlz` (keeping the bundle's first beat, cues, waveforms and any rekordbox `PSSI`), and sets eDB `bpmx100` and `key_id` from the PDB (key names match sharp/flat-insensitively, as on export). Mismatches are re-detected at apply time, so one pass leaves nothing behind. A track using a bundle that isn't its own (shared, not the owner) is left to `update_app_analysis_files`, which gives it its own: rebuilding the grid for it would break it for the owner, and the next scan would flag the owner |
+| `add_missing_flac_seek_data` | FLAC tracks whose `.EXT` has no `PVB2`. Only the bundles are read for Check files | Parses each FLAC on the USB and appends `PVB2` to the `.EXT`. For long tracks about 98% of its entries match rekordbox's (the rest are one frame later). From 0.7.3 analysis writes the same `PVB2`, so this fix finds only bundles from older app versions or other software. Files that don't parse cleanly are skipped and logged like the MP3 fix |
 | `repair_pdb_track_string_alignment` / `repair_pdb_album_string_alignment` | `t00` track or `t03` album rows with a long-form string slot (UTF-16 `0x90` or long ASCII `0x40`) that isn't 4-byte aligned: MIPS CDJs freeze or give communication errors while browsing, or (misaligned long ASCII comments) as soon as the track list opens. Shown as the "Track/album string alignment" check under Contents integrity | Re-encodes each row with the same content through the current, aligned encoder and relocates it. One pass leaves nothing flagged. Misaligned artist names go through `repair_pdb_artist_name_layout`. Nothing else rewrites these rows: until the fix is applied, diagnostics keeps the check (and the "Older Pioneer players" line) at FAIL |
 | `repair_pdb_artist_name_layout` | `t02` artist rows whose name isn't where rekordbox puts it: a short ASCII name not at offset 10 (written by app versions before 0.4.1, which put every name at 12), or a UTF-16 name not 4-byte aligned. Shown as the "Artist name layout" check under Contents integrity. CDJs read the ASCII rows fine, but an Engine DJ player's own import of `export.pdb` shows those tracks without an artist | Re-encodes each row with the same id and name (ASCII at 10, UTF-16 at 12) and relocates it within `t02`. One pass leaves nothing flagged |
 | `repair_pdb_header_compatibility_field` | PDB header bytes `0x10..0x14` | Writes only that 4-byte field to the built-in compatibility value `5`. A value rekordbox writes (`1`, `4`) is bookkeeping: no warning, and it is set to `5` only when another repair runs. Any other value warns and is a fix of its own. A local backup snapshot's value is never used |
@@ -250,10 +256,10 @@ The current code can propose these repair IDs:
 | `repair_pdb_t19_template_state` | the PDB has tracks but its `t19` page does not match them and the eDB's `property` row: still the empty-device template (one sealed row, flags `0x24`, `u5=1`, `rowpf=0x0001`; older players show 0 tracks), or a ring whose newest row id is not the track count (an older build always wrote ids `0..1`; older players show 1 track and can hang on a communication error) or whose version or name is not the eDB's (a ring keeps its own date and colour). Shown as a WARN "PDB history page" check in the PDB section (the players show a wrong track count but still work), and in the overview as older players showing 0 or 1 tracks | Rewrites the page as the ring rekordbox keeps for the PDB's track count and the eDB's `property` row (`docs/PDB.md`, "`tt=19` activation") and marks it active (flags `0x34`, `u5=2`). Also points the `t19` sentinel's B-tree at that page, as an export does; touches no other page. A page a player has added rows to is left alone, as is a `t19` with more than one data page (rekordbox's, after a rename). Re-checked at apply time, so a second run is a no-op |
 | `repair_pdb_truncated_table_chain` | a table's declared last page is beyond the physical end of the file (interrupted export left growth pointers ahead of the actual written data) | Points the table's `last`/`empty_candidate` fields back at the real last written page (found by walking the chain to the last page that still holds live rows — a trailing all-zero reserve page linked in by the interrupted write is skipped); does not touch page content. Applied before strict parity, since additive track appends hard-fail while the chain is unreachable |
 | `relink_moved_audio` | a referenced file is missing while the same track sits unindexed under another path (renamed file, moved or re-cased folder) | Pairs missing references with unindexed files of the same audio format by content fingerprint (size + title + artist), else by file name; only one-to-one pairs. Rewrites the PDB track row's path/file name/size in place (same id), updates the eDB `content` row's path, and the bundle's `PPTH`. Applied before the two fixes below, which only see unmatched items |
-| `add_unindexed_audio_playlist` | audio files under `Contents/` not indexed by PDB/eDB (e.g. databases restored from an older backup), matched by exact path like the parity report's indexed-file presence check | Additive export of a USB-only playlist named in the fix's row (`Unindexed` unless changed; an existing playlist of that name is appended to): tags read from each file, BPM/first beat/cues from the file's canonical ANLZ bundle (bundle reused, not rewritten). A file without a bundle is analysed as a new library track is (the analysis pipeline, in the one analysis queue: BPM, first beat, waveform, and the key when its tags have none) and gets one; only a file that can't be analysed is added without. Each track's eDB `dateCreated` and PDB date added are the day of the repair. Written through the export's own path (`write_edb_playlists_in`, then `write_pdb_playlists_in`, into whichever databases the stick has) and recorded in the export log like an export, so its tracks count as this app's. Nothing is copied or deleted |
+| `add_unindexed_audio_playlist` | audio files under `Contents/` not indexed by PDB/eDB (e.g. databases restored from an older backup), matched by exact path like Check files' indexed-file presence check | Additive export of a USB-only playlist named in the fix's row (`Unindexed` unless changed; an existing playlist of that name is appended to): tags read from each file, BPM/first beat/cues from the file's canonical ANLZ bundle (bundle reused, not rewritten). A file without a bundle is analysed as a new library track is (the analysis pipeline, in the one analysis queue: BPM, first beat, waveform, and the key when its tags have none) and gets one; only a file that can't be analysed is added without. Each track's eDB `dateCreated` and PDB date added are the day of the repair. Written through the export's own path (`write_edb_playlists_in`, then `write_pdb_playlists_in`, into whichever databases the stick has) and recorded in the export log like an export, so its tracks count as this app's. Nothing is copied or deleted |
 | `remove_duplicate_audio_copies` | an unindexed audio file under `Contents/` that is a byte-for-byte copy of an indexed file in the same folder (e.g. `Track.mp3` next to the exported `Track-1.mp3`) | Deletes the copy after comparing it with the original again; the indexed track and its playlists, cues and analysis are untouched. These files are taken out of `add_unindexed_audio_playlist`, so the same track is not added twice. Marked destructive |
-| `remove_missing_audio_references` | PDB track rows or eDB `content` rows whose audio file is missing from the USB, by the parity report's presence scan | Removes the eDB `content` rows and their `playlist_content` links, and the PDB playlist entries, track rows and now-unused artwork rows. Paired references are relinked instead; tracks in a history playlist are never removed (see below) |
-| `sync_play_history` | a play history session (`HISTORY NNN`) one database has and the other lacks, or has differently on the tracks both databases have. Both databases' sessions are matched by session id, as USB History does; the PDB's copy wins when it has tracks, else the eDB's | Writes the winning copy to the other database, on both as the earlier fixes left them. Tracks are linked by audio path, never by id, since the two databases number tracks on their own (an eDB session a player wrote with the PDB's track ids is just a differing copy); an entry whose track the other database lacks is left out of that copy and doesn't count as a difference. The eDB gets a new `history` row or its session's `history_content` replaced. The PDB only ever gets sessions appended, as a CDJ writes them: a fresh `t11` page per session and fresh `t12` pages for its entries (`docs/PDB.md`). A session with no track the other database has is not copied. A played track only one database has (played from outside any playlist) is first copied to the other as a track in no playlist, so no session leaves it out. Runs after the fixes that add or remove tracks and before the analysis fixes, whose previews already count the tracks it copies, so those get their analysis and seek data in the same pass. Needs both databases; the rebuild of a missing database runs the same sync |
+| `remove_missing_audio_references` | PDB track rows or eDB `content` rows whose audio file is missing from the USB, by Check files' presence scan | Removes the eDB `content` rows and their `playlist_content` links, and the PDB playlist entries, track rows and now-unused artwork rows. Paired references are relinked instead; tracks in a history playlist are never removed (see below) |
+| `sync_play_history` | a play history session (`HISTORY NNN`) one database has and the other lacks, or has differently on the tracks both databases have. Both databases' sessions are matched by session id, as USB History does; the PDB's copy wins when it has tracks, else the eDB's | Writes the winning copy to the other database, on both as the earlier fixes left them. Tracks are linked by audio path, never by id, since the two databases number tracks on their own (an eDB session a player wrote with the PDB's track ids is just a differing copy); an entry whose track the other database lacks is left out of that copy and doesn't count as a difference. The eDB gets a new `history` row or its session's `history_content` replaced. The PDB only ever gets sessions appended, as a CDJ writes them: a fresh `t11` page per session and fresh `t12` pages for its entries (`docs/PDB.md`). A session with no track the other database has is not copied. A played track only one database has (played from outside any playlist) is first copied to the other as a track in no playlist, so no session leaves it out. Runs after the fixes that add or remove tracks and before the analysis fixes, whose findings already count the tracks it copies, so those get their analysis and seek data in the same pass. Needs both databases; the rebuild of a missing database runs the same sync |
 
 ### rekordbox bookkeeping
 
@@ -264,11 +270,11 @@ carry `bookkeeping: true`:
 - `repair_pdb_stale_sentinel_btree`
 - `repair_pdb_header_compatibility_field`, only when the value is `1` or `4`
 
-Diagnostics report them as Pass, and they are not detected issues. The repair
-still proposes them, so tests can assert that the writer never produces these
-shapes, but the editor neither lists nor counts them, and every apply runs them
-alongside whatever else is applied, detected again on the PDB as the other
-fixes left it.
+Diagnostics report them as Pass, and they are not detected issues. Check files
+still finds them, so tests can assert that the writer never produces these
+shapes, but the health card shows no line for them, and every repair runs them
+alongside the other fixes, detected again on the PDB as the other fixes left
+it.
 
 rekordbox's own page footers and flags are not bookkeeping to normalize: a
 rekordbox page carries whatever transaction last touched it, `0x34` flags occur
@@ -282,9 +288,9 @@ Some findings intentionally do not have automatic repairs:
 
 | Finding | Behavior |
 | --- | --- |
-| USB drive partitioned or formatted unlike [USB_PREPARE.md](USB_PREPARE.md) | reported as unsupported; the app doesn't format drives. Back up the stick, reformat it as that page describes and copy everything back |
+| USB drive partitioned or formatted unlike [USB_PREPARE.md](USB_PREPARE.md) | listed under "Needs your attention"; the app doesn't format drives. Back up the stick, reformat it as that page describes and copy everything back |
 | malformed entries under `PIONEER/USBANLZ` | reported as unsupported; inspect event-log warnings and re-export affected tracks |
-| parity preview unavailable | repair preview continues, but strict parity upgrade is not proposed, unless exactly one database is missing (see "Missing database") |
+| playlist comparison unavailable | the check and the repair continue, but strict parity upgrade is not found, unless exactly one database is missing (see "Missing database") |
 | both the PDB and the eDB missing | nothing to rebuild from; strict parity upgrade is not proposed. Initialize the USB and export again |
 | an MP3/FLAC whose seek index can't be built (e.g. a large zero-filled region in the audio) | skipped by the apply, then reported as unsupported with the reason in the Event Log; a damaged file needs an intact copy |
 | a track in a history playlist (PDB history or eDB `history_content`) whose audio file is missing | reported as unsupported; the track is kept so the play history stays intact. Copy the file back (the Event Log lists the paths) |
@@ -349,9 +355,9 @@ its dictionary rows when they already name the merged value (see
 `docs/USB_EXPORT.md`). A PDB track row that
 has to grow is relocated with every byte the change doesn't touch kept.
 
-The preview runs the same collect, merge and writers with the eDB
-transaction rolled back and the PDB bytes dropped, so its counts (rows
-added and changed on each side) are what the apply writes, before the
+Check files runs the same collect, merge and writers with the eDB
+transaction rolled back and the PDB bytes dropped, so what it finds (rows
+added and changed on each side) is what the repair writes, before the
 structural prerequisites that run first.
 
 Fixes that act on page or row targets (history page shape, table
@@ -455,8 +461,8 @@ When the USB has only one of the two databases, the fix rebuilds the other:
 - Every playlist of the existing database is then merged into it, through
   the same merge and writers as above. The PDB's t19 follows the eDB's
   `property`, as on a first export.
-- The preview offers the fix without counts; nothing is created until it is
-  applied. If the rebuild fails, the created database is removed, and a USB
+- Check files finds the fix without counts; nothing is created until Repair
+  USB runs it. If the rebuild fails, the created database is removed, and a USB
   that had no PDB is never left with an empty one.
 - Play history is not part of parity and isn't copied: the rebuilt
   database starts with empty history.
@@ -478,7 +484,7 @@ Parity diagnostics report differences in the other synced fields (comment,
 ISRC, genre, label, remixer, composer, release year and date, date added,
 bitrate, sample rate, bit depth, file size) only as notes: the "Other track
 field differences (note)" summary row and a per-playlist `field notes N`
-label. They never fail parity, but Preview Fixes offers the strict parity
+label. They never fail parity, but Repair USB runs the strict parity
 repair for a playlist that has them: its merge fills a value one side lacks
 and makes both carry the eDB's otherwise. A 1970-01-01 date added or created
 is no date (see "Merge rules"), so the other side's real date replaces it. The eDB's date added matches when
@@ -523,18 +529,18 @@ after each.
 
 | Area | File |
 | --- | --- |
-| operational diagnostics | `backend/src/service/diagnostics/` (`run.rs` holds the entry points) |
-| strict parity report | `backend/src/service/diagnostics/parity.rs` |
+| the check and its health card | `backend/src/service/diagnostics/` (`run.rs` holds the entry points, `summary.rs` the card) |
+| PDB/eDB playlist comparison | `backend/src/service/diagnostics/parity.rs` |
 | repair catalog and apply flow | `backend/src/service/repair/` (`run.rs` drives one pass) |
 | PDB/eDB field context | `docs/PDB.md`, `docs/eDB.md` |
 
-The `diagnostics` module's PDB reads (integrity checks, parity report) go through the local HDD staging
+The `diagnostics` module's PDB reads (integrity checks, playlist comparison) go through the local HDD staging
 layer described in `docs/USB_EXPORT.md`'s "Local HDD staging" section, same as export. eDB access
 is always staged transparently regardless of caller (`edb::open_edb_from_usb_root`/`open_edb_rw`).
 
 The `repair` module's PDB/eDB reads and writes go through the same staging layer. Both databases are
 staged when the USB is connected (`select_usb`). The PDB detectors (`detect_pdb_*`) take PDB
-bytes, so a diagnostics pass reads the staged PDB once. A `repair_usb_diagnostics` apply request
+bytes, so a diagnostics pass reads the staged PDB once. A `repair_usb_diagnostics` request
 works like this:
 
 1. Read the staged PDB once into memory (`StagedPdb` in `repair/run.rs`). The page-level fixes
@@ -542,7 +548,7 @@ works like this:
 2. Fixes that read or write the staged PDB file themselves (strict parity, the audio and analysis
    fixes) get the current bytes saved there first and read back afterwards. eDB fixes share one
    connection on the staged eDB.
-3. After every selected fix, save the bytes to the staged PDB and write both databases back to the
+3. After every fix, save the bytes to the staged PDB and write both databases back to the
    USB, both or neither (`write_back_both_or_neither`). Both USB copies are first checked for
    changes made since staging. If the eDB write fails after the PDB was written, the PDB the USB
    held before is put back. On failure the staged copies are staged again from the USB, every

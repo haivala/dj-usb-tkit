@@ -54,7 +54,7 @@ The UI invokes backend commands through Tauri. Core command names include:
 - `remove_usb_playlist`
 - `inspect_usb_track`
 - `run_usb_diagnostics`
-- `run_usb_parity_report`
+- `check_usb_files`
 - `repair_usb_diagnostics`
 
 The Tauri host also provides app-shell helpers:

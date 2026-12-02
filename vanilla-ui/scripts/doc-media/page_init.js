@@ -109,6 +109,23 @@
     const id = `pl-import-${source}-${item.id}`;
     const items = byTitles(item.titles);
     playlists.push({ id, name: item.name, tracks: items, imported: true });
+    // Into the library's folder, made as the backend makes it when missing.
+    if (item.folder) {
+      let folder = folders.find((f) => f.name === item.folder);
+      if (!folder) {
+        // The backend's texts, as it words them for the fixture's own folder.
+        const [model] = folders;
+        folder = {
+          ...model,
+          id: `folder-import-${item.folder}`,
+          name: item.folder,
+          deleteConfirmText: model.deleteConfirmText.replace(model.name, item.folder),
+          playlistIds: [],
+        };
+        folders.push(folder);
+      }
+      folder.playlistIds.push(id);
+    }
     return { playlistId: id, name: item.name, added: items.length, indexed: 0, notFound: [], warnings: [] };
   };
   // The backend's question after an import, for each imported-from library
@@ -330,8 +347,25 @@
   const withPlaylists = (response) =>
     response?.ok ? { ...response, data: { ...response.data, ...playlistsState() } } : response;
 
-  const listExternal = (source) =>
-    ok({ items: external[source].map(({ id, name, kind, titles }) => ({ id, name, kind, trackCount: titles.length })) });
+  // A library's lists, and the dialog's tree of its playlists: a list's
+  // `folder` (one level, rekordbox's) is a folder row ticking its playlists.
+  const listExternal = (source) => {
+    const items = external[source];
+    const tree = [];
+    for (const item of items.filter((p) => p.kind === "playlist")) {
+      if (item.folder && !tree.some((row) => row.kind === "folder" && row.name === item.folder)) {
+        const held = items.filter((p) => p.kind === "playlist" && p.folder === item.folder).map((p) => p.id);
+        tree.push({ kind: "folder", id: `rb-folder-${item.folder}`, depth: 0, name: item.folder, playlistIds: held });
+        for (const id of held) tree.push({ kind: "playlist", id, depth: 1, name: "", playlistIds: [] });
+      } else if (!item.folder) {
+        tree.push({ kind: "playlist", id: item.id, depth: 0, name: "", playlistIds: [] });
+      }
+    }
+    return ok({
+      items: items.map(({ id, name, kind, titles }) => ({ id, name, kind, trackCount: titles.length })),
+      tree,
+    });
+  };
 
   // The library's folders (the backend's, each with its playlists' page ids
   // in its order) and the sidebar's tree: the top level newest first, a
@@ -570,6 +604,7 @@
               normalizedRoot: USB_ROOT,
               warnings: [],
               audioFormats: usb ? (opts.audioFormats ? usb.audioFormats.unticked : usb.audioFormats.allTicked).data : null,
+              engineLibrary: usb?.selected.data.engineLibrary ?? null,
               deviceName: { name: "Chiphead" },
               devices: [{ id: "usb-chiphead", rootPath: USB_ROOT }],
               ...playlistsState(),
@@ -577,8 +612,8 @@
           case "run_usb_diagnostics":
             if (!usb) return ok({ overallStatus: "PASS", durationMs: 842, warnings: [], checks: [], ...playlistsState() });
             return ok({ ...(opts.brokenUsb ? usb.brokenDiagnostics : usb.diagnostics).data, ...playlistsState() });
-          case "repair_usb_diagnostics":
-            return ok({ ...usb.repairPreview.data, ...playlistsState() });
+          case "check_usb_files":
+            return ok(usb.filesCheck.data);
           case "fetch_usb_playlists":
             if (!usb) return ok({ items: [], warnings: [], ...playlistsState() });
             return ok({

@@ -19,11 +19,7 @@ export function bindUsbEvents(ctx) {
     pickUsbFolder,
     validateAndSetUsbRoot,
     initializeUsb,
-    runUsbParityReport,
     runUsbDiagnostics,
-    previewUsbRepairs,
-    applyUsbRepairs,
-    showDiagReportView,
     exportHistoryTracklist,
     tracklistExportDialog,
     syncUsbPlayerMenuEditorControls,
@@ -123,28 +119,12 @@ export function bindUsbEvents(ctx) {
     initializeUsb().catch(catchErr(emitStatus));
   });
 
-  el.runUsbParityBtn.addEventListener("click", () => {
-    runUsbParityReport().catch(catchErr(emitStatus));
-  });
-
   el.reDiagnoseBtn.addEventListener("click", () => {
     runUsbDiagnostics({ openReport: true }).catch(catchErr(emitStatus));
   });
 
-  el.previewRepairsBtn.addEventListener("click", () => {
-    previewUsbRepairs().catch(catchErr(emitStatus));
-  });
-
   el.usbBackupsBtn.addEventListener("click", () => {
     ctx.switchView("backups").catch(catchErr(emitStatus));
-  });
-
-  el.applyRepairsBtn.addEventListener("click", () => {
-    applyUsbRepairs().catch(catchErr(emitStatus));
-  });
-
-  el.diagBackToReportBtn.addEventListener("click", () => {
-    showDiagReportView();
   });
 
   el.exportHistoryTracklistBtn.addEventListener("click", () => {

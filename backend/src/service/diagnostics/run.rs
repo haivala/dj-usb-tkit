@@ -1,8 +1,10 @@
-//! The diagnostics and parity report entry points.
+//! The USB check: what USB select runs. It reads the staged databases, the
+//! drive layout and the Engine DJ library, never the audio or analysis
+//! files (Check files does, `service::repair`).
 
 use super::*;
 use crate::i18n::tr;
-use crate::service::usb::staging::{DbKind, UsbDatabases, UsbDatabasesExt};
+use crate::service::usb::staging::{UsbDatabases, UsbDatabasesExt};
 
 impl BackendService {
     pub fn run_usb_diagnostics(
@@ -21,6 +23,7 @@ impl BackendService {
         F: crate::progress::ProgressFn,
     {
         self.run_usb_diagnostics_with_progress_impl(req, None, None, on_progress)
+            .map(|(data, _)| data)
     }
 
     /// Same as `run_usb_diagnostics_with_progress`, but lets a caller that
@@ -30,14 +33,15 @@ impl BackendService {
     /// paying the USB stat/copy/key-negotiation cost separately. Passing
     /// `None` for either opens/stages it internally exactly as before. The
     /// PDB's parse comes from `parsed_staged_pdb`, so a caller that reads the
-    /// same staged PDB afterwards gets the same parse.
+    /// same staged PDB afterwards gets the same parse. Also returns the
+    /// findings, for Check files and the repair to add theirs to.
     pub(crate) fn run_usb_diagnostics_with_progress_impl<F>(
         &self,
         req: RunUsbDiagnosticsRequest,
         edb_conn: Option<&rusqlite::Connection>,
         staged_pdb_path: Option<&std::path::Path>,
         mut on_progress: F,
-    ) -> BackendResult<RunUsbDiagnosticsData>
+    ) -> BackendResult<(RunUsbDiagnosticsData, Findings)>
     where
         F: crate::progress::ProgressFn,
     {
@@ -202,6 +206,9 @@ impl BackendService {
             }
             _ => 0,
         };
+        let mut artist_layout_rows = 0usize;
+        let mut bpm_key_mismatches = 0usize;
+        let mut shared_analysis_tracks = 0usize;
         let pdb_only_count = pdb_indexed_paths.difference(&edb_indexed_paths).count();
         let edb_only_count = edb_indexed_paths.difference(&pdb_indexed_paths).count();
         let mut contents_integrity = diagnose_contents_integrity_db_only(
@@ -257,6 +264,7 @@ impl BackendService {
 
             // Artist rows with a short ASCII name at 12 instead of rekordbox's 10: CDJs read
             // them fine, but an Engine DJ player's own import of export.pdb shows no artist.
+            artist_layout_rows = artist_layout.len();
             let (status, detail) = if artist_layout.is_empty() {
                 (DiagStatus::Pass, tr::diagnostics_check_artist_layout_ok())
             } else {
@@ -304,6 +312,7 @@ impl BackendService {
             // Database-only: the ANLZ beat grids are compared by the repair
             // preview, which scans the analysis files anyway.
             let mismatches = detect_bpm_key_mismatches(&usb_root, parsed, conn, false, None);
+            bpm_key_mismatches = mismatches.len();
             let (status, detail) = if mismatches.is_empty() {
                 (DiagStatus::Pass, tr::diagnostics_check_bpm_key_ok())
             } else {
@@ -334,6 +343,7 @@ impl BackendService {
             // bundle. The repair preview also reads each bundle's PPTH.
             let shared = scan_analysis_ownership(&usb_root, parsed, None, false).shared;
             let shared_tracks = shared.iter().map(|b| b.track_ids.len()).sum::<usize>();
+            shared_analysis_tracks = shared_tracks;
             for bundle in &shared {
                 let tracks = bundle
                     .track_ids
@@ -371,57 +381,6 @@ impl BackendService {
             };
             analysis_integrity.checks.push(shared_check);
             note_stage("shared analysis check");
-            let beat_grids = if has_pdb {
-                self.outdated_beat_grids(&usb_root, &pdb_path, parsed)
-            } else {
-                std::sync::Arc::new(detect_outdated_beat_grids(&usb_root, parsed))
-            };
-            let (beat_grid_status, beat_grid_detail) =
-                diagnose_beat_grid_format(beat_grids.as_deref());
-            note_stage("beat grid check");
-            // The window says how many; the Event Log names each track.
-            for grid in beat_grids.as_deref().into_iter().flatten() {
-                raw_warnings.push(logging::log_text(
-                    Level::Warn,
-                    "usb-diagnostics",
-                    "usb.diagnostics.beat-grid-format",
-                    &tr::diagnostics_warning_beat_grid_outdated(&grid.track_path),
-                ));
-            }
-            let beat_grid_warns = matches!(beat_grid_status, DiagStatus::Warn);
-            let beat_grid_check = DiagCheck::new(
-                tr::diagnostics_check_beat_grid(),
-                beat_grid_status,
-                beat_grid_detail,
-            );
-            analysis_integrity.checks.push(if beat_grid_warns {
-                beat_grid_check.with_link("event-log")
-            } else {
-                beat_grid_check
-            });
-            let stretched = self
-                .tracks_with_maybe_stretched_waveforms(&usb_root, parsed)
-                .unwrap_or_default();
-            let (long_status, long_detail) = diagnose_long_track_waveforms(&stretched);
-            for row in &stretched {
-                raw_warnings.push(logging::log_text(
-                    Level::Warn,
-                    "usb-diagnostics",
-                    "usb.diagnostics.long-track-waveforms",
-                    &tr::diagnostics_warning_long_waveform(&row.track_file_path),
-                ));
-            }
-            let long_check = DiagCheck::new(
-                tr::diagnostics_check_long_waveforms(),
-                long_status,
-                long_detail,
-            );
-            analysis_integrity.checks.push(if stretched.is_empty() {
-                long_check
-            } else {
-                long_check.with_link("event-log")
-            });
-            note_stage("long-track waveform check");
             analysis_integrity.status = DiagStatus::worst_of(
                 &analysis_integrity
                     .checks
@@ -432,44 +391,85 @@ impl BackendService {
         }
         note_stage("analysis integrity");
 
-        // --- 5. Playlist Resolution ---
+        // --- 5. Playlists: the two databases compared ---
         on_progress(
             85,
             100,
-            &tr::diagnostics_progress_checking_playlist_resolution().render(),
+            &tr::diagnostics_progress_comparing_playlist_sources().render(),
         );
-        let (playlist_resolution, playlist_details) =
-            diagnose_playlist_resolution_with_edb_internal(
-                catalog,
-                // Without a PDB the playlists come from the eDB: nothing to compare them to.
-                edb_playlist_tracks.as_ref().filter(|_| has_pdb),
-                |done, total, message| {
-                    let pct = if total == 0 {
-                        98
-                    } else {
-                        85 + ((done * 13) / total.max(1)).min(13)
-                    };
-                    on_progress(pct, 100, message);
+        // Only with both databases: one alone has nothing to compare, and the
+        // missing one is its own finding. An eDB without playlists compares
+        // as one: the PDB's playlists are missing from it.
+        let edb_playlists = edb_library
+            .as_deref()
+            .filter(|_| has_pdb)
+            .map(|library| library.resolved_playlists(&usb_root));
+        let mut rating_colour_mismatches = 0usize;
+        let (playlist_resolution, playlist_details) = match catalog {
+            None => (
+                DiagSection {
+                    key: "",
+                    title: "Playlists".to_string(),
+                    status: DiagStatus::Fail,
+                    checks: vec![DiagCheck::new(
+                        tr::diagnostics_check_playlist_data(),
+                        DiagStatus::Fail,
+                        tr::diagnostics_check_no_pdb_data(),
+                    )],
+                    counts: None,
                 },
-            );
-        raw_warnings.extend(playlist_resolution_warnings(&playlist_details));
-        note_stage("playlist resolution");
+                Vec::new(),
+            ),
+            Some(parsed) => {
+                let no_playlists = HashMap::new();
+                let (edb_map, rating_colour, field_notes) = match (edb_playlists.as_ref(), conn) {
+                    (Some(playlists), Some(conn)) => (
+                        playlists,
+                        compare_rating_colour(conn, parsed, playlists),
+                        compare_note_fields(conn, parsed, playlists),
+                    ),
+                    _ => (
+                        &no_playlists,
+                        RatingColourParity::default(),
+                        FieldNoteParity::default(),
+                    ),
+                };
+                let (mut checks, _, mut details, _) =
+                    build_usb_parity_comparison(parsed, edb_map, &rating_colour, &field_notes);
+                if edb_playlists.is_none() {
+                    // Resolution alone: a PDB-only check.
+                    checks = playlist_resolution_checks(&details);
+                    for detail in &mut details {
+                        detail.status = if detail.resolved_pdb_entries < detail.pdb_entries {
+                            DiagStatus::Fail
+                        } else {
+                            DiagStatus::Pass
+                        };
+                    }
+                }
+                rating_colour_mismatches = rating_colour.mismatched_tracks;
+                let status =
+                    DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
+                (
+                    DiagSection {
+                        key: "",
+                        title: "Playlists".to_string(),
+                        status,
+                        checks,
+                        counts: None,
+                    },
+                    details,
+                )
+            }
+        };
+        raw_warnings.extend(playlist_comparison_warnings(
+            &playlist_details,
+            edb_playlists.is_some(),
+        ));
+        note_stage("compare playlists");
 
         let engine_library_section = Some(self.engine_library_section(&usb_root));
         let drive_section = drive_layout_section(&usb_root, &mut raw_warnings);
-        let overall_status = DiagStatus::worst_of(&[
-            drive_section
-                .as_ref()
-                .map_or(&DiagStatus::Pass, |section| &section.status),
-            &pdb_integrity.status,
-            &edb_access.status,
-            &contents_integrity.status,
-            &analysis_integrity.status,
-            &playlist_resolution.status,
-            engine_library_section
-                .as_ref()
-                .map_or(&DiagStatus::Pass, |section| &section.status),
-        ]);
 
         let cdj_counter_snapshot = parsed_pdb.and_then(|parsed| {
             compute_player_counter_snapshot(
@@ -481,6 +481,35 @@ impl BackendService {
         let cdj_counter_section = cdj_counter_snapshot
             .as_ref()
             .map(player_counter_snapshot_section);
+
+        let findings = check_findings(&CheckFacts {
+            has_pdb,
+            has_edb,
+            drive: drive_section.as_ref(),
+            engine: engine_library_section.as_ref(),
+            stages: [
+                &pdb_integrity,
+                &edb_access,
+                &contents_integrity,
+                &analysis_integrity,
+                &playlist_resolution,
+            ],
+            playlist_details: &playlist_details,
+            compared: edb_playlists.is_some(),
+            tracks_one_db: pdb_only_count + if has_pdb { edb_only_count } else { 0 },
+            artist_layout_rows,
+            bpm_key_mismatches,
+            shared_analysis_tracks,
+            tracks_without_analysis: parsed_pdb.map_or(0, |parsed| {
+                parsed
+                    .tracks
+                    .iter()
+                    .filter(|t| normalize_analysis_path_for_identity(&t.anlz_path).is_empty())
+                    .count()
+            }),
+            rating_colour_mismatches,
+        });
+
         let mut display_sources: Vec<_> =
             drive_section.iter().map(|s| (s, DISPLAY_DRIVE)).collect();
         display_sources.extend([
@@ -493,254 +522,37 @@ impl BackendService {
         display_sources.extend(engine_library_section.iter().map(|s| (s, DISPLAY_ENGINE)));
         display_sources.extend(cdj_counter_section.iter().map(|s| (s, DISPLAY_LOW_LEVEL)));
         let section_groups = regroup_sections(&DISPLAY_LAYOUT, &display_sources);
-        let overview = diagnostics_overview(
-            &section_groups,
-            &OverviewFacts {
-                edb_file_present: has_edb,
-                pdb_tracks: parsed_pdb.map_or(0, |p| p.tracks.len()),
-                edb_tracks: edb_indexed_paths.len(),
-                pdb_only_tracks: pdb_only_count,
-                edb_only_tracks: if has_pdb { edb_only_count } else { 0 },
-                playlists: playlist_details.len(),
-                playlist_entries: playlist_details.iter().map(|p| p.total_entries).sum(),
-                resolved_playlist_entries: playlist_details
-                    .iter()
-                    .map(|p| p.resolved_entries)
-                    .sum(),
-            },
-        );
-        let duration_ms = start.elapsed().as_millis() as u64;
-        let status_label = match overall_status {
-            DiagStatus::Pass => tr::diagnostics_status_pass(),
-            DiagStatus::Warn => tr::diagnostics_status_warn(),
-            DiagStatus::Fail => tr::diagnostics_status_fail(),
-        }
-        .render();
-        let health_text = match overall_status {
-            DiagStatus::Pass => crate::i18n::tr::diagnostics_health_good(),
-            DiagStatus::Warn => crate::i18n::tr::diagnostics_health_warnings(),
-            DiagStatus::Fail => crate::i18n::tr::diagnostics_health_issues(),
-        }
-        .render();
-        let data = RunUsbDiagnosticsData {
-            overall_status,
-            overview,
-            section_groups,
-            pdb_integrity,
-            edb_access,
-            contents_integrity,
-            analysis_integrity,
-            playlist_resolution,
-            playlist_details,
-            cdj_counter_snapshot,
-            cdj_counter_section,
-            engine_library_section,
-            warnings: raw_warnings,
-            duration_ms,
-            status_text: crate::i18n::tr::diagnostics_complete(duration_ms).render(),
-            duration_text: crate::i18n::tr::diagnostics_duration(duration_ms).render(),
-            status_label,
-            health_text,
-        };
-        Ok(data)
-    }
-
-    pub fn run_usb_parity_report(
-        &self,
-        req: RunUsbParityReportRequest,
-    ) -> BackendResult<RunUsbParityReportData> {
-        self.run_usb_parity_report_with_progress(req, |_, _, _| {})
-    }
-
-    pub fn run_usb_parity_report_with_progress<F>(
-        &self,
-        req: RunUsbParityReportRequest,
-        on_progress: F,
-    ) -> BackendResult<RunUsbParityReportData>
-    where
-        F: crate::progress::ProgressFn,
-    {
-        self.run_usb_parity_report_with_progress_impl(req, None, None, on_progress)
-    }
-
-    /// Same as `run_usb_parity_report_with_progress`, but lets a caller that
-    /// already has an open eDB connection and/or a locally-staged PDB path
-    /// share them instead of each paying the USB stat/copy/key-negotiation
-    /// cost separately; the parse is `parsed_staged_pdb`'s. See
-    /// `run_usb_diagnostics_with_progress_impl`.
-    pub(crate) fn run_usb_parity_report_with_progress_impl<F>(
-        &self,
-        req: RunUsbParityReportRequest,
-        edb_conn: Option<&rusqlite::Connection>,
-        staged_pdb_path: Option<&std::path::Path>,
-        mut on_progress: F,
-    ) -> BackendResult<RunUsbParityReportData>
-    where
-        F: crate::progress::ProgressFn,
-    {
-        const SLOW_USB_STAGE_MS: u128 = 3_000;
-        let start = std::time::Instant::now();
-        let mut stage_started = std::time::Instant::now();
-        let mut note_stage = |name: &str| {
-            crate::service::usb::log_stage_timing(
-                "usb-diagnostics",
-                name,
-                &mut stage_started,
-                SLOW_USB_STAGE_MS,
-            );
-        };
-        on_progress(2, 100, &tr::usb_progress_resolving_root().render());
-        let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
-        logging::debug(
-            "usb-diagnostics",
-            format!("USB root: {}", usb_root.display()),
-        );
-        let mut raw_warnings = Vec::<WarningEntry>::new();
-        note_stage("resolve usb root");
-
-        // A stick with one database has nothing to compare: it's reported
-        // as missing the other, the finding the strict parity repair fixes.
-        let databases = UsbDatabases::of(&usb_root)?;
-        if let Some(missing) = databases.missing() {
-            let duration_ms = start.elapsed().as_millis() as u64;
-            let label = match missing {
-                DbKind::Pdb => tr::diagnostics_check_pdb_exists(),
-                DbKind::Edb => tr::diagnostics_check_edb(),
-            };
-            let checks = vec![DiagCheck::new(
-                label,
-                DiagStatus::Fail,
-                tr::diagnostics_check_edb_missing(),
-            )];
-            return Ok(RunUsbParityReportData {
-                overall_status: DiagStatus::Fail,
-                overview: missing_database_parity_overview(missing),
-                section_groups: parity_section_groups(&checks),
-                checks,
-                summary_rows: Vec::new(),
-                playlist_details: Vec::new(),
+        let sections_status = DiagStatus::worst_of(&[
+            drive_section
+                .as_ref()
+                .map_or(&DiagStatus::Pass, |section| &section.status),
+            &pdb_integrity.status,
+            &edb_access.status,
+            &contents_integrity.status,
+            &analysis_integrity.status,
+            &playlist_resolution.status,
+            engine_library_section
+                .as_ref()
+                .map_or(&DiagStatus::Pass, |section| &section.status),
+        ]);
+        let data = usb_check_data(
+            UsbCheckParts {
+                section_groups,
+                pdb_integrity,
+                edb_access,
+                contents_integrity,
+                analysis_integrity,
+                playlist_resolution,
+                playlist_details,
+                cdj_counter_snapshot,
+                cdj_counter_section,
+                engine_library_section,
                 warnings: raw_warnings,
-                duration_ms,
-                status_text: crate::i18n::tr::parity_complete(duration_ms).render(),
-                duration_text: crate::i18n::tr::diagnostics_duration(duration_ms).render(),
-                status_label: crate::i18n::tr::parity_status_label(tr::diagnostics_status_fail())
-                    .render(),
-            });
-        }
-
-        on_progress(20, 100, &tr::usb_progress_parsing_pdb().render());
-        let pdb_path = match staged_pdb_path {
-            Some(p) => p.to_path_buf(),
-            None => databases.require_pdb()?.to_path_buf(),
-        };
-        let staged = self.parsed_staged_pdb(&pdb_path)?;
-        let parsed = &*staged.parsed;
-        for message in &parsed.warnings {
-            logging::debug("usb-diagnostics", message);
-        }
-        note_stage("parse PDB");
-
-        on_progress(45, 100, &tr::usb_progress_reading_edb().render());
-        let owned_edb_conn: Option<rusqlite::Connection> = if edb_conn.is_some() {
-            None
-        } else {
-            open_edb_from_usb_root(&usb_root, &mut raw_warnings)
-        };
-        let conn: Option<&rusqlite::Connection> = edb_conn.or(owned_edb_conn.as_ref());
-        let Some(conn) = conn else {
-            return Err(BackendError::Internal(
-                "parity report requires readable eDB playlist data".to_string(),
-            ));
-        };
-        let edb_playlists = self
-            .staged_edb(&usb_root, Some(conn), &mut raw_warnings)
-            .map(|library| library.resolved_playlists(&usb_root))
-            .filter(|playlists| !playlists.is_empty());
-        let edb_playlists = edb_playlists.as_ref().ok_or_else(|| {
-            BackendError::Internal("parity report requires readable eDB playlist data".to_string())
-        })?;
-        let rating_colour = compare_rating_colour(conn, parsed, edb_playlists);
-        let field_notes = compare_note_fields(conn, parsed, edb_playlists);
-        note_stage("read eDB");
-
-        on_progress(
-            58,
-            100,
-            &tr::diagnostics_progress_checking_audio_files().render(),
-        );
-        let edb_audio_paths = collect_edb_audio_paths(conn);
-        let presence = scan_audio_presence(&usb_root, parsed, &edb_audio_paths);
-        for path in &presence.missing {
-            raw_warnings.push(logging::log_text(
-                Level::Warn,
-                "usb-diagnostics",
-                "usb.diagnostics.missing-indexed-audio",
-                &tr::diagnostics_warning_missing_audio(path),
-            ));
-        }
-        for path in &presence.unindexed {
-            raw_warnings.push(logging::log_text(
-                Level::Warn,
-                "usb-diagnostics",
-                "usb.diagnostics.unindexed-audio",
-                &tr::diagnostics_warning_unindexed_audio(path),
-            ));
-        }
-        let strict_raw_coverage = evaluate_strict_raw_coverage_parity(
-            presence.missing.len(),
-            presence.unindexed.len(),
-            presence.indexed_count,
-        );
-        note_stage("strict raw coverage check");
-
-        on_progress(
-            70,
-            100,
-            &tr::diagnostics_progress_comparing_playlist_sources().render(),
-        );
-        let (checks, summary_rows, playlist_details, overall_status) = build_usb_parity_comparison(
-            parsed,
-            edb_playlists,
-            &rating_colour,
-            &field_notes,
-            Some(strict_raw_coverage.clone()),
-        );
-        let section_groups = parity_section_groups(&checks);
-        let overview = parity_overview(
-            &section_groups,
-            &ParityTotals {
-                rating_colour_mismatches: rating_colour.mismatched_tracks,
-                ..ParityTotals::from_details(&playlist_details)
             },
-            playlist_details.len(),
-            Some(&strict_raw_coverage),
+            sections_status,
+            &findings,
+            start.elapsed().as_millis() as u64,
         );
-        note_stage("compare playlist sources");
-
-        on_progress(
-            95,
-            100,
-            &tr::diagnostics_progress_finalizing_parity_report().render(),
-        );
-        note_stage("finalize");
-        let duration_ms = start.elapsed().as_millis() as u64;
-        let status_label = crate::i18n::tr::parity_status_label(match overall_status {
-            DiagStatus::Pass => tr::diagnostics_status_pass(),
-            DiagStatus::Warn => tr::diagnostics_status_warn(),
-            DiagStatus::Fail => tr::diagnostics_status_fail(),
-        });
-        Ok(RunUsbParityReportData {
-            overall_status,
-            overview,
-            section_groups,
-            checks,
-            summary_rows,
-            playlist_details,
-            warnings: raw_warnings,
-            duration_ms,
-            status_text: crate::i18n::tr::parity_complete(duration_ms).render(),
-            duration_text: crate::i18n::tr::diagnostics_duration(duration_ms).render(),
-            status_label: status_label.render(),
-        })
+        Ok((data, findings))
     }
 }

@@ -2226,34 +2226,35 @@ pub(crate) fn decode_for_detection(
     let mut beat_tracker: Option<WindowTracker> = None;
     let mut previous_low = 0.0f32;
     let mut meter = LoudnessMeter::default();
-    let sample_rate = decode_audio_mono_chunks_metered(path, Some(&mut meter), &mut |chunk, rate| {
-        let expected = duration_ms.saturating_mul(u64::from(rate)) / 1000;
-        let window = KEY_WINDOW_SECS * rate as usize;
-        let ring = ring.get_or_insert_with(|| SampleRing::new(window));
-        let tracker =
-            tracker.get_or_insert_with(|| WindowTracker::new(expected as usize, bins, window));
-        let beat_window = BEAT_PIECE_SECS * rate as usize;
-        let beat_ring = beat_ring.get_or_insert_with(|| SampleRing::new(beat_window));
-        let beat_tracker = beat_tracker
-            .get_or_insert_with(|| WindowTracker::new(expected as usize, bins, beat_window));
-        let waveform =
-            waveform.get_or_insert_with(|| WaveformAccumulator::new(bins, expected as usize, rate));
-        onsets.push(chunk);
-        waveform.push_with(chunk, |sample, levels| {
-            ring.push(sample);
-            beat_ring.push(sample);
-            total += 1;
-            if let Some((raw_low, raw_mid)) = levels {
-                tracker.push(raw_mid, total, ring);
-                let rise = (raw_low - previous_low).max(0.0);
-                previous_low = raw_low;
-                if total <= expected as usize / 2 {
-                    beat_tracker.push(rise, total, beat_ring);
+    let sample_rate =
+        decode_audio_mono_chunks_metered(path, Some(&mut meter), &mut |chunk, rate| {
+            let expected = duration_ms.saturating_mul(u64::from(rate)) / 1000;
+            let window = KEY_WINDOW_SECS * rate as usize;
+            let ring = ring.get_or_insert_with(|| SampleRing::new(window));
+            let tracker =
+                tracker.get_or_insert_with(|| WindowTracker::new(expected as usize, bins, window));
+            let beat_window = BEAT_PIECE_SECS * rate as usize;
+            let beat_ring = beat_ring.get_or_insert_with(|| SampleRing::new(beat_window));
+            let beat_tracker = beat_tracker
+                .get_or_insert_with(|| WindowTracker::new(expected as usize, bins, beat_window));
+            let waveform = waveform
+                .get_or_insert_with(|| WaveformAccumulator::new(bins, expected as usize, rate));
+            onsets.push(chunk);
+            waveform.push_with(chunk, |sample, levels| {
+                ring.push(sample);
+                beat_ring.push(sample);
+                total += 1;
+                if let Some((raw_low, raw_mid)) = levels {
+                    tracker.push(raw_mid, total, ring);
+                    let rise = (raw_low - previous_low).max(0.0);
+                    previous_low = raw_low;
+                    if total <= expected as usize / 2 {
+                        beat_tracker.push(rise, total, beat_ring);
+                    }
                 }
-            }
-        });
-        true
-    })?;
+            });
+            true
+        })?;
     let ring = ring.unwrap_or_else(|| SampleRing::new(0));
     let tracker = tracker.unwrap_or_else(|| WindowTracker::new(1, 1, 1));
     let beat_tracker = beat_tracker.unwrap_or_else(|| WindowTracker::new(1, 1, 1));

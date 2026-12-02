@@ -114,20 +114,8 @@ pub struct DiagSection {
     pub counts: Option<DiagCountsSummary>,
 }
 
-/// One plain-language row of the diagnostics overview. `status: None` means
-/// not applicable (e.g. Engine DJ library not set up).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagOverviewItem {
-    pub title: String,
-    pub status: Option<DiagStatus>,
-    pub detail: String,
-    /// A button the row offers for what it reports.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub action: Option<DiagOverviewAction>,
-}
-
-/// A row's button: `id` is the command the frontend runs, `label` its text.
+/// A health-card note's button: `id` is the command the frontend runs,
+/// `label` its text.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagOverviewAction {
@@ -145,31 +133,11 @@ pub struct DiagSectionGroup {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PlaylistDiagEntry {
-    pub name: String,
-    pub total_entries: usize,
-    pub resolved_entries: usize,
-    pub resolution_rate: f64,
-    pub status: DiagStatus,
-    #[serde(default)]
-    pub pdb_entries: usize,
-    #[serde(default)]
-    pub edb_entries: usize,
-    #[serde(default)]
-    pub matched_entries: usize,
-    #[serde(default)]
-    pub pdb_match_rate: f64,
-    #[serde(default)]
-    pub edb_match_rate: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RunUsbDiagnosticsData {
     pub overall_status: DiagStatus,
-    /// Plain-language summary the desktop UI shows first
-    /// (`service::diagnostics::diagnostics_overview`).
-    pub overview: Vec<DiagOverviewItem>,
+    /// What the user sees first: the verdict, the symptom lines and which
+    /// buttons show (`service::diagnostics::usb_health_summary`).
+    pub summary: UsbHealthSummary,
     /// The technical report: the stage sections below regrouped into display
     /// order (`service::diagnostics::regroup_sections`).
     pub section_groups: Vec<DiagSectionGroup>,
@@ -185,7 +153,10 @@ pub struct RunUsbDiagnosticsData {
     pub analysis_integrity: DiagSection,
     #[serde(skip_serializing)]
     pub playlist_resolution: DiagSection,
-    pub playlist_details: Vec<PlaylistDiagEntry>,
+    /// The per-playlist comparison of the two databases, for the playlist
+    /// table under Technical details. Empty when one database is missing or
+    /// unreadable.
+    pub playlist_details: Vec<UsbParityPlaylistDetail>,
     /// Raw player-counter table signals -- consumed by the `run_usb_diagnostics`
     /// CLI debug tool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +167,15 @@ pub struct RunUsbDiagnosticsData {
     /// The Engine DJ library by the stick's setting (`engine_library_section`).
     #[serde(default, skip_serializing)]
     pub engine_library_section: Option<DiagSection>,
+    /// After Check files (or a repair's check): every fix Repair USB would
+    /// run, and what it can't fix. Backend-only (CLI tool, tests); the UI
+    /// gets them as the summary's lines and a Technical details section.
+    #[serde(default, skip_serializing)]
+    pub found_fixes: Vec<RepairFixProposal>,
+    #[serde(default, skip_serializing)]
+    pub unsupported_items: Vec<RepairUnsupportedItem>,
+    #[serde(default, skip_serializing)]
+    pub detected_issues: Vec<String>,
     pub warnings: Vec<WarningEntry>,
     pub duration_ms: u64,
     /// The status line after the run.
@@ -260,13 +240,6 @@ pub struct PlayerPageSignal {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RunUsbParityReportRequest {
-    #[serde(default)]
-    pub usb_root: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct UsbParityPlaylistDetail {
     pub name: String,
     pub pdb_tracks: usize,
@@ -323,42 +296,16 @@ pub struct UsbParityPlaylistDetail {
     pub sample_only_in_edb: Vec<String>,
     #[serde(default)]
     pub sample_metadata_mismatches: Vec<String>,
+    /// PDB playlist entries, and those whose track row exists (resolution).
+    #[serde(default)]
+    pub pdb_entries: usize,
+    #[serde(default)]
+    pub resolved_pdb_entries: usize,
     pub status: DiagStatus,
-    /// Short human-readable badges for the parity table's "Issues" column
-    /// (e.g. `"+PDB 3"`, `"order mismatch"`). Built backend-side from the
-    /// counters above so the frontend renders them verbatim.
+    /// The playlist table's matched column: "118 (98%)", the percentage of
+    /// the larger side.
     #[serde(default)]
-    pub issue_labels: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RunUsbParityReportData {
-    pub overall_status: DiagStatus,
-    /// Plain-language summary the desktop UI shows first
-    /// (`service::diagnostics::parity_overview`).
-    pub overview: Vec<DiagOverviewItem>,
-    /// The technical report: `checks` regrouped into columns
-    /// (`service::diagnostics::parity_section_groups`).
-    pub section_groups: Vec<DiagSectionGroup>,
-    // Flat check list and per-category counts. Backend-only (CLI tools,
-    // tests); the UI gets the same checks through `section_groups`.
-    #[serde(skip_serializing)]
-    pub checks: Vec<DiagCheck>,
-    #[serde(default, skip_serializing)]
-    pub summary_rows: Vec<DiagSummaryRow>,
-    pub playlist_details: Vec<UsbParityPlaylistDetail>,
-    pub warnings: Vec<WarningEntry>,
-    pub duration_ms: u64,
-    /// The status line after the run.
-    #[serde(default)]
-    pub status_text: String,
-    /// "Completed in 370ms", in the report's header.
-    #[serde(default)]
-    pub duration_text: String,
-    /// "Parity PASS", on its badge.
-    #[serde(default)]
-    pub status_label: String,
+    pub matched_text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -366,14 +313,89 @@ pub struct RunUsbParityReportData {
 pub struct RepairUsbDiagnosticsRequest {
     #[serde(default)]
     pub usb_root: Option<String>,
+    /// The name for the playlist that unlisted audio files go into, from the
+    /// name dialog. Without it, a USB with unlisted audio repairs nothing and
+    /// the result's `name_needed` asks for it; blank uses the default.
     #[serde(default)]
-    pub apply: bool,
+    pub unindexed_playlist_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckUsbFilesRequest {
     #[serde(default)]
-    pub selected_fix_ids: Vec<String>,
-    /// A name typed into a row's `name_input`, by fix id. A fix whose name
-    /// is missing or blank uses the row's default.
+    pub usb_root: Option<String>,
+}
+
+/// What the USB health card says, decided backend-side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum UsbVerdict {
+    /// Nothing Repair USB would change and nothing for the user to do.
+    Ready,
+    /// Repair USB fixes everything found.
+    NeedsRepair,
+    /// Something Repair USB can't fix; `attention` says what to do.
+    NeedsAttention,
+}
+
+/// A line under the symptoms that offers its own button (the Engine DJ
+/// library being behind).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbHealthNote {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<DiagOverviewAction>,
+}
+
+/// The USB health card's content: one headline, what the user will notice
+/// at the player, and which buttons show.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbHealthSummary {
+    pub verdict: UsbVerdict,
+    /// "This USB needs repair".
+    pub headline: String,
+    /// One sentence on the main consequence, under the headline.
     #[serde(default)]
-    pub fix_names: std::collections::HashMap<String, String>,
+    pub consequence: Option<String>,
+    /// What the user will notice at the player, one finding per line.
+    pub symptoms: Vec<String>,
+    /// What Repair USB can't fix, as instructions.
+    pub attention: Vec<String>,
+    pub notes: Vec<UsbHealthNote>,
+    /// After a repair: what it changed, in the symptoms' words, with
+    /// deletions named. Empty otherwise.
+    #[serde(default)]
+    pub repaired: Vec<String>,
+    /// After a repair: what it tried and couldn't do.
+    #[serde(default)]
+    pub repair_failed: Vec<String>,
+    /// Repair USB is offered (there is something it fixes).
+    pub show_repair: bool,
+    /// Under the Repair USB button, when it's offered.
+    pub repair_hint: Option<String>,
+    /// Check files has read the stick's audio and analysis files for this
+    /// result, so its findings are in the lines above.
+    pub files_checked: bool,
+    /// The "haven't been checked" block, when `files_checked` is false: its
+    /// sentence and what Check files looks for.
+    #[serde(default)]
+    pub unchecked_text: Option<String>,
+    #[serde(default)]
+    pub unchecked_items: Vec<String>,
+}
+
+/// Repair USB stopped before writing anything: the USB has audio files no
+/// player lists, and the playlist they go into needs a name.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairNameNeeded {
+    pub count: usize,
+    pub default_name: String,
+    /// Why the dialog asks, with the count.
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -392,82 +414,22 @@ pub struct RepairFixProposal {
     pub id: String,
     pub title: String,
     pub description: String,
-    pub supported: bool,
     pub destructive: bool,
     pub estimated_writes: usize,
     pub estimated_deletes: usize,
-    /// Structural-prerequisite fixes that must run before a strict-parity
-    /// upgrade -- the editor locks their checkbox checked. Set backend-side
-    /// (see `REPAIR_FIX_DISPLAY_ORDER` / the apply order in `service::repair`).
-    #[serde(default)]
-    pub always_applied: bool,
-    /// rekordbox's own transaction bookkeeping (real rekordbox exports carry
-    /// it and play fine): not counted as an issue or listed in the editor,
-    /// but applied with every repair that runs. Set backend-side.
-    #[serde(default)]
-    pub bookkeeping: bool,
     /// `"event-log"` when the Event Log already lists the affected items.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
-    /// Shown under the row as a text field; see `RepairRow::name_input`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name_input: Option<RepairNameInput>,
-}
-
-/// One row of the repair preview's fix list, ready to show: a fix that can be
-/// chosen, or something only described. `service::repair::repair_rows` builds
-/// them from `proposed_fixes` and `unsupported_items`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RepairRow {
-    pub id: String,
-    pub title: String,
-    pub description: String,
-    /// "✓ supported · safe · 3 writes · always applied".
-    pub meta_text: String,
-    /// The row has a checkbox.
-    pub selectable: bool,
-    /// The checkbox starts ticked.
-    pub checked: bool,
-    /// The checkbox can't be unticked.
-    pub locked: bool,
-    /// Why, when `locked`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub locked_tooltip: Option<String>,
-    /// `"event-log"` when the Event Log already lists the affected items.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link: Option<String>,
-    /// A name the fix asks for (e.g. the playlist it creates). Apply sends
-    /// what was typed back in `RepairUsbDiagnosticsRequest::fix_names`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name_input: Option<RepairNameInput>,
-}
-
-/// A text field under a repair row, filled with the fix's default name.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct RepairNameInput {
-    pub label: String,
-    pub value: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepairUsbDiagnosticsData {
-    /// One-sentence plain-language headline of the preview.
-    #[serde(default)]
-    pub summary: String,
-    /// Plain-language rows of what Apply Fixes changes, by area
-    /// (`service::repair::repair_overview`); the fix list is the detail.
-    #[serde(default)]
-    pub overview: Vec<DiagOverviewItem>,
-    /// The preview's fix list, ready to show.
-    #[serde(default)]
-    pub rows: Vec<RepairRow>,
-    /// There's nothing to fix, not even by hand.
-    #[serde(default)]
-    pub nothing_to_fix: bool,
-    // Backend only (apply logic, CLI tools, tests): the UI gets `rows` and the text.
+    /// Set when the repair stopped before writing to ask for the unlisted
+    /// audio playlist's name; send the request again with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_needed: Option<RepairNameNeeded>,
+    // Backend only (CLI tools, tests): the UI gets `diagnostics`.
     #[serde(default, skip_serializing)]
     pub detected_issues: Vec<String>,
     #[serde(default, skip_serializing)]
@@ -486,9 +448,11 @@ pub struct RepairUsbDiagnosticsData {
     pub estimated_file_deletes: usize,
     pub warnings: Vec<WarningEntry>,
     pub duration_ms: u64,
-    /// The status line after a preview or an apply.
+    /// The status line after the repair.
     #[serde(default)]
     pub status_text: String,
+    /// The check after the repair, Check files included; its summary says
+    /// what the repair changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<Box<RunUsbDiagnosticsData>>,
     /// Whether an apply may have changed what the USB lists and player menu

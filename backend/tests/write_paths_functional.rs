@@ -381,27 +381,24 @@ fn run_every_write(rekordbox_shaped: bool) {
 
 /// Applies every fix the repair offers.
 fn apply_every_fix(stick: &Stick) {
-    let request = |apply, selected_fix_ids| RepairUsbDiagnosticsRequest {
-        fix_names: Default::default(),
-        usb_root: stick.root(),
-        apply,
-        selected_fix_ids,
-    };
-    let preview = stick
+    let checked = stick
         .backend
-        .repair_usb_diagnostics(request(false, Vec::new()))
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
+            usb_root: stick.root(),
+        })
         .data
-        .expect("repair preview")
-        .data;
-    let fixes: Vec<String> = preview
-        .proposed_fixes
-        .iter()
-        .map(|f| f.id.clone())
-        .collect();
-    assert!(!fixes.is_empty(), "nothing to repair: {preview:?}");
+        .expect("check files");
+    assert!(
+        !checked.found_fixes.is_empty(),
+        "nothing to repair: {:?}",
+        checked.summary
+    );
     let applied = stick
         .backend
-        .repair_usb_diagnostics(request(true, fixes))
+        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+            usb_root: stick.root(),
+            unindexed_playlist_name: None,
+        })
         .data
         .expect("repair apply")
         .data;

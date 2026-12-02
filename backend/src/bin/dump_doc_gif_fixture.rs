@@ -267,8 +267,10 @@ fn dump_usb(
         svc.run_usb_diagnostics(request("run_usb_diagnostics", root)),
     );
     // The playlists' export status, against the USB selected as the app selects it.
-    svc.select_usb(request("select_usb", json!({ "path": usb_root })))
-        .unwrap_or_else(|e| fail("select_usb", e));
+    let selected = response(
+        "select_usb",
+        svc.select_usb(request("select_usb", json!({ "path": usb_root }))),
+    );
     let export_status = response("playlists_state", svc.playlists_state());
 
     break_usb_copy(Path::new(usb_root), Path::new(broken_root));
@@ -277,9 +279,9 @@ fn dump_usb(
         "run_usb_diagnostics (broken)",
         svc.run_usb_diagnostics(request("run_usb_diagnostics", broken.clone())),
     );
-    let repair_preview = response(
-        "repair_usb_diagnostics (broken)",
-        svc.repair_usb_diagnostics(request("repair_usb_diagnostics", broken)),
+    let files_check = response(
+        "check_usb_files (broken)",
+        svc.check_usb_files(request("check_usb_files", broken)),
     );
     let audio_formats = spec
         .get("audioFormats")
@@ -298,8 +300,9 @@ fn dump_usb(
         "backgroundColor": background_color,
         "diagnostics": diagnostics,
         "exportStatus": export_status,
+        "selected": selected,
         "brokenDiagnostics": broken_diagnostics,
-        "repairPreview": repair_preview,
+        "filesCheck": files_check,
         "audioFormats": audio_formats,
         "batchExport": batch_export,
     })

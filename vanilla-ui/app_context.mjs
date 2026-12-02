@@ -105,13 +105,12 @@ export function createAppContext(env) {
     reloadTrackListsForKeyNotation analyzeLibrary reanalyzeTracks
     importExternalLibrary detectExternalLibrary resolveImportConflicts analyzeTrackIds analyzeSingleTrack setTrackAnalyzingState setTracksWaitingState
     showTrackRow`);
-  bindActions(usb, `applyPlaylistUsbExportStatus showDiagReportView
+  bindActions(usb, `applyPlaylistUsbExportStatus
     clearUsbDiagnostics hideUsbDiagnostics loadUsbRootFromStorage usbContentChanged
     pickSourceFolders
     validateAndSetUsbRoot renameDrive
     removeUsbPlaylist refreshUsb ensureUsbListLoaded openUsbPlaylistRow openHistoryRow
-    runUsbDiagnostics runUsbParityReport
-    previewUsbRepairs applyUsbRepairs exportHistoryTracklist
+    runUsbDiagnostics checkUsbFiles repairUsb exportHistoryTracklist
     handleUsbPlayerMenuListClick renderUsbPlayerMenuEditor
     syncUsbPlayerMenuEditorControls loadUsbPlayerMenuConfig addUsbPlayerMenuItems
     loadUsbBackgroundColor renderUsbBackgroundColor setUsbBackgroundColor

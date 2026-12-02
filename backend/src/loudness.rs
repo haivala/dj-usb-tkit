@@ -198,7 +198,10 @@ mod tests {
         for rate in [44_100, 48_000] {
             let measured = measure_sine(rate, 2, 1000.0, -23.0, 20.0);
             assert!((measured.lufs + 23.0).abs() < 0.1, "{rate}: {measured:?}");
-            assert!((measured.peak_dbfs + 23.0).abs() < 0.01, "{rate}: {measured:?}");
+            assert!(
+                (measured.peak_dbfs + 23.0).abs() < 0.01,
+                "{rate}: {measured:?}"
+            );
         }
     }
 

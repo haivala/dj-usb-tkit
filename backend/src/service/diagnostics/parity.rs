@@ -1,7 +1,7 @@
 //! The eDB↔PDB parity comparison.
 
 use super::*;
-use crate::i18n::tr;
+use crate::i18n::{Num, tr};
 
 /// Report-wide counts summed over the per-playlist parity details.
 pub(super) struct ParityTotals {
@@ -17,8 +17,6 @@ pub(super) struct ParityTotals {
     pub(super) total_artwork_mismatches: usize,
     pub(super) total_path_mismatches: usize,
     pub(super) total_dictionary_id_issues: usize,
-    /// Playlist tracks counted once each, however many playlists hold them.
-    pub(super) rating_colour_mismatches: usize,
     pub(super) playlists_not_in_both: usize,
 }
 
@@ -47,10 +45,6 @@ impl ParityTotals {
         let total_path_mismatches: usize = details.iter().map(|d| d.path_mismatch_tracks).sum();
         let total_dictionary_id_issues: usize =
             details.iter().map(|d| d.dictionary_id_issue_tracks).sum();
-        let rating_colour_mismatches: usize = details
-            .iter()
-            .map(|d| d.rating_colour_mismatch_tracks)
-            .sum();
         let playlists_not_in_both = details.iter().filter(|d| !d.playlist_in_both).count();
         Self {
             fail_playlists,
@@ -65,7 +59,6 @@ impl ParityTotals {
             total_artwork_mismatches,
             total_path_mismatches,
             total_dictionary_id_issues,
-            rating_colour_mismatches,
             playlists_not_in_both,
         }
     }
@@ -76,7 +69,6 @@ pub(crate) fn build_usb_parity_comparison(
     edb_playlists: &HashMap<String, ExportDbPlaylist>,
     rating_colour: &RatingColourParity,
     field_notes: &FieldNoteParity,
-    strict_raw_coverage: Option<StrictRawCoverageParity>,
 ) -> (
     Vec<DiagCheck>,
     Vec<DiagSummaryRow>,
@@ -112,6 +104,9 @@ pub(crate) fn build_usb_parity_comparison(
         /// Maps identity_key → normalized analysis-path key.
         analysis_by_track_key: HashMap<String, String>,
         duplicate_entries: usize,
+        /// Entries, and those whose track row exists (resolution).
+        entries: usize,
+        resolved_entries: usize,
     }
 
     #[derive(Clone)]
@@ -256,6 +251,10 @@ pub(crate) fn build_usb_parity_comparison(
         let duplicate_entries = track_keys
             .len()
             .saturating_sub(unique_preserve_order(&track_keys).len());
+        let resolved_entries = rows
+            .iter()
+            .filter(|row| pdb_track_detail_by_id.contains_key(&row.track_id))
+            .count();
         // Several playlists of one name in one folder: the first in the
         // folder's order stands for them (the repair merges the rest into it).
         let key = leaf_path.key();
@@ -276,6 +275,8 @@ pub(crate) fn build_usb_parity_comparison(
                 meta_by_track_key,
                 analysis_by_track_key,
                 duplicate_entries,
+                entries: rows.len(),
+                resolved_entries,
             },
         );
     }
@@ -918,7 +919,9 @@ pub(crate) fn build_usb_parity_comparison(
             .copied()
             .unwrap_or(0)
             .saturating_sub(usize::from(pdb_info.is_some()) + usize::from(edb_info.is_some()));
-        let status = if !structural_pass {
+        let pdb_entries = pdb_info.as_ref().map_or(0, |info| info.entries);
+        let resolved_pdb_entries = pdb_info.as_ref().map_or(0, |info| info.resolved_entries);
+        let status = if !structural_pass || resolved_pdb_entries < pdb_entries {
             DiagStatus::Fail
         } else if pdb_missing_core_metadata > 0
             || edb_missing_core_metadata > 0
@@ -929,7 +932,14 @@ pub(crate) fn build_usb_parity_comparison(
             DiagStatus::Pass
         };
 
-        let mut detail = UsbParityPlaylistDetail {
+        let larger_side = pdb_unique_list.len().max(edb_unique_list.len());
+        let matched_text = match (matched_tracks * 100).checked_div(larger_side) {
+            Some(percent) => {
+                tr::diagnostics_matched_percent(matched_tracks, percent.min(100)).render()
+            }
+            None => matched_tracks.to_string(),
+        };
+        details.push(UsbParityPlaylistDetail {
             name: display,
             pdb_tracks: pdb_unique_list.len(),
             edb_tracks: edb_unique_list.len(),
@@ -956,11 +966,11 @@ pub(crate) fn build_usb_parity_comparison(
             sample_only_in_pdb,
             sample_only_in_edb,
             sample_metadata_mismatches,
+            pdb_entries,
+            resolved_pdb_entries,
             status,
-            issue_labels: Vec::new(),
-        };
-        detail.issue_labels = parity_issue_labels(&detail);
-        details.push(detail);
+            matched_text,
+        });
     }
     // Keep strict parity playlist details in playlist order, not alphabetical:
     // 1) prefer PDB sort order when present (device-facing ordering source)
@@ -1019,46 +1029,12 @@ pub(crate) fn build_usb_parity_comparison(
         total_artwork_mismatches,
         total_path_mismatches,
         total_dictionary_id_issues,
-        // The report counts these by track (`rating_colour`) instead.
-        rating_colour_mismatches: _,
         playlists_not_in_both,
     } = ParityTotals::from_details(&details);
 
-    let warn_playlists = details
-        .iter()
-        .filter(|d| matches!(d.status, DiagStatus::Warn))
-        .count();
-    let mut overall_status = if fail_playlists > 0 {
-        DiagStatus::Fail
-    } else if warn_playlists > 0 {
-        DiagStatus::Warn
-    } else {
-        DiagStatus::Pass
-    };
-    if let Some(raw_coverage) = strict_raw_coverage.as_ref() {
-        overall_status = DiagStatus::worst(&overall_status, &raw_coverage.status);
-    }
-    if rating_colour.mismatched_tracks > 0 {
-        overall_status = DiagStatus::worst(&overall_status, &DiagStatus::Warn);
-    }
-
     let mut checks = Vec::<DiagCheck>::new();
-    checks.push(DiagCheck::new(
-        tr::diagnostics_check_parity_overall(),
-        overall_status.clone(),
-        tr::diagnostics_check_parity_overall_detail(
-            details.len(),
-            fail_playlists,
-            playlists_not_in_both,
-        ),
-    ));
-    checks.push(DiagCheck::new(
-        tr::diagnostics_check_parity_section(),
-        overall_status.clone(),
-        tr::diagnostics_check_parity_section_detail(),
-    ));
     // Backend-only (CLI tools), so their labels stay English.
-    let mut summary_rows = vec![
+    let summary_rows = vec![
         DiagSummaryRow {
             label: "Failing playlists".to_string(),
             status: if fail_playlists == 0 {
@@ -1177,13 +1153,6 @@ pub(crate) fn build_usb_parity_comparison(
             count: field_notes.mismatched_tracks,
         },
     ];
-    if let Some(raw_coverage) = strict_raw_coverage.as_ref() {
-        summary_rows.push(DiagSummaryRow {
-            label: "Indexed audio file presence".to_string(),
-            status: raw_coverage.status.clone(),
-            count: raw_coverage.missing_count + raw_coverage.extra_count,
-        });
-    }
     let pass_or = |ok: bool, bad: DiagStatus| if ok { DiagStatus::Pass } else { bad };
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_identity(),
@@ -1203,21 +1172,6 @@ pub(crate) fn build_usb_parity_comparison(
         pass_or(order_mismatches == 0, DiagStatus::Fail),
         tr::diagnostics_check_parity_ordering_detail(entry_order_mismatches, sort_order_mismatches),
     ));
-    if let Some(raw_coverage) = strict_raw_coverage.as_ref() {
-        let check = DiagCheck::new(
-            tr::diagnostics_check_parity_files(),
-            raw_coverage.status.clone(),
-            &raw_coverage.detail,
-        );
-        // Each missing/unindexed path is logged individually.
-        checks.push(
-            if raw_coverage.missing_count + raw_coverage.extra_count > 0 {
-                check.with_link("event-log")
-            } else {
-                check
-            },
-        );
-    }
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_duplicates(),
         pass_or(total_duplicate_entries == 0, DiagStatus::Fail),
@@ -1248,8 +1202,16 @@ pub(crate) fn build_usb_parity_comparison(
         pass_or(total_edb_missing_core_metadata == 0, DiagStatus::Warn),
         tr::diagnostics_check_parity_edb_metadata_detail(total_edb_missing_core_metadata),
     ));
+    checks.extend(playlist_resolution_checks(&details));
     // Minor (a rating or colour differs), so it doesn't count toward the overall status.
-    let overall = DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
+    // A playlist's own status also counts: same-named copies have no check.
+    let overall = DiagStatus::worst_of(
+        &checks
+            .iter()
+            .map(|c| &c.status)
+            .chain(details.iter().map(|d| &d.status))
+            .collect::<Vec<_>>(),
+    );
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_rating_colour(),
         pass_or(rating_colour.mismatched_tracks == 0, DiagStatus::Warn),
@@ -1261,4 +1223,84 @@ pub(crate) fn build_usb_parity_comparison(
     ));
 
     (checks, summary_rows, details, overall)
+}
+
+/// Resolution: PDB playlist entries whose track row exists. A PDB-only
+/// check, so it also runs when there is no eDB to compare with.
+pub(crate) fn playlist_resolution_checks(details: &[UsbParityPlaylistDetail]) -> Vec<DiagCheck> {
+    let total: usize = details.iter().map(|d| d.pdb_entries).sum();
+    let resolved: usize = details.iter().map(|d| d.resolved_pdb_entries).sum();
+    let unresolved = details
+        .iter()
+        .filter(|d| d.resolved_pdb_entries < d.pdb_entries)
+        .count();
+    let rate = if total > 0 {
+        resolved as f64 / total as f64
+    } else {
+        1.0
+    };
+    let mut checks = vec![DiagCheck::new(
+        tr::diagnostics_check_overall_resolution(),
+        if unresolved == 0 {
+            DiagStatus::Pass
+        } else {
+            DiagStatus::Fail
+        },
+        tr::diagnostics_check_overall_resolution_detail(
+            resolved,
+            total,
+            Num::fixed(rate * 100.0, 1),
+            details
+                .iter()
+                .filter(|d| d.pdb_playlist_id.is_some())
+                .count(),
+        ),
+    )];
+    // The window says how many; the Event Log names each playlist
+    // (`playlist_comparison_warnings`).
+    if unresolved > 0 {
+        checks.push(
+            DiagCheck::new(
+                tr::diagnostics_check_unresolved_playlists(),
+                DiagStatus::Fail,
+                tr::diagnostics_check_unresolved_playlists_detail(unresolved),
+            )
+            .with_link("event-log"),
+        );
+    }
+    checks
+}
+
+/// The Event Log lines naming each playlist the comparison flags as missing
+/// from one database or holding entries whose track is missing.
+pub(crate) fn playlist_comparison_warnings(
+    details: &[UsbParityPlaylistDetail],
+    compared: bool,
+) -> Vec<WarningEntry> {
+    details
+        .iter()
+        .filter_map(|d| {
+            let text = if compared && d.pdb_playlist_id.is_none() {
+                tr::diagnostics_warning_playlist_edb_only(&d.name, d.edb_tracks)
+            } else if d.resolved_pdb_entries < d.pdb_entries {
+                tr::diagnostics_warning_playlist_unresolved(
+                    &d.name,
+                    d.resolved_pdb_entries,
+                    d.pdb_entries,
+                    Num::fixed(
+                        d.resolved_pdb_entries as f64 * 100.0 / d.pdb_entries as f64,
+                        1,
+                    ),
+                )
+            } else {
+                return None;
+            };
+            Some(logging::log_text(
+                Level::Warn,
+                "usb-diagnostics",
+                "usb.diagnostics.playlist-resolution",
+                &text,
+            ))
+        })
+        .collect()
 }

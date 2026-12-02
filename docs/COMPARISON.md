@@ -78,21 +78,20 @@ re-exporting.
 
 ## Diagnostics and repair for broken USB databases
 
-DJ USB Tkit ships dedicated, read-only diagnostics
-(`run_usb_diagnostics`, `run_usb_parity_report`) and a separate,
-preview-first repair flow for a defined catalog of PDB/eDB structural
+DJ USB Tkit ships a read-only USB check (`run_usb_diagnostics`, and
+`check_usb_files` for the audio and analysis files) and a one-button repair
+for a defined catalog of PDB/eDB structural
 problems — corrupted page footers, tombstoned rows, stale sentinel B-trees,
 playlist parity mismatches between PDB and eDB, and more. See
 [`docs/DIAGNOSTICS_REPAIRS.md`](DIAGNOSTICS_REPAIRS.md) for the full repair
-catalog. Repairs default to preview mode (nothing is written until you
-apply), and repaired output has been validated on real CDJ-2000NXS,
+catalog. A repair backs the databases up first, and repaired output has been validated on real CDJ-2000NXS,
 CDJ-2000NXS2, and CDJ-3000 hardware (see
 [`docs/HARDWARE_TEST_MATRIX.md`](HARDWARE_TEST_MATRIX.md)). Rekordbox does not expose
 an equivalent repair surface for a broken export database — the common
 workaround is deleting the `PIONEER` folder and re-exporting from scratch,
 which loses history and any USB-only playlist state.
 
-`run_usb_parity_report` is the *strict* check in that catalog: it verifies
+The check's PDB/eDB comparison is the *strict* part of that catalog: it verifies
 that the PDB, which older players read, and the eDB, which newer ones read,
 tell an identical story, not just that the USB works on the one player you
 tested.
@@ -109,7 +108,7 @@ writers independently.
 
 ## Automatic backups before writes
 
-Before every export and every applied repair, existing PDB/eDB files are
+Before every export and every repair, existing PDB/eDB files are
 copied to a timestamped backup under `PIONEER/rekordbox/backups/` on the
 drive itself, so a prior database state can potentially be restored. See
 [`docs/USB_BACKUPS.md`](USB_BACKUPS.md).

@@ -115,7 +115,7 @@ Typed non-fatal warning/error payload used in diagnostics, import, export, and r
 Common command payload groups include:
 
 - USB fetch payloads (`FetchUsbPlaylistsData`, `FetchUsbHistoriesData`)
-- diagnostics and parity payloads (`RunUsbDiagnosticsData`, `RunUsbParityReportData`)
+- diagnostics payloads (`RunUsbDiagnosticsData`, with the playlist comparison)
 - repair payloads (`RepairUsbDiagnosticsData`)
 - export payloads (`ExportToUsbData`)
 

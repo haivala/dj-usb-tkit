@@ -1,5 +1,5 @@
 use super::*;
-use crate::models::RunUsbParityReportRequest;
+use crate::models::RunUsbDiagnosticsRequest;
 use crate::service::usb::staging::UsbWriteSession;
 use crate::service::usb::vendor_compat::USB_ANALYSIS_DIR;
 use crate::service::{BackendService, now};
@@ -3879,10 +3879,10 @@ fn strict_parity_report_has_no_dictionary_id_issues_for_thin_manifest_fallback()
     let backend_data = tempdir().expect("backend data dir");
     let service = BackendService::new(backend_data.path()).expect("create backend service");
     let report = service
-        .run_usb_parity_report(RunUsbParityReportRequest {
+        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
             usb_root: Some(usb_root.to_string_lossy().to_string()),
         })
-        .expect("run strict parity report");
+        .expect("run the USB check");
 
     let detail = report
         .playlist_details
@@ -3989,10 +3989,10 @@ fn strict_parity_report_has_no_dictionary_id_issues_when_edb_is_thin_but_manifes
     let backend_data = tempdir().expect("backend data dir");
     let service = BackendService::new(backend_data.path()).expect("create backend service");
     let report = service
-        .run_usb_parity_report(RunUsbParityReportRequest {
+        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
             usb_root: Some(usb_root.to_string_lossy().to_string()),
         })
-        .expect("run strict parity report");
+        .expect("run the USB check");
 
     let detail = report
         .playlist_details
@@ -4109,10 +4109,10 @@ fn strict_parity_additive_write_keeps_dictionary_ids_resolved_with_thin_manifest
     let backend_data = tempdir().expect("backend data dir");
     let service = BackendService::new(backend_data.path()).expect("create backend service");
     let report = service
-        .run_usb_parity_report(RunUsbParityReportRequest {
+        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
             usb_root: Some(usb_root.to_string_lossy().to_string()),
         })
-        .expect("run strict parity report");
+        .expect("run the USB check");
 
     let detail = report
         .playlist_details

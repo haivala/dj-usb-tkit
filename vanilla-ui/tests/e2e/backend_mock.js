@@ -532,11 +532,30 @@
       };
     },
 
-    // `RunUsbDiagnosticsData` (run_usb_diagnostics).
+    // `UsbHealthSummary`: the health card's lines and buttons.
+    healthSummary(overrides = {}) {
+      return {
+        verdict: "READY",
+        headline: "Ready to play",
+        consequence: null,
+        symptoms: [],
+        attention: [],
+        notes: [],
+        repaired: [],
+        repairFailed: [],
+        showRepair: false,
+        repairHint: null,
+        filesChecked: false,
+        uncheckedText: null,
+        uncheckedItems: [],
+        ...overrides
+      };
+    },
+
+    // `RunUsbDiagnosticsData` (run_usb_diagnostics, check_usb_files).
     usbDiagnostics(overrides = {}) {
       return {
         overallStatus: "PASS",
-        overview: [],
         sectionGroups: [],
         playlistDetails: [],
         warnings: [],
@@ -545,19 +564,17 @@
         durationText: "mock duration",
         statusLabel: "PASS", healthText: "USB health: good",
         playlistUsbExportStatus: [],
-        ...overrides
+        ...overrides,
+        summary: backend.healthSummary(overrides.summary)
       };
     },
 
-
-    // `RepairUsbDiagnosticsData` (repair_usb_diagnostics, preview or apply).
+    // `RepairUsbDiagnosticsData` (repair_usb_diagnostics): what it did, or
+    // `nameNeeded` when it asks for the unlisted-audio playlist's name first.
     repair(overrides = {}) {
       return {
         statusText: "mock repair status",
-        summary: "",
-        overview: [],
-        rows: [],
-        nothingToFix: false,
+        nameNeeded: null,
         warnings: [],
         durationMs: 1,
         playlistUsbExportStatus: [],
@@ -717,6 +734,7 @@
     fetch_usb_histories: backend.usbHistories,
     select_usb: backend.selectUsb,
     run_usb_diagnostics: backend.usbDiagnostics,
+    check_usb_files: backend.usbDiagnostics,
     repair_usb_diagnostics: (data) => backend.repair(
       data.diagnostics ? { ...data, diagnostics: backend.usbDiagnostics(data.diagnostics) } : data
     ),

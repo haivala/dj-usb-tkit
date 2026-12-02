@@ -1,12 +1,9 @@
-//! The repair run: detect issues, propose fixes, apply the selected ones.
+//! Check files and Repair USB: detect every issue on the stick, then (for a
+//! repair) apply every fix found.
 
 use super::*;
 use crate::i18n::{Arg, IntoArg as _, Text, tr};
 
-/// A supported, non-destructive proposal that writes one file -- the shape
-/// most fixes share. Fixes that differ override fields with struct-update
-/// syntax; `always_applied` and `bookkeeping` are filled in once every
-/// proposal is collected.
 /// The distinct row ids of `table_type` among `slots`, sorted.
 fn misaligned_row_ids(slots: &[MisalignedStringSlot], table_type: u32) -> Vec<u32> {
     let mut ids: Vec<u32> = slots
@@ -20,87 +17,9 @@ fn misaligned_row_ids(slots: &[MisalignedStringSlot], table_type: u32) -> Vec<u3
     ids
 }
 
-/// A repair row's details line.
-fn repair_meta_text(
-    supported: bool,
-    destructive: bool,
-    writes: usize,
-    deletes: usize,
-    always_applied: bool,
-) -> String {
-    let mut parts = vec![
-        if supported {
-            tr::repair_meta_supported()
-        } else {
-            tr::repair_meta_preview_only()
-        },
-        if destructive {
-            tr::repair_meta_destructive()
-        } else {
-            tr::repair_meta_safe()
-        },
-    ];
-    if writes > 0 {
-        parts.push(tr::repair_meta_writes(writes));
-    }
-    if deletes > 0 {
-        parts.push(tr::repair_meta_deletes(deletes));
-    }
-    if always_applied {
-        parts.push(tr::repair_meta_always_applied());
-    }
-    parts
-        .iter()
-        .map(crate::i18n::Text::render)
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
-/// The preview's fix list, ready to show: the fixes, then what can only be
-/// described. Bookkeeping fixes aren't listed: every repair applies them.
-pub(super) fn repair_rows(
-    fixes: &[RepairFixProposal],
-    unsupported: &[RepairUnsupportedItem],
-) -> Vec<RepairRow> {
-    let fix_rows = fixes
-        .iter()
-        .filter(|fix| !fix.bookkeeping)
-        .map(|fix| RepairRow {
-            id: fix.id.clone(),
-            title: fix.title.clone(),
-            description: fix.description.clone(),
-            meta_text: repair_meta_text(
-                fix.supported,
-                fix.destructive,
-                fix.estimated_writes,
-                fix.estimated_deletes,
-                fix.always_applied,
-            ),
-            selectable: fix.supported,
-            checked: fix.supported,
-            locked: fix.supported && fix.always_applied,
-            locked_tooltip: (fix.supported && fix.always_applied)
-                .then(|| tr::repair_meta_always_applied_tooltip().render()),
-            link: fix.link.clone(),
-            name_input: fix.name_input.clone(),
-        });
-    let unsupported_rows = unsupported.iter().map(|item| RepairRow {
-        id: format!("unsupported:{}", item.issue),
-        title: item.issue.clone(),
-        description: item.reason.clone(),
-        meta_text: repair_meta_text(false, false, 0, 0, false),
-        selectable: false,
-        checked: false,
-        locked: false,
-        locked_tooltip: None,
-        link: item.link.clone(),
-        name_input: None,
-    });
-    fix_rows.chain(unsupported_rows).collect()
-}
-
-/// `title` and `description` are shown in the preview's rows, except a
-/// bookkeeping fix's (never listed), which stay English for the CLI tools.
+/// A non-destructive proposal that writes one file -- the shape most fixes
+/// share. Fixes that differ override fields with struct-update syntax.
+/// `title` and `description` go to the CLI tools and the Technical details.
 fn fix_proposal(
     id: &str,
     title: impl crate::i18n::IntoArg,
@@ -110,14 +29,10 @@ fn fix_proposal(
         id: id.to_string(),
         title: crate::i18n::shown(title),
         description: crate::i18n::shown(description),
-        supported: true,
         destructive: false,
         estimated_writes: 1,
         estimated_deletes: 0,
-        always_applied: false,
-        bookkeeping: false,
         link: None,
-        name_input: None,
     }
 }
 
@@ -140,49 +55,169 @@ pub(super) fn unindexed_playlist_name(typed: Option<&String>) -> String {
 }
 
 /// What the detect phase found, handed to the apply phase.
-struct DetectedRepairs {
+pub(super) struct DetectedRepairs {
     /// The playlist the unindexed-audio fix fills: the name typed into its
     /// row, else the default.
-    unindexed_playlist: String,
-    empty_analysis_paths: Vec<std::path::PathBuf>,
-    parsed_pdb: Option<std::sync::Arc<ParsedPdb>>,
-    bpm_key_mismatches: Vec<BpmKeyMismatch>,
-    app_master_db_id: Option<u32>,
+    pub(super) unindexed_playlist: String,
+    pub(super) empty_analysis_paths: Vec<std::path::PathBuf>,
+    pub(super) parsed_pdb: Option<std::sync::Arc<ParsedPdb>>,
+    pub(super) bpm_key_mismatches: Vec<BpmKeyMismatch>,
+    pub(super) app_master_db_id: Option<u32>,
     /// Tracks `update_app_analysis_files` found; the apply finds them again.
-    app_bundle_updates: usize,
+    pub(super) app_bundle_updates: usize,
     /// The FLAC seek-data fix's targets (MP3s are the app-analysis fix's).
-    missing_seek_data: Vec<(SeekFormat, Vec<MissingSeekData>)>,
-    pdb_damaged_headers: Vec<DamagedPageHeader>,
-    pdb_inconsistent_footers: Vec<InconsistentFooterPage>,
-    pdb_ec_conflicts: Vec<EcDataPageConflict>,
-    pdb_truncated_chains: Vec<TruncatedTableChain>,
-    pdb_torn_growth: PdbTornGrowthReport,
+    pub(super) missing_seek_data: Vec<(SeekFormat, Vec<MissingSeekData>)>,
+    pub(super) pdb_damaged_headers: Vec<DamagedPageHeader>,
+    pub(super) pdb_inconsistent_footers: Vec<InconsistentFooterPage>,
+    pub(super) pdb_ec_conflicts: Vec<EcDataPageConflict>,
+    pub(super) pdb_truncated_chains: Vec<TruncatedTableChain>,
+    pub(super) pdb_torn_growth: PdbTornGrowthReport,
     pdb_t19_template_state: bool,
-    pdb_empty_duplicate_playlists: Vec<EmptyDuplicatePlaylist>,
-    pdb_misaligned_track_ids: Vec<u32>,
-    pdb_misaligned_album_ids: Vec<u32>,
-    pdb_misaligned_artist_ids: Vec<u32>,
-    pdb_header_compatibility_repair: Option<PdbHeaderCompatibilityRepair>,
-    missing_audio_paths: Vec<String>,
-    unindexed_audio_files: Vec<String>,
-    duplicate_audio_copies: Vec<DuplicateAudioCopy>,
-    moved_audio_relinks: Vec<MovedAudioRelink>,
-    damaged_tracks: NulDamagedTracks,
-    track_rebuilds: TrackRebuilds,
-    playlist_name_sources: PlaylistNameSources,
-    playlist_tree_repairs: PlaylistTreeRepairs,
+    pub(super) pdb_empty_duplicate_playlists: Vec<EmptyDuplicatePlaylist>,
+    pub(super) pdb_misaligned_track_ids: Vec<u32>,
+    pub(super) pdb_misaligned_album_ids: Vec<u32>,
+    pub(super) pdb_misaligned_artist_ids: Vec<u32>,
+    pub(super) pdb_header_compatibility_repair: Option<PdbHeaderCompatibilityRepair>,
+    pub(super) missing_audio_paths: Vec<String>,
+    pub(super) unindexed_audio_files: Vec<String>,
+    pub(super) duplicate_audio_copies: Vec<DuplicateAudioCopy>,
+    pub(super) moved_audio_relinks: Vec<MovedAudioRelink>,
+    pub(super) damaged_tracks: NulDamagedTracks,
+    pub(super) track_rebuilds: TrackRebuilds,
+    pub(super) playlist_name_sources: PlaylistNameSources,
+    pub(super) playlist_tree_repairs: PlaylistTreeRepairs,
     /// The history sync as detected; apply plans it again on the databases
     /// the earlier fixes leave.
-    history_sync: HistorySyncPlan,
+    pub(super) history_sync: HistorySyncPlan,
     /// Played tracks only one database has, which the history sync copies
     /// to the other first.
-    unshared_played_tracks: usize,
-    strict_upgrade_targets: HashSet<String>,
-    missing_database: Option<staging::DbKind>,
-    pdb_duplicate_entry_count: usize,
+    pub(super) unshared_played_tracks: usize,
+    pub(super) strict_upgrade_targets: HashSet<String>,
+    pub(super) missing_database: Option<staging::DbKind>,
+    pub(super) pdb_duplicate_entry_count: usize,
 }
 
-/// Progress through the selected repair fixes. Each fix owns a segment of the
+/// What the detect phase found: the check (with its findings and Check
+/// files'), and what the apply needs.
+struct Detection {
+    check: RunUsbDiagnosticsData,
+    findings: Findings,
+    found: DetectedRepairs,
+    proposed_fixes: Vec<RepairFixProposal>,
+    unsupported_items: Vec<RepairUnsupportedItem>,
+    detected_issues: Vec<String>,
+    warnings: Vec<WarningEntry>,
+    estimated_file_writes: usize,
+    estimated_file_deletes: usize,
+}
+
+/// The check's result with Check files' findings, and its fixes as a
+/// Technical details section.
+/// After a repair, `report` says what it fixed.
+fn files_check_data(
+    check: RunUsbDiagnosticsData,
+    findings: &Findings,
+    report: Option<&RepairReport>,
+    fixes: Vec<RepairFixProposal>,
+    unsupported: Vec<RepairUnsupportedItem>,
+    detected_issues: Vec<String>,
+) -> RunUsbDiagnosticsData {
+    let mut data = with_findings(
+        check,
+        findings,
+        true,
+        report,
+        Some(files_section_group(&fixes, &unsupported)),
+    );
+    data.found_fixes = fixes;
+    data.unsupported_items = unsupported;
+    data.detected_issues = detected_issues;
+    data
+}
+
+/// Technical details for Check files: each fix Repair USB would run, then
+/// what it can't fix. Bookkeeping is left out, as everywhere.
+fn files_section_group(
+    fixes: &[RepairFixProposal],
+    unsupported: &[RepairUnsupportedItem],
+) -> DiagSectionGroup {
+    let mut checks = fixes
+        .iter()
+        .filter(|fix| fix.id != PDB_STALE_SENTINEL_BTREE_FIX_ID)
+        .map(|fix| {
+            let check = DiagCheck::named(fix.title.clone(), DiagStatus::Warn, &fix.description);
+            match &fix.link {
+                Some(link) => check.with_link(link.clone()),
+                None => check,
+            }
+        })
+        .chain(unsupported.iter().map(|item| {
+            let check = DiagCheck::named(item.issue.clone(), DiagStatus::Fail, &item.reason);
+            match &item.link {
+                Some(link) => check.with_link(link.clone()),
+                None => check,
+            }
+        }))
+        .collect::<Vec<_>>();
+    if checks.is_empty() {
+        checks.push(DiagCheck::new(
+            tr::repair_check_nothing_found(),
+            DiagStatus::Pass,
+            tr::repair_check_nothing_found_detail(),
+        ));
+    }
+    DiagSectionGroup {
+        title: tr::repair_check_group().render(),
+        sections: vec![DiagSection {
+            key: "",
+            title: tr::repair_check_section().render(),
+            status: DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>()),
+            checks,
+            counts: None,
+        }],
+    }
+}
+
+/// How many files a repair deletes or unlists, for its result lines.
+struct Deletions {
+    missing_audio: usize,
+    duplicate_copies: usize,
+}
+
+/// What a repair did, in the symptom lines' words: each finding the check
+/// after it no longer has is fixed, each it still has wasn't. Deletions are
+/// named.
+fn repair_report(
+    before: &Findings,
+    after: &Findings,
+    outcomes: &FixOutcomes,
+    deletions: &Deletions,
+) -> RepairReport {
+    let mut report = RepairReport::default();
+    for (symptom, count) in before.symptoms() {
+        match after.symptoms().find(|(s, _)| *s == symptom) {
+            None => report
+                .repaired
+                .push(tr::usb_repaired_line(symptom.line(count))),
+            Some((_, left)) => report
+                .failed
+                .push(tr::usb_repair_failed_line(symptom.line(left))),
+        }
+    }
+    if deletions.missing_audio > 0 && outcomes.applied_fix(&tr::repair_fix_missing_audio()) {
+        report.repaired.push(tr::usb_repaired_missing_audio_removed(
+            deletions.missing_audio,
+        ));
+    }
+    if deletions.duplicate_copies > 0 && outcomes.applied_fix(&tr::repair_fix_duplicate_copies()) {
+        report.repaired.push(tr::usb_repaired_duplicates_deleted(
+            deletions.duplicate_copies,
+        ));
+    }
+    report
+}
+
+/// Progress through the repair's fixes. Each fix owns a segment of the
 /// apply phase; multi-file fixes can report completed items within theirs.
 struct ApplyProgress<'a> {
     emit: &'a mut dyn crate::progress::ProgressFn,
@@ -367,7 +402,6 @@ impl Detail {
 enum FixResult {
     Applied(Detail),
     NothingToApply,
-    NotSelected,
     Failed(Arg),
     /// Ran, but some of its items failed: the line is the applied one's.
     PartlyFailed(Detail),
@@ -400,7 +434,7 @@ impl Outcome {
         match self {
             Outcome::Fix { result, .. } => match result {
                 FixResult::Applied(_) => OutcomeKind::Applied,
-                FixResult::NothingToApply | FixResult::NotSelected => OutcomeKind::Skipped,
+                FixResult::NothingToApply => OutcomeKind::Skipped,
                 FixResult::Failed(_)
                 | FixResult::PartlyFailed(_)
                 | FixResult::NotSaved(_)
@@ -427,7 +461,6 @@ impl Outcome {
                         applied(&title, detail)
                     }
                     FixResult::NothingToApply => r(&tr::repair_outcome_nothing_to_apply(title)),
-                    FixResult::NotSelected => r(&tr::repair_outcome_not_selected(title)),
                     FixResult::Failed(err) => r(&tr::repair_outcome_failed(title, err.clone())),
                     FixResult::NotSaved(detail) => {
                         r(&tr::repair_outcome_not_saved(applied(&title, detail)))
@@ -455,37 +488,31 @@ impl FixOutcomes {
         &mut self,
         progress: &mut ApplyProgress<'_>,
         title: Text,
-        selected: bool,
         found: bool,
         apply: impl FnOnce() -> BackendResult<Detail>,
     ) {
-        if selected && found {
-            progress.start(&title);
+        if !found {
+            return;
         }
-        self.record(title, selected, found, apply);
-        if selected && found {
-            progress.finish();
-        }
+        progress.start(&title);
+        self.record(title, found, apply);
+        progress.finish();
     }
 
-    /// Records one fix of the common shape: "not selected" when it was found
-    /// but not picked, "nothing to apply" when picked but not found, otherwise
-    /// the result of `apply`.
+    /// Records one fix of the common shape: nothing when it wasn't found,
+    /// otherwise the result of `apply`.
     pub(super) fn record(
         &mut self,
         title: Text,
-        selected: bool,
         found: bool,
         apply: impl FnOnce() -> BackendResult<Detail>,
     ) {
-        let result = match (selected, found) {
-            (true, false) => FixResult::NothingToApply,
-            (true, true) => match apply() {
-                Ok(detail) => FixResult::Applied(detail),
-                Err(err) => FixResult::Failed(err.into_arg()),
-            },
-            (false, true) => FixResult::NotSelected,
-            (false, false) => return,
+        if !found {
+            return;
+        }
+        let result = match apply() {
+            Ok(detail) => FixResult::Applied(detail),
+            Err(err) => FixResult::Failed(err.into_arg()),
         };
         self.push(title, result);
     }
@@ -500,10 +527,6 @@ impl FixOutcomes {
 
     fn nothing_to_apply(&mut self, title: Text) {
         self.push(title, FixResult::NothingToApply);
-    }
-
-    fn not_selected(&mut self, title: Text) {
-        self.push(title, FixResult::NotSelected);
     }
 
     fn failed(&mut self, title: Text, err: &BackendError) {
@@ -522,6 +545,13 @@ impl FixOutcomes {
             }
         }
         self.outcomes.push(Outcome::SaveFailed(err.into_arg()));
+    }
+
+    /// The fix titled `title` ran and its result was saved.
+    fn applied_fix(&self, title: &Text) -> bool {
+        self.outcomes.iter().any(|outcome| {
+            matches!(outcome, Outcome::Fix { title: t, result: FixResult::Applied(_) } if t.key() == title.key())
+        })
     }
 
     pub(super) fn count(&self, kind: OutcomeKind) -> usize {
@@ -663,6 +693,10 @@ impl BackendService {
         self.repair_usb_diagnostics_with_progress(req, |_, _, _| {})
     }
 
+    /// Repair USB: runs every detector (the check and Check files), then,
+    /// with a backup first, every fix found, and checks again. A USB with
+    /// unlisted audio and no `unindexed_playlist_name` in the request writes
+    /// nothing and returns `name_needed`.
     pub fn repair_usb_diagnostics_with_progress<F>(
         &self,
         req: RepairUsbDiagnosticsRequest,
@@ -674,13 +708,200 @@ impl BackendService {
         let start = std::time::Instant::now();
         let _usb_write_guard = self.lock_usb_writes();
         let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
+        let detection = self.detect_usb_repairs(&usb_root, (5, 68), &mut on_progress)?;
+        let Detection {
+            check,
+            findings: before,
+            mut found,
+            proposed_fixes,
+            unsupported_items,
+            mut detected_issues,
+            mut warnings,
+            mut estimated_file_writes,
+            estimated_file_deletes,
+        } = detection;
 
-        // Open the eDB and stage the PDB exactly once for this whole repair run,
-        // then hand the same connection/path to the diagnostics and parity
-        // baselines below (and to this function's own eDB reads further down)
-        // instead of each independently re-staging/re-opening from the USB
-        // device -- see `run_usb_diagnostics_with_progress_impl`. The ~15 PDB
-        // detectors further down read this same staged copy too.
+        if !found.unindexed_audio_files.is_empty() && req.unindexed_playlist_name.is_none() {
+            let count = found.unindexed_audio_files.len();
+            on_progress(100, 100, &tr::repair_progress_name_needed().render());
+            let duration_ms = start.elapsed().as_millis() as u64;
+            let diagnostics = files_check_data(
+                check,
+                &before,
+                None,
+                proposed_fixes.clone(),
+                unsupported_items.clone(),
+                detected_issues.clone(),
+            );
+            return Ok(RepairUsbDiagnosticsData {
+                name_needed: Some(RepairNameNeeded {
+                    count,
+                    default_name: unindexed_playlist_default_name(),
+                    message: tr::usb_repair_name_needed(count).render(),
+                }),
+                detected_issues,
+                proposed_fixes,
+                unsupported_items,
+                applied_fixes: Vec::new(),
+                skipped_fixes: Vec::new(),
+                failed_fixes: Vec::new(),
+                estimated_file_writes,
+                estimated_file_deletes,
+                warnings,
+                duration_ms,
+                status_text: tr::repair_name_needed_status().render(),
+                diagnostics: Some(Box::new(diagnostics)),
+                usb_content_changed: false,
+            });
+        }
+        found.unindexed_playlist = unindexed_playlist_name(req.unindexed_playlist_name.as_ref());
+
+        on_progress(70, 100, &tr::repair_progress_apply().render());
+        let fix_count = proposed_fixes.len();
+        let mut progress = ApplyProgress::new(&mut on_progress, fix_count);
+        progress.report(70, tr::repair_progress_backup());
+        // Every fix writes the staged copies of this one session: one
+        // read-write eDB connection (opened on first use, so SQLCipher key
+        // negotiation happens once), and the in-memory PDB.
+        let session = self.usb_write_session_reporting(
+            &_usb_write_guard,
+            &usb_root,
+            staging::SessionBackup::WithRetention {
+                reason: "Before repair",
+                playlist_count: None,
+            },
+            &mut warnings,
+            &mut |copy| progress.backup_copy(&copy),
+        );
+        let deletions = Deletions {
+            missing_audio: found.missing_audio_paths.len(),
+            duplicate_copies: found.duplicate_audio_copies.len(),
+        };
+        let outcomes = self.apply_fixes(
+            session,
+            found,
+            &mut warnings,
+            &mut estimated_file_writes,
+            &mut progress,
+        );
+        detected_issues.sort();
+        detected_issues.dedup();
+        // The apply's write session dropped the parse caches, even after a
+        // fix that rewrote only analysis files (no signature the caches are
+        // keyed by changes), so the check below reads afresh.
+        outcomes.log(&mut warnings);
+
+        // The check again, Check files included: what it no longer finds is
+        // what the repair fixed.
+        let after = match self.detect_usb_repairs(&usb_root, (96, 99), &mut on_progress) {
+            Ok(after) => Some(after),
+            Err(err) => {
+                logging::debug(
+                    "usb-repair",
+                    format!("Post-repair check failed: {err}", err = err.english()),
+                );
+                None
+            }
+        };
+        let usb_content_changed = outcomes.count(OutcomeKind::Applied) > 0;
+        on_progress(100, 100, &tr::repair_progress_applied().render());
+        let duration_ms = start.elapsed().as_millis() as u64;
+        let (applied, failed) = (
+            outcomes.count(OutcomeKind::Applied),
+            outcomes.count(OutcomeKind::Failed),
+        );
+        let status_text = if after.is_some() {
+            tr::repair_apply_complete_refreshed(applied, failed, duration_ms)
+        } else {
+            tr::repair_apply_complete(applied, failed, duration_ms)
+        }
+        .render();
+        let diagnostics = after.map(|after| {
+            let report = repair_report(&before, &after.findings, &outcomes, &deletions);
+            Box::new(files_check_data(
+                after.check,
+                &after.findings,
+                Some(&report),
+                after.proposed_fixes,
+                after.unsupported_items,
+                after.detected_issues,
+            ))
+        });
+        Ok(RepairUsbDiagnosticsData {
+            name_needed: None,
+            detected_issues,
+            proposed_fixes,
+            unsupported_items,
+            applied_fixes: outcomes.lines(OutcomeKind::Applied),
+            skipped_fixes: outcomes.lines(OutcomeKind::Skipped),
+            failed_fixes: outcomes.lines(OutcomeKind::Failed),
+            estimated_file_writes,
+            estimated_file_deletes,
+            warnings,
+            duration_ms,
+            status_text,
+            diagnostics,
+            usb_content_changed,
+        })
+    }
+
+    pub fn check_usb_files(
+        &self,
+        req: CheckUsbFilesRequest,
+    ) -> BackendResult<RunUsbDiagnosticsData> {
+        self.check_usb_files_with_progress(req, |_, _, _| {})
+    }
+
+    /// Check files: the check plus every detector that reads the stick's
+    /// audio and analysis files, the same ones Repair USB runs. Writes
+    /// nothing.
+    pub fn check_usb_files_with_progress<F>(
+        &self,
+        req: CheckUsbFilesRequest,
+        mut on_progress: F,
+    ) -> BackendResult<RunUsbDiagnosticsData>
+    where
+        F: crate::progress::ProgressFn,
+    {
+        let _usb_write_guard = self.lock_usb_writes();
+        let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
+        let detection = self.detect_usb_repairs(&usb_root, (2, 98), &mut on_progress)?;
+        on_progress(100, 100, &tr::job_check_usb_files_completed().render());
+        let mut data = files_check_data(
+            detection.check,
+            &detection.findings,
+            None,
+            detection.proposed_fixes,
+            detection.unsupported_items,
+            detection.detected_issues,
+        );
+        data.warnings = detection.warnings;
+        Ok(data)
+    }
+
+    /// Every detector, the check's and Check files', on the USB as it is.
+    /// `range`: the progress span (percent) it reports in.
+    fn detect_usb_repairs<F>(
+        &self,
+        usb_root: &Path,
+        range: (usize, usize),
+        on_progress: &mut F,
+    ) -> BackendResult<Detection>
+    where
+        F: crate::progress::ProgressFn,
+    {
+        let usb_root = usb_root.to_path_buf();
+        let (lo, hi) = range;
+        // The detect phase reports 0..=68 of its own; scaled into `range`.
+        let mut on_progress = |c: usize, _t: usize, m: &str| {
+            on_progress(lo + (c.min(68) * (hi - lo)) / 68, 100, m);
+        };
+        // Open the eDB and stage the PDB exactly once for the whole detect
+        // phase, then hand the same connection/path to the check below (and
+        // to this function's own eDB reads further down) instead of each
+        // independently re-staging/re-opening from the USB device -- see
+        // `run_usb_diagnostics_with_progress_impl`. The ~15 PDB detectors
+        // further down read this same staged copy too.
         let mut edb_open_warnings = Vec::<WarningEntry>::new();
         let edb_conn = open_edb_from_usb_root(&usb_root, &mut edb_open_warnings);
         let staged_pdb_path = staging::UsbDatabases::present(&usb_root)?
@@ -689,30 +910,17 @@ impl BackendService {
             .map(Path::to_path_buf);
 
         on_progress(5, 100, &tr::repair_progress_baseline().render());
-        let diagnostics = self.run_usb_diagnostics_with_progress_impl(
+        let (check, check_findings) = self.run_usb_diagnostics_with_progress_impl(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
             },
             edb_conn.as_ref(),
             staged_pdb_path.as_deref(),
             |c, t, m| {
-                let pct = 5 + ((c * 45) / t.max(1)).min(45);
+                let pct = 5 + ((c * 60) / t.max(1)).min(60);
                 on_progress(pct, 100, m);
             },
         )?;
-
-        on_progress(55, 100, &tr::repair_progress_parity().render());
-        let parity = self.run_usb_parity_report_with_progress_impl(
-            RunUsbParityReportRequest {
-                usb_root: Some(usb_root.to_string_lossy().to_string()),
-            },
-            edb_conn.as_ref(),
-            staged_pdb_path.as_deref(),
-            |c, t, m| {
-                let pct = 55 + ((c * 10) / t.max(1)).min(10);
-                on_progress(pct, 100, m);
-            },
-        );
 
         on_progress(68, 100, &tr::repair_progress_collect().render());
         let mut stage_started = std::time::Instant::now();
@@ -722,7 +930,7 @@ impl BackendService {
         let mut detected_issues = Vec::<String>::new();
         let mut proposed_fixes = Vec::<RepairFixProposal>::new();
         let mut unsupported_items = Vec::<RepairUnsupportedItem>::new();
-        let mut warnings = diagnostics.warnings.clone();
+        let mut warnings = check.warnings.clone();
         warnings.append(&mut edb_open_warnings);
         let mut estimated_file_writes = 0usize;
         let mut estimated_file_deletes = 0usize;
@@ -1137,7 +1345,7 @@ impl BackendService {
         let pdb_misaligned_album_ids = misaligned_row_ids(&pdb_misaligned_slots, 3);
         let pdb_misaligned_artist_ids = misaligned_row_ids(&pdb_misaligned_slots, 2);
         note_stage("PDB checks");
-        // rekordbox transaction bookkeeping (see `fix_is_bookkeeping`): no
+        // rekordbox transaction bookkeeping (no symptom line of its own): no
         // detected issue and no write of its own -- it rides along with the
         // PDB write of whatever repair runs.
         if !pdb_stale_sentinel_btree_pages.is_empty() {
@@ -1627,10 +1835,6 @@ impl BackendService {
             proposed_fixes.push(RepairFixProposal {
                 estimated_writes: 2,
                 link: Some("event-log".to_string()),
-                name_input: Some(RepairNameInput {
-                    label: tr::repair_fix_unindexed_name_label().render(),
-                    value: unindexed_playlist_default_name(),
-                }),
                 ..fix_proposal(
                     UNINDEXED_AUDIO_PLAYLIST_FIX_ID,
                     tr::repair_fix_unindexed(),
@@ -1744,19 +1948,17 @@ impl BackendService {
 
         let mut strict_upgrade_targets = HashSet::<String>::new();
         let mut pdb_duplicate_entry_count: usize = 0;
-        // With one database missing, whatever the parity report compared it
-        // against was a stale local copy, not the USB's.
+        // With one database missing there is nothing to compare: the merge
+        // rebuilds it. With an unreadable eDB the check compared nothing.
         let missing_database = missing_database(&usb_root);
-        match parity {
-            Ok(_) if missing_database.is_some() => {}
-            Ok(report) => {
-                let strict_count = report
-                    .playlist_details
+        match &check.playlist_details {
+            _ if missing_database.is_some() || edb_conn.is_none() => {}
+            details => {
+                let strict_count = details
                     .iter()
                     .filter(|d| playlist_requires_strict_upgrade(d))
                     .count();
-                strict_upgrade_targets = report
-                    .playlist_details
+                strict_upgrade_targets = details
                     .iter()
                     .filter(|d| playlist_requires_strict_upgrade(d))
                     .map(|d| canonicalize_playlist_name(&d.name))
@@ -1795,11 +1997,7 @@ impl BackendService {
                     });
                 }
 
-                pdb_duplicate_entry_count = report
-                    .playlist_details
-                    .iter()
-                    .map(|d| d.pdb_duplicate_entries)
-                    .sum();
+                pdb_duplicate_entry_count = details.iter().map(|d| d.pdb_duplicate_entries).sum();
                 if pdb_duplicate_entry_count > 0 {
                     detected_issues.push(format!(
                         "{} detected",
@@ -1815,13 +2013,6 @@ impl BackendService {
                         tr::repair_fix_duplicate_entries_description(pdb_duplicate_entry_count),
                     ));
                 }
-                warnings.extend(report.warnings);
-            }
-            Err(err) => {
-                logging::debug(
-                    "usb-diagnostics",
-                    format!("parity preview unavailable: {err}", err = err.english()),
-                );
             }
         }
         if let Some(kind) = missing_database {
@@ -1846,44 +2037,8 @@ impl BackendService {
                 .position(|id| *id == f.id)
                 .unwrap_or(usize::MAX)
         });
-        for fix in &mut proposed_fixes {
-            fix.always_applied = fix_always_applied(&fix.id);
-            fix.bookkeeping = fix_is_bookkeeping(&fix.id)
-                || (fix.id == PDB_HEADER_COMPATIBILITY_FIX_ID
-                    && pdb_header_compatibility_repair
-                        .as_ref()
-                        .is_some_and(PdbHeaderCompatibilityRepair::is_bookkeeping));
-        }
-
-        let mut selected = if req.selected_fix_ids.is_empty() {
-            proposed_fixes
-                .iter()
-                .filter(|f| f.supported)
-                .map(|f| f.id.clone())
-                .collect::<std::collections::HashSet<_>>()
-        } else {
-            req.selected_fix_ids.iter().cloned().collect()
-        };
-        // Bookkeeping is never offered for selection, and the damage repairs
-        // aren't optional (`fix_always_applied`): both ride along with every
-        // repair that runs, whatever was selected.
-        if req.apply {
-            selected.extend(
-                proposed_fixes
-                    .iter()
-                    .filter(|f| f.bookkeeping || (f.supported && f.always_applied))
-                    .map(|f| f.id.clone()),
-            );
-        }
-        let selected_fix_count = proposed_fixes
-            .iter()
-            .filter(|fix| fix.supported && selected.contains(&fix.id))
-            .count();
-
         let found = DetectedRepairs {
-            unindexed_playlist: unindexed_playlist_name(
-                req.fix_names.get(UNINDEXED_AUDIO_PLAYLIST_FIX_ID),
-            ),
+            unindexed_playlist: unindexed_playlist_default_name(),
             empty_analysis_paths,
             parsed_pdb,
             bpm_key_mismatches,
@@ -1915,130 +2070,36 @@ impl BackendService {
             missing_database,
             pdb_duplicate_entry_count,
         };
-        let outcomes = if req.apply {
-            on_progress(70, 100, &tr::repair_progress_apply().render());
-            let mut progress = ApplyProgress::new(&mut on_progress, selected_fix_count);
-            progress.report(70, tr::repair_progress_backup());
-            // Every fix writes the staged copies of this one session: one
-            // read-write eDB connection (opened on first use, so SQLCipher key
-            // negotiation happens once), and the in-memory PDB.
-            let session = self.usb_write_session_reporting(
-                &_usb_write_guard,
-                &usb_root,
-                staging::SessionBackup::WithRetention {
-                    reason: "Before repair",
-                    playlist_count: None,
-                },
-                &mut warnings,
-                &mut |copy| progress.backup_copy(&copy),
-            );
-            self.apply_selected_fixes(
-                session,
-                &selected,
-                found,
-                &mut warnings,
-                &mut estimated_file_writes,
-                &mut progress,
-            )
-        } else {
-            FixOutcomes::default()
-        };
-
         detected_issues.sort();
         detected_issues.dedup();
         {
             let mut seen = HashSet::<String>::new();
             unsupported_items.retain(|item| seen.insert(format!("{}|{}", item.issue, item.reason)));
         }
-
-        if req.apply {
-            // The apply's write session dropped the parse caches, even after
-            // a fix that rewrote only analysis files (no signature the caches
-            // are keyed by changes), so the check below reads afresh.
-            outcomes.log(&mut warnings);
-        }
-
-        let diagnostics_after_apply = if req.apply {
-            on_progress(96, 100, &tr::repair_progress_rerun().render());
-            match self.run_usb_diagnostics_with_progress(
-                RunUsbDiagnosticsRequest {
-                    usb_root: Some(usb_root.to_string_lossy().to_string()),
-                },
-                |c, t, m| {
-                    let pct = 96 + ((c * 3) / t.max(1)).min(3);
-                    on_progress(pct, 100, m);
-                },
-            ) {
-                Ok(data) => Some(Box::new(data)),
-                Err(err) => {
-                    logging::debug(
-                        "usb-repair",
-                        format!("Post-repair diagnostics failed: {err}", err = err.english()),
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
-        let usb_content_changed = req.apply && outcomes.count(OutcomeKind::Applied) > 0;
-
-        on_progress(
-            100,
-            100,
-            &if req.apply {
-                tr::repair_progress_applied()
-            } else {
-                tr::repair_progress_preview_ready()
-            }
-            .render(),
-        );
-        let rows = repair_rows(&proposed_fixes, &unsupported_items);
-        let nothing_to_fix = !proposed_fixes.iter().any(|fix| !fix.bookkeeping);
-        let (summary, overview) = repair_overview(&proposed_fixes, &unsupported_items);
-        let duration_ms = start.elapsed().as_millis() as u64;
-        let status_text = if req.apply {
-            let (applied, failed) = (
-                outcomes.count(OutcomeKind::Applied),
-                outcomes.count(OutcomeKind::Failed),
-            );
-            if diagnostics_after_apply.is_some() {
-                crate::i18n::tr::repair_apply_complete_refreshed(applied, failed, duration_ms)
-            } else {
-                crate::i18n::tr::repair_apply_complete(applied, failed, duration_ms)
-            }
-        } else {
-            crate::i18n::tr::repair_preview_ready(duration_ms)
-        }
-        .render();
-        Ok(RepairUsbDiagnosticsData {
-            summary,
-            overview,
-            rows,
-            nothing_to_fix,
-            detected_issues,
+        let mut findings = check_findings;
+        findings.merge(detected_findings(
+            &found,
+            &proposed_fixes,
+            &unsupported_items,
+        ));
+        Ok(Detection {
+            check,
+            findings,
+            found,
             proposed_fixes,
             unsupported_items,
-            applied_fixes: outcomes.lines(OutcomeKind::Applied),
-            skipped_fixes: outcomes.lines(OutcomeKind::Skipped),
-            failed_fixes: outcomes.lines(OutcomeKind::Failed),
+            detected_issues,
+            warnings,
             estimated_file_writes,
             estimated_file_deletes,
-            warnings,
-            duration_ms,
-            status_text,
-            diagnostics: diagnostics_after_apply,
-            usb_content_changed,
         })
     }
 
-    /// Applies every selected fix, in apply order, to what the detect phase
-    /// found, in `session`, which it commits.
-    fn apply_selected_fixes(
+    /// Applies every fix, in apply order, to what the detect phase found, in
+    /// `session`, which it commits.
+    fn apply_fixes(
         &self,
         mut session: staging::UsbWriteSession<'_>,
-        selected: &HashSet<String>,
         found: DetectedRepairs,
         warnings: &mut Vec<WarningEntry>,
         estimated_file_writes: &mut usize,
@@ -2104,7 +2165,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_truncated(),
-            selected.contains(PDB_TRUNCATED_TABLE_CHAIN_FIX_ID),
             !pdb_truncated_chains.is_empty(),
             || {
                 pdb.patch(|bytes| {
@@ -2128,7 +2188,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_torn_growth(),
-            selected.contains(PDB_TORN_GROWTH_PAGES_FIX_ID),
             !pdb_torn_growth.is_empty(),
             || {
                 pdb.patch(|bytes| apply_pdb_torn_growth_pages_repair(bytes, &pdb_torn_growth))
@@ -2153,7 +2212,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_page_headers(),
-            selected.contains(PDB_DAMAGED_PAGE_HEADERS_FIX_ID),
             !pdb_damaged_headers.is_empty(),
             || {
                 pdb.patch(|bytes| apply_pdb_damaged_page_header_repair(bytes, &pdb_damaged_headers))
@@ -2166,7 +2224,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_damaged_tracks(),
-            selected.contains(DAMAGED_TRACK_ROWS_FIX_ID),
             !damaged_tracks.is_empty(),
             || {
                 pdb.on_file(|| {
@@ -2198,7 +2255,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_rebuild_damaged_tracks(),
-            selected.contains(REBUILD_DAMAGED_TRACK_ROWS_FIX_ID),
             !track_rebuilds.is_empty(),
             || {
                 let mut edb_rows = 0;
@@ -2254,7 +2310,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_damaged_playlists(),
-            selected.contains(DAMAGED_PLAYLISTS_FIX_ID),
             !playlist_tree_repairs.is_empty(),
             || {
                 let rows = pdb.patch(|bytes| {
@@ -2274,7 +2329,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_empty_duplicate_playlists(),
-            selected.contains(PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID),
             !pdb_empty_duplicate_playlists.is_empty(),
             || {
                 let removed =
@@ -2288,9 +2342,7 @@ impl BackendService {
             },
         );
 
-        // Every fix above is a damage repair (`fix_always_applied`); every
-        // one from here on is optional.
-        if selected.contains(EMPTY_ANALYSIS_FILES_FIX_ID) {
+        if !empty_analysis_paths.is_empty() {
             progress.start(&tr::repair_fix_empty_analysis());
             match pdb.on_file(|| {
                 self.apply_fix_empty_analysis_files(
@@ -2324,8 +2376,6 @@ impl BackendService {
                 Err(err) => outcomes.failed(tr::repair_fix_empty_analysis(), &err),
             }
             progress.finish();
-        } else if !empty_analysis_paths.is_empty() {
-            outcomes.not_selected(tr::repair_fix_empty_analysis());
         }
 
         // Before strict parity, so its additive write already finds t19
@@ -2335,7 +2385,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_t19(),
-            selected.contains(PDB_T19_TEMPLATE_STATE_FIX_ID),
             pdb_t19_template_state,
             || {
                 let property = crate::service::export_helpers::edb_t19_property(usb_root);
@@ -2357,16 +2406,9 @@ impl BackendService {
         // that write_pdb establishes correct page structure before the
         // remaining structural repairs (especially stale B-tree) run over
         // the final result in one clean pass.
-        if selected.contains(STRICT_PARITY_UPGRADE_FIX_ID) {
-            let force_all = strict_repair_force_all_enabled();
-            if strict_upgrade_targets.is_empty() && !force_all && missing_database.is_none() {
-                outcomes.nothing_to_apply(tr::repair_fix_strict_parity());
-            } else {
-                let target_names = if force_all {
-                    None
-                } else {
-                    Some(&strict_upgrade_targets)
-                };
+        if !strict_upgrade_targets.is_empty() || missing_database.is_some() {
+            {
+                let target_names = Some(&strict_upgrade_targets);
                 progress.start(&tr::repair_fix_strict_parity());
                 match pdb.on_file(|| {
                     self.apply_strict_parity_upgrade(usb_root, target_names, &mut session)
@@ -2384,11 +2426,9 @@ impl BackendService {
                 }
                 progress.finish();
             }
-        } else if !strict_upgrade_targets.is_empty() {
-            outcomes.not_selected(tr::repair_fix_strict_parity());
         }
 
-        if selected.contains(PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID) {
+        if pdb_duplicate_entry_count > 0 {
             progress.start(&tr::repair_fix_duplicate_entries());
             match pdb.patch(|bytes| apply_pdb_duplicate_playlist_entries_repair(bytes)) {
                 Ok(0) => outcomes.nothing_to_apply(tr::repair_fix_duplicate_entries()),
@@ -2399,8 +2439,6 @@ impl BackendService {
                 Err(err) => outcomes.failed(tr::repair_fix_duplicate_entries(), &err),
             }
             progress.finish();
-        } else if pdb_duplicate_entry_count > 0 {
-            outcomes.not_selected(tr::repair_fix_duplicate_entries());
         }
 
         // The page and row targets the preview found are stale once the
@@ -2432,7 +2470,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_footer_transaction(),
-            selected.contains(PDB_INCONSISTENT_FOOTERS_FIX_ID),
             !pdb_inconsistent_footers.is_empty(),
             || {
                 pdb.patch(|bytes| {
@@ -2448,7 +2485,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_stale_btree(),
-            selected.contains(PDB_STALE_SENTINEL_BTREE_FIX_ID),
             !pdb_stale_sentinel_btree_pages.is_empty(),
             || {
                 pdb.patch(|bytes| {
@@ -2466,7 +2502,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_ec_conflict(),
-            selected.contains(PDB_EC_CONFLICT_FIX_ID),
             !pdb_ec_conflicts.is_empty(),
             || {
                 pdb.patch(|bytes| apply_pdb_ec_data_page_conflict_repair(bytes, &pdb_ec_conflicts))
@@ -2477,7 +2512,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_track_alignment(),
-            selected.contains(PDB_TRACK_STRING_ALIGNMENT_FIX_ID),
             !pdb_misaligned_track_ids.is_empty(),
             || {
                 pdb.patch(|bytes| {
@@ -2490,7 +2524,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_album_alignment(),
-            selected.contains(PDB_ALBUM_STRING_ALIGNMENT_FIX_ID),
             !pdb_misaligned_album_ids.is_empty(),
             || {
                 pdb.patch(|bytes| {
@@ -2503,7 +2536,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_artist_layout(),
-            selected.contains(PDB_ARTIST_NAME_LAYOUT_FIX_ID),
             !pdb_misaligned_artist_ids.is_empty(),
             || {
                 pdb.patch(|bytes| {
@@ -2513,7 +2545,7 @@ impl BackendService {
             },
         );
 
-        if selected.contains(PDB_HEADER_COMPATIBILITY_FIX_ID) {
+        {
             if let Some(repair) = pdb_header_compatibility_repair.as_ref() {
                 progress.start(&tr::repair_fix_header());
                 match pdb.patch(|bytes| apply_pdb_header_compatibility_repair(bytes, repair)) {
@@ -2528,17 +2560,12 @@ impl BackendService {
                     Err(err) => outcomes.failed(tr::repair_fix_header(), &err),
                 }
                 progress.finish();
-            } else {
-                outcomes.nothing_to_apply(tr::repair_fix_header());
             }
-        } else if pdb_header_compatibility_repair.is_some() {
-            outcomes.not_selected(tr::repair_fix_header());
         }
 
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_relink(),
-            selected.contains(RELINK_MOVED_AUDIO_FIX_ID),
             !moved_audio_relinks.is_empty(),
             || {
                 pdb.on_file(|| {
@@ -2556,7 +2583,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_unindexed(),
-            selected.contains(UNINDEXED_AUDIO_PLAYLIST_FIX_ID),
             !unindexed_audio_files.is_empty(),
             || {
                 pdb.on_file(|| {
@@ -2599,7 +2625,6 @@ impl BackendService {
         outcomes.record_with_progress(
             progress,
             tr::repair_fix_duplicate_copies(),
-            selected.contains(DUPLICATE_AUDIO_COPIES_FIX_ID),
             !duplicate_audio_copies.is_empty(),
             || {
                 apply_remove_duplicate_audio_copies(usb_root, &duplicate_audio_copies, warnings)
@@ -2609,7 +2634,7 @@ impl BackendService {
             },
         );
 
-        if selected.contains(REMOVE_MISSING_AUDIO_REFERENCES_FIX_ID) {
+        if !missing_audio_paths.is_empty() {
             progress.start(&tr::repair_fix_missing_audio());
             match pdb.on_file(|| {
                 self.apply_fix_remove_missing_audio_references(
@@ -2638,15 +2663,12 @@ impl BackendService {
                 Err(err) => outcomes.failed(tr::repair_fix_missing_audio(), &err),
             }
             progress.finish();
-        } else if !missing_audio_paths.is_empty() {
-            outcomes.not_selected(tr::repair_fix_missing_audio());
         }
 
-        let history_selected = selected.contains(SYNC_HISTORY_FIX_ID);
         let history_found = unshared_played_tracks > 0
             || !history_sync.pdb.is_empty()
             || !history_sync.edb.is_empty();
-        if history_selected && history_found {
+        if history_found {
             progress.start(&tr::repair_fix_history_sync());
             // Planned again on the databases as the earlier fixes in this
             // pass left them: they may have merged or removed tracks. Before
@@ -2664,20 +2686,12 @@ impl BackendService {
                 Err(err) => outcomes.failed(tr::repair_fix_history_sync(), &err),
             }
             progress.finish();
-        } else if history_selected {
-            outcomes.nothing_to_apply(tr::repair_fix_history_sync());
-        } else if history_found {
-            outcomes.not_selected(tr::repair_fix_history_sync());
         }
 
         // Before the BPM fix: it only aligns a bundle that is one track's own.
-        let app_selected = selected.contains(UPDATE_APP_ANALYSIS_FIX_ID);
-        let app_found = app_bundle_updates > 0;
-        if app_selected && app_found {
-            progress.start(&tr::repair_fix_app_analysis());
-        }
         let seek_skips = SeekSkipMemory::open(&self.db.data_dir(), usb_root);
-        if app_selected && app_found {
+        if app_bundle_updates > 0 {
+            progress.start(&tr::repair_fix_app_analysis());
             let result = pdb.on_file(|| {
                 self.apply_update_app_analysis_files(
                     usb_root,
@@ -2718,18 +2732,13 @@ impl BackendService {
                 Err(err) => outcomes.failed(tr::repair_fix_app_analysis(), &err),
             }
             progress.finish();
-        } else if app_found {
-            outcomes.not_selected(tr::repair_fix_app_analysis());
-        } else if app_selected {
-            outcomes.nothing_to_apply(tr::repair_fix_app_analysis());
         }
 
-        let bpm_selected = selected.contains(BPM_KEY_MISMATCH_FIX_ID);
         let bpm_found = !bpm_key_mismatches.is_empty();
-        if bpm_selected && bpm_found {
+        if bpm_found {
             progress.start(&tr::repair_fix_bpm_key());
         }
-        outcomes.record(tr::repair_fix_bpm_key(), bpm_selected, bpm_found, || {
+        outcomes.record(tr::repair_fix_bpm_key(), bpm_found, || {
             pdb.on_file(|| {
                 apply_bpm_key_mismatch_repair(
                     usb_root,
@@ -2742,17 +2751,16 @@ impl BackendService {
                 Detail::Text(tr::repair_outcome_detail_bpm_key(pdb_fixed, edb_fixed))
             })
         });
-        if bpm_selected && bpm_found {
+        if bpm_found {
             progress.finish();
         }
 
         for (format, missing) in &missing_seek_data {
-            let selected_format = selected.contains(format.fix_id());
             let found = !missing.is_empty();
-            if selected_format && found {
+            if found {
                 progress.start(&format.title_text());
             }
-            outcomes.record(format.title_text(), selected_format, found, || {
+            outcomes.record(format.title_text(), found, || {
                 pdb.on_file(|| {
                     apply_missing_seek_data_repair(
                         usb_root,
@@ -2776,12 +2784,12 @@ impl BackendService {
                     Detail::Text(tr::repair_outcome_detail_fixed_skipped(fixed, skipped))
                 })
             });
-            if selected_format && found {
+            if found {
                 progress.finish();
             }
         }
 
-        // All selected fixes above changed only the staged copies (see
+        // All fixes above changed only the staged copies (see
         // usb/staging.rs); save them to the USB here, both or neither (the
         // session checkpoints its eDB connection's WAL first).
         progress.report(95, tr::repair_progress_save());
@@ -2803,26 +2811,5 @@ impl BackendService {
         }
 
         outcomes
-    }
-}
-
-#[cfg(test)]
-mod repair_meta_text_tests {
-    use super::repair_meta_text;
-
-    #[test]
-    fn repair_meta_text_lists_only_what_applies() {
-        assert_eq!(
-            repair_meta_text(false, false, 0, 0, false),
-            "✗ preview-only · safe"
-        );
-        assert_eq!(
-            repair_meta_text(true, true, 3, 2, true),
-            "✓ supported · destructive · 3 writes · 2 deletes · always applied"
-        );
-        assert_eq!(
-            repair_meta_text(true, false, 1, 0, false),
-            "✓ supported · safe · 1 write"
-        );
     }
 }

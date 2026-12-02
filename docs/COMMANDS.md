@@ -235,7 +235,7 @@ aren't lost.
   connected: a not-connected root, a missing bundle, or a track absent from the
   USB's eDB or PDB blocks the save with an error before anything is written,
   rather than a silent partial write. For a track absent from one database the
-  error points to Preview Fixes, whose strict parity repair brings the two
+  error points to Repair USB, whose strict parity repair brings the two
   databases back in line (`track_not_in_usb_database` in `service/cues.rs`). Returns `{ firstBeatMs, cues, bpm,
   bpmAnalyzer, key, keySource, anlzUpdated, edbUpdated, localUpdated,
   localTrackId }` (`localUpdated: false` / no `localTrackId` only when no local
@@ -457,8 +457,8 @@ applies them as they come and never asks for the list again after a change.
 - `set_usb_engine_library` — `{ usbRoot, enabled }` → the same shape; a read-only stick is
   refused. Writes nothing to the library itself.
 - `write_usb_engine_library` — `{ usbRoot }` → `{ warnings, statusText }`: rebuilds the stick's
-  Engine DJ library now (the diagnostics overview row's `action` with that `id`). The overview's
-  rows (`DiagOverviewItem`) may carry `action: { id, label }`, a button the UI runs by `id`.
+  Engine DJ library now (the health card note's `action` with that `id`). The health card's
+  notes (`UsbHealthNote`) may carry `action: { id, label }`, a button the UI runs by `id`.
 - `list_usb_backups`
 - `restore_usb_backup`
 - `delete_usb_backup`
@@ -511,7 +511,7 @@ applies them as they come and never asks for the list again after a change.
   replacing the previous one of the same reason), the new playlist order and track order written
   to the PDB (t07 sort orders, t08 `entry_index`) and to the eDB (`playlist.sequenceNo`,
   `playlist_content.sequenceNo`), each saved to the USB once, then one Engine DJ rebuild. Before
-  saving, it checks with the parity report's comparison that the two databases hold the same order
+  saving, it checks with the check's playlist comparison that the two databases hold the same order
   for what the edit changed (an edited playlist's shared tracks, a moved playlist's place); if
   not, nothing is saved and the error points at the strict parity repair. A
   failure keeps the edit on (Save again retries on fresh USB data); a failure after the PDB was
@@ -570,7 +570,7 @@ sort: it is saved as the playlist's track order before the export, as `reorder_p
 
 Every command that changes the USB's rekordbox data (`export_to_usb`, `commit_usb_order_edit`,
 `remove_usb_playlist`, `save_usb_track_analysis_edits`, `save_usb_track_metadata_edits`,
-`restore_usb_backup`, `repair_usb_diagnostics` with `apply`, and the player-menu updates) then
+`restore_usb_backup`, `repair_usb_diagnostics`, and the player-menu updates) then
 rebuilds the Engine DJ
 library (`Engine Library/Database2`), keeping the player's play history, when the USB's
 "Engine DJ library" setting is on (`engineLibrary` below). A failure only adds a warning (see
@@ -597,11 +597,16 @@ The USB commands send the text the UI shows, ready to display:
   `initialize_usb`: `statusText`.
 - `set_usb_device_name`: answers `{ name, updated, statusText }`. `name` is as saved, and `updated`
   is false when the drive already had exactly that name.
-- `run_usb_diagnostics` and `run_usb_parity_report`: `statusText`, `durationText` and
-  `statusLabel`, the badge's text. `overallStatus` stays a value, for the badge's style.
-  `run_usb_diagnostics` also sends `healthText` ("USB health: good"), the health dots' tooltip.
-- `repair_usb_diagnostics`: `statusText`, `nothingToFix`, and `rows`, the fix list ready to show,
-  including unsupported items.
+- `run_usb_diagnostics` and `check_usb_files`: `statusText`, `durationText`, `statusLabel`, the
+  badge's text, and `healthText` ("USB health: good"), the health dots' tooltip. `overallStatus`
+  stays a value, for the badge's style. `summary` is the health card: `headline`, `consequence`,
+  the `symptoms`, `attention` and `repaired`/`repairFailed` lines, `notes` (each with an optional
+  button `action`), `showRepair` and `repairHint` for Repair USB, and `uncheckedText` /
+  `uncheckedItems` for what only Check files reads. `playlistDetails` rows carry `matchedText`.
+- `repair_usb_diagnostics`: `statusText`, and `diagnostics`, the check after the repair (its
+  `summary` lists what was repaired). When the repair would add unlisted audio to a new playlist
+  and the request has no `unindexedPlaylistName`, it writes nothing and answers `nameNeeded`
+  (`message`, `defaultName`) instead; the UI asks for the name and sends it.
 - `get_usb_player_menu_config` / `update_usb_player_menu_config`: `statusText`, and on each item
   `label`, `canMoveUp` and `canMoveDown`.
 - `get_usb_background_color` / `set_usb_background_color`: `chips` (`color`, `label`, `selected`),
@@ -618,9 +623,11 @@ databases change the playlists' USB marks.
 
 ### Diagnostics and repairs
 
-- `run_usb_diagnostics`
-- `run_usb_parity_report`
-- `repair_usb_diagnostics`
+- `run_usb_diagnostics` — the automatic check: reads the PDB and eDB only, and compares their
+  playlists.
+- `check_usb_files` — the check plus what reading `Contents/` and `USBANLZ` finds. Writes nothing.
+- `repair_usb_diagnostics` — `{ usbRoot, unindexedPlaylistName? }`: backs up, runs every fix the
+  files check finds, then checks again.
 
 `add_track_candidates_to_playlist` accepts frontend row candidates, resolves/materializes safe
 local source rows server-side, preserves the USB-origin no-fuzzy-match rule, and then delegates
@@ -658,8 +665,7 @@ status line's link to the Event Log ("(2 warnings)", counting the warnings and e
 `bpmRange` string (e.g. `"70-180"`) from the settings dropdown and parses/validates it server-side
 (`bpmMin`/`bpmMax` are the older pre-parsed form, still accepted as a fallback).
 
-When `repair_usb_diagnostics` is called with `apply: true`, the response may include a fresh
-`diagnostics` report for the post-repair state.
+A `repair_usb_diagnostics` that ran answers with `diagnostics`, the check of the repaired USB.
 
 ### Analysis
 

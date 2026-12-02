@@ -485,20 +485,14 @@ fn repair_fixes_the_menu_pages_earlier_versions_wrote() {
     fs::write(&pdb_path, &pdb).expect("write the earlier shape");
     assert!(!backend::service::pdb_shape_problems(&pdb).is_empty());
 
-    let repair = |apply: bool, selected_fix_ids: Vec<String>| {
-        backend
-            .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-                fix_names: Default::default(),
-                usb_root: Some(usb_root.to_string_lossy().into_owned()),
-                apply,
-                selected_fix_ids,
-            })
-            .data
-            .expect("repair")
-            .data
-    };
-    let fixes: Vec<String> = repair(false, Vec::new())
-        .proposed_fixes
+    let usb_root_text = Some(usb_root.to_string_lossy().into_owned());
+    let fixes: Vec<String> = backend
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
+            usb_root: usb_root_text.clone(),
+        })
+        .data
+        .expect("check files")
+        .found_fixes
         .into_iter()
         .map(|fix| fix.id)
         .collect();
@@ -508,7 +502,14 @@ fn repair_fixes_the_menu_pages_earlier_versions_wrote() {
             .any(|id| id == "repair_pdb_page_footer_transaction"),
         "{fixes:?}"
     );
-    let applied = repair(true, fixes);
+    let applied = backend
+        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+            usb_root: usb_root_text,
+            unindexed_playlist_name: None,
+        })
+        .data
+        .expect("repair")
+        .data;
     assert!(
         applied.failed_fixes.is_empty(),
         "{:?}",
@@ -529,8 +530,13 @@ fn repair_fixes_the_menu_pages_earlier_versions_wrote() {
         menu_kinds(&get_menu(&backend, &usb_root).current_items),
         menu
     );
-    let left: Vec<String> = repair(false, Vec::new())
-        .proposed_fixes
+    let left: Vec<String> = backend
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
+            usb_root: Some(usb_root.to_string_lossy().into_owned()),
+        })
+        .data
+        .expect("check files")
+        .found_fixes
         .into_iter()
         .map(|fix| fix.id)
         .collect();

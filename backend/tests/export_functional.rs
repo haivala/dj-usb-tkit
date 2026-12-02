@@ -19,9 +19,8 @@ use backend::models::{
     ListUsbBackupsRequest, MaterializeSourceTrackRequest, MoveUsbPlaylistRequest,
     MoveUsbPlaylistTrackRequest, PlaylistTrackSort, PlaylistsState,
     RemoveTracksFromPlaylistRequest, RenamePlaylistRequest, ReorderPlaylistTracksRequest,
-    RepairUsbDiagnosticsRequest, RunUsbDiagnosticsRequest, RunUsbParityReportRequest,
-    ScanLibraryRequest, SelectUsbRequest, SetExportSyncModeRequest, SortUsbPlaylistTracksRequest,
-    UsbOrderEditRequest,
+    RunUsbDiagnosticsRequest, ScanLibraryRequest, SelectUsbRequest, SetExportSyncModeRequest,
+    SortUsbPlaylistTracksRequest, UsbOrderEditRequest,
 };
 use backend::pdb_reader::parse_pdb;
 use tempfile::tempdir;
@@ -4815,17 +4814,12 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
             .data
     };
     let engine_section = || diagnostics().engine_library_section;
-    let engine_row = || {
-        diagnostics()
-            .overview
-            .into_iter()
-            .find(|row| row.title == "Denon / Numark players")
-            .expect("Engine row")
-    };
+    // The Engine line of the health card, with its button.
+    let engine_note = || diagnostics().summary.notes.into_iter().next();
     let section = engine_section().expect("note while the setting is off");
     assert!(matches!(section.status, DiagStatus::Pass), "{section:?}");
     assert_eq!(section.checks[0].label, "Not on this USB");
-    assert!(engine_row().status.is_none() && engine_row().action.is_none());
+    assert!(engine_note().is_none());
 
     // Stand in for the player importing the PDB itself, and for a later PDB
     // write this app didn't follow up: the library is behind. Off for this
@@ -4850,26 +4844,39 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
         matches!(statuses.as_slice(), [DiagStatus::Pass, DiagStatus::Warn]),
         "{section:?}"
     );
-    let action = engine_row().action.expect("write-now button");
+    let action = engine_note()
+        .and_then(|note| note.action)
+        .expect("write-now button");
     assert_eq!(action.id, "write_usb_engine_library");
     assert_eq!(action.label, "Write Engine DJ Library Now");
-    let preview = backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            fix_names: Default::default(),
+    let checked = backend
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
             usb_root: usb_root.clone(),
-            apply: false,
-            selected_fix_ids: Vec::new(),
         })
         .data
-        .expect("repair preview");
+        .expect("check files");
     assert!(
-        !preview
-            .data
-            .proposed_fixes
-            .iter()
-            .any(|f| f.id.contains("engine")),
+        !checked.found_fixes.iter().any(|f| f.id.contains("engine")),
         "{:?}",
-        preview.data.proposed_fixes
+        checked.found_fixes
+    );
+    // A note with its button, never a repair.
+    assert!(
+        !checked
+            .summary
+            .symptoms
+            .iter()
+            .any(|line| line.contains("Engine")),
+        "{:?}",
+        checked.summary
+    );
+    assert!(
+        checked.summary.notes.iter().any(|note| note
+            .action
+            .as_ref()
+            .is_some_and(|a| a.id == "write_usb_engine_library")),
+        "{:?}",
+        checked.summary
     );
 
     let written = backend.write_usb_engine_library(backend::models::WriteUsbEngineLibraryRequest {
@@ -4888,7 +4895,7 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
         matches!(section.status, DiagStatus::Pass),
         "one write must leave nothing to do: {section:?}"
     );
-    assert!(engine_row().action.is_none());
+    assert!(engine_note().is_none());
 
     // On, so exports keep the library up to date.
     export();
@@ -5796,11 +5803,11 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
     );
     assert!(distinct, "no two PDB entries share an entry_index");
 
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
-    assert!(parity.ok, "parity report failed: {parity:?}");
-    let parity_data = parity.data.expect("parity data");
+    assert!(parity.ok, "USB check failed: {parity:?}");
+    let parity_data = parity.data.expect("USB check data").data;
     for detail in parity_data
         .playlist_details
         .iter()
@@ -6284,11 +6291,11 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
     );
 
     // --- Parity report ---
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
-    assert!(parity.ok, "parity report failed: {parity:?}");
-    let parity_data = parity.data.expect("parity data");
+    assert!(parity.ok, "USB check failed: {parity:?}");
+    let parity_data = parity.data.expect("USB check data").data;
     let target_detail = parity_data
         .playlist_details
         .iter()
@@ -6301,14 +6308,19 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
     assert_eq!(target_detail.matched_tracks, 4, "{target_detail:?}");
     assert_eq!(target_detail.only_in_pdb, 0, "{target_detail:?}");
     assert_eq!(target_detail.only_in_edb, 0, "{target_detail:?}");
-    let raw_coverage = parity_data
-        .checks
-        .iter()
-        .find(|c| c.label == "Indexed audio file presence")
-        .expect("indexed audio file presence check present");
+    let checked = backend
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        })
+        .data
+        .expect("check files");
     assert!(
-        matches!(raw_coverage.status, backend::models::DiagStatus::Pass),
-        "mirror export must not leave DB rows pointing at pruned audio files: {raw_coverage:?}"
+        !checked
+            .found_fixes
+            .iter()
+            .any(|fix| fix.id == "remove_missing_audio_references"),
+        "mirror export must not leave DB rows pointing at pruned audio files: {:?}",
+        checked.summary
     );
     assert!(!target_detail.order_mismatch, "{target_detail:?}");
     assert_eq!(target_detail.pdb_duplicate_entries, 0, "{target_detail:?}");
@@ -6570,20 +6582,18 @@ fn export_mirror_reexport_keeps_reused_analysis_and_artwork_files() {
         );
     }
 
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let checked = backend.check_usb_files(backend::models::CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
-    assert!(parity.ok, "parity failed: {parity:?}");
-    let coverage = parity
-        .data
-        .expect("parity data")
-        .checks
-        .into_iter()
-        .find(|c| c.label == "Indexed audio file presence")
-        .expect("coverage check present");
+    assert!(checked.ok, "check files failed: {checked:?}");
+    let checked = checked.data.expect("check files data");
     assert!(
-        matches!(coverage.status, backend::models::DiagStatus::Pass),
-        "reused-asset mirror re-export tripped raw coverage parity: {coverage:?}"
+        !checked
+            .found_fixes
+            .iter()
+            .any(|fix| fix.id == "remove_missing_audio_references"),
+        "reused-asset mirror re-export left a missing-audio finding: {:?}",
+        checked.summary
     );
 }
 
@@ -6977,20 +6987,18 @@ fn assert_mirror_prune_keeps_history_protected_track_full_shape(history_db: Hist
     assert!(keep_shape.artwork_file.exists());
 
     // --- Parity: no dangling rows, and the drives still agree ---
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let checked = backend.check_usb_files(backend::models::CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
-    assert!(parity.ok, "parity failed: {parity:?}");
-    let coverage = parity
-        .data
-        .expect("parity data")
-        .checks
-        .into_iter()
-        .find(|c| c.label == "Indexed audio file presence")
-        .expect("coverage check present");
+    assert!(checked.ok, "check files failed: {checked:?}");
+    let checked = checked.data.expect("check files data");
     assert!(
-        matches!(coverage.status, backend::models::DiagStatus::Pass),
-        "mirror export left DB rows pointing at pruned files: {coverage:?}"
+        !checked
+            .found_fixes
+            .iter()
+            .any(|fix| fix.id == "remove_missing_audio_references"),
+        "mirror export left DB rows pointing at pruned files: {:?}",
+        checked.summary
     );
 }
 
@@ -7204,20 +7212,18 @@ fn export_mirror_prune_keeps_dropped_track_rows_when_shared_by_another_playlist(
         "playlist A must no longer list the shared track after the mirror prune"
     );
 
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let checked = backend.check_usb_files(backend::models::CheckUsbFilesRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
-    assert!(parity.ok, "parity failed: {parity:?}");
-    let coverage = parity
-        .data
-        .expect("parity data")
-        .checks
-        .into_iter()
-        .find(|c| c.label == "Indexed audio file presence")
-        .expect("coverage check present");
+    assert!(checked.ok, "check files failed: {checked:?}");
+    let checked = checked.data.expect("check files data");
     assert!(
-        matches!(coverage.status, backend::models::DiagStatus::Pass),
-        "shared-reference mirror prune tripped raw coverage parity: {coverage:?}"
+        !checked
+            .found_fixes
+            .iter()
+            .any(|fix| fix.id == "remove_missing_audio_references"),
+        "shared-reference mirror prune left a missing-audio finding: {:?}",
+        checked.summary
     );
 }
 
@@ -7743,11 +7749,11 @@ fn export_batch(
 
 /// The stick's playlist names in its order, checked to be the same in the PDB and the eDB.
 fn usb_playlist_names_in_order(backend: &BackendCommands, usb: &Path) -> Vec<String> {
-    let parity = backend.run_usb_parity_report(RunUsbParityReportRequest {
+    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
     });
-    assert!(parity.ok, "parity report failed: {parity:?}");
-    for detail in &parity.data.expect("parity data").playlist_details {
+    assert!(parity.ok, "USB check failed: {parity:?}");
+    for detail in &parity.data.expect("USB check data").data.playlist_details {
         assert!(
             detail.sort_order_match,
             "PDB and eDB order differ for {}: {detail:?}",

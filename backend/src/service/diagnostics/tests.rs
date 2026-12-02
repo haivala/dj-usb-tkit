@@ -1,16 +1,11 @@
 use super::{
-    DISPLAY_ANALYSIS, DISPLAY_EDB, DISPLAY_ENGINE, DISPLAY_LAYOUT, DISPLAY_LOW_LEVEL, DISPLAY_PDB,
-    DISPLAY_PLAYLISTS, ExportDbPlaylist, FieldNoteParity, OverviewFacts, ParityTotals,
-    RatingColourParity, T19_TEMPLATE_STATE_LABEL, build_usb_parity_comparison,
-    compare_rating_colour, count_named_history_rows, diagnose_analysis_integrity,
-    diagnose_contents_integrity, diagnose_playlist_resolution_with_db,
-    diagnose_playlist_resolution_with_edb_internal, diagnostics_overview,
-    evaluate_strict_raw_coverage_parity, normalize_pdb_path_for_edb_lookup,
-    normalize_track_path_for_identity, parity_issue_labels, parity_overview, parity_section_groups,
-    regroup_sections, track_identity_key,
+    DISPLAY_EDB, DISPLAY_LAYOUT, DISPLAY_LOW_LEVEL, DISPLAY_PDB, DISPLAY_PLAYLISTS,
+    ExportDbPlaylist, FieldNoteParity, RatingColourParity, T19_TEMPLATE_STATE_LABEL,
+    build_usb_parity_comparison, compare_rating_colour, count_named_history_rows,
+    diagnose_analysis_integrity, diagnose_contents_integrity, normalize_pdb_path_for_edb_lookup,
+    normalize_track_path_for_identity, regroup_sections, track_identity_key,
 };
 use crate::models::UsbParityPlaylistDetail;
-use crate::service::diagnostics::diagnose_playlist_resolution;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
@@ -20,10 +15,8 @@ use std::fs;
 fn test_check(label: &str, status: crate::models::DiagStatus) -> crate::models::DiagCheck {
     let listed = DISPLAY_LAYOUT
         .iter()
-        .chain(&super::overview::PARITY_LAYOUT)
         .flat_map(|display| display.labels.iter())
-        .chain(&super::overview::PARITY_HEADLINE_CHECKS)
-        // The Engine DJ checks the overview reads (its column lists none).
+        // The Engine DJ checks the summary reads (its column lists none).
         .chain(&[
             crate::i18n::tr::diagnostics_check_engine_missing as fn() -> crate::i18n::Text,
             crate::i18n::tr::diagnostics_check_engine_upkeep,
@@ -149,152 +142,6 @@ fn display_sections_regroup_checks_by_label_in_layout_order() {
     assert!(matches!(groups[2].sections[0].status, DiagStatus::Warn));
 }
 
-#[test]
-fn overview_explains_each_area_in_plain_words() {
-    let pdb = diag_section(
-        "PDB Integrity",
-        "WARN",
-        &[
-            ("PDB exists", "PASS"),
-            ("PDB parseable", "PASS"),
-            ("PDB page headers", "WARN"),
-        ],
-    );
-    let edb = diag_section("Database Access", "PASS", &[("eDB", "PASS")]);
-    let contents = diag_section(
-        "Contents Integrity",
-        "WARN",
-        &[("PDB/eDB path agreement", "WARN")],
-    );
-    let playlists = diag_section(
-        "Playlist Resolution",
-        "PASS",
-        &[("Overall resolution", "PASS")],
-    );
-    let analysis = diag_section("Analysis Files", "PASS", &[("PDB analysis refs", "PASS")]);
-    let engine = diag_section("Engine DJ Library", "PASS", &[("Not on this USB", "PASS")]);
-    let groups = regroup_sections(
-        &DISPLAY_LAYOUT,
-        &[
-            (&pdb, DISPLAY_PDB),
-            (&playlists, DISPLAY_PLAYLISTS),
-            (&analysis, DISPLAY_ANALYSIS),
-            (&edb, DISPLAY_EDB),
-            (&contents, DISPLAY_EDB),
-            (&engine, DISPLAY_ENGINE),
-        ],
-    );
-    let overview = diagnostics_overview(
-        &groups,
-        &OverviewFacts {
-            edb_file_present: true,
-            pdb_tracks: 120,
-            edb_tracks: 20,
-            pdb_only_tracks: 100,
-            edb_only_tracks: 0,
-            playlists: 3,
-            playlist_entries: 130,
-            resolved_playlist_entries: 130,
-        },
-    );
-    let rows: Vec<(&str, Option<&str>, &str)> = overview
-        .iter()
-        .map(|i| {
-            (
-                i.title.as_str(),
-                i.status.as_ref().map(|s| match s {
-                    crate::models::DiagStatus::Pass => "PASS",
-                    crate::models::DiagStatus::Warn => "WARN",
-                    crate::models::DiagStatus::Fail => "FAIL",
-                }),
-                i.detail.as_str(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        rows,
-        vec![
-            (
-                "Older Pioneer players",
-                Some("WARN"),
-                "Readable, but parts of the player database are irregular and desktop DJ \
-                 software may complain. Preview Fixes shows what can be repaired."
-            ),
-            (
-                "Newer Pioneer players",
-                Some("WARN"),
-                "100 tracks are missing from the database newer players read, so \
-                 they may not show up there. Preview Fixes shows what can be repaired."
-            ),
-            (
-                "Playlists",
-                Some("PASS"),
-                "Every track in your 3 playlists is found."
-            ),
-            (
-                "Waveforms & beat grids",
-                Some("PASS"),
-                "Every track has waveform and beat grid data."
-            ),
-            (
-                "Denon / Numark players",
-                None,
-                "Off for this USB. Only needed for Denon Prime / Numark Mixstream players: \
-                 turn on \"Engine DJ library\" for this USB."
-            ),
-        ]
-    );
-}
-
-#[test]
-fn t19_mismatch_warns_older_players_show_zero_or_one_tracks() {
-    let pdb = diag_section(
-        "PDB Integrity",
-        "PASS",
-        &[("PDB exists", "PASS"), ("PDB parseable", "PASS")],
-    );
-    let cdj = diag_section(
-        "Player Counter Snapshot",
-        "WARN",
-        &[("PDB history page", "WARN"), ("Shape mode", "PASS")],
-    );
-    let groups = regroup_sections(
-        &DISPLAY_LAYOUT,
-        &[(&pdb, DISPLAY_PDB), (&cdj, DISPLAY_LOW_LEVEL)],
-    );
-    let pdb_section = &groups[0].sections[0];
-    assert_eq!(pdb_section.title, "PDB");
-    assert!(
-        pdb_section
-            .checks
-            .iter()
-            .any(|c| c.key == T19_TEMPLATE_STATE_LABEL().key())
-    );
-    let overview = diagnostics_overview(
-        &groups,
-        &OverviewFacts {
-            edb_file_present: true,
-            pdb_tracks: 12,
-            edb_tracks: 12,
-            pdb_only_tracks: 0,
-            edb_only_tracks: 0,
-            playlists: 1,
-            playlist_entries: 12,
-            resolved_playlist_entries: 12,
-        },
-    );
-    assert_eq!(overview[0].title, "Older Pioneer players");
-    assert!(matches!(
-        overview[0].status,
-        Some(crate::models::DiagStatus::Warn)
-    ));
-    assert_eq!(
-        overview[0].detail,
-        "These players will show 0 or 1 tracks: part of the player database doesn't match the \
-         music on this USB. Preview Fixes shows what can be repaired."
-    );
-}
-
 fn parity_detail() -> UsbParityPlaylistDetail {
     use crate::models::DiagStatus;
     UsbParityPlaylistDetail {
@@ -325,165 +172,12 @@ fn parity_detail() -> UsbParityPlaylistDetail {
         sample_only_in_edb: Vec::new(),
         sample_metadata_mismatches: Vec::new(),
         status: DiagStatus::Pass,
-        issue_labels: Vec::new(),
+        pdb_entries: 0,
+        resolved_pdb_entries: 0,
+        matched_text: String::new(),
     }
 }
 
-#[test]
-fn overview_uses_singular_wording_for_one() {
-    let pdb = diag_section(
-        "PDB Integrity",
-        "PASS",
-        &[("PDB exists", "PASS"), ("PDB parseable", "PASS")],
-    );
-    let edb = diag_section("Database Access", "PASS", &[("eDB", "PASS")]);
-    let contents = diag_section(
-        "Contents Integrity",
-        "WARN",
-        &[("PDB/eDB path agreement", "WARN")],
-    );
-    let groups = regroup_sections(
-        &DISPLAY_LAYOUT,
-        &[
-            (&pdb, DISPLAY_PDB),
-            (&edb, DISPLAY_EDB),
-            (&contents, DISPLAY_EDB),
-        ],
-    );
-    let overview = diagnostics_overview(
-        &groups,
-        &OverviewFacts {
-            edb_file_present: true,
-            pdb_tracks: 1,
-            edb_tracks: 0,
-            pdb_only_tracks: 1,
-            edb_only_tracks: 0,
-            playlists: 1,
-            playlist_entries: 1,
-            resolved_playlist_entries: 1,
-        },
-    );
-    assert_eq!(overview[0].detail, "Ready: 1 playlist, 1 track.");
-    assert!(overview[1].detail.starts_with(
-        "1 track is missing from the database newer players read, so it may not show up there."
-    ));
-}
-
-#[test]
-fn parity_overview_explains_mismatches_in_plain_words() {
-    use crate::models::DiagStatus;
-    let check = test_check;
-    let checks = vec![
-        check("Overall player parity status", DiagStatus::Fail),
-        check("Playlist membership parity", DiagStatus::Fail),
-        check("PDB metadata completeness", DiagStatus::Pass),
-        check("Rating and colour parity", DiagStatus::Warn),
-        check("Indexed audio file presence", DiagStatus::Pass),
-    ];
-    let groups = parity_section_groups(&checks);
-    let titles: Vec<&str> = groups[0]
-        .sections
-        .iter()
-        .map(|s| s.title.as_str())
-        .collect();
-    assert_eq!(titles, vec!["Playlists", "Track details", "Music files"]);
-    assert!(
-        groups[0]
-            .sections
-            .iter()
-            .flat_map(|s| &s.checks)
-            .all(|c| c.label != "Overall player parity status")
-    );
-
-    let mut detail = parity_detail();
-    detail.only_in_pdb = 2;
-    let mut rated = parity_detail();
-    rated.rating_colour_mismatch_tracks = 3;
-    let overview = parity_overview(
-        &groups,
-        &ParityTotals::from_details(&[detail, rated]),
-        2,
-        Some(&evaluate_strict_raw_coverage_parity(0, 0, 20)),
-    );
-    let rows: Vec<(&str, bool, &str)> = overview
-        .iter()
-        .map(|i| {
-            (
-                i.title.as_str(),
-                matches!(i.status, Some(DiagStatus::Pass)),
-                i.detail.as_str(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        rows,
-        vec![
-            (
-                "Playlists",
-                false,
-                "2 playlist tracks are only in the database older Pioneer players read. \
-                 Preview Fixes shows what can be repaired."
-            ),
-            (
-                "Track details",
-                false,
-                "3 tracks have a different rating or colour on older Pioneer players. \
-                 Preview Fixes shows what can be repaired."
-            ),
-            (
-                "Music files",
-                true,
-                "Every playlist track's audio file is on the USB, and both databases point \
-                 to the same files."
-            ),
-        ]
-    );
-}
-
-#[test]
-fn parity_issue_labels_at_full_parity_is_empty() {
-    assert!(parity_issue_labels(&parity_detail()).is_empty());
-}
-
-#[test]
-fn parity_issue_labels_membership_badge_needs_tracks_on_the_other_side() {
-    let mut d = parity_detail();
-    d.only_in_pdb = 4;
-    d.edb_tracks = 6;
-    assert_eq!(parity_issue_labels(&d), vec!["+PDB 4"]);
-
-    // wholly missing on eDB -> no `+PDB` badge (it isn't a partial diff)
-    let mut wholly_missing = parity_detail();
-    wholly_missing.only_in_pdb = 50;
-    wholly_missing.edb_tracks = 0;
-    wholly_missing.playlist_in_both = false;
-    wholly_missing.sort_order_match = false;
-    assert_eq!(
-        parity_issue_labels(&wholly_missing),
-        vec!["in one database only"]
-    );
-}
-
-#[test]
-fn parity_issue_labels_lists_structural_and_count_issues() {
-    let mut d = parity_detail();
-    d.pdb_tracks = 10;
-    d.edb_tracks = 8;
-    d.only_in_pdb = 2;
-    d.playlist_in_both = false;
-    d.sort_order_match = false;
-    d.pdb_missing_core_metadata = 1;
-    d.dictionary_id_issue_tracks = 2;
-    assert_eq!(
-        parity_issue_labels(&d),
-        vec![
-            "+PDB 2",
-            "in one database only",
-            "PDB gaps 1",
-            "dict issues 2"
-        ]
-    );
-}
 use crate::models::{DiagStatus, UsbTrack};
 use crate::pdb_reader::{
     ParsedPdb, PdbHistoryEntryRow, PdbHistoryPlaylistRow, PdbPlaylistEntryRow, PdbPlaylistTreeRow,
@@ -816,7 +510,6 @@ fn parity_comparison_notes_a_rating_or_colour_difference_without_failing() {
         &edb_playlists_from_tracks(edb_tracks.clone()),
         &rating_colour,
         &FieldNoteParity::default(),
-        None,
     );
 
     let check = checks
@@ -839,18 +532,12 @@ fn parity_comparison_notes_a_rating_or_colour_difference_without_failing() {
     // Counted on the playlist too, so the repair offers strict parity for it.
     assert_eq!(details.len(), 1);
     assert_eq!(details[0].rating_colour_mismatch_tracks, 1);
-    assert!(
-        details[0]
-            .issue_labels
-            .contains(&"rating/colour mismatch 1".to_string())
-    );
     // Minor: it doesn't change the report's overall status.
     let (_, _, _, overall_without) = build_usb_parity_comparison(
         &parsed,
         &edb_playlists_from_tracks(edb_tracks),
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
     assert_eq!(format!("{overall:?}"), format!("{overall_without:?}"));
 }
@@ -922,7 +609,6 @@ fn parity_counts_use_unique_tracks_when_pdb_has_duplicate_entries() {
         &edb_playlists_from_tracks(edb_tracks),
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
     let test = details
         .iter()
@@ -933,27 +619,6 @@ fn parity_counts_use_unique_tracks_when_pdb_has_duplicate_entries() {
     assert_eq!(test.matched_tracks, 3);
     assert_eq!(test.only_in_pdb, 0);
     assert_eq!(test.only_in_edb, 0);
-}
-
-#[test]
-fn strict_raw_coverage_thresholds_transition_pass_warn_fail() {
-    let pass = evaluate_strict_raw_coverage_parity(0, 0, 100);
-    assert!(matches!(pass.status, DiagStatus::Pass));
-    assert_eq!(pass.missing_count, 0);
-    assert_eq!(pass.extra_count, 0);
-    assert!(pass.detail.contains("all 100 indexed"));
-
-    let warn_missing = evaluate_strict_raw_coverage_parity(3, 0, 100);
-    assert!(matches!(warn_missing.status, DiagStatus::Warn));
-    assert_eq!(warn_missing.missing_count, 3);
-
-    let warn_extra = evaluate_strict_raw_coverage_parity(0, 3, 100);
-    assert!(matches!(warn_extra.status, DiagStatus::Warn));
-    assert_eq!(warn_extra.extra_count, 3);
-
-    let fail_missing = evaluate_strict_raw_coverage_parity(20, 0, 100);
-    assert!(matches!(fail_missing.status, DiagStatus::Fail));
-    assert_eq!(fail_missing.missing_count, 20);
 }
 
 /// Writes `files` under `<root>/Contents` and returns `scan_audio_presence`
@@ -1005,7 +670,6 @@ fn audio_presence_keeps_numeric_suffixed_filenames_distinct() {
         "/Contents/Artist/Best of.mp3",
     ];
     let both = audio_presence_for(root.path(), &files, &files, &[]);
-    assert_eq!(both.indexed_count, 2);
     assert!(
         both.missing.is_empty() && both.unindexed.is_empty(),
         "{both:?}"
@@ -1049,7 +713,6 @@ fn audio_presence_counts_edb_content_paths_as_indexed() {
         &["/Contents/Artist/Track-1.mp3"],
         &["/Contents/Artist/Track.mp3"],
     );
-    assert_eq!(presence.indexed_count, 2);
     assert!(presence.unindexed.is_empty(), "{presence:?}");
     assert!(presence.missing.is_empty(), "{presence:?}");
 }
@@ -1109,46 +772,6 @@ fn audio_presence_reports_missing_from_either_database_once() {
             "/Contents/Artist/Gone.mp3".to_string(),
         ]
     );
-    assert_eq!(presence.indexed_count, 3);
-}
-
-#[test]
-fn parity_comparison_reports_strict_raw_coverage_as_separate_check_and_row() {
-    let parsed = make_single_playlist_parsed("RawCoverage", 1, 1);
-    let edb_tracks = HashMap::from([(
-        "RawCoverage".to_string(),
-        vec![make_usb_track(
-            "1",
-            "Track",
-            "Artist",
-            "/Contents/Artist/Track.mp3",
-        )],
-    )]);
-    let raw_coverage = evaluate_strict_raw_coverage_parity(9, 0, 100);
-
-    let (checks, summary_rows, _details, overall) = build_usb_parity_comparison(
-        &parsed,
-        &edb_playlists_from_tracks(edb_tracks),
-        &RatingColourParity::default(),
-        &FieldNoteParity::default(),
-        Some(raw_coverage),
-    );
-
-    let raw_check = checks
-        .iter()
-        .find(|check| check.label == "Indexed audio file presence")
-        .expect("indexed audio file presence check");
-    assert!(matches!(raw_check.status, DiagStatus::Fail));
-    assert!(raw_check.detail.contains("missing from USB"));
-    assert_eq!(raw_check.link.as_deref(), Some("event-log"));
-
-    let raw_summary = summary_rows
-        .iter()
-        .find(|row| row.label == "Indexed audio file presence")
-        .expect("indexed audio file presence summary row");
-    assert!(matches!(raw_summary.status, DiagStatus::Fail));
-    assert_eq!(raw_summary.count, 9);
-    assert!(matches!(overall, DiagStatus::Fail));
 }
 
 #[test]
@@ -1182,7 +805,6 @@ fn parity_report_fails_when_playlist_is_missing_from_one_database() {
             &edb_playlists_from_tracks(edb_tracks),
             &RatingColourParity::default(),
             &FieldNoteParity::default(),
-            None,
         );
         let playlist = details
             .iter()
@@ -1273,7 +895,6 @@ fn parity_report_fails_when_playlist_order_differs() {
         &edb_playlists_from_tracks(edb_tracks),
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
     let playlist = details
         .iter()
@@ -1349,7 +970,6 @@ fn parity_report_fails_when_playlist_sort_order_differs() {
         &edb_playlists,
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
 
     assert!(matches!(overall, DiagStatus::Fail));
@@ -1422,7 +1042,6 @@ fn parity_compares_the_playlist_order_the_player_shows_not_ids() {
             &edb,
             &RatingColourParity::default(),
             &FieldNoteParity::default(),
-            None,
         )
     };
     // rekordbox numbers each database separately: other ids and sort
@@ -1507,7 +1126,6 @@ fn parity_playlist_details_follow_playlist_sort_order_not_name() {
         &edb_playlists,
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
 
     assert_eq!(details.len(), 2);
@@ -1547,7 +1165,6 @@ fn parity_report_fails_when_media_or_analysis_path_differs_between_edb_and_pdb()
             &edb_playlists_from_tracks(edb_tracks),
             &RatingColourParity::default(),
             &FieldNoteParity::default(),
-            None,
         );
         let playlist = details
             .iter()
@@ -1596,7 +1213,6 @@ fn parity_report_passes_when_both_have_artwork_with_different_paths() {
         &edb_playlists_from_tracks(edb_tracks),
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
     let playlist = details
         .iter()
@@ -1637,7 +1253,6 @@ fn parity_report_warns_when_artwork_present_in_one_db_only() {
         &edb_playlists_from_tracks(edb_tracks),
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
     let playlist = details
         .iter()
@@ -1670,7 +1285,6 @@ fn parity_report_fails_when_required_pdb_dictionary_ids_do_not_resolve() {
         &edb_playlists_from_tracks(edb_tracks),
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
     let playlist = details
         .iter()
@@ -1713,7 +1327,6 @@ fn parity_report_warns_when_edb_source_metadata_is_incomplete() {
         &edb_playlists_from_tracks(edb_tracks),
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
     let playlist = details
         .iter()
@@ -1762,7 +1375,6 @@ fn parity_report_treats_empty_artist_as_unknown_artist_for_gate() {
         &edb_playlists_from_tracks(edb_tracks),
         &RatingColourParity::default(),
         &FieldNoteParity::default(),
-        None,
     );
     let playlist = details
         .iter()
@@ -1773,259 +1385,6 @@ fn parity_report_treats_empty_artist_as_unknown_artist_for_gate() {
     assert_eq!(playlist.pdb_missing_core_metadata, 0);
     assert_eq!(playlist.edb_missing_core_metadata, 0);
     assert!(matches!(playlist.status, DiagStatus::Pass));
-}
-
-#[test]
-fn playlist_resolution_uses_unique_entries_when_duplicates_exist() {
-    let mut parsed = ParsedPdb {
-        tracks: vec![
-            PdbTrackRow {
-                tempo_x100: 0,
-                duration_seconds: None,
-                anlz_path: String::new(),
-                ..make_pdb_track(1, "A", 1, "/Contents/A.mp3")
-            },
-            PdbTrackRow {
-                tempo_x100: 0,
-                duration_seconds: None,
-                anlz_path: String::new(),
-                ..make_pdb_track(2, "B", 1, "/Contents/B.mp3")
-            },
-            PdbTrackRow {
-                tempo_x100: 0,
-                duration_seconds: None,
-                anlz_path: String::new(),
-                ..make_pdb_track(3, "C", 1, "/Contents/C.mp3")
-            },
-        ],
-        ..Default::default()
-    };
-    parsed.artists.insert(1, "Artist".to_string());
-    parsed.playlist_tree.push(PdbPlaylistTreeRow {
-        id: 10,
-        parent_id: 0,
-        sort_order: 1,
-        is_folder: false,
-        name: "Test".to_string(),
-    });
-    for i in 0..4u32 {
-        parsed.playlist_entries.push(PdbPlaylistEntryRow {
-            entry_index: i * 3,
-            track_id: 1,
-            playlist_id: 10,
-        });
-        parsed.playlist_entries.push(PdbPlaylistEntryRow {
-            entry_index: i * 3 + 1,
-            track_id: 2,
-            playlist_id: 10,
-        });
-        parsed.playlist_entries.push(PdbPlaylistEntryRow {
-            entry_index: i * 3 + 2,
-            track_id: 3,
-            playlist_id: 10,
-        });
-    }
-
-    let (_section, details) = diagnose_playlist_resolution_with_db(Some(&parsed), None);
-    let test = details
-        .iter()
-        .find(|d| d.name == "Test")
-        .expect("test detail");
-    assert_eq!(test.total_entries, 3);
-    assert_eq!(test.resolved_entries, 3);
-    assert!((test.resolution_rate - 1.0).abs() < 0.0001);
-}
-
-#[test]
-fn playlist_resolution_collapses_duplicate_leaf_names() {
-    let mut parsed = ParsedPdb {
-        tracks: vec![
-            PdbTrackRow {
-                tempo_x100: 0,
-                duration_seconds: None,
-                anlz_path: String::new(),
-                ..make_pdb_track(1, "A", 1, "/Contents/A.mp3")
-            },
-            PdbTrackRow {
-                tempo_x100: 0,
-                duration_seconds: None,
-                anlz_path: String::new(),
-                ..make_pdb_track(2, "B", 1, "/Contents/B.mp3")
-            },
-            PdbTrackRow {
-                tempo_x100: 0,
-                duration_seconds: None,
-                anlz_path: String::new(),
-                ..make_pdb_track(3, "C", 1, "/Contents/C.mp3")
-            },
-        ],
-        ..Default::default()
-    };
-    parsed.artists.insert(1, "Artist".to_string());
-    parsed.playlist_tree.push(PdbPlaylistTreeRow {
-        id: 10,
-        parent_id: 0,
-        sort_order: 1,
-        is_folder: false,
-        name: "Dup".to_string(),
-    });
-    parsed.playlist_tree.push(PdbPlaylistTreeRow {
-        id: 11,
-        parent_id: 0,
-        sort_order: 2,
-        is_folder: false,
-        name: "Dup".to_string(),
-    });
-    parsed.playlist_tree.push(PdbPlaylistTreeRow {
-        id: 12,
-        parent_id: 0,
-        sort_order: 3,
-        is_folder: false,
-        name: "Dup".to_string(),
-    });
-    parsed.playlist_entries.push(PdbPlaylistEntryRow {
-        entry_index: 0,
-        track_id: 1,
-        playlist_id: 10,
-    });
-    parsed.playlist_entries.push(PdbPlaylistEntryRow {
-        entry_index: 1,
-        track_id: 2,
-        playlist_id: 11,
-    });
-    parsed.playlist_entries.push(PdbPlaylistEntryRow {
-        entry_index: 2,
-        track_id: 3,
-        playlist_id: 12,
-    });
-
-    let (_section, details) = diagnose_playlist_resolution_with_db(Some(&parsed), None);
-    let dup_entries = details.iter().filter(|d| d.name == "Dup").count();
-    assert_eq!(dup_entries, 1, "duplicate playlist names must collapse");
-    let dup = details
-        .iter()
-        .find(|d| d.name == "Dup")
-        .expect("dup detail");
-    assert_eq!(dup.total_entries, 3);
-    assert_eq!(dup.resolved_entries, 3);
-}
-
-#[test]
-fn playlist_resolution_passes_for_fully_resolved_playlist_without_edb_match() {
-    let parsed = make_single_playlist_parsed("PDB Only", 10, 1);
-
-    let (section, details) =
-        diagnose_playlist_resolution_with_db(Some(&parsed), Some(&HashMap::new()));
-    let playlist = details
-        .iter()
-        .find(|d| d.name == "PDB Only")
-        .expect("pdb only detail");
-    assert!(matches!(section.status, DiagStatus::Pass));
-    assert_eq!(playlist.total_entries, 1);
-    assert_eq!(playlist.resolved_entries, 1);
-    assert_eq!(playlist.pdb_entries, 1);
-    assert_eq!(playlist.edb_entries, 0);
-    assert_eq!(playlist.matched_entries, 0);
-    assert!(matches!(playlist.status, DiagStatus::Pass));
-    let overlap = section
-        .checks
-        .iter()
-        .find(|c| c.label == "PDB vs eDB key overlap (informational)")
-        .expect("overlap check");
-    assert!(overlap.detail.contains("PDB 0.0% (0/1)"));
-}
-
-#[test]
-fn playlist_resolution_summary_remains_operational_not_player_validation_wording() {
-    let parsed = make_single_playlist_parsed("Operational", 10, 1);
-
-    let (section, _details) =
-        diagnose_playlist_resolution_with_db(Some(&parsed), Some(&HashMap::new()));
-    let overall = section
-        .checks
-        .iter()
-        .find(|c| c.label == "Overall resolution")
-        .expect("overall resolution check");
-    assert!(overall.detail.contains("entries resolve"));
-    assert!(
-        !overall
-            .detail
-            .to_ascii_lowercase()
-            .contains("player parity")
-    );
-    assert!(!overall.detail.to_ascii_lowercase().contains("validation"));
-    let interpretation = section
-        .checks
-        .iter()
-        .find(|c| c.label == "Operational interpretation")
-        .expect("operational interpretation check");
-    assert!(matches!(interpretation.status, DiagStatus::Pass));
-    assert!(
-        interpretation
-            .detail
-            .contains("strict parity may still fail")
-    );
-    assert!(interpretation.detail.contains("operationally usable"));
-}
-
-#[test]
-fn playlist_resolution_counts_edb_only_playlists_and_logs_each() {
-    let parsed = make_single_playlist_parsed("Both", 10, 1);
-    let edb = HashMap::from([(
-        "Only eDB".to_string(),
-        vec![
-            make_usb_track("1", "One", "Artist", "/Contents/A/One.mp3"),
-            make_usb_track("2", "Two", "Artist", "/Contents/A/Two.mp3"),
-        ],
-    )]);
-
-    let (section, details) = diagnose_playlist_resolution_with_db(Some(&parsed), Some(&edb));
-    // No row per playlist: one count, linked to the Event Log.
-    assert!(section.checks.iter().all(|c| c.label != "Only eDB"));
-    let db_only = section
-        .checks
-        .iter()
-        .find(|c| c.label == "DB-only playlists")
-        .expect("DB-only playlists check");
-    assert!(
-        db_only.detail.starts_with("1 playlist in eDB"),
-        "{db_only:?}"
-    );
-    assert_eq!(db_only.link.as_deref(), Some("event-log"));
-    // An eDB-only playlist isn't counted again as unresolved.
-    assert!(
-        section
-            .checks
-            .iter()
-            .all(|c| c.label != "Unresolved playlists")
-    );
-    let warnings = super::playlist_resolution_warnings(&details);
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert_eq!(
-        warnings[0].message,
-        "Only eDB: present in eDB only (2 entries), missing from PDB"
-    );
-}
-
-#[test]
-fn playlist_resolution_emits_stage_and_per_playlist_progress_messages() {
-    let parsed = make_single_playlist_parsed("Progress", 10, 1);
-    let mut progress = Vec::<String>::new();
-
-    let (_section, _details) = diagnose_playlist_resolution_with_edb_internal(
-        Some(&parsed),
-        Some(&HashMap::new()),
-        |done, total, message| {
-            progress.push(format!("{done}/{total} {message}"));
-        },
-    );
-
-    assert_eq!(progress.len(), 1);
-    assert!(progress[0].contains("1/1"));
-    assert!(progress[0].ends_with(&crate::progress::with_detail(
-        "Resolving playlist Progress",
-        "1/1"
-    )));
 }
 
 // ── Identity-key normalization tests ─────────────────────────────
@@ -2583,171 +1942,244 @@ fn contents_integrity_missing_files_fails() {
     assert_eq!(counts.mismatch_count, -10);
 }
 
-fn make_track(id: u32) -> PdbTrackRow {
-    PdbTrackRow {
-        header_flags: 0,
-        content_link: None,
-        sample_rate_hz: None,
-        file_size_bytes: None,
-        master_content_id: None,
-        master_db_id: None,
-        id,
-        artist_id: 0,
-        album_id: 0,
-        artwork_id: 0,
-        key_id: 0,
-        genre_id: 0,
-        composer_id: 0,
-        label_id: 0,
-        remixer_id: 0,
-        color_id: 0,
-        rating: 0,
-        bitrate_kbps: None,
-        track_number: id,
-        tempo_x100: 12800,
-        release_year: None,
-        bit_depth: None,
-        duration_seconds: None,
-        file_type: None,
-        isrc: None,
-        date_added: None,
-        analyze_date: None,
-        release_date: None,
-        dj_comment: None,
-        file_name: None,
-        publish_track_info: None,
-        autoload_hotcues: None,
-        title: format!("Track {id}"),
-        anlz_path: String::new(),
-        track_file_path: String::new(),
-    }
-}
+// --- the health card: findings and summary ---
 
-fn make_entry(playlist_id: u32, track_id: u32) -> PdbPlaylistEntryRow {
-    PdbPlaylistEntryRow {
-        entry_index: 0,
-        track_id,
-        playlist_id,
-    }
-}
-
-fn make_tree_leaf(id: u32, name: &str) -> PdbPlaylistTreeRow {
-    PdbPlaylistTreeRow {
-        id,
-        parent_id: 0,
-        sort_order: id,
-        is_folder: false,
-        name: name.to_string(),
+fn check_facts<'a>(
+    stages: [&'a crate::models::DiagSection; 5],
+    details: &'a [UsbParityPlaylistDetail],
+) -> super::CheckFacts<'a> {
+    super::CheckFacts {
+        has_pdb: true,
+        has_edb: true,
+        drive: None,
+        engine: None,
+        stages,
+        playlist_details: details,
+        compared: true,
+        tracks_one_db: 0,
+        artist_layout_rows: 0,
+        bpm_key_mismatches: 0,
+        shared_analysis_tracks: 0,
+        tracks_without_analysis: 0,
+        rating_colour_mismatches: 0,
     }
 }
 
 #[test]
-fn playlist_resolution_all_resolved() {
-    let parsed = ParsedPdb {
-        tracks: vec![make_track(1), make_track(2), make_track(3)],
-        playlist_tree: vec![make_tree_leaf(10, "MyPlaylist")],
-        playlist_entries: vec![make_entry(10, 1), make_entry(10, 2), make_entry(10, 3)],
-        ..Default::default()
-    };
+fn ready_usb_offers_check_files_but_no_repair() {
+    let summary = super::usb_health_summary(&super::Findings::default(), false, None);
+    assert_eq!(summary.verdict, crate::models::UsbVerdict::Ready);
+    assert_eq!(summary.headline, "Ready to play");
+    assert!(!summary.show_repair);
+    assert!(summary.symptoms.is_empty());
+    let unchecked = summary.unchecked_text.expect("haven't been checked");
+    assert!(unchecked.ends_with("Check files looks for:"), "{unchecked}");
+    assert_eq!(summary.unchecked_items.len(), 4);
 
-    let (section, details) = diagnose_playlist_resolution(Some(&parsed));
-    assert!(matches!(section.status, DiagStatus::Pass));
-    assert_eq!(details.len(), 1);
-    assert_eq!(details[0].resolved_entries, 3);
-    assert_eq!(details[0].total_entries, 3);
-    assert!((details[0].resolution_rate - 1.0).abs() < 0.001);
+    let checked = super::usb_health_summary(&super::Findings::default(), true, None);
+    assert!(checked.unchecked_text.is_none());
+    assert!(checked.unchecked_items.is_empty());
+    // The UI hides a part whose field is null, so an empty one is sent as null, not left out.
+    let sent = serde_json::to_value(&checked).expect("serialize");
+    for field in ["consequence", "repairHint", "uncheckedText"] {
+        assert_eq!(sent.get(field), Some(&serde_json::Value::Null), "{field}");
+    }
 }
 
 #[test]
-fn playlist_resolution_partial_warns() {
-    // 10 entries, only 2 track IDs exist (1, 2), rest are orphaned (3..10)
-    let parsed = ParsedPdb {
-        tracks: vec![make_track(1), make_track(2)],
-        playlist_tree: vec![make_tree_leaf(10, "Partial")],
-        playlist_entries: (1..=10).map(|i| make_entry(10, i)).collect(),
-        ..Default::default()
-    };
-
-    let (section, details) = diagnose_playlist_resolution(Some(&parsed));
-    // 2/10 = 20% < 80% threshold → FAIL
-    assert!(matches!(section.status, DiagStatus::Fail));
-    assert_eq!(details[0].resolved_entries, 2);
-    assert_eq!(details[0].total_entries, 10);
-}
-
-#[test]
-fn playlist_resolution_borderline_warn() {
-    // 9 tracks, 10 entries → 90% resolution → WARN (not PASS, < 100%)
-    let parsed = ParsedPdb {
-        tracks: (1..=9).map(make_track).collect(),
-        playlist_tree: vec![make_tree_leaf(10, "Almost")],
-        playlist_entries: (1..=10).map(|i| make_entry(10, i)).collect(),
-        ..Default::default()
-    };
-
-    let (section, details) = diagnose_playlist_resolution(Some(&parsed));
-    assert!(matches!(section.status, DiagStatus::Warn));
-    assert_eq!(details[0].resolved_entries, 9);
-}
-
-#[test]
-fn playlist_resolution_empty_playlist_passes() {
-    // No entries for playlist 10
-    let parsed = ParsedPdb {
-        tracks: vec![make_track(1)],
-        playlist_tree: vec![make_tree_leaf(10, "Empty")],
-        ..Default::default()
-    };
-
-    let (section, details) = diagnose_playlist_resolution(Some(&parsed));
-    assert!(matches!(section.status, DiagStatus::Pass));
-    assert_eq!(details[0].total_entries, 0);
-    assert_eq!(details[0].resolved_entries, 0);
-    assert!((details[0].resolution_rate - 1.0).abs() < 0.001);
-}
-
-#[test]
-fn playlist_resolution_no_pdb_fails() {
-    let (section, details) = diagnose_playlist_resolution(None);
-    assert!(matches!(section.status, DiagStatus::Fail));
-    assert!(details.is_empty());
-}
-
-#[test]
-fn playlist_resolution_multiple_playlists() {
-    let parsed = ParsedPdb {
-        tracks: vec![make_track(1), make_track(2), make_track(3)],
-        playlist_tree: vec![make_tree_leaf(10, "Full"), make_tree_leaf(20, "Half")],
-        playlist_entries: vec![
-            make_entry(10, 1),
-            make_entry(10, 2),
-            make_entry(20, 3),
-            make_entry(20, 999), // orphaned
-        ],
-        ..Default::default()
-    };
-
-    let (section, details) = diagnose_playlist_resolution(Some(&parsed));
-    assert_eq!(details.len(), 2);
-    // "Full" is 100% → PASS
-    assert!(matches!(details[0].status, DiagStatus::Pass));
-    // "Half" is 50% → FAIL (< 80%)
-    assert!(matches!(details[1].status, DiagStatus::Fail));
-    // Overall should be FAIL
-    assert!(matches!(section.status, DiagStatus::Fail));
-    // The window counts the playlist and links to the Event Log, which names it.
-    assert!(section.checks.iter().all(|c| c.label != "Half"));
-    let unresolved = section
-        .checks
-        .iter()
-        .find(|c| c.label == "Unresolved playlists")
-        .expect("unresolved playlists check");
-    assert!(matches!(unresolved.status, DiagStatus::Fail));
-    assert_eq!(unresolved.link.as_deref(), Some("event-log"));
-    let warnings = super::playlist_resolution_warnings(&details);
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(
-        warnings[0].message.contains("Half: 1/2 entries"),
-        "{warnings:?}"
+fn findings_become_symptom_lines_in_their_order_with_repair_offered() {
+    use super::Symptom;
+    let mut findings = super::Findings::default();
+    findings.add(Symptom::BpmKey, 5);
+    findings.add(Symptom::PlaylistsMissing, 2);
+    findings.add(Symptom::PlaylistOrder, 14);
+    // Found again by Check files: the larger count stays, one line.
+    findings.add(Symptom::BpmKey, 3);
+    // A count of 0 is no finding.
+    findings.add(Symptom::MissingAudio, 0);
+    let summary = super::usb_health_summary(&findings, false, None);
+    assert_eq!(summary.verdict, crate::models::UsbVerdict::NeedsRepair);
+    assert_eq!(summary.headline, "This USB needs repair");
+    assert_eq!(
+        summary.consequence.as_deref(),
+        Some("Some players will show a different library than others.")
     );
+    assert_eq!(
+        summary.symptoms,
+        [
+            "2 playlists are missing on some players.",
+            "14 playlists play in a different order depending on the player.",
+            "5 tracks show a different BPM or key depending on the player.",
+        ]
+    );
+    assert!(summary.show_repair);
+    assert!(
+        summary
+            .unchecked_text
+            .as_deref()
+            .is_some_and(|text| text.contains("Repair USB checks and fixes them anyway"))
+    );
+}
+
+#[test]
+fn what_repair_cannot_fix_needs_attention_and_repair_still_offered_for_the_rest() {
+    let mut findings = super::Findings::default();
+    findings.add(super::Symptom::Damage, 0);
+    findings.attention("Copy the files back.");
+    let summary = super::usb_health_summary(&findings, true, None);
+    assert_eq!(summary.verdict, crate::models::UsbVerdict::NeedsAttention);
+    assert_eq!(summary.attention, ["Copy the files back."]);
+    assert!(summary.show_repair);
+}
+
+#[test]
+fn playlist_comparison_findings_count_playlists_per_symptom() {
+    let missing = UsbParityPlaylistDetail {
+        playlist_in_both: false,
+        sort_order_match: false,
+        ..parity_detail()
+    };
+    let reordered = UsbParityPlaylistDetail {
+        order_mismatch: true,
+        ..parity_detail()
+    };
+    let moved = UsbParityPlaylistDetail {
+        sort_order_match: false,
+        ..parity_detail()
+    };
+    let details = [missing, reordered, moved, parity_detail()];
+    let empty = diag_section("Empty", "PASS", &[]);
+    let findings = super::check_findings(&check_facts([&empty; 5], &details));
+    assert_eq!(
+        findings.symptoms().collect::<Vec<_>>(),
+        [
+            (super::Symptom::PlaylistsMissing, 1),
+            (super::Symptom::PlaylistOrder, 1),
+            (super::Symptom::PlaylistPosition, 1),
+        ]
+    );
+}
+
+#[test]
+fn engine_library_behind_is_a_note_with_its_button_not_a_repair() {
+    let engine = crate::models::DiagSection {
+        key: "",
+        title: "Engine".to_string(),
+        status: DiagStatus::Warn,
+        checks: vec![test_check(
+            &crate::i18n::tr::diagnostics_check_engine_sync().render_english(),
+            DiagStatus::Warn,
+        )],
+        counts: None,
+    };
+    let empty = diag_section("Empty", "PASS", &[]);
+    let findings = super::check_findings(&super::CheckFacts {
+        engine: Some(&engine),
+        ..check_facts([&empty; 5], &[])
+    });
+    let summary = super::usb_health_summary(&findings, false, None);
+    assert_eq!(summary.verdict, crate::models::UsbVerdict::Ready);
+    assert!(!summary.show_repair);
+    assert_eq!(summary.notes.len(), 1);
+    assert_eq!(
+        summary.notes[0].action.as_ref().map(|a| a.id.as_str()),
+        Some(super::ENGINE_LIBRARY_WRITE_ACTION)
+    );
+}
+
+#[test]
+fn one_missing_database_is_a_repair_and_none_needs_attention() {
+    let empty = diag_section("Empty", "PASS", &[]);
+    let one = super::check_findings(&super::CheckFacts {
+        has_edb: false,
+        ..check_facts([&empty; 5], &[])
+    });
+    assert_eq!(
+        one.symptoms().collect::<Vec<_>>(),
+        [(super::Symptom::DatabaseMissing, 0)]
+    );
+    let none = super::check_findings(&super::CheckFacts {
+        has_pdb: false,
+        has_edb: false,
+        ..check_facts([&empty; 5], &[])
+    });
+    assert!(!none.has_symptoms());
+    assert_eq!(none.attention.len(), 1);
+}
+
+#[test]
+fn t19_mismatch_reads_as_the_wrong_track_count() {
+    let pdb = crate::models::DiagSection {
+        checks: vec![crate::models::DiagCheck::new(
+            T19_TEMPLATE_STATE_LABEL(),
+            DiagStatus::Warn,
+            "",
+        )],
+        ..diag_section("PDB", "WARN", &[])
+    };
+    let empty = diag_section("Empty", "PASS", &[]);
+    let findings = super::check_findings(&check_facts([&pdb, &empty, &empty, &empty, &empty], &[]));
+    let summary = super::usb_health_summary(&findings, false, None);
+    assert_eq!(
+        summary.symptoms,
+        ["Some players show the wrong number of tracks."]
+    );
+}
+
+#[test]
+fn playlist_entries_whose_track_row_is_missing_fail_resolution_and_are_named() {
+    let mut parsed = make_single_playlist_parsed("Warmup", 10, 1);
+    parsed.playlist_entries.push(PdbPlaylistEntryRow {
+        entry_index: 1,
+        track_id: 99,
+        playlist_id: 10,
+    });
+    let edb = edb_playlists_from_tracks(HashMap::from([(
+        "Warmup".to_string(),
+        vec![make_usb_track(
+            "1",
+            "Track",
+            "Artist",
+            "/Contents/Artist/Track.mp3",
+        )],
+    )]));
+    let (checks, _, details, overall) = build_usb_parity_comparison(
+        &parsed,
+        &edb,
+        &RatingColourParity::default(),
+        &FieldNoteParity::default(),
+    );
+    assert_eq!(
+        (details[0].pdb_entries, details[0].resolved_pdb_entries),
+        (2, 1)
+    );
+    assert!(matches!(details[0].status, DiagStatus::Fail));
+    assert!(matches!(overall, DiagStatus::Fail));
+    let resolution = checks
+        .iter()
+        .find(|c| c.label == "Overall resolution")
+        .expect("resolution check");
+    assert!(matches!(resolution.status, DiagStatus::Fail));
+    let warnings = super::playlist_comparison_warnings(&details, true);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].message.contains("Warmup"));
+}
+
+#[test]
+fn matched_column_shows_count_and_share_of_the_larger_side() {
+    let parsed = make_single_playlist_parsed("Warmup", 10, 1);
+    let edb = edb_playlists_from_tracks(HashMap::from([(
+        "Warmup".to_string(),
+        vec![
+            make_usb_track("1", "Track", "Artist", "/Contents/Artist/Track.mp3"),
+            make_usb_track("2", "Other", "Artist", "/Contents/Artist/Other.mp3"),
+        ],
+    )]));
+    let (_, _, details, _) = build_usb_parity_comparison(
+        &parsed,
+        &edb,
+        &RatingColourParity::default(),
+        &FieldNoteParity::default(),
+    );
+    assert_eq!(details[0].matched_text, "1 (50%)");
 }

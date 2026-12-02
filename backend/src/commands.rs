@@ -11,34 +11,34 @@ use crate::models::{
     AddTracksToPlaylistData, AddTracksToPlaylistsData, AnalyzeNewTracksData,
     AnalyzeNewTracksRequest, ApiResponse, ApplyExternalTrackDataData,
     ApplyExternalTrackDataRequest, BrowseSourceFilesData, BrowseSourceFilesRequest,
-    BuildUsbHistoryTracklistData, BuildUsbHistoryTracklistRequest, CreatePlaylistData,
-    CreatePlaylistFolderData, CreatePlaylistFolderRequest, CreatePlaylistRequest,
-    DeletePlaylistData, DeletePlaylistFolderData, DeletePlaylistFolderRequest,
-    DeletePlaylistRequest, DeleteUsbBackupData, DeleteUsbBackupRequest, DetectExternalMixxxDbData,
-    DetectExternalRekordboxDbData, ExportToUsbData, ExportToUsbRequest, FetchUsbHistoriesData,
-    FetchUsbHistoriesRequest, FetchUsbPlaylistsData, FetchUsbPlaylistsRequest, FetchUsbTracksData,
-    FetchUsbTracksRequest, GetFrontendSettingsData, GetPlaylistExportSpaceData,
-    GetPlaylistExportSpaceRequest, GetPlaylistMembershipData, GetPlaylistMembershipRequest,
-    GetPlaylistTracksData, GetPlaylistTracksRequest, GetSelectionDurationData,
-    GetSelectionDurationRequest, GetTrackDetailRequest, GetTracksMetadataSummaryRequest,
-    GetUsbBackgroundColorRequest, GetUsbHistoryTracklistOptionsData,
-    GetUsbHistoryTracklistOptionsRequest, GetUsbPlayerMenuConfigData,
-    GetUsbPlayerMenuConfigRequest, GetUsbTrackDetailRequest, GetUsbTracksMetadataSummaryRequest,
-    ImportExternalPlaylistsData, ImportExternalPlaylistsRequest, InitializeUsbData,
-    InitializeUsbRequest, InspectUsbTrackData, InspectUsbTrackRequest, LibrarySourcesData,
-    ListExternalPlaylistsData, ListExternalPlaylistsRequest, ListMatchingTrackIdsData,
-    ListMatchingTrackIdsRequest, ListUsbBackupsData, ListUsbBackupsRequest, ListUsbDevicesData,
-    MaterializeSourceTrackData, MaterializeSourceTrackRequest, MovePlaylistTreeItemData,
-    MovePlaylistTreeItemRequest, PlayResolvedTrackData, PlayResolvedTrackRequest,
-    PlaybackMetronomeData, PlaybackStatusData, PruneUsbDeviceData, PruneUsbDeviceRequest,
-    RelocateSourceRootData, RelocateSourceRootRequest, RemoveSourceFolderData,
-    RemoveSourceFolderRequest, RemoveTracksFromPlaylistData, RemoveTracksFromPlaylistRequest,
-    RemoveUsbPlaylistData, RemoveUsbPlaylistRequest, RenamePlaylistData, RenamePlaylistFolderData,
-    RenamePlaylistFolderRequest, RenamePlaylistRequest, ReorderPlaylistTracksData,
-    ReorderPlaylistTracksRequest, RepairUsbDiagnosticsData, RepairUsbDiagnosticsRequest,
-    ResolveTrackIdentityData, ResolveTrackIdentityRequest, RestoreUsbBackupData,
-    RestoreUsbBackupRequest, RunDataMigrationsData, RunUsbDiagnosticsData,
-    RunUsbDiagnosticsRequest, RunUsbParityReportData, RunUsbParityReportRequest,
+    BuildUsbHistoryTracklistData, BuildUsbHistoryTracklistRequest, CheckUsbFilesRequest,
+    CreatePlaylistData, CreatePlaylistFolderData, CreatePlaylistFolderRequest,
+    CreatePlaylistRequest, DeletePlaylistData, DeletePlaylistFolderData,
+    DeletePlaylistFolderRequest, DeletePlaylistRequest, DeleteUsbBackupData,
+    DeleteUsbBackupRequest, DetectExternalMixxxDbData, DetectExternalRekordboxDbData,
+    ExportToUsbData, ExportToUsbRequest, FetchUsbHistoriesData, FetchUsbHistoriesRequest,
+    FetchUsbPlaylistsData, FetchUsbPlaylistsRequest, FetchUsbTracksData, FetchUsbTracksRequest,
+    GetFrontendSettingsData, GetPlaylistExportSpaceData, GetPlaylistExportSpaceRequest,
+    GetPlaylistMembershipData, GetPlaylistMembershipRequest, GetPlaylistTracksData,
+    GetPlaylistTracksRequest, GetSelectionDurationData, GetSelectionDurationRequest,
+    GetTrackDetailRequest, GetTracksMetadataSummaryRequest, GetUsbBackgroundColorRequest,
+    GetUsbHistoryTracklistOptionsData, GetUsbHistoryTracklistOptionsRequest,
+    GetUsbPlayerMenuConfigData, GetUsbPlayerMenuConfigRequest, GetUsbTrackDetailRequest,
+    GetUsbTracksMetadataSummaryRequest, ImportExternalPlaylistsData,
+    ImportExternalPlaylistsRequest, InitializeUsbData, InitializeUsbRequest, InspectUsbTrackData,
+    InspectUsbTrackRequest, LibrarySourcesData, ListExternalPlaylistsData,
+    ListExternalPlaylistsRequest, ListMatchingTrackIdsData, ListMatchingTrackIdsRequest,
+    ListUsbBackupsData, ListUsbBackupsRequest, ListUsbDevicesData, MaterializeSourceTrackData,
+    MaterializeSourceTrackRequest, MovePlaylistTreeItemData, MovePlaylistTreeItemRequest,
+    PlayResolvedTrackData, PlayResolvedTrackRequest, PlaybackMetronomeData, PlaybackStatusData,
+    PruneUsbDeviceData, PruneUsbDeviceRequest, RelocateSourceRootData, RelocateSourceRootRequest,
+    RemoveSourceFolderData, RemoveSourceFolderRequest, RemoveTracksFromPlaylistData,
+    RemoveTracksFromPlaylistRequest, RemoveUsbPlaylistData, RemoveUsbPlaylistRequest,
+    RenamePlaylistData, RenamePlaylistFolderData, RenamePlaylistFolderRequest,
+    RenamePlaylistRequest, ReorderPlaylistTracksData, ReorderPlaylistTracksRequest,
+    RepairUsbDiagnosticsData, RepairUsbDiagnosticsRequest, ResolveTrackIdentityData,
+    ResolveTrackIdentityRequest, RestoreUsbBackupData, RestoreUsbBackupRequest,
+    RunDataMigrationsData, RunUsbDiagnosticsData, RunUsbDiagnosticsRequest,
     SaveTrackAnalysisEditsData, SaveTrackAnalysisEditsRequest, SaveTrackMetadataEditsData,
     SaveTrackMetadataEditsRequest, SaveUsbTrackAnalysisEditsData, SaveUsbTrackAnalysisEditsRequest,
     SaveUsbTrackMetadataEditsData, SaveUsbTrackMetadataEditsRequest, ScanLibraryData,
@@ -1029,25 +1029,19 @@ impl BackendCommands {
         )
     }
 
-    pub fn run_usb_parity_report(
-        &self,
-        req: RunUsbParityReportRequest,
-    ) -> ApiResponse<RunUsbParityReportData> {
-        wrap(self.service.run_usb_parity_report(req))
+    pub fn check_usb_files(&self, req: CheckUsbFilesRequest) -> ApiResponse<RunUsbDiagnosticsData> {
+        wrap(self.service.check_usb_files(req))
     }
 
-    pub fn run_usb_parity_report_with_progress<F>(
+    pub fn check_usb_files_with_progress<F>(
         &self,
-        req: RunUsbParityReportRequest,
+        req: CheckUsbFilesRequest,
         on_progress: F,
-    ) -> ApiResponse<RunUsbParityReportData>
+    ) -> ApiResponse<RunUsbDiagnosticsData>
     where
         F: crate::progress::ProgressFn,
     {
-        wrap(
-            self.service
-                .run_usb_parity_report_with_progress(req, on_progress),
-        )
+        wrap(self.service.check_usb_files_with_progress(req, on_progress))
     }
 
     pub fn repair_usb_diagnostics(

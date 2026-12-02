@@ -41,6 +41,11 @@
 
 - **New feature:** Analysis measures each track's loudness (LUFS) and peak, and the FMT badge's tooltip shows them. Tracks analyzed earlier get them when reanalyzed.
 - **Improvement:** BPM and key detection use stratum-dsp 1.4, which finds a track's tempo more precisely and its key right more often, with stratum's own key settings. Tracks analyzed earlier keep their BPM and key until reanalyzed; the BPM's tooltip says "stratum-v4" for the new analysis.
+- **Improvement:** Health & Diagnostics is one check: selecting a USB reads its databases, compares the PDB and the eDB, and says in player terms what is wrong (e.g. tracks that show no waveform), what needs your attention, and what hasn't been checked. The Parity Report button is gone; its comparison is part of the check.
+- **Improvement:** Repair USB replaces Preview Fixes and Apply Fixes: one button, shown only when there is something it can fix, backs up the databases, runs every fix, checks the USB again and lists what was repaired. When it adds unlisted audio to a playlist, it asks for the playlist's name first.
+- **Improvement:** Check files reads the USB's audio and analysis files on request (missing or moved audio, damaged analysis files, outdated waveforms and beat grids), so selecting a USB stays fast.
+- **Improvement:** An Engine DJ library that is behind shows as a note with its Write Engine DJ Library Now button, not as a problem with the USB.
+- **Improvement:** The playlist table under Technical details shows how many tracks match with their share, and no longer has an Issues column.
 
 ## 0.7.3
 

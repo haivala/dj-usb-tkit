@@ -399,41 +399,9 @@ fn library_waveform_source(
     )
 }
 
-impl BackendService {
-    /// The USB tracks whose waveform analysis up to 0.6.6 drew stretched
-    /// ([`WaveformCheck::stretched`]), for the diagnostics' "Long-track
-    /// waveforms" check: the same test the repair uses.
-    pub(crate) fn tracks_with_maybe_stretched_waveforms<'p>(
-        &self,
-        usb_root: &Path,
-        parsed: &'p ParsedPdb,
-    ) -> BackendResult<Vec<&'p crate::pdb_reader::PdbTrackRow>> {
-        // This install's export id, read only: with none it exported nothing.
-        let app_master_db_id = self
-            .db
-            .connect()?
-            .query_row(
-                "SELECT value FROM app_settings WHERE key = ?1",
-                params![SETTING_EXPORT_MASTER_DB_ID],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
-            .and_then(|value| value.parse::<u32>().ok());
-        let mut check = WaveformCheck::new(self, usb_root, parsed, app_master_db_id)?;
-        let mut found = Vec::new();
-        for row in &parsed.tracks {
-            if check.stretched(row)?.is_some() {
-                found.push(row);
-            }
-        }
-        Ok(found)
-    }
-}
-
 /// The one test of whether a USB track's waveform is one an earlier
 /// version drew wrong, and where its new one comes from: used by
-/// `update_app_analysis_files` and by the diagnostics' "Long-track waveforms"
-/// check, so the two always agree.
+/// `update_app_analysis_files`.
 pub(crate) struct WaveformCheck<'a> {
     usb_root: &'a Path,
     parsed: &'a ParsedPdb,

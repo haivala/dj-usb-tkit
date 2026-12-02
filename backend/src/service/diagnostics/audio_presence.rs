@@ -22,8 +22,6 @@ pub(crate) fn audio_path_key(path: &str) -> String {
 /// Indexed vs on-USB audio, from `scan_audio_presence`.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct AudioPresence {
-    /// Number of distinct indexed paths (PDB track rows + eDB content rows).
-    pub(crate) indexed_count: usize,
     /// Files under `Contents/` (USB-relative, as on disk) an indexed path
     /// points at, sorted.
     pub(crate) indexed_on_usb: Vec<String>,
@@ -65,7 +63,6 @@ pub(crate) fn scan_audio_presence(
     }
     let mut on_usb_keys = HashSet::<String>::new();
     let mut out = AudioPresence {
-        indexed_count: indexed.len(),
         ..AudioPresence::default()
     };
     for file in collect_contents_files(usb_root) {
