@@ -56,6 +56,7 @@ pub(super) fn current_install_kind() -> crate::service::update_check::InstallKin
         Some(BundleType::Nsis) => InstallKind::Nsis,
         Some(BundleType::Msi) => InstallKind::Msi,
         Some(BundleType::App | BundleType::Dmg) => InstallKind::Dmg,
+        Some(BundleType::Pacman) => InstallKind::Pacman,
         None => InstallKind::Unknown,
     }
 }
