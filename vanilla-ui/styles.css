@@ -4688,6 +4688,18 @@ td button[data-action]:disabled,
   border-radius: calc(8px * var(--corner));
   background: var(--accent);
   border: 2px solid var(--line);
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.accent-color-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .accent-hue-slider {

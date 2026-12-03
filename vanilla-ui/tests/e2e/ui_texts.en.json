@@ -304,6 +304,7 @@
     "ui-selection-bar-select-all-progress": "Selecting all matching tracks...",
     "ui-selection-bar-select-all-progress-done": "Selecting all matching tracks done",
     "ui-selection-bar-select-all-progress-failed": "Selecting all matching tracks failed",
+    "ui-settings-accent-pick": "Pick the accent color",
     "ui-settings-accent-reset": "Reset",
     "ui-settings-analysis": "Analysis",
     "ui-settings-analysis-engine-stratum": "Stratum (built-in)",

@@ -366,8 +366,19 @@ test("the background tint slider, corner setting and Reset restyle the app and s
   expect(new Set(await bodyRgb()).size).toBe(1);
   await expect.poll(themeOptionRadius).toBe("0px");
 
+  // The swatch's color picker sets the hue only: a pale pick gives its vivid hue, a grey keeps it.
+  const pickColor = (hex) => page.locator("#accentColorInput").evaluate((input, hex) => {
+    input.value = hex;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, hex);
+  await pickColor("#c0e0c0");
+  await expect(page.locator("#accentHueSlider")).toHaveValue("120");
+  await expect(page.locator("#accentColorInput")).toHaveValue("#2eea2e");
+  await pickColor("#808080");
+  await expect(page.locator("#accentHueSlider")).toHaveValue("120");
+  await expect(page.locator("#accentColorInput")).toHaveValue("#2eea2e");
+
   // Reset on the Theme heading brings back the default hue, tint and corners.
-  await page.locator("#accentHueSlider").fill("120");
   await page.locator("#accentResetBtn").click();
   await expect(page.locator("#accentHueSlider")).toHaveValue("270");
   await expect(page.locator("#backgroundTintSlider")).toHaveValue("100");

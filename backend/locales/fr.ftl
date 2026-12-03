@@ -2093,6 +2093,7 @@ ui-selection-bar-remove-tooltip = Retirer les morceaux sélectionnés de cette p
 
 ## ui-settings
 
+ui-settings-accent-pick = Choisir la couleur d'accent
 ui-settings-accent-reset = Réinitialiser
 ui-settings-analysis = Analyse
 ui-settings-analysis-engine-stratum = Stratum (intégré)

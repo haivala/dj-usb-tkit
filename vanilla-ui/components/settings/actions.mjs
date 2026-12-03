@@ -47,6 +47,36 @@ export async function hydrateLocalStorageFromFrontendSettingsDb(ctx) {
 }
 
 const ACCENT_DEFAULT_HUE = 270;
+// The accent is a hue only; saturation and lightness are fixed (styles.css --accent-s/-l).
+const ACCENT_SATURATION = 0.82;
+const ACCENT_LIGHTNESS = 0.55;
+
+// "#rrggbb" → hue in degrees, or null for a grey (no hue).
+export function hueOfHexColor(hex) {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!match) return null;
+  const n = parseInt(match[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  if (d < 1 / 255) return null;
+  let h;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return Math.round((h * 60 + 360) % 360);
+}
+
+// The accent color of `hue` as "#rrggbb" (what <input type="color"> takes).
+export function accentHexColor(hue) {
+  const a = ACCENT_SATURATION * Math.min(ACCENT_LIGHTNESS, 1 - ACCENT_LIGHTNESS);
+  const channel = (n) => {
+    const k = (n + hue / 30) % 12;
+    const v = ACCENT_LIGHTNESS - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    return Math.round(v * 255).toString(16).padStart(2, "0");
+  };
+  return `#${channel(0)}${channel(8)}${channel(4)}`;
+}
 
 export function createThemeManager(ctx) {
   const { invoke, renderWaveformsIn, document, window, localStorage } = ctx;
@@ -154,7 +184,8 @@ export function createAccentManager(ctx, themeManager) {
       const h = Number.isFinite(hue) ? Math.round(hue) % 360 : mgr.hue();
       document.documentElement.style.setProperty("--accent-h", String(h));
       persistSetting(ctx, STORAGE_KEY_ACCENT_HUE, FRONTEND_DB_KEY_ACCENT_HUE, String(h));
-      el.accentSwatch.style.background = `hsl(${h}, 82%, 55%)`;
+      el.accentSwatch.style.background = accentHexColor(h);
+      el.accentColorInput.value = accentHexColor(h);
       el.accentHueSlider.value = String(h);
       themeManager.updateWaveformColors();
       themeManager.syncWindowBackground();
@@ -170,6 +201,13 @@ export function createAccentManager(ctx, themeManager) {
         mgr.apply(Number(el.accentHueSlider.value));
       });
       el.accentResetBtn.addEventListener("click", () => mgr.reset());
+      // Picking a grey keeps the current hue; the input snaps back to the accent color.
+      const pick = () => {
+        const hue = hueOfHexColor(el.accentColorInput.value);
+        mgr.apply(hue ?? mgr.hue());
+      };
+      el.accentColorInput.addEventListener("input", pick);
+      el.accentColorInput.addEventListener("change", pick);
     }
   };
 

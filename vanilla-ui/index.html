@@ -667,7 +667,10 @@
       <div class="settings-section">
         <div class="settings-section-label" data-text="ui-settings-color"></div>
         <div class="accent-preview-row">
-          <div class="accent-swatch" id="accentSwatch"></div>
+          <div class="accent-swatch" id="accentSwatch">
+            <!-- Invisible over the swatch: a click opens the system color picker; only its hue is used. -->
+            <input type="color" id="accentColorInput" class="accent-color-input" data-text-aria-label="ui-settings-accent-pick" />
+          </div>
           <input type="range" id="accentHueSlider" class="accent-hue-slider" min="0" max="360" value="270" />
         </div>
         <label class="usb-cfg-toggle-row" for="backgroundTintSlider">
