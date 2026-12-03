@@ -435,7 +435,6 @@ usb-health-unchecked-ready = Check files looks for:
 usb-health-unchecked-audio = audio files that are missing, moved, copied twice, or don't show up on players
 usb-health-unchecked-waveforms = waveforms that are wrong or empty
 usb-health-unchecked-bpm = BPM or key that doesn't match the beat grid
-usb-health-unchecked-seek = tracks that skip when you jump ahead
 # A line with its own button: the Engine DJ library is behind.
 usb-health-engine-behind = The Engine DJ library is behind; the next export updates it.
 # "Needs your attention": what Repair USB can't fix, as instructions.
@@ -527,10 +526,6 @@ usb-symptom-empty-analysis = { $count ->
 usb-symptom-wrong-analysis = { $count ->
     [one] { $count } track shows a wrong waveform or beat grid.
    *[other] { $count } tracks show a wrong waveform or beat grid.
-}
-usb-symptom-flac-seek = { $count ->
-    [one] { $count } FLAC track skips or stalls when you jump ahead.
-   *[other] { $count } FLAC tracks skip or stall when you jump ahead.
 }
 usb-symptom-irregular = Parts of the player databases are irregular; desktop DJ software may complain.
 

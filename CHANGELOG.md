@@ -39,6 +39,8 @@
 
 ## Unreleased
 
+## 0.7.4
+
 **Severity:** feature
 
 - **New feature:** The Export playlists page can purge the USB: the export leaves only the chosen playlists on it and deletes the other playlists, the play history (Engine DJ's too) and every track and file the chosen playlists don't use, including duplicate copies rekordbox wrote. Tracks already on the USB are kept where they are, not copied again, and new ones are copied after the deletion, so the room it frees counts. The USB keeps its name, background color and player menu. A confirmation says what will be deleted first.
@@ -48,6 +50,7 @@
 - **Improvement:** Health & Diagnostics is one check: selecting a USB reads its databases, compares the PDB and the eDB, and says in player terms what is wrong (e.g. tracks that show no waveform), what needs your attention, and what hasn't been checked. The Parity Report button is gone; its comparison is part of the check.
 - **Improvement:** Repair USB replaces Preview Fixes and Apply Fixes: one button, shown only when there is something it can fix, backs up the databases, runs every fix, checks the USB again and lists what was repaired. When it adds unlisted audio to a playlist, it asks for the playlist's name first. Its progress bar follows the work: the fixes fill most of it, each by the files it reads or writes on the USB.
 - **Improvement:** Check files reads the USB's audio and analysis files on request (missing or moved audio, damaged analysis files, outdated waveforms and beat grids), so selecting a USB stays fast.
+- **Improvement:** Missing FLAC seek data is no longer reported as something to repair, since FLAC tracks play and seek fine without it. Repair USB still adds it whenever it runs for something else.
 - **Improvement:** An Engine DJ library that is behind shows as a note with its Write Engine DJ Library Now button, not as a problem with the USB.
 - **Improvement:** The playlist table under Technical details shows how many tracks match with their share, and no longer has an Issues column.
 - **Improvement:** On Windows, music files kept only online by Dropbox, OneDrive or iCloud are listed by their file names without being downloaded, as on macOS, and the Event Log says how many there are and how to keep them on the computer.

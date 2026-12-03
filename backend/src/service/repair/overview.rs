@@ -32,7 +32,6 @@ pub(super) fn fix_symptom(fix_id: &str) -> Option<Symptom> {
         EMPTY_ANALYSIS_FILES_FIX_ID => Symptom::EmptyAnalysis,
         UPDATE_APP_ANALYSIS_FIX_ID => Symptom::WrongAnalysis,
         BPM_KEY_MISMATCH_FIX_ID => Symptom::BpmKey,
-        MISSING_FLAC_SEEK_DATA_FIX_ID => Symptom::FlacSeek,
         _ => return None,
     })
 }
@@ -50,12 +49,6 @@ fn fix_count(fix_id: &str, found: &DetectedRepairs) -> usize {
         EMPTY_ANALYSIS_FILES_FIX_ID => found.empty_analysis_paths.len(),
         UPDATE_APP_ANALYSIS_FIX_ID => found.app_bundle_updates,
         BPM_KEY_MISMATCH_FIX_ID => found.bpm_key_mismatches.len(),
-        MISSING_FLAC_SEEK_DATA_FIX_ID => found
-            .missing_seek_data
-            .iter()
-            .filter(|(format, _)| format.fix_id() == MISSING_FLAC_SEEK_DATA_FIX_ID)
-            .map(|(_, missing)| missing.len())
-            .sum(),
         _ => 0,
     }
 }

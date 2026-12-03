@@ -750,7 +750,6 @@ usb-health-unchecked-ready = Vérifier les fichiers recherche :
 usb-health-unchecked-audio = les fichiers audio manquants, déplacés, copiés deux fois, ou qui n'apparaissent pas sur les lecteurs
 usb-health-unchecked-waveforms = les formes d'onde fausses ou vides
 usb-health-unchecked-bpm = un BPM ou une tonalité qui ne correspond pas à la grille de battements
-usb-health-unchecked-seek = les morceaux qui sautent quand on avance dedans
 usb-health-engine-behind = La bibliothèque Engine DJ est en retard ; le prochain export la met à jour.
 usb-attention-no-database = Cette clé USB n'a pas de base de données pour lecteurs. Exportez-y d'abord.
 usb-repaired-line = Corrigé : { $line }
@@ -833,10 +832,6 @@ usb-symptom-empty-analysis = { $count ->
 usb-symptom-wrong-analysis = { $count ->
     [one] { $count } morceau affiche une forme d'onde ou une grille de battements fausse.
    *[other] { $count } morceaux affichent une forme d'onde ou une grille de battements fausse.
-}
-usb-symptom-flac-seek = { $count ->
-    [one] { $count } morceau FLAC saute ou se bloque quand on avance dedans.
-   *[other] { $count } morceaux FLAC sautent ou se bloquent quand on avance dedans.
 }
 usb-symptom-irregular = Des parties des bases de données des lecteurs sont irrégulières ; un logiciel DJ de bureau peut s'en plaindre.
 diagnostics-matched-percent = { $matched } ({ $percent } %)

@@ -1257,7 +1257,9 @@ impl BackendService {
                         .unwrap_or_default();
                     let (fixable, unfixable) =
                         partition_remembered_seek_skips(missing, &seek_skips);
-                    if !unfixable.is_empty() {
+                    // The FLAC fix is bookkeeping: a file it can't index is
+                    // no finding either (the apply logged it when it skipped).
+                    if !unfixable.is_empty() && !is_bookkeeping_fix(format.fix_id()) {
                         unsupported_items.push(RepairUnsupportedItem {
                             issue: tr::repair_unsupported_seek_data(unfixable.len(), format.name())
                                 .render(),
@@ -1284,7 +1286,8 @@ impl BackendService {
                 })
                 .collect();
         // The MP3 seek index is added by `update_app_analysis_files`; the
-        // FLAC one (inexact for long tracks) stays a fix of its own.
+        // FLAC one (inexact for long tracks) stays a fix of its own, run as
+        // bookkeeping: no player is known to need it.
         let (mp3_missing_seek, missing_seek_data): (Vec<_>, Vec<_>) = missing_seek_data
             .into_iter()
             .partition(|(format, _)| *format == SeekFormat::Mp3);
@@ -1296,14 +1299,7 @@ impl BackendService {
             if missing.is_empty() {
                 continue;
             }
-            detected_issues.push(format!(
-                "{} without the seek data rekordbox writes",
-                counted(
-                    missing.len(),
-                    &format!("{} track", format.name()),
-                    &format!("{} tracks", format.name())
-                )
-            ));
+            // Bookkeeping: proposed so every repair runs it, never an issue.
             proposed_fixes.push(RepairFixProposal {
                 estimated_writes: missing.len(),
                 work_items: missing.len(),

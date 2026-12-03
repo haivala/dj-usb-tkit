@@ -1974,7 +1974,7 @@ fn ready_usb_offers_check_files_but_no_repair() {
     assert!(summary.symptoms.is_empty());
     let unchecked = summary.unchecked_text.expect("haven't been checked");
     assert!(unchecked.ends_with("Check files looks for:"), "{unchecked}");
-    assert_eq!(summary.unchecked_items.len(), 4);
+    assert_eq!(summary.unchecked_items.len(), 3);
 
     let checked = super::usb_health_summary(&super::Findings::default(), true, None);
     assert!(checked.unchecked_text.is_none());

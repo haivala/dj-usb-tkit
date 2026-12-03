@@ -121,10 +121,13 @@ const DUPLICATE_AUDIO_COPIES_FIX_ID: &str = "remove_duplicate_audio_copies";
 const PDB_ARTIST_NAME_LAYOUT_FIX_ID: &str = "repair_pdb_artist_name_layout";
 
 /// Fixes that are rekordbox bookkeeping: they run with every repair, but
-/// are never a finding and get no Technical details line.
+/// are never a finding and get no Technical details line. The FLAC seek
+/// data is one too: rekordbox writes it, but no player is known to need it.
 fn is_bookkeeping_fix(fix_id: &str) -> bool {
     matches!(
         fix_id,
-        PDB_STALE_SENTINEL_BTREE_FIX_ID | PDB_HEADER_COMPATIBILITY_FIX_ID
+        PDB_STALE_SENTINEL_BTREE_FIX_ID
+            | PDB_HEADER_COMPATIBILITY_FIX_ID
+            | MISSING_FLAC_SEEK_DATA_FIX_ID
     )
 }

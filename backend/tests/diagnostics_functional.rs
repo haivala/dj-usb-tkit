@@ -7962,13 +7962,35 @@ fn history_sync_copies_a_played_track_only_the_edb_has() {
 
 /// A FLAC played track only the eDB has, whose analysis lacks the FLAC seek
 /// data: the preview offers the seek data for it, since the history sync
-/// copies it to the PDB first, and one pass leaves nothing to fix.
+/// copies it to the PDB first, and one pass leaves nothing to fix. The FLAC
+/// seek data is bookkeeping: the history sync's symptoms are the only ones,
+/// and neither they nor Technical details name the seek data.
 #[test]
 fn copied_flac_played_track_gets_seek_data_in_the_same_pass() {
-    assert_copied_played_track_fixed_in_one_pass(
+    let preview = assert_copied_played_track_fixed_in_one_pass(
         "formats/track_format_flac.flac",
         "flac",
         "add_missing_flac_seek_data",
+    );
+    assert!(
+        !preview
+            .summary
+            .symptoms
+            .iter()
+            .any(|line| line.contains("FLAC")),
+        "{:?}",
+        preview.summary
+    );
+    let titles = preview
+        .section_groups
+        .iter()
+        .flat_map(|group| &group.sections)
+        .flat_map(|section| &section.checks)
+        .map(|check| check.label.as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        !titles.iter().any(|name| name.contains("FLAC")),
+        "{titles:?}"
     );
 }
 
@@ -7986,7 +8008,11 @@ fn copied_mp3_played_track_gets_seek_data_in_the_same_pass() {
 /// A played track only the eDB has, at a new `.ext` path copied from
 /// `audio`, with an app-made analysis without seek data: the preview offers
 /// `seek_fix` with the history sync, and one pass leaves nothing to fix.
-fn assert_copied_played_track_fixed_in_one_pass(audio: &str, ext: &str, seek_fix: &str) {
+fn assert_copied_played_track_fixed_in_one_pass(
+    audio: &str,
+    ext: &str,
+    seek_fix: &str,
+) -> RunUsbDiagnosticsData {
     use backend::service::anlz::{build_anlz_dat_file, build_anlz_ext_file};
 
     let (_root, backend, usb, _target, _control) = setup_two_playlist_fixture([audio, audio]);
@@ -8061,4 +8087,5 @@ fn assert_copied_played_track_fixed_in_one_pass(audio: &str, ext: &str, seek_fix
         after.found_fixes,
         after.detected_issues
     );
+    preview
 }

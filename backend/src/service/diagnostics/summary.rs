@@ -31,7 +31,6 @@ pub(crate) enum Symptom {
     UnlistedAudio,
     EmptyAnalysis,
     WrongAnalysis,
-    FlacSeek,
     Irregular,
 }
 
@@ -57,7 +56,6 @@ impl Symptom {
             Symptom::UnlistedAudio => tr::usb_symptom_unlisted_audio(count),
             Symptom::EmptyAnalysis => tr::usb_symptom_empty_analysis(count),
             Symptom::WrongAnalysis => tr::usb_symptom_wrong_analysis(count),
-            Symptom::FlacSeek => tr::usb_symptom_flac_seek(count),
             Symptom::Irregular => tr::usb_symptom_irregular(),
         }
     }
@@ -190,7 +188,6 @@ pub(crate) fn usb_health_summary(
                 tr::usb_health_unchecked_audio(),
                 tr::usb_health_unchecked_waveforms(),
                 tr::usb_health_unchecked_bpm(),
-                tr::usb_health_unchecked_seek(),
             ]
             .iter()
             .map(Text::render)
