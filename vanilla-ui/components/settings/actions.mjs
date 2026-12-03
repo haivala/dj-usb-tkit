@@ -3,7 +3,9 @@
 import {
   FRONTEND_SETTING_BINDINGS,
   STORAGE_KEY_THEME, FRONTEND_DB_KEY_THEME,
-  STORAGE_KEY_ACCENT_HUE, FRONTEND_DB_KEY_ACCENT_HUE
+  STORAGE_KEY_ACCENT_HUE, FRONTEND_DB_KEY_ACCENT_HUE,
+  STORAGE_KEY_BACKGROUND_TINT, FRONTEND_DB_KEY_BACKGROUND_TINT,
+  STORAGE_KEY_CORNERS, FRONTEND_DB_KEY_CORNERS
 } from "../../settings_keys.mjs";
 import { WAVEFORM_COLORS, deriveWaveformColors } from "../../waveform.mjs";
 
@@ -69,7 +71,6 @@ export function createThemeManager(ctx) {
 
     apply() {
       const pref = mgr.preference();
-      const resolved = mgr.resolved();
 
       if (pref === "auto") {
         document.documentElement.removeAttribute("data-theme");
@@ -86,7 +87,15 @@ export function createThemeManager(ctx) {
         });
       }
 
-      invoke("set_theme_background", { dark: resolved === "dark" }).catch(() => {});
+      mgr.syncWindowBackground();
+    },
+
+    // The native window shows its own background while resizing; match the page's --bg.
+    syncWindowBackground() {
+      const match = window.getComputedStyle(document.body).backgroundColor.match(/\d+/g);
+      if (!match || match.length < 3) return;
+      const rgb = match.slice(0, 3).map(Number);
+      invoke("set_theme_background", { rgb }).catch(() => {});
     },
 
     init() {
@@ -148,6 +157,7 @@ export function createAccentManager(ctx, themeManager) {
       el.accentSwatch.style.background = `hsl(${h}, 82%, 55%)`;
       el.accentHueSlider.value = String(h);
       themeManager.updateWaveformColors();
+      themeManager.syncWindowBackground();
     },
 
     reset() {
@@ -164,4 +174,59 @@ export function createAccentManager(ctx, themeManager) {
   };
 
   return mgr;
+}
+
+// Corner choice → `--corner` on :root (styles.css); the tint slider's percent sets `--tint`.
+const DEFAULT_TINT_PERCENT = 100;
+const CORNERS = { rounded: "1", subtle: "0.5", square: "0" };
+
+function storedChoice(localStorage, key, choices, fallback) {
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored !== null && Object.hasOwn(choices, stored)) return stored;
+  } catch {}
+  return fallback;
+}
+
+export function createAppearanceManager(ctx, themeManager) {
+  const { el, document, localStorage } = ctx;
+  const root = document.documentElement;
+
+  function tintPercent() {
+    try {
+      const parsed = Number(localStorage.getItem(STORAGE_KEY_BACKGROUND_TINT) ?? DEFAULT_TINT_PERCENT);
+      if (Number.isFinite(parsed)) return Math.min(100, Math.max(0, Math.round(parsed)));
+    } catch {}
+    return DEFAULT_TINT_PERCENT;
+  }
+
+  function apply() {
+    const tint = tintPercent();
+    const corners = storedChoice(localStorage, STORAGE_KEY_CORNERS, CORNERS, "rounded");
+    root.style.setProperty("--tint", String(tint / 100));
+    root.style.setProperty("--corner", CORNERS[corners]);
+    el.backgroundTintSlider.value = String(tint);
+    el.cornersSelect.value = corners;
+    themeManager.syncWindowBackground();
+  }
+
+  return {
+    init() {
+      apply();
+      // The Color section's Reset (wired to the accent hue in createAccentManager) resets these too.
+      el.accentResetBtn.addEventListener("click", () => {
+        persistSetting(ctx, STORAGE_KEY_BACKGROUND_TINT, FRONTEND_DB_KEY_BACKGROUND_TINT, String(DEFAULT_TINT_PERCENT));
+        persistSetting(ctx, STORAGE_KEY_CORNERS, FRONTEND_DB_KEY_CORNERS, "rounded");
+        apply();
+      });
+      el.backgroundTintSlider.addEventListener("input", () => {
+        persistSetting(ctx, STORAGE_KEY_BACKGROUND_TINT, FRONTEND_DB_KEY_BACKGROUND_TINT, el.backgroundTintSlider.value);
+        apply();
+      });
+      el.cornersSelect.addEventListener("change", () => {
+        persistSetting(ctx, STORAGE_KEY_CORNERS, FRONTEND_DB_KEY_CORNERS, el.cornersSelect.value);
+        apply();
+      });
+    }
+  };
 }

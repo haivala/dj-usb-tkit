@@ -1,7 +1,7 @@
 import { settleUsbOrderEditBeforeLeaving } from "./components/usb/order_edit.mjs";
 import { STATIC_TABS } from "./app_state.mjs";
 import { loadUiTexts, t } from "./ui_texts.mjs";
-import { createThemeManager, createAccentManager } from "./components/settings/actions.mjs";
+import { createThemeManager, createAccentManager, createAppearanceManager } from "./components/settings/actions.mjs";
 import { usesEssentia } from "./components/settings/events.mjs";
 import { refreshUpdateCheck, UPDATE_RECHECK_INTERVAL_MS } from "./update_check.mjs";
 import { normalizeAnalysisBpmRange, DEFAULT_ANALYSIS_BPM_RANGE } from "./components/library/actions.mjs";
@@ -267,6 +267,7 @@ export async function initApp(ctx) {
   themeManager.setAccentManager(accentManager);
   themeManager.init();
   accentManager.init();
+  createAppearanceManager(ctx, themeManager).init();
   checkForUpdate(ctx);
   await ctx.setupConsoleFileLogging();
   ctx.logInfo("Frontend console bridge initialized");

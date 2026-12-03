@@ -320,6 +320,64 @@ test("shell and sidebar", async ({ page }) => {
 
 // Draws the backend's source folders as source chips, with its Analyze label; the filter mark shows
 // while the backend says tracks are hidden.
+test("the background tint slider, corner setting and Reset restyle the app and survive a reload", async ({ page }) => {
+  await installBasicTauriMock(page);
+  await page.goto("/");
+  const bodyRgb = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number));
+  const themeOptionRadius = () => page.locator(".theme-option").first().evaluate((node) => getComputedStyle(node).borderTopLeftRadius);
+  const lastWindowBackground = () => page.evaluate(() =>
+    window.__calls.filter((c) => c.command === "set_theme_background").at(-1)?.payload.rgb
+  );
+  const saved = (key) => page.evaluate((key) =>
+    window.__calls.filter((c) => c.command === "set_frontend_setting" && c.request?.key === key).map((c) => c.request.value), key
+  );
+
+  await page.locator("#settingsBtn").click();
+  // Defaults: full tint, rounded corners.
+  await expect(page.locator("#backgroundTintSlider")).toHaveValue("100");
+  await expect(page.locator("#cornersSelect")).toHaveValue("rounded");
+  const [r, g, b] = await bodyRgb();
+  expect(b).toBeGreaterThan(g);
+  expect(r).not.toBe(b);
+  await expect.poll(themeOptionRadius).toBe("8px");
+
+  await page.locator("#backgroundTintSlider").fill("40");
+  const [r40, g40, b40] = await bodyRgb();
+  expect(b40).toBeGreaterThan(g40);
+  expect(b40 - r40).toBeLessThan(b - r);
+
+  await page.locator("#backgroundTintSlider").fill("0");
+  const grey = await bodyRgb();
+  expect(new Set(grey).size).toBe(1);
+  // The native window background follows the page.
+  expect(await lastWindowBackground()).toEqual(grey);
+  expect((await saved("ui_background_tint_v1")).at(-1)).toBe("0");
+
+  await page.locator("#cornersSelect").selectOption("subtle");
+  await expect.poll(themeOptionRadius).toBe("4px");
+  await page.locator("#cornersSelect").selectOption("square");
+  await expect.poll(themeOptionRadius).toBe("0px");
+  expect(await saved("ui_corners_v1")).toEqual(["subtle", "square"]);
+
+  await page.reload();
+  await page.locator("#settingsBtn").click();
+  await expect(page.locator("#backgroundTintSlider")).toHaveValue("0");
+  await expect(page.locator("#cornersSelect")).toHaveValue("square");
+  expect(new Set(await bodyRgb()).size).toBe(1);
+  await expect.poll(themeOptionRadius).toBe("0px");
+
+  // Reset on the Theme heading brings back the default hue, tint and corners.
+  await page.locator("#accentHueSlider").fill("120");
+  await page.locator("#accentResetBtn").click();
+  await expect(page.locator("#accentHueSlider")).toHaveValue("270");
+  await expect(page.locator("#backgroundTintSlider")).toHaveValue("100");
+  await expect(page.locator("#cornersSelect")).toHaveValue("rounded");
+  expect(await bodyRgb()).toEqual([r, g, b]);
+  await expect.poll(themeOptionRadius).toBe("8px");
+  expect((await saved("ui_background_tint_v1")).at(-1)).toBe("100");
+  expect((await saved("ui_corners_v1")).at(-1)).toBe("rounded");
+});
+
 test("source chips", async ({ page }) => {
   await page.addInitScript(() => {
     window.__e2eSourceFolders = ["/music", "/media/library"];

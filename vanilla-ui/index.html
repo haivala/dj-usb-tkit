@@ -654,7 +654,10 @@
         </span>
       </div>
       <div class="settings-section">
-        <div class="settings-section-label" data-text="ui-settings-theme"></div>
+        <div class="settings-section-head">
+          <div class="settings-section-label" data-text="ui-settings-theme"></div>
+          <button type="button" class="settings-small-btn" id="accentResetBtn" data-text="ui-settings-accent-reset"></button>
+        </div>
         <div class="theme-selector" id="themeSelector">
           <button class="theme-option" data-theme-choice="light" data-text="ui-settings-theme-light"></button>
           <button class="theme-option" data-theme-choice="dark" data-text="ui-settings-theme-dark"></button>
@@ -662,11 +665,25 @@
         </div>
       </div>
       <div class="settings-section">
+        <div class="settings-section-label" data-text="ui-settings-color"></div>
         <div class="accent-preview-row">
           <div class="accent-swatch" id="accentSwatch"></div>
           <input type="range" id="accentHueSlider" class="accent-hue-slider" min="0" max="360" value="270" />
-          <button class="accent-reset-btn" id="accentResetBtn" data-text="ui-settings-accent-reset"></button>
         </div>
+        <label class="usb-cfg-toggle-row" for="backgroundTintSlider">
+          <span data-text="ui-settings-background-tint"></span>
+          <input type="range" id="backgroundTintSlider" class="accent-hue-slider tint-slider" min="0" max="100" value="100" />
+        </label>
+        <label class="usb-cfg-toggle-row" for="cornersSelect">
+          <span data-text="ui-settings-corners"></span>
+          <select id="cornersSelect">
+            <option value="rounded" data-text="ui-settings-corners-rounded"></option>
+            <option value="subtle" data-text="ui-settings-corners-subtle"></option>
+            <option value="square" data-text="ui-settings-corners-square"></option>
+          </select>
+        </label>
+      </div>
+      <div class="settings-section">
         <label class="usb-cfg-toggle-row" for="keyNotationSelect">
           <span data-text="ui-settings-key-notation"></span>
           <select id="keyNotationSelect">

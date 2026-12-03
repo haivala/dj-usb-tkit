@@ -631,14 +631,11 @@ async fn show_window(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn set_theme_background(app: tauri::AppHandle, dark: bool) -> Result<(), String> {
+/// `rgb` is the page's resolved `--bg` (theme, accent hue and background tint applied).
+async fn set_theme_background(app: tauri::AppHandle, rgb: [u8; 3]) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("main") {
-        let color = if dark {
-            Color(12, 10, 18, 255) // #0c0a12
-        } else {
-            Color(240, 237, 245, 255) // #f0edf5
-        };
-        w.set_background_color(Some(color))
+        let [r, g, b] = rgb;
+        w.set_background_color(Some(Color(r, g, b, 255)))
             .map_err(|e| format!("set background failed: {e}"))?;
     }
     Ok(())

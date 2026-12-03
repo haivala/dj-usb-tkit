@@ -246,6 +246,8 @@ pub(super) fn frontend_ui_setting_keys() -> &'static [&'static str] {
     &[
         SETTING_UI_THEME,
         SETTING_UI_ACCENT_HUE,
+        SETTING_UI_BACKGROUND_TINT,
+        SETTING_UI_CORNERS,
         SETTING_UI_USB_ROOT,
         SETTING_UI_EXPORT_PRUNE_STALE,
         SETTING_UI_EXPORT_BACKUP,
