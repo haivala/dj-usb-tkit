@@ -729,17 +729,21 @@ pub fn verify_edb_content(
                 .join(" | ")
         )));
     };
-    verify_edb_content_with_conn(usb_root, &conn, playlist, None, manifest)
+    verify_edb_content_with_conn(usb_root, &conn, playlist, None, manifest, true)
 }
 
 /// `playlist_id`: the eDB row the export wrote (same-named playlists in other
 /// folders are other playlists); None looks it up by name.
+/// With `check_assets`, also that the analysis and artwork files the export
+/// wrote are on the stick; a purge export checks its database rows before it
+/// copies them.
 pub fn verify_edb_content_with_conn(
     usb_root: &Path,
     conn: &rusqlite::Connection,
     playlist: &ExportPlaylistData,
     playlist_id: Option<i64>,
     manifest: &ExportManifest,
+    check_assets: bool,
 ) -> BackendResult<()> {
     let playlist_id: i64 = match playlist_id {
         Some(id) => Some(id),
@@ -793,10 +797,10 @@ pub fn verify_edb_content_with_conn(
             )));
         }
 
-        if track.owns_waveform {
+        if check_assets && track.owns_waveform {
             verify_optional_export_asset_exists(usb_root, analysis_path.as_deref(), "analysis")?;
         }
-        if track.owns_artwork {
+        if check_assets && track.owns_artwork {
             verify_optional_export_asset_exists(usb_root, image_path.as_deref(), "artwork")?;
         }
     }

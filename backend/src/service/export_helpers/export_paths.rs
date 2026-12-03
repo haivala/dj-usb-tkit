@@ -360,12 +360,49 @@ pub fn export_artwork_for_player(
     Ok(Some(paths_small.to_string_lossy().to_string()))
 }
 
+/// The artwork [`export_artwork_for_player`] writes for `track_id`, without
+/// writing it: its small size's path when the source image is there and
+/// readable, else `None` with the same warning.
+pub fn plan_artwork_for_player(
+    source_path: &str,
+    usb_root: &Path,
+    track_id: &str,
+    warnings: &mut Vec<WarningEntry>,
+) -> Option<String> {
+    let source = PathBuf::from(source_path);
+    if !source.is_file() {
+        warnings.push(logging::log_text(
+            Level::Warn,
+            "export",
+            "export.artwork-missing",
+            &tr::export_warning_artwork_source_missing(source.display()),
+        ));
+        return None;
+    }
+    let readable = image::ImageReader::open(&source)
+        .map_err(image::ImageError::IoError)
+        .and_then(|reader| reader.with_guessed_format().map_err(image::ImageError::IoError))
+        .and_then(|reader| reader.into_dimensions());
+    if let Err(err) = readable {
+        warnings.push(logging::log_text(
+            Level::Error,
+            "export",
+            "export.artwork-decode-failed",
+            &tr::export_warning_artwork_unreadable(source.display(), err),
+        ));
+        return None;
+    }
+    let (small, _) = canonical_artwork_target_paths(usb_root, track_id);
+    Some(small.to_string_lossy().to_string())
+}
+
 // Re-export analysis helpers so they're available via export_helpers::*
 use super::super::anlz::{
     AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz, ensure_ppth_chunk,
 };
 pub use super::super::anlz::{
     analysis_bundle_claimable, analysis_bundle_paths_for_track, canonical_analysis_bundle_paths,
+    planned_analysis_bundle_paths_for_track,
 };
 use super::super::cues::anlz_cues_from_track_cues;
 
@@ -500,10 +537,52 @@ pub fn export_analysis_bundle_for_track(
     warnings: &mut Vec<WarningEntry>,
     closer: &FileCloser,
 ) -> BackendResult<Option<(String, usize)>> {
-    // Never another track's bundle: on a hash-folder collision this is the
-    // next free `ANLZnnnn`, as rekordbox does.
-    let (dat_path, ext_path, twoex_path) = analysis_bundle_paths_for_track(usb_root, track_path);
+    let Some(plan) =
+        plan_analysis_bundle_for_track(track, usb_root, track_path, &mut HashMap::new(), warnings)
+    else {
+        return Ok(None);
+    };
+    write_analysis_bundle(&plan, track, track_path, closer)?;
+    Ok(Some((plan.relative(usb_root), plan.files())))
+}
 
+/// Where a track's fresh analysis bundle goes on the stick and the local
+/// files it is made from: everything [`write_analysis_bundle`] needs, picked
+/// before anything is written.
+#[derive(Debug, Clone)]
+pub struct AnalysisBundlePlan {
+    dat_path: PathBuf,
+    ext_path: PathBuf,
+    twoex_path: PathBuf,
+    local_dat: PathBuf,
+    local_ext: PathBuf,
+    local_twoex: Option<PathBuf>,
+}
+
+impl AnalysisBundlePlan {
+    /// The bundle's `.DAT`, as the databases name it.
+    pub fn relative(&self, usb_root: &Path) -> String {
+        usb_relative_path(usb_root, &self.dat_path)
+            .unwrap_or_else(|| self.dat_path.to_string_lossy().to_string())
+    }
+
+    /// How many files the bundle writes.
+    pub fn files(&self) -> usize {
+        if self.local_twoex.is_some() { 3 } else { 2 }
+    }
+}
+
+/// The bundle [`export_analysis_bundle_for_track`] writes, without writing
+/// it; `None`, with a warning, when the track has no local analysis files.
+/// `planned` holds the bundles picked so far and not yet written (see
+/// `planned_analysis_bundle_paths_for_track`); this one joins them.
+pub fn plan_analysis_bundle_for_track(
+    track: &ExportTrackData,
+    usb_root: &Path,
+    track_path: &str,
+    planned: &mut HashMap<PathBuf, String>,
+    warnings: &mut Vec<WarningEntry>,
+) -> Option<AnalysisBundlePlan> {
     let Some(local_bundle_str) = track.waveform_peaks_path.as_deref() else {
         warnings.push(logging::log_text(
             Level::Warn,
@@ -511,7 +590,7 @@ pub fn export_analysis_bundle_for_track(
             "export.analysis-bundle-missing",
             &tr::export_warning_analysis_not_made(&track.id),
         ));
-        return Ok(None);
+        return None;
     };
 
     let local_bundle = Path::new(local_bundle_str);
@@ -525,10 +604,30 @@ pub fn export_analysis_bundle_for_track(
             "export.analysis-bundle-missing",
             &tr::export_warning_analysis_files_missing(&track.id, local_dat.display()),
         ));
-        return Ok(None);
+        return None;
     }
+    // Never another track's bundle: on a hash-folder collision this is the
+    // next free `ANLZnnnn`, as rekordbox does.
+    let (dat_path, ext_path, twoex_path) =
+        planned_analysis_bundle_paths_for_track(usb_root, track_path, planned);
+    Some(AnalysisBundlePlan {
+        dat_path,
+        ext_path,
+        twoex_path,
+        local_dat,
+        local_ext,
+        local_twoex: local_twoex.is_file().then_some(local_twoex),
+    })
+}
 
-    if let Some(parent) = dat_path.parent() {
+/// Writes the bundle `plan` picked for `track` (exported at `track_path`).
+pub fn write_analysis_bundle(
+    plan: &AnalysisBundlePlan,
+    track: &ExportTrackData,
+    track_path: &str,
+    closer: &FileCloser,
+) -> BackendResult<()> {
+    if let Some(parent) = plan.dat_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     // Reconcile to the local master unconditionally — same builder the retain
@@ -536,19 +635,15 @@ pub fn export_analysis_bundle_for_track(
     // "bpm is always set at export" invariant.
     let cues = anlz_cues_from_track_cues(&track.cues);
     let edits = anlz_edits_from_export_track(track, cues.as_slice());
-    write_anlz_with_export_path(&local_dat, &dat_path, track_path, Some(&edits), closer)?;
-    write_anlz_with_export_path(&local_ext, &ext_path, track_path, Some(&edits), closer)?;
-    let mut files_written = 2;
-    if local_twoex.is_file() {
-        write_anlz_with_export_path(&local_twoex, &twoex_path, track_path, None, closer)?;
-        files_written += 1;
-    } else if twoex_path.is_file() {
+    write_anlz_with_export_path(&plan.local_dat, &plan.dat_path, track_path, Some(&edits), closer)?;
+    write_anlz_with_export_path(&plan.local_ext, &plan.ext_path, track_path, Some(&edits), closer)?;
+    if let Some(local_twoex) = &plan.local_twoex {
+        write_anlz_with_export_path(local_twoex, &plan.twoex_path, track_path, None, closer)?;
+    } else if plan.twoex_path.is_file() {
         // Left by an earlier export of a different bundle for this path.
-        std::fs::remove_file(&twoex_path)?;
+        std::fs::remove_file(&plan.twoex_path)?;
     }
-    let relative = usb_relative_path(usb_root, &dat_path)
-        .unwrap_or_else(|| dat_path.to_string_lossy().to_string());
-    Ok(Some((relative, files_written)))
+    Ok(())
 }
 
 pub fn exported_media_target_path(

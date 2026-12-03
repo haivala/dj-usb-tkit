@@ -8536,6 +8536,67 @@ fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
 }
 
 #[test]
+fn purge_export_deletes_before_it_copies_new_tracks() {
+    let root = tempdir().expect("temp root");
+    let usb = root.path().join("usb");
+    let (backend, ids, _) = batch_export_setup(
+        root.path(),
+        &usb,
+        &[("Old", &["One"]), ("New", &["Two", "Three"])],
+    );
+    let exported = export_batch(&backend, &usb, vec![ids["Old"].clone()], false, false);
+    assert!(exported.ok, "export failed: {exported:?}");
+    let pdb_path = common::pdb_path(&usb);
+    let old_track = parse_pdb(&pdb_path).expect("parse PDB").tracks[0]
+        .track_file_path
+        .clone();
+    let on_stick = |path: &str| usb.join(path.trim_start_matches('/'));
+    assert!(on_stick(&old_track).is_file());
+
+    let mut messages = Vec::<String>::new();
+    let purged = backend.export_playlists_to_usb_with_progress(
+        backend::models::ExportPlaylistsToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_ids: vec![ids["New"].clone()],
+            force_playlist_order: false,
+            force_track_order: false,
+            purge: true,
+            options: additive_options(),
+        },
+        |_, _, message: &str| messages.push(message.to_string()),
+    );
+    assert!(purged.ok, "purge export failed: {purged:?}");
+
+    // The new tracks are copied only once the purge has made room.
+    let purging = messages
+        .iter()
+        .position(|m| m.contains("Deleting files nothing uses"))
+        .unwrap_or_else(|| panic!("a purge step: {messages:?}"));
+    let first_copy = messages
+        .iter()
+        .position(|m| m.contains("Copying"))
+        .unwrap_or_else(|| panic!("a copy step: {messages:?}"));
+    assert!(purging < first_copy, "{messages:?}");
+
+    assert_eq!(usb_playlist_names_in_order(&backend, &usb), ["New"]);
+    assert!(!on_stick(&old_track).exists(), "the old track's file is deleted");
+    let parsed = parse_pdb(&pdb_path).expect("parse PDB after purge");
+    assert_eq!(parsed.tracks.len(), 2, "{:?}", parsed.tracks);
+    for track in &parsed.tracks {
+        assert!(on_stick(&track.track_file_path).is_file(), "{track:?}");
+        assert!(!track.anlz_path.is_empty(), "{track:?}");
+        assert!(on_stick(&track.anlz_path).is_file(), "{track:?}");
+    }
+    let checked = backend
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        })
+        .data
+        .expect("check files");
+    assert!(checked.found_fixes.is_empty(), "{:?}", checked.found_fixes);
+}
+
+#[test]
 fn export_puts_library_folders_on_the_stick_and_keeps_same_named_playlists_apart() {
     let root = tempdir().expect("temp root");
     let usb = root.path().join("usb");

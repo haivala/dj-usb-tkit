@@ -8,6 +8,7 @@
 //! - .2EX: PPTH + PWV7(3-band detail) + PWV6(3-band preview 1200) + PWVC
 
 pub use super::anlz_read::anlz_chunk_payload;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -133,17 +134,32 @@ pub fn analysis_bundle_paths_for_track(
     usb_root: &Path,
     track_path: &str,
 ) -> (PathBuf, PathBuf, PathBuf) {
+    planned_analysis_bundle_paths_for_track(usb_root, track_path, &mut HashMap::new())
+}
+
+/// [`analysis_bundle_paths_for_track`] for an export that writes its bundles
+/// later: `planned` holds the `.DAT`s already picked (keyed to their
+/// track's `audio_path_key`), which count as taken though not written yet.
+/// The pick joins them.
+pub fn planned_analysis_bundle_paths_for_track(
+    usb_root: &Path,
+    track_path: &str,
+    planned: &mut HashMap<PathBuf, String>,
+) -> (PathBuf, PathBuf, PathBuf) {
     let canonical = canonical_analysis_bundle_paths(usb_root, track_path);
     let Some(dir) = canonical.0.parent() else {
         return canonical;
     };
     let key = super::diagnostics::audio_path_key(track_path);
-    (0..10_000u32)
+    let paths = (0..10_000u32)
         .map(|n| dir.join(format!("ANLZ{n:04}.DAT")))
-        .find(|dat| {
-            !dat.is_file()
-                || super::diagnostics::bundle_ppth(dat)
-                    .is_some_and(|ppth| super::diagnostics::audio_path_key(&ppth) == key)
+        .find(|dat| match planned.get(dat) {
+            Some(owner) => *owner == key,
+            None => {
+                !dat.is_file()
+                    || super::diagnostics::bundle_ppth(dat)
+                        .is_some_and(|ppth| super::diagnostics::audio_path_key(&ppth) == key)
+            }
         })
         .map_or(canonical, |dat| {
             (
@@ -151,7 +167,9 @@ pub fn analysis_bundle_paths_for_track(
                 dat.with_extension("EXT"),
                 dat.with_extension("2EX"),
             )
-        })
+        });
+    planned.insert(paths.0.clone(), key);
+    paths
 }
 
 /// Whether the bundle at `dat` may be used for `track_path`: its `PPTH`
@@ -2243,6 +2261,29 @@ mod tests {
         // ANLZ0001 this track's: found again on the next export.
         std::fs::write(slot("0001"), dat_naming(track)).unwrap();
         assert_eq!(pick(), slot("0001"));
+    }
+
+    /// A purge export picks every bundle before it writes any: one picked
+    /// for another track is taken though its folder is still empty.
+    #[test]
+    fn planned_analysis_bundle_paths_skip_another_tracks_planned_bundle() {
+        let usb = tempfile::tempdir().expect("tempdir");
+        let track = "/Contents/Some Artist/Some Album/Track.mp3";
+        let (dat0, _, _) = canonical_analysis_bundle_paths(usb.path(), track);
+        let slot = |n: &str| dat0.with_file_name(format!("ANLZ{n}.DAT"));
+        let other = super::super::diagnostics::audio_path_key("/Contents/Other/Other.mp3");
+
+        let mut planned = HashMap::from([(slot("0000"), other)]);
+        let pick = planned_analysis_bundle_paths_for_track(usb.path(), track, &mut planned).0;
+        assert_eq!(pick, slot("0001"));
+        assert_eq!(
+            planned.get(&slot("0001")),
+            Some(&super::super::diagnostics::audio_path_key(track)),
+            "the pick is planned too"
+        );
+        // The same track again (in a second playlist): its own planned bundle.
+        let again = planned_analysis_bundle_paths_for_track(usb.path(), track, &mut planned).0;
+        assert_eq!(again, slot("0001"));
     }
 
     #[test]

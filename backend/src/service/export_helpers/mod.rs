@@ -36,7 +36,7 @@ pub(crate) use crate::metadata::sanitize_metadata;
 #[cfg(test)]
 pub use export_paths::canonical_artwork_target_path;
 pub use export_paths::{
-    CONTENT_FILENAME_MAX_LEN, PruneResult, analysis_bundle_claimable,
+    AnalysisBundlePlan, CONTENT_FILENAME_MAX_LEN, PruneResult, analysis_bundle_claimable,
     analysis_bundle_path_variants, analysis_bundle_paths_for_track,
     canonical_analysis_bundle_paths, canonical_artwork_target_paths, collect_manifest_owned_paths,
     collect_manifest_referenced_paths, copy_if_different, copy_wav_normalized_if_needed,
@@ -44,6 +44,7 @@ pub use export_paths::{
     export_owned_files_setting_key, exported_media_target_path,
     exported_media_target_path_with_ordinal, filter_prunable_stale_paths_for_playlist,
     is_safe_export_owned_path, limit_contents_file_name_with_suffix, normalize_owned_export_path,
+    plan_analysis_bundle_for_track, plan_artwork_for_player, write_analysis_bundle,
     prune_stale_export_owned_files, sanitize_contents_component, sanitize_contents_file_name,
     sanitize_filename_component, stable_u32_hash, to_usb_relative_path, truncate_component,
     usb_relative_path,
