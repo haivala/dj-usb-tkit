@@ -3,6 +3,7 @@
 
 export const STORAGE_KEY_THEME = "djusbtkit.theme";
 export const STORAGE_KEY_ACCENT_HUE = "djusbtkit.accentHue";
+export const STORAGE_KEY_ACCENT_MONO = "djusbtkit.accentMono";
 export const STORAGE_KEY_BACKGROUND_TINT = "djusbtkit.backgroundTint";
 export const STORAGE_KEY_CORNERS = "djusbtkit.corners";
 export const STORAGE_KEY_USB_ROOT = "djusbtkit.usbRoot";
@@ -25,6 +26,7 @@ export const STORAGE_KEY_UPDATE_DISMISSED = "djusbtkit.updateDismissedVersion";
 
 export const FRONTEND_DB_KEY_THEME = "ui_theme_v1";
 export const FRONTEND_DB_KEY_ACCENT_HUE = "ui_accent_hue_v1";
+export const FRONTEND_DB_KEY_ACCENT_MONO = "ui_accent_mono_v1";
 export const FRONTEND_DB_KEY_BACKGROUND_TINT = "ui_background_tint_v1";
 export const FRONTEND_DB_KEY_CORNERS = "ui_corners_v1";
 export const FRONTEND_DB_KEY_USB_ROOT = "ui_usb_root_v1";
@@ -47,6 +49,7 @@ export const FRONTEND_DB_KEY_KEY_NOTATION = "ui_key_notation_v1";
 export const FRONTEND_SETTING_BINDINGS = [
   { storageKey: STORAGE_KEY_THEME, dbKey: FRONTEND_DB_KEY_THEME },
   { storageKey: STORAGE_KEY_ACCENT_HUE, dbKey: FRONTEND_DB_KEY_ACCENT_HUE },
+  { storageKey: STORAGE_KEY_ACCENT_MONO, dbKey: FRONTEND_DB_KEY_ACCENT_MONO },
   { storageKey: STORAGE_KEY_BACKGROUND_TINT, dbKey: FRONTEND_DB_KEY_BACKGROUND_TINT },
   { storageKey: STORAGE_KEY_CORNERS, dbKey: FRONTEND_DB_KEY_CORNERS },
   { storageKey: STORAGE_KEY_USB_ROOT, dbKey: FRONTEND_DB_KEY_USB_ROOT },

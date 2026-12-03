@@ -4,6 +4,7 @@ import {
   FRONTEND_SETTING_BINDINGS,
   STORAGE_KEY_THEME, FRONTEND_DB_KEY_THEME,
   STORAGE_KEY_ACCENT_HUE, FRONTEND_DB_KEY_ACCENT_HUE,
+  STORAGE_KEY_ACCENT_MONO, FRONTEND_DB_KEY_ACCENT_MONO,
   STORAGE_KEY_BACKGROUND_TINT, FRONTEND_DB_KEY_BACKGROUND_TINT,
   STORAGE_KEY_CORNERS, FRONTEND_DB_KEY_CORNERS
 } from "../../settings_keys.mjs";
@@ -47,9 +48,10 @@ export async function hydrateLocalStorageFromFrontendSettingsDb(ctx) {
 }
 
 const ACCENT_DEFAULT_HUE = 270;
-// The accent is a hue only; saturation and lightness are fixed (styles.css --accent-s/-l).
-const ACCENT_SATURATION = 0.82;
-const ACCENT_LIGHTNESS = 0.55;
+// The accent's saturation in styles.css (--accent-s); 0 for a monochrome accent.
+const ACCENT_SATURATION = 82;
+// A picked color with less chroma than this (0-1) counts as a grey: a monochrome accent.
+const GREY_CHROMA = 0.1;
 
 // "#rrggbb" → hue in degrees, or null for a grey (no hue).
 export function hueOfHexColor(hex) {
@@ -59,7 +61,7 @@ export function hueOfHexColor(hex) {
   const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
   const max = Math.max(r, g, b);
   const d = max - Math.min(r, g, b);
-  if (d < 1 / 255) return null;
+  if (d < GREY_CHROMA) return null;
   let h;
   if (max === r) h = ((g - b) / d) % 6;
   else if (max === g) h = (b - r) / d + 2;
@@ -67,15 +69,10 @@ export function hueOfHexColor(hex) {
   return Math.round((h * 60 + 360) % 360);
 }
 
-// The accent color of `hue` as "#rrggbb" (what <input type="color"> takes).
-export function accentHexColor(hue) {
-  const a = ACCENT_SATURATION * Math.min(ACCENT_LIGHTNESS, 1 - ACCENT_LIGHTNESS);
-  const channel = (n) => {
-    const k = (n + hue / 30) % 12;
-    const v = ACCENT_LIGHTNESS - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-    return Math.round(v * 255).toString(16).padStart(2, "0");
-  };
-  return `#${channel(0)}${channel(8)}${channel(4)}`;
+// A computed CSS color ("rgb(r, g, b)") as [r, g, b], or null.
+function computedRgb(window, node, property) {
+  const match = window.getComputedStyle(node)[property].match(/[\d.]+/g);
+  return match && match.length >= 3 ? match.slice(0, 3).map((v) => Math.round(Number(v))) : null;
 }
 
 export function createThemeManager(ctx) {
@@ -109,6 +106,8 @@ export function createThemeManager(ctx) {
       }
 
       updateWaveformColorsInternal();
+      // A monochrome accent turns black or white with the theme.
+      accentManager?.syncPicker();
 
       const selector = document.getElementById("themeSelector");
       if (selector) {
@@ -122,9 +121,8 @@ export function createThemeManager(ctx) {
 
     // The native window shows its own background while resizing; match the page's --bg.
     syncWindowBackground() {
-      const match = window.getComputedStyle(document.body).backgroundColor.match(/\d+/g);
-      if (!match || match.length < 3) return;
-      const rgb = match.slice(0, 3).map(Number);
+      const rgb = computedRgb(window, document.body, "backgroundColor");
+      if (!rgb) return;
       invoke("set_theme_background", { rgb }).catch(() => {});
     },
 
@@ -150,12 +148,14 @@ export function createThemeManager(ctx) {
 
   function updateWaveformColorsInternal() {
     const hue = accentManager ? accentManager.hue() : ACCENT_DEFAULT_HUE;
+    const saturation = accentManager?.mono() ? 0 : ACCENT_SATURATION;
     const isDark = mgr.resolved() === "dark";
-    const wc = deriveWaveformColors(hue, isDark);
+    const wc = deriveWaveformColors(hue, isDark, saturation);
     WAVEFORM_COLORS.base = wc.base;
     WAVEFORM_COLORS.mid = wc.mid;
     WAVEFORM_COLORS.peak = wc.peak;
     WAVEFORM_COLORS.hue = wc.hue;
+    WAVEFORM_COLORS.saturation = wc.saturation;
     WAVEFORM_COLORS.isDark = wc.isDark;
     renderWaveformsIn(document);
   }
@@ -166,7 +166,7 @@ export function createThemeManager(ctx) {
 }
 
 export function createAccentManager(ctx, themeManager) {
-  const { el, document, localStorage } = ctx;
+  const { el, document, window, localStorage } = ctx;
 
   const mgr = {
     hue() {
@@ -180,31 +180,47 @@ export function createAccentManager(ctx, themeManager) {
       return ACCENT_DEFAULT_HUE;
     },
 
-    apply(hue) {
+    // A grey picked on the swatch: no hue, black or white by theme (styles.css data-accent="mono").
+    mono() {
+      try { return localStorage.getItem(STORAGE_KEY_ACCENT_MONO) === "1"; }
+      catch { return false; }
+    },
+
+    // `hue` alone means a colored accent; `mono` keeps the stored hue (the background tint uses it).
+    apply(hue, mono = mgr.mono()) {
       const h = Number.isFinite(hue) ? Math.round(hue) % 360 : mgr.hue();
       document.documentElement.style.setProperty("--accent-h", String(h));
+      if (mono) document.documentElement.setAttribute("data-accent", "mono");
+      else document.documentElement.removeAttribute("data-accent");
       persistSetting(ctx, STORAGE_KEY_ACCENT_HUE, FRONTEND_DB_KEY_ACCENT_HUE, String(h));
-      el.accentSwatch.style.background = accentHexColor(h);
-      el.accentColorInput.value = accentHexColor(h);
+      persistSetting(ctx, STORAGE_KEY_ACCENT_MONO, FRONTEND_DB_KEY_ACCENT_MONO, mono ? "1" : "0");
       el.accentHueSlider.value = String(h);
+      mgr.syncPicker();
       themeManager.updateWaveformColors();
       themeManager.syncWindowBackground();
     },
 
+    // The picker opens on the accent as drawn (the swatch is var(--accent)).
+    syncPicker() {
+      const rgb = computedRgb(window, el.accentSwatch, "backgroundColor");
+      if (rgb) el.accentColorInput.value = `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    },
+
     reset() {
-      mgr.apply(ACCENT_DEFAULT_HUE);
+      mgr.apply(ACCENT_DEFAULT_HUE, false);
     },
 
     init() {
       mgr.apply();
       el.accentHueSlider.addEventListener("input", () => {
-        mgr.apply(Number(el.accentHueSlider.value));
+        mgr.apply(Number(el.accentHueSlider.value), false);
       });
       el.accentResetBtn.addEventListener("click", () => mgr.reset());
-      // Picking a grey keeps the current hue; the input snaps back to the accent color.
+      // A color sets its hue (at the accent's own saturation and lightness); a grey makes it monochrome.
       const pick = () => {
         const hue = hueOfHexColor(el.accentColorInput.value);
-        mgr.apply(hue ?? mgr.hue());
+        if (hue === null) mgr.apply(mgr.hue(), true);
+        else mgr.apply(hue, false);
       };
       el.accentColorInput.addEventListener("input", pick);
       el.accentColorInput.addEventListener("change", pick);

@@ -1,12 +1,13 @@
 // Waveform rendering: color derivation, peak parsing, canvas drawing.
 
-// The theme's waveform colours. `hue` and `isDark` let a bar's colour move
+// The theme's waveform colours. `hue`, `saturation` (0 for a monochrome accent) and `isDark` let a bar's colour move
 // within the theme by the sound's frequency balance (waveformBarColors).
 export const WAVEFORM_COLORS = {
   base: "hsla(270, 82%, 55%, 0.55)",
   mid: "hsla(300, 82%, 62%, 0.92)",
   peak: "rgba(255,255,255,0.98)",
   hue: 270,
+  saturation: 82,
   isDark: true
 };
 
@@ -26,21 +27,23 @@ export function invalidateWaveformCache(element) {
   waveformPeakCache.delete(element);
 }
 
-export function deriveWaveformColors(hue, isDark) {
+export function deriveWaveformColors(hue, isDark, saturation = 82) {
   if (isDark) {
     return {
-      base: `hsla(${hue}, 82%, 55%, 0.55)`,
-      mid: `hsla(${(hue + 30) % 360}, 82%, 62%, 0.92)`,
+      base: `hsla(${hue}, ${saturation}%, 55%, 0.55)`,
+      mid: `hsla(${(hue + 30) % 360}, ${saturation}%, 62%, 0.92)`,
       peak: "rgba(255,255,255,0.98)",
       hue,
+      saturation,
       isDark
     };
   }
   return {
-    base: `hsla(${hue}, 82%, 48%, 0.45)`,
-    mid: `hsla(${(hue + 30) % 360}, 82%, 50%, 0.80)`,
+    base: `hsla(${hue}, ${saturation}%, 48%, 0.45)`,
+    mid: `hsla(${(hue + 30) % 360}, ${saturation}%, 50%, 0.80)`,
     peak: "rgba(26,21,40,0.90)",
     hue,
+    saturation,
     isDark
   };
 }
@@ -58,18 +61,18 @@ export function bandTone(low, mid, high) {
 // the highs take over. Without bands, the theme's colours as they are.
 export function waveformBarColors(tone) {
   if (tone === null) return { top: WAVEFORM_COLORS.mid, bottom: WAVEFORM_COLORS.base };
-  const { hue, isDark } = WAVEFORM_COLORS;
+  const { hue, saturation, isDark } = WAVEFORM_COLORS;
   const h = (hue + Math.round(tone * 60)) % 360;
   const top = (h + 30) % 360;
   if (isDark) {
     return {
-      top: `hsla(${top}, 82%, ${Math.round(62 + tone * 14)}%, 0.92)`,
-      bottom: `hsla(${h}, 82%, ${Math.round(55 + tone * 12)}%, 0.55)`
+      top: `hsla(${top}, ${saturation}%, ${Math.round(62 + tone * 14)}%, 0.92)`,
+      bottom: `hsla(${h}, ${saturation}%, ${Math.round(55 + tone * 12)}%, 0.55)`
     };
   }
   return {
-    top: `hsla(${top}, 82%, ${Math.round(50 - tone * 10)}%, 0.80)`,
-    bottom: `hsla(${h}, 82%, ${Math.round(48 - tone * 10)}%, 0.45)`
+    top: `hsla(${top}, ${saturation}%, ${Math.round(50 - tone * 10)}%, 0.80)`,
+    bottom: `hsla(${h}, ${saturation}%, ${Math.round(48 - tone * 10)}%, 0.45)`
   };
 }
 

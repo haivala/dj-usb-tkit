@@ -120,6 +120,7 @@ pub(crate) const SETTING_EXPORT_MASTER_DB_ID: &str = "export_master_db_id_v1";
 
 pub(crate) const SETTING_UI_THEME: &str = "ui_theme_v1";
 pub(crate) const SETTING_UI_ACCENT_HUE: &str = "ui_accent_hue_v1";
+pub(crate) const SETTING_UI_ACCENT_MONO: &str = "ui_accent_mono_v1";
 pub(crate) const SETTING_UI_BACKGROUND_TINT: &str = "ui_background_tint_v1";
 pub(crate) const SETTING_UI_CORNERS: &str = "ui_corners_v1";
 pub(crate) const SETTING_UI_SOURCE_ROOTS: &str = "ui_source_roots_v1";

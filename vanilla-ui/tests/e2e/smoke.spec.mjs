@@ -374,13 +374,29 @@ test("the background tint slider, corner setting and Reset restyle the app and s
   await pickColor("#c0e0c0");
   await expect(page.locator("#accentHueSlider")).toHaveValue("120");
   await expect(page.locator("#accentColorInput")).toHaveValue("#2eea2e");
+  // A grey makes the accent monochrome: no hue, near-black on the light theme, near-white on the
+  // dark one. The hue stays stored (the background tint keeps it) and the slider brings color back.
+  const html = page.locator("html");
   await pickColor("#808080");
+  await expect(html).toHaveAttribute("data-accent", "mono");
   await expect(page.locator("#accentHueSlider")).toHaveValue("120");
-  await expect(page.locator("#accentColorInput")).toHaveValue("#2eea2e");
+  await expect(page.locator("#accentColorInput")).toHaveValue("#2e2e2e");
+  expect((await saved("ui_accent_mono_v1")).at(-1)).toBe("1");
+  await page.locator('.theme-option[data-theme-choice="dark"]').click();
+  await expect(page.locator("#accentColorInput")).toHaveValue("#e0e0e0");
+  await expect(page.locator(".theme-option.active")).toHaveCSS("color", "rgb(17, 17, 17)");
+  await page.locator('.theme-option[data-theme-choice="auto"]').click();
+  await expect(page.locator("#accentColorInput")).toHaveValue("#2e2e2e");
+  await page.locator("#accentHueSlider").fill("200");
+  await expect(html).not.toHaveAttribute("data-accent", "mono");
+  await pickColor("#ffffff");
+  await expect(html).toHaveAttribute("data-accent", "mono");
 
   // Reset on the Theme heading brings back the default hue, tint and corners.
   await page.locator("#accentResetBtn").click();
   await expect(page.locator("#accentHueSlider")).toHaveValue("270");
+  await expect(html).not.toHaveAttribute("data-accent", "mono");
+  expect((await saved("ui_accent_mono_v1")).at(-1)).toBe("0");
   await expect(page.locator("#backgroundTintSlider")).toHaveValue("100");
   await expect(page.locator("#cornersSelect")).toHaveValue("rounded");
   expect(await bodyRgb()).toEqual([r, g, b]);

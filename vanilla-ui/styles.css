@@ -52,6 +52,8 @@
   --accent-h: 270;
   --accent-s: 82%;
   --accent-l: 55%;
+  /* The second accent (--accent-hot, badges, glows) is this saturated; 0 in monochrome. */
+  --accent-hot-s: 75%;
   /* Neutral surfaces carry a faint tint of the accent hue, scaled by --tint (0 = plain
      grey, 1 = full); --corner scales every corner radius (settings: background, corners). */
   --tint-h: calc(var(--accent-h) - 10);
@@ -61,7 +63,7 @@
   --accent:       hsl(var(--accent-h), var(--accent-s), var(--accent-l));
   --accent-hover: hsl(var(--accent-h), var(--accent-s), 63%);
   --accent-glow:  hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.15);
-  --accent-hot:   hsl(calc(var(--accent-h) + 30), 75%, 55%);
+  --accent-hot:   hsl(calc(var(--accent-h) + 30), var(--accent-hot-s), 55%);
   /* An uncoloured memory cue on the waveform (reads on both themes). */
   --memory-cue-color: #9aa3b2;
 }
@@ -92,7 +94,7 @@
   --cover-shadow: rgba(0,0,0,0.12);
   --action-btn-border: hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.3);
   --action-btn-hover-bg: hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.12);
-  --badge-active-bg: hsla(calc(var(--accent-h) + 30), 75%, 55%, 0.12);
+  --badge-active-bg: hsla(calc(var(--accent-h) + 30), var(--accent-hot-s), 55%, 0.12);
   --fmt-warn-bg: #ffdca8;
   --fmt-warn-fg: #7a3e00;
   --fmt-warn-border: #f1b55a;
@@ -108,9 +110,9 @@
   --beatgrid-outline: rgba(255,255,255,0.5);
   --shimmer:      rgba(255,255,255,0.4);
   --body-glow-1:  hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.04);
-  --body-glow-2:  hsla(calc(var(--accent-h) + 30), 75%, 55%, 0.03);
+  --body-glow-2:  hsla(calc(var(--accent-h) + 30), var(--accent-hot-s), 55%, 0.03);
   --analyze-glow-a: hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.45);
-  --analyze-glow-b: hsla(calc(var(--accent-h) + 30), 75%, 55%, 0.7);
+  --analyze-glow-b: hsla(calc(var(--accent-h) + 30), var(--accent-hot-s), 55%, 0.7);
   --sidebar-bg:   hsl(var(--tint-h), calc(100% * var(--tint)), 98.6%);
   --sidebar-hover: hsl(var(--tint-h), calc(29% * var(--tint)), 94.5%);
   --sidebar-active-bg: hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.1);
@@ -144,7 +146,7 @@
     --cover-shadow: rgba(0,0,0,0.3);
     --action-btn-border: hsla(var(--accent-h), var(--accent-s), 65%, 0.3);
     --action-btn-hover-bg: hsla(var(--accent-h), var(--accent-s), 65%, 0.2);
-    --badge-active-bg: hsla(calc(var(--accent-h) + 30), 75%, 60%, 0.15);
+    --badge-active-bg: hsla(calc(var(--accent-h) + 30), var(--accent-hot-s), 60%, 0.15);
     --fmt-warn-bg: hsla(35, 90%, 55%, 0.15);
     --fmt-warn-fg: hsl(38, 95%, 70%);
     --fmt-warn-border: hsla(35, 80%, 50%, 0.4);
@@ -160,9 +162,9 @@
     --beatgrid-outline: rgba(0,0,0,0.35);
     --shimmer:      rgba(255,255,255,0.15);
     --body-glow-1:  hsla(var(--accent-h), var(--accent-s), 65%, 0.06);
-    --body-glow-2:  hsla(calc(var(--accent-h) + 30), 75%, 60%, 0.04);
+    --body-glow-2:  hsla(calc(var(--accent-h) + 30), var(--accent-hot-s), 60%, 0.04);
     --analyze-glow-a: hsla(var(--accent-h), var(--accent-s), 65%, 0.5);
-    --analyze-glow-b: hsla(calc(var(--accent-h) + 30), 75%, 60%, 0.85);
+    --analyze-glow-b: hsla(calc(var(--accent-h) + 30), var(--accent-hot-s), 60%, 0.85);
     --sidebar-bg:   hsl(var(--tint-h), calc(23% * var(--tint)), 8.6%);
     --sidebar-hover: hsl(var(--tint-h), calc(19% * var(--tint)), 13.1%);
     --sidebar-active-bg: hsla(var(--accent-h), var(--accent-s), 65%, 0.15);
@@ -196,7 +198,7 @@
   --cover-shadow: rgba(0,0,0,0.3);
   --action-btn-border: hsla(var(--accent-h), var(--accent-s), 65%, 0.3);
   --action-btn-hover-bg: hsla(var(--accent-h), var(--accent-s), 65%, 0.2);
-  --badge-active-bg: hsla(calc(var(--accent-h) + 30), 75%, 60%, 0.15);
+  --badge-active-bg: hsla(calc(var(--accent-h) + 30), var(--accent-hot-s), 60%, 0.15);
   --fmt-warn-bg: hsla(35, 90%, 55%, 0.15);
   --fmt-warn-fg: hsl(38, 95%, 70%);
   --fmt-warn-border: hsla(35, 80%, 50%, 0.4);
@@ -212,13 +214,46 @@
   --beatgrid-outline: rgba(0,0,0,0.35);
   --shimmer:      rgba(255,255,255,0.15);
   --body-glow-1:  hsla(var(--accent-h), var(--accent-s), 65%, 0.06);
-  --body-glow-2:  hsla(calc(var(--accent-h) + 30), 75%, 60%, 0.04);
+  --body-glow-2:  hsla(calc(var(--accent-h) + 30), var(--accent-hot-s), 60%, 0.04);
   --analyze-glow-a: hsla(var(--accent-h), var(--accent-s), 65%, 0.5);
-  --analyze-glow-b: hsla(calc(var(--accent-h) + 30), 75%, 60%, 0.85);
+  --analyze-glow-b: hsla(calc(var(--accent-h) + 30), var(--accent-hot-s), 60%, 0.85);
   --sidebar-bg:   hsl(var(--tint-h), calc(23% * var(--tint)), 8.6%);
   --sidebar-hover: hsl(var(--tint-h), calc(19% * var(--tint)), 13.1%);
   --sidebar-active-bg: hsla(var(--accent-h), var(--accent-s), 65%, 0.15);
   --sidebar-active-border: hsl(var(--accent-h), var(--accent-s), 65%);
+}
+
+/* ── Monochrome accent (a grey picked on the swatch) ─
+   No hue: ink-colored, near-black on the light theme and near-white on the dark one. */
+
+:root[data-accent="mono"] {
+  --accent-s:     0%;
+  --accent-l:     18%;
+  --accent-hot-s: 0%;
+  --accent-hover: hsl(0, 0%, 32%);
+  --accent-hot:   hsl(0, 0%, 40%);
+  --ink-on-accent:#fff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="mono"]:not([data-theme]) {
+    --accent-l:     88%;
+    --accent-hover: hsl(0, 0%, 74%);
+    --accent-hot:   hsl(0, 0%, 70%);
+    --ink-on-accent:#111;
+  }
+}
+
+[data-theme="dark"][data-accent="mono"] {
+  --accent-l:     88%;
+  --accent-hover: hsl(0, 0%, 74%);
+  --accent-hot:   hsl(0, 0%, 70%);
+  --ink-on-accent:#111;
+}
+
+/* The usual selection keeps ink text on the accent; a black or white accent needs its own. */
+[data-accent="mono"] ::selection {
+  color: var(--ink-on-accent);
 }
 
 /* ── utilities ──────────────────────────────────────── */
@@ -3438,15 +3473,15 @@ ul[data-loaded]:empty::before {
   background: var(--bg);
   background-image:
     linear-gradient(90deg,
-      hsla(var(--accent-h), 70%, 60%, 0.4) 0 6%,   transparent 6% 10%,
-      hsla(var(--accent-h), 70%, 60%, 0.5) 10% 16%, transparent 16% 20%,
-      hsla(var(--accent-h), 70%, 60%, 0.3) 20% 28%, transparent 28% 32%,
-      hsla(var(--accent-h), 70%, 60%, 0.6) 32% 40%, transparent 40% 44%,
-      hsla(var(--accent-h), 70%, 60%, 0.45) 44% 52%, transparent 52% 56%,
-      hsla(var(--accent-h), 70%, 60%, 0.55) 56% 64%, transparent 64% 68%,
-      hsla(var(--accent-h), 70%, 60%, 0.35) 68% 76%, transparent 76% 80%,
-      hsla(var(--accent-h), 70%, 60%, 0.5) 80% 88%, transparent 88% 92%,
-      hsla(var(--accent-h), 70%, 60%, 0.4) 92% 100%
+      hsla(var(--accent-h), calc(var(--accent-s) * 0.85), 60%, 0.4) 0 6%,   transparent 6% 10%,
+      hsla(var(--accent-h), calc(var(--accent-s) * 0.85), 60%, 0.5) 10% 16%, transparent 16% 20%,
+      hsla(var(--accent-h), calc(var(--accent-s) * 0.85), 60%, 0.3) 20% 28%, transparent 28% 32%,
+      hsla(var(--accent-h), calc(var(--accent-s) * 0.85), 60%, 0.6) 32% 40%, transparent 40% 44%,
+      hsla(var(--accent-h), calc(var(--accent-s) * 0.85), 60%, 0.45) 44% 52%, transparent 52% 56%,
+      hsla(var(--accent-h), calc(var(--accent-s) * 0.85), 60%, 0.55) 56% 64%, transparent 64% 68%,
+      hsla(var(--accent-h), calc(var(--accent-s) * 0.85), 60%, 0.35) 68% 76%, transparent 76% 80%,
+      hsla(var(--accent-h), calc(var(--accent-s) * 0.85), 60%, 0.5) 80% 88%, transparent 88% 92%,
+      hsla(var(--accent-h), calc(var(--accent-s) * 0.85), 60%, 0.4) 92% 100%
     );
 }
 
@@ -4484,7 +4519,7 @@ td button[data-action]:disabled,
   border-color: var(--accent);
   border-radius: calc(6px * var(--corner));
   background: var(--accent);
-  color: #fff;
+  color: var(--ink-on-accent);
   font-weight: 600;
 }
 
@@ -4777,7 +4812,7 @@ td button[data-action]:disabled,
 
 .theme-option.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--ink-on-accent);
   border-color: var(--accent);
 }
 
@@ -5233,7 +5268,7 @@ td button[data-action]:disabled,
   width: 100%;
   padding: 9px 16px;
   background: var(--accent);
-  color: #fff;
+  color: var(--ink-on-accent);
   border-radius: calc(6px * var(--corner));
   font-size: 13px;
   font-weight: 600;
