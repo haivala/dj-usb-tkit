@@ -145,6 +145,30 @@ pub enum BatchExportStatus {
     OnStickChanged,
 }
 
+/// A folder's status on the Export playlists page, from its playlists'
+/// (`BatchExportStatus`), at any depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BatchExportFolderStatus {
+    /// None of its playlists is on the stick.
+    New,
+    /// All of them are, up to date.
+    OnStick,
+    /// All of them are, some changed since.
+    OnStickChanged,
+    /// Some of them are.
+    Partly,
+}
+
+/// A folder row's status cell on the Export playlists page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExportFolderRow {
+    pub folder_id: String,
+    pub status: BatchExportFolderStatus,
+    pub status_text: String,
+}
+
 /// One playlist of the Export playlists page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -176,6 +200,8 @@ pub struct BatchExportOverviewData {
     pub rows: Vec<BatchExportRow>,
     /// The page's rows: `rows` by playlist id, under their folders.
     pub tree: Vec<crate::models::PlaylistListRow>,
+    /// Each folder row of `tree`'s status, by folder id.
+    pub folders: Vec<BatchExportFolderRow>,
     /// The USB's name, for the page heading.
     pub usb_name: String,
     /// Forcing the track order means something only in additive mode (mirror rewrites it

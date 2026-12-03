@@ -1229,6 +1229,7 @@ batch-export-last-exported-no-drive = { $date }
 batch-export-status-new = Pas encore sur la clé
 batch-export-status-on-stick = Sur la clé, à jour
 batch-export-status-changed = Sur la clé, modifiée depuis
+batch-export-folder-status-partly = Sur la clé : { $count } sur { $total }
 batch-export-force-track-order-tooltip = Les playlists déjà sur la clé USB reçoivent les morceaux de l'application dans l'ordre de l'application. Les morceaux présents seulement sur la clé quittent ces playlists ; leurs fichiers restent. Sans cette option, les nouveaux morceaux vont à la fin et les autres gardent leur ordre.
 batch-export-force-track-order-mirror-tooltip = L'export miroir écrit toujours l'ordre des morceaux de l'application.
 export-refused-no-space = Export bloqué : pas assez d'espace libre sur la clé USB — il faut environ { $required }, { $available } libres.

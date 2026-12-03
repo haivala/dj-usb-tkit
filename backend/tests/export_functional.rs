@@ -8308,6 +8308,30 @@ fn export_puts_library_folders_on_the_stick_and_keeps_same_named_playlists_apart
             .clone()
     };
     assert_eq!(lines(&overview.tree, &name_of), expected);
+    // Each folder's status follows its playlists': none on the stick yet.
+    let folder_statuses = |overview: &backend::models::BatchExportOverviewData| {
+        overview
+            .tree
+            .iter()
+            .filter(|row| row.kind == backend::models::PlaylistTreeKind::Folder)
+            .map(|row| {
+                let folder = overview
+                    .folders
+                    .iter()
+                    .find(|folder| folder.folder_id == row.id)
+                    .expect("folder status");
+                (row.name.clone(), folder.status)
+            })
+            .collect::<Vec<_>>()
+    };
+    use backend::models::BatchExportFolderStatus;
+    assert_eq!(
+        folder_statuses(&overview),
+        [
+            ("Other".to_string(), BatchExportFolderStatus::New),
+            ("Sets".to_string(), BatchExportFolderStatus::New),
+        ]
+    );
     let membership = backend
         .get_playlist_membership(backend::models::GetPlaylistMembershipRequest {
             track_ids: vec![Some(track_ids["One"].clone())],
@@ -8328,6 +8352,19 @@ fn export_puts_library_folders_on_the_stick_and_keeps_same_named_playlists_apart
     let all = library.playlists.iter().map(|p| p.id.clone()).collect();
     let exported = export_batch(&backend, &usb, all, true, false);
     assert!(exported.ok, "batch export failed: {exported:?}");
+    let overview = backend
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        })
+        .data
+        .expect("overview data");
+    assert_eq!(
+        folder_statuses(&overview),
+        [
+            ("Other".to_string(), BatchExportFolderStatus::OnStick),
+            ("Sets".to_string(), BatchExportFolderStatus::OnStick),
+        ]
+    );
 
     // Both databases agree, in the library's order, each Warm with its own track.
     assert_eq!(usb_playlist_names_in_order(&backend, &usb), library_order);

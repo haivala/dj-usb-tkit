@@ -1621,6 +1621,9 @@ batch-export-last-exported-no-drive = { $date }
 batch-export-status-new = Not on USB yet
 batch-export-status-on-stick = On USB, up to date
 batch-export-status-changed = On USB, changed since
+# A folder's status when only some of its playlists are on the USB. $count: those on it.
+# $total: all its playlists.
+batch-export-folder-status-partly = { $count } of { $total } on USB
 # The "Use the app's track order" tick's tooltip, in additive and in mirror mode.
 batch-export-force-track-order-tooltip = Playlists already on the USB get the app's tracks in the app's order. Tracks only on the USB leave those playlists; their files stay. Without this, new tracks go at the end and the rest keep their order.
 batch-export-force-track-order-mirror-tooltip = Mirror export always writes the app's track order.

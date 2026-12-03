@@ -34,7 +34,8 @@ use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
 use crate::models::{
-    BatchExportOverviewData, BatchExportRow, BatchExportStatus, ExportPlaylistsToUsbData,
+    BatchExportFolderRow, BatchExportFolderStatus, BatchExportOverviewData, BatchExportRow,
+    BatchExportStatus, ExportPlaylistsToUsbData,
     ExportPlaylistsToUsbRequest, ExportToUsbData, ExportToUsbOptions, ExportToUsbRequest,
     GetPlaylistExportSpaceData, GetPlaylistExportSpaceRequest, GetPlaylistsExportSpaceRequest,
     Playlist, PlaylistExportSpace, PlaylistUsbExportStatus, WarningEntry,
@@ -1164,6 +1165,67 @@ pub(crate) fn compute_playlist_usb_export_status(
         .collect()
 }
 
+/// A folder's status from its playlists' (at any depth): none on the stick,
+/// all of them (up to date or some changed), or some.
+fn batch_export_folder_status(
+    statuses: impl IntoIterator<Item = BatchExportStatus>,
+) -> BatchExportFolderStatus {
+    let (mut on_stick, mut changed, mut new) = (false, false, false);
+    for status in statuses {
+        match status {
+            BatchExportStatus::New => new = true,
+            BatchExportStatus::OnStick => on_stick = true,
+            BatchExportStatus::OnStickChanged => changed = true,
+        }
+    }
+    match (new, on_stick || changed) {
+        (true, true) => BatchExportFolderStatus::Partly,
+        (true, false) | (false, false) => BatchExportFolderStatus::New,
+        (false, true) if changed => BatchExportFolderStatus::OnStickChanged,
+        (false, true) => BatchExportFolderStatus::OnStick,
+    }
+}
+
+/// The status of each folder row of the Export playlists page's `tree`.
+fn batch_export_folder_rows(
+    tree: &[crate::models::PlaylistListRow],
+    rows: &[BatchExportRow],
+) -> Vec<BatchExportFolderRow> {
+    let by_id: HashMap<&str, BatchExportStatus> = rows
+        .iter()
+        .map(|row| (row.playlist_id.as_str(), row.status))
+        .collect();
+    tree.iter()
+        .filter(|entry| entry.kind == crate::models::PlaylistTreeKind::Folder)
+        .map(|folder| {
+            let statuses: Vec<BatchExportStatus> = folder
+                .playlist_ids
+                .iter()
+                .filter_map(|id| by_id.get(id.as_str()).copied())
+                .collect();
+            let status = batch_export_folder_status(statuses.iter().copied());
+            let status_text = match status {
+                BatchExportFolderStatus::New => tr::batch_export_status_new(),
+                BatchExportFolderStatus::OnStick => tr::batch_export_status_on_stick(),
+                BatchExportFolderStatus::OnStickChanged => tr::batch_export_status_changed(),
+                BatchExportFolderStatus::Partly => tr::batch_export_folder_status_partly(
+                    statuses
+                        .iter()
+                        .filter(|status| **status != BatchExportStatus::New)
+                        .count(),
+                    statuses.len(),
+                ),
+            }
+            .render();
+            BatchExportFolderRow {
+                folder_id: folder.id.clone(),
+                status,
+                status_text,
+            }
+        })
+        .collect()
+}
+
 impl BackendService {
     /// The playlist heading's export estimate, asked for on its own after the
     /// track list is shown so it never holds the list up. Best effort: an
@@ -1213,8 +1275,10 @@ impl BackendService {
             .collect_playlists_unanalyzed_track_ids(&conn, &playlist_ids, "")?
             .len();
         let tree = super::playlist_tree::playlist_list_rows(&conn, &playlist_ids)?;
+        let folders = batch_export_folder_rows(&tree, &rows);
         Ok(BatchExportOverviewData {
             tree,
+            folders,
             unanalyzed_count,
             analyze_missing_label: tr::playlist_analyze_missing(unanalyzed_count).render(),
             analyze_missing_tooltip: tr::batch_export_analyze_missing_tooltip().render(),
@@ -4745,6 +4809,21 @@ mod tests {
             is_folder,
             name: name.to_string(),
         }
+    }
+
+    #[test]
+    fn batch_export_folder_status_follows_its_playlists() {
+        use crate::models::BatchExportFolderStatus as Folder;
+        use crate::models::BatchExportStatus::{New, OnStick, OnStickChanged};
+        use crate::service::export::batch_export_folder_status;
+        assert_eq!(batch_export_folder_status([New, New]), Folder::New);
+        assert_eq!(batch_export_folder_status([OnStick, OnStick]), Folder::OnStick);
+        assert_eq!(
+            batch_export_folder_status([OnStick, OnStickChanged]),
+            Folder::OnStickChanged
+        );
+        assert_eq!(batch_export_folder_status([OnStickChanged, New]), Folder::Partly);
+        assert_eq!(batch_export_folder_status([OnStick, New]), Folder::Partly);
     }
 
     #[test]

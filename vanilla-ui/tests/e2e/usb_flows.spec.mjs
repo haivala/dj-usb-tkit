@@ -2493,6 +2493,7 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
             row("pl-d", "Delta", "new", "Not on USB yet", "no tracks"),
           ],
           tree,
+          folders: [{ folderId: "pf-sets", status: "new", statusText: "Not on USB yet" }],
           usbName: "TEST STICK",
           forceTrackOrderAvailable: false,
           forceTrackOrderTooltip: "Mirror export always writes the app's track order.",
@@ -2546,8 +2547,11 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   // sidebar; its box (or a click on the row) ticks the ones that can be exported.
   const folder = page.locator("#exportPlaylistsList .export-playlists-folder");
   await expect(folder).toHaveCount(1);
-  await expect(folder).toHaveText("Sets");
-  await expect(page.locator("#exportPlaylistsList > *")).toHaveText([/Alpha/, /Bravo/, "Sets", /Charlie/, /Delta/]);
+  await expect(folder.locator(".export-playlists-folder-label")).toHaveText("Sets");
+  await expect(page.locator("#exportPlaylistsList > *")).toHaveText([/Alpha/, /Bravo/, /Sets/, /Charlie/, /Delta/]);
+  // Its status, from its playlists (the backend's), in the Status column.
+  await expect(folder.locator(".export-playlists-status")).toHaveText("Not on USB yet");
+  await expect(folder).toHaveAttribute("data-status", "new");
   expect(await page.locator("#exportPlaylistsList > *").evaluateAll((rows) =>
     rows.map((row) => row.style.getPropertyValue("--list-depth")))).toEqual(["0", "0", "0", "1", "1"]);
   const folderBox = folder.locator("input");

@@ -1,8 +1,8 @@
 // The Export playlists page: every app playlist, in the app's order,
 // to export to the connected USB as one job, in a table like the track
 // lists' (a row per playlist, the select-all box in the header). The backend
-// says what each playlist holds, what it is on the stick and whether it can
-// be exported (`get_batch_export_overview`); the page keeps only the selection.
+// says what each playlist holds, what it is on the stick (and each folder,
+// from its playlists) and whether it can be exported (`get_batch_export_overview`); the page keeps only the selection.
 import { t, tCount } from "../../ui_texts.mjs";
 import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { exportPlaylistsToUsb } from "./actions.mjs";
@@ -99,6 +99,7 @@ export function renderExportPlaylistsPage(ctx) {
   // The backend's tree (`tree`): each folder's row, then its playlists,
   // indented by depth as in the sidebar; a folder's box ticks its playlists.
   const byId = new Map(rows.map((row) => [row.playlistId, row]));
+  const folderById = new Map((overview?.folders || []).map((folder) => [folder.folderId, folder]));
   const items = [];
   let index = 0;
   for (const entry of overview?.tree || []) {
@@ -106,6 +107,10 @@ export function renderExportPlaylistsPage(ctx) {
       const heading = cloneTemplate(document, "tplExportPlaylistsFolderRow");
       heading.style.setProperty("--list-depth", String(entry.depth));
       heading.querySelector(".export-playlists-folder-label").textContent = entry.name;
+      // Whether the stick has its playlists: all, some or none (the backend's `folders`).
+      const folder = folderById.get(entry.id);
+      if (folder) heading.dataset.status = folder.status;
+      heading.querySelector(".export-playlists-status").textContent = folder?.statusText || "";
       const toggle = heading.querySelector(".export-playlists-folder-check");
       toggle.dataset.playlistIds = JSON.stringify(entry.playlistIds || []);
       toggle.setAttribute("aria-label", t("ui-playlist-import-group-select-all", { group: entry.name }));

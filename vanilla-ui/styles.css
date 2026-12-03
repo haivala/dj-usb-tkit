@@ -3124,7 +3124,8 @@ ul[data-loaded]:empty::before {
   opacity: 0.55;
 }
 
-.export-playlists-row > .track-grid-cell {
+.export-playlists-row > .track-grid-cell,
+.export-playlists-folder > .export-playlists-status {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3150,8 +3151,10 @@ ul[data-loaded]:empty::before {
   cursor: pointer;
 }
 
+/* A folder's name spans the columns up to Status; its status sits in that
+   column, like a playlist's. */
 .export-playlists-folder-name {
-  grid-column: 2 / -1;
+  grid-column: 2 / 7;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3200,11 +3203,12 @@ ul[data-loaded]:empty::before {
   color: var(--muted);
 }
 
-.export-playlists-row[data-status="onStick"] .export-playlists-status {
+[data-status="onStick"] > .export-playlists-status {
   color: var(--success);
 }
 
-.export-playlists-row[data-status="onStickChanged"] .export-playlists-status {
+[data-status="onStickChanged"] > .export-playlists-status,
+[data-status="partly"] > .export-playlists-status {
   color: var(--diag-warn);
 }
 

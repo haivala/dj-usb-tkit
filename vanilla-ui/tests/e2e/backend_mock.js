@@ -727,7 +727,7 @@
   const noBackups = { summaryText: "", emptyText: "", items: [] };
   const SHAPES = {
     list_playlists: (data) => withSidebar(data),
-    get_batch_export_overview: (data) => withListTree(data, data.rows, "playlistId"),
+    get_batch_export_overview: (data) => withListTree(data && { folders: [], ...data }, data?.rows, "playlistId"),
     get_playlist_membership: (data) => withListTree(data, data.items, "playlistId"),
     get_library_sources: (data) => backend.librarySources([], data),
     fetch_usb_playlists: backend.usbPlaylists,
