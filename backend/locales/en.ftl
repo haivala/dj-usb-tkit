@@ -94,7 +94,7 @@ usb-error-name-too-long = Drive name must be { $max } characters or fewer
 usb-error-name-taken = Drive name '{ $name }' is already used by another drive ('{ $other }')
 usb-error-read-only-init = The USB is read-only, so it can't be initialized.
 usb-error-no-player-database = This USB has no player database. Export a playlist to it, or prepare it first.
-usb-error-no-pdb = This USB has only the eDB, not the PDB this needs. Preview Fixes can create the PDB from the eDB.
+usb-error-no-pdb = This USB has only the eDB, not the PDB this needs. Repair USB in Health & Diagnostics can create the PDB from the eDB.
 # $id: the track's id in the USB's databases.
 usb-error-track-not-found = track { $id } not found on the USB
 
@@ -230,8 +230,8 @@ usb-edb-checkpoint-failed = The eDB couldn't finish writing its changes, so noth
 usb-order-edit-save-failed = Failed to save the order: { $error }
 # The save's check found the PDB and the eDB in a different order after writing; nothing was saved.
 # $playlists: the playlists, comma-separated.
-usb-order-edit-folder-missing = “{ $item }” can't go into “{ $folder }”: the USB's { $database } has no such folder, so nothing was saved to the USB. Run Preview Fixes in Health & Diagnostics and apply "Upgrade Export Data To Strict Parity", then save the order again.
-usb-order-edit-verify-failed = The new order came out different in the PDB and the eDB for { $playlists }, so nothing was saved to the USB. Run Preview Fixes in Health & Diagnostics and apply "Upgrade Export Data To Strict Parity", then save the order again.
+usb-order-edit-folder-missing = “{ $item }” can't go into “{ $folder }”: the USB's { $database } has no such folder, so nothing was saved to the USB. Run Repair USB in Health & Diagnostics, then save the order again.
+usb-order-edit-verify-failed = The new order came out different in the PDB and the eDB for { $playlists }, so nothing was saved to the USB. Run Repair USB in Health & Diagnostics, then save the order again.
 # A save wrote one database and then failed on the other. $saved, $failed: "PDB" or "eDB".
 # $error: why.
 # Event Log: a playlist whose PDB holds a track twice keeps its PDB order. $playlist: its id.
@@ -648,8 +648,8 @@ diagnostics-check-empty-duplicate-playlists = Empty duplicate playlists
 # $count: empty PDB playlists named like a playlist with tracks.
 diagnostics-check-empty-duplicate-playlists-detail = { $count ->
     [0] no empty playlist has the name of a playlist with tracks
-    [one] { $count } empty playlist has the name of a playlist with tracks; Preview Fixes removes it
-   *[other] { $count } empty playlists have the name of a playlist with tracks; Preview Fixes removes them
+    [one] { $count } empty playlist has the name of a playlist with tracks; Repair USB removes it
+   *[other] { $count } empty playlists have the name of a playlist with tracks; Repair USB removes them
 }
 diagnostics-check-parse-warnings = Parse warnings
 # $count: the warnings.
@@ -899,7 +899,7 @@ diagnostics-warning-anlz-walk-failed = failed to walk USBANLZ analysis directory
 
 ## repair
 
-# The status line when the repair preview is ready. $ms: how long it took, in milliseconds.
+# The status line when Repair USB waits for the name of the playlist it adds.
 repair-name-needed-status = Repair USB needs a name for the playlist of unlisted audio files.
 # Check files' section under Technical details: each fix Repair USB would run.
 repair-check-group = Audio and analysis files
@@ -911,7 +911,7 @@ repair-apply-complete = Repair apply complete: { $applied } applied, { $failed }
 # The same, when diagnostics ran again after the fixes.
 repair-apply-complete-refreshed = Repair apply complete: { $applied } applied, { $failed } failed ({ $ms }ms). Diagnostics refreshed.
 
-# The repair preview's fix list: each fix's title, then what it does. The words in code style
+# Repair USB's fixes: each fix's title, then what it does. The words in code style
 # (DAT, EXT, 2EX, ANLZ, PPTH, PVBR, PVB2, tt=…, u5, num_rl, nrs, empty_candidate,
 # next_unused_page, seqdb, playlist_entries, history_content) are file-format names: keep them.
 repair-fix-empty-analysis = Fix Empty Analysis Files
@@ -1119,7 +1119,7 @@ repair-progress-finished = USB: Finished { $fix }
 # The fix reading a music file in full. $file: its name.
 repair-progress-applying-file = USB: Applying { $fix } — { $file }
 
-# Event Log warnings from the repair preview, the details its rows link to. $path: a file on
+# Event Log warnings from Repair USB, the details its rows link to. $path: a file on
 # the stick, here and below.
 # $values: the BPM and key the track gets and what each row holds ("set to 128.00 / 8A (BPM
 # from the analysis grid), PDB #12 127.00 / 8A, eDB #40 128.00 / 1A"): data, not translated.
@@ -2248,9 +2248,9 @@ track-detail-cues-progress-writing-analysis-files = USB: Writing analysis files
 track-detail-cues-progress-updating-library-track = Updating library track
 
 # Saving the cue editor. $path: the track's file on the USB.
-track-detail-cues-error-not-in-usb-database = this track isn't in the USB's player database, so it can't be edited on the USB ({ $path }). Preview Fixes shows what can be repaired.
+track-detail-cues-error-not-in-usb-database = this track isn't in the USB's player database, so it can't be edited on the USB ({ $path }). Repair USB in Health & Diagnostics can add it.
 # $path: the track's file on the USB. $database: "PDB" or "eDB".
-usb-warning-track-missing-from-database = { $path } isn't in the USB's { $database }, so the edit was saved only to the other database. Preview Fixes shows the repair that adds it.
+usb-warning-track-missing-from-database = { $path } isn't in the USB's { $database }, so the edit was saved only to the other database. Repair USB in Health & Diagnostics adds it.
 # $key: the key as typed.
 track-detail-cues-error-unknown-key = unknown key: { $key }
 # $max: the most cue points a track can have (8).

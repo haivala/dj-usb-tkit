@@ -1,4 +1,4 @@
-//! USB diagnostics, the parity report, and repairs.
+//! The USB check, its parity comparison, and repairs.
 
 use super::*;
 use serde::{Deserialize, Serialize};

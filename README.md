@@ -79,7 +79,8 @@ analysis runs.
 - **rekordbox and Mixxx import**: tracks, playlists and hot cues from a library
   on the same computer (see [docs/EXTERNAL_LIBRARIES.md](docs/EXTERNAL_LIBRARIES.md)).
 - **USB export and import** for Pioneer CDJ/XDJ and rekordbox, in `mirror` or
-  `additive` sync mode. Each USB keeps its name across replugs and computers
+  `additive` sync mode, or as a purge that leaves only the chosen playlists on
+  the USB. Each USB keeps its name across replugs and computers
   (see [docs/USB_EXPORT.md](docs/USB_EXPORT.md) and
   [docs/USB_CONNECT.md](docs/USB_CONNECT.md)).
 - **Transcodes**: FLAC, ALAC, WAV, AIFF, OGG and Opus tracks converted to MP3
@@ -87,8 +88,9 @@ analysis runs.
   with its cues and playlists (see [docs/TRANSCODES.md](docs/TRANSCODES.md)).
 - **Engine DJ** library on the USB for Denon and Numark players, so they get
   the app's beat grids and waveforms (see [docs/ENGINE_DJ.md](docs/ENGINE_DJ.md)).
-- **Diagnostics and repair** for broken USB databases, with a preview before
-  anything is written (see [docs/DIAGNOSTICS_REPAIRS.md](docs/DIAGNOSTICS_REPAIRS.md)).
+- **Diagnostics and repair** for broken USB databases: one check says in player
+  terms what is wrong, and Repair USB backs the databases up, fixes it and checks
+  the USB again (see [docs/DIAGNOSTICS_REPAIRS.md](docs/DIAGNOSTICS_REPAIRS.md)).
 - **Backups** of the USB databases before every write, which you can restore
   from the Backups panel (see [docs/USB_BACKUPS.md](docs/USB_BACKUPS.md)).
 

@@ -49,7 +49,7 @@
           <text class="t-head" x="54" y="232">Readers</text>
           <text class="t" x="54" y="252">USB playlists · histories · inspect</text>
           <text class="t" x="54" y="270">metadata summary · export estimate</text>
-          <text class="t" x="54" y="288">parity report · diagnostics</text>
+          <text class="t" x="54" y="288">USB check · parity comparison</text>
           <text class="t" x="54" y="306">repair detection</text>
 
           <rect class="box" x="40" y="350" width="260" height="130" rx="4"/>

@@ -467,8 +467,9 @@ When the USB has only one of the two databases, the fix rebuilds the other:
 - Check files finds the fix without counts; nothing is created until Repair
   USB runs it. If the rebuild fails, the created database is removed, and a USB
   that had no PDB is never left with an empty one.
-- Play history is not part of parity and isn't copied: the rebuilt
-  database starts with empty history.
+- Once the playlists are in both databases, the play history is synced in
+  the same pass (`sync_play_history_in_session`), so the rebuilt database
+  gets the other's history sessions, linked by file path.
 - Diagnostics show the missing database as a warning, not a failure. They
   skip the checks that compare the two databases or read PDB bytes, and
   check playlists, analysis references and beat grids from the database

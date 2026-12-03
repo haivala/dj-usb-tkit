@@ -457,7 +457,7 @@ build, the same eDB writer (`write_edb_playlist`) and PDB writer (`write_pdb`),
 and the same page/footer conventions; for a USB that already has a PDB, both take
 the topology-locked in-place additive patch and neither falls back to a full PDB
 rebuild. The resulting databases are the same shape, and both are expected to
-pass the strict parity report — the 0.1.32 fixes closed the last case where a
+pass the USB check's strict parity comparison — the 0.1.32 fixes closed the last case where a
 mirror drop left eDB `content` / PDB `tt=0` rows behind after their file was
 pruned (which strict raw-coverage parity flagged as "indexed audio file(s)
 missing from USB").
@@ -619,7 +619,7 @@ to the USB or neither (see `docs/PDB.md`, "`tt=19` background colour"). Export
 and repair never change either colour. A USB the app initializes starts purple
 in both databases (rekordbox's own init uses the default).
 
-Strict parity is intentionally separated from basic export success. A USB may be playable while still failing strict parity checks. The parity report path validates deeper consistency such as:
+Strict parity is intentionally separated from basic export success. A USB may be playable while still failing strict parity checks. The USB check in Health & Diagnostics compares the PDB and the eDB for deeper consistency such as:
 
 - playlist membership equivalence across DB surfaces
 - duplicate playlist-entry detection
@@ -629,9 +629,9 @@ Strict parity is intentionally separated from basic export success. A USB may be
 
 Strict parity also recognizes a small allowed-difference set where values are app-owned or analysis-path-specific. Current allowed-difference fields are `content.analysisDataFilePath`, `content.contentLink`, `content.masterContentId`, `content.masterDbId`, and `key.name`. Other compared fields are treated as blocking mismatches.
 
-When strict mismatches are found, correction is handled through explicit repair actions rather than silent mutation inside report commands.
+When strict mismatches are found, Repair USB corrects them; the check itself never writes.
 
-When the USB has only one of the two databases, the strict parity repair creates the missing one first, as `initialize_usb` does, then merges every playlist of the other database into it through the same writers. The preview offers the fix without counts, and nothing is created until it is applied. If the rebuild fails, the created database is removed, and a USB that had no PDB is never left with an empty one. Play history is not copied. When both databases are missing there is nothing to rebuild from, and the fix is not offered.
+When the USB has only one of the two databases, the strict parity repair creates the missing one first, as `initialize_usb` does, then merges every playlist of the other database into it through the same writers. Nothing is created until Repair USB runs. If the rebuild fails, the created database is removed, and a USB that had no PDB is never left with an empty one. The rebuilt database gets the other's play history in the same pass, linked by file path (see `sync_play_history` in `docs/DIAGNOSTICS_REPAIRS.md`). When both databases are missing there is nothing to rebuild from, and the fix is not offered.
 
 Implementation anchors:
 

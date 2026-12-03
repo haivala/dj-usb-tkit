@@ -55,7 +55,7 @@ usb-error-name-too-long = Le nom de la clé doit faire au plus { $max } caractè
 usb-error-name-taken = Le nom de clé « { $name } » est déjà utilisé par une autre clé (« { $other } »)
 usb-error-read-only-init = La clé USB est en lecture seule, elle ne peut donc pas être initialisée.
 usb-error-no-player-database = Cette clé USB n'a pas de base de données pour les lecteurs. Exportez-y une playlist, ou préparez-la d'abord.
-usb-error-no-pdb = Cette clé USB n'a que l'eDB, pas la PDB nécessaire ici. « Aperçu des corrections » peut créer la PDB à partir de l'eDB.
+usb-error-no-pdb = Cette clé USB n'a que l'eDB, pas la PDB nécessaire ici. « Réparer l'USB » dans « État et diagnostics » peut créer la PDB à partir de l'eDB.
 usb-error-track-not-found = morceau { $id } introuvable sur la clé USB
 
 usb-forget-title = Supprimer { $name } de cet ordinateur ?
@@ -150,8 +150,8 @@ usb-order-edit-track-not-found = Le morceau { $id } n'est pas dans cette playlis
 usb-order-edit-edb-open-failed = L'eDB de la clé USB n'a pas pu être ouverte, rien n'a donc été enregistré
 usb-edb-checkpoint-failed = L'eDB n'a pas pu finir d'écrire ses modifications, rien n'a donc été enregistré
 usb-order-edit-save-failed = Échec de l'enregistrement de l'ordre : { $error }
-usb-order-edit-folder-missing = « { $item } » ne peut pas aller dans « { $folder } » : la { $database } de la clé USB n'a pas ce dossier, rien n'a donc été enregistré sur la clé USB. Lancez « Aperçu des corrections » dans « État et diagnostics », appliquez « Mettre les données d'export en parité stricte », puis enregistrez à nouveau l'ordre.
-usb-order-edit-verify-failed = Le nouvel ordre est différent dans la PDB et dans l'eDB pour { $playlists }, rien n'a donc été enregistré sur la clé USB. Lancez « Aperçu des corrections » dans « État et diagnostics », appliquez « Mettre les données d'export en parité stricte », puis enregistrez à nouveau l'ordre.
+usb-order-edit-folder-missing = « { $item } » ne peut pas aller dans « { $folder } » : la { $database } de la clé USB n'a pas ce dossier, rien n'a donc été enregistré sur la clé USB. Lancez « Réparer l'USB » dans « État et diagnostics », puis enregistrez à nouveau l'ordre.
+usb-order-edit-verify-failed = Le nouvel ordre est différent dans la PDB et dans l'eDB pour { $playlists }, rien n'a donc été enregistré sur la clé USB. Lancez « Réparer l'USB » dans « État et diagnostics », puis enregistrez à nouveau l'ordre.
 usb-order-edit-warning-pdb-duplicates = Ordre des morceaux dans la PDB inchangé pour { $playlist } : la PDB y liste un morceau deux fois (les diagnostics USB peuvent le réparer)
 
 ## usb-history
@@ -392,8 +392,8 @@ diagnostics-check-orphaned-entries-detail = { $entries ->
 diagnostics-check-empty-duplicate-playlists = Playlists vides en double
 diagnostics-check-empty-duplicate-playlists-detail = { $count ->
     [0] aucune playlist vide ne porte le nom d'une playlist avec des morceaux
-    [one] { $count } playlist vide porte le nom d'une playlist avec des morceaux ; « Aperçu des corrections » la supprime
-   *[other] { $count } playlists vides portent le nom d'une playlist avec des morceaux ; « Aperçu des corrections » les supprime
+    [one] { $count } playlist vide porte le nom d'une playlist avec des morceaux ; « Réparer l'USB » la supprime
+   *[other] { $count } playlists vides portent le nom d'une playlist avec des morceaux ; « Réparer l'USB » les supprime
 }
 diagnostics-check-parse-warnings = Avertissements de lecture
 diagnostics-check-parse-warnings-detail = { $count ->
@@ -868,6 +868,12 @@ repair-warning-duplicate-audio = fichier audio en double : { $path } (copie de 
 repair-warning-moved-audio = audio déplacé : { $old } -> { $new }
 repair-warning-missing-audio = référence audio manquante : { $path }
 repair-warning-empty-duplicate-playlist = playlist vide en double : { $name }
+# $name: the playlist.
+repair-warning-half-written-playlist = playlist à moitié écrite par une écriture de rekordbox interrompue, avec l'identifiant d'une autre playlist, supprimée : { $name }
+# $name: the name the playlist gets.
+repair-warning-damaged-playlist-name = nom de playlist endommagé par une écriture de rekordbox interrompue, sans source pour le restaurer, renommée : { $name }
+# $id: the playlist id. $names: the playlists that share it.
+repair-warning-playlist-id-shared = playlists partageant l'identifiant { $id } après une écriture de rekordbox interrompue, sans moyen de savoir laquelle est la vraie : { $names }
 repair-warning-save-failed = Échec de l'enregistrement des bases de données réparées sur la clé USB : { $error }
 
 repair-warning-duplicate-audio-removed = fichier audio en double supprimé : { $path }
@@ -1248,6 +1254,7 @@ export-refused-manifest-after-prune = Export terminé avec des erreurs : le net
 export-progress-preparing = USB : préparation de l'export
 export-progress-finalizing-export-metadata = USB : finalisation des métadonnées d'export
 export-progress-writing-engine-dj-library = USB : écriture de la bibliothèque Engine DJ
+export-progress-purging = USB : suppression des fichiers qui ne servent plus
 export-progress-waiting-for-writes = USB : attente de la fin de l'écriture des fichiers
 export-progress-copying = USB : copie de { $file }
 export-progress-batch-playlist = { $step } pour { $playlist }
@@ -1668,8 +1675,8 @@ track-detail-cues-progress-checking-track = USB : vérification du morceau
 track-detail-cues-progress-writing-analysis-files = USB : écriture des fichiers d'analyse
 track-detail-cues-progress-updating-library-track = Mise à jour du morceau dans la bibliothèque
 
-track-detail-cues-error-not-in-usb-database = ce morceau n'est pas dans la base de données des lecteurs de la clé USB, il ne peut donc pas être modifié sur la clé ({ $path }). « Aperçu des corrections » montre ce qui peut être réparé.
-usb-warning-track-missing-from-database = { $path } n'est pas dans la { $database } de la clé USB, la modification n'a donc été enregistrée que dans l'autre base de données. « Aperçu des corrections » montre la réparation qui l'ajoute.
+track-detail-cues-error-not-in-usb-database = ce morceau n'est pas dans la base de données des lecteurs de la clé USB, il ne peut donc pas être modifié sur la clé ({ $path }). « Réparer l'USB » dans « État et diagnostics » peut l'ajouter.
+usb-warning-track-missing-from-database = { $path } n'est pas dans la { $database } de la clé USB, la modification n'a donc été enregistrée que dans l'autre base de données. « Réparer l'USB » dans « État et diagnostics » l'ajoute.
 track-detail-cues-error-unknown-key = tonalité inconnue : { $key }
 track-detail-cues-error-too-many = { $max } points de cue au maximum sont autorisés
 track-detail-cues-error-bpm-range = le BPM doit être supérieur à 0 et au plus 999

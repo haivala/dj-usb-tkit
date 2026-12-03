@@ -176,7 +176,7 @@ analysis change leaves behind:
 | `stratum` | up to 0.3.3 | stratum's raw whole-BPM estimate, no refinement. On the first start of 0.7.0 these tracks lose their analysis and show as needing it (`0.6.7-stratum-v1-analysis`, `docs/APP_DATA_MODEL.md`) |
 | `stratum-v2` | 0.3.4 to 0.6.6 | the refinement above with the 3/2, 3/4, 2/3 and 4/3 tempo family, the precise tempo search and the first beat placed from the onsets |
 | `stratum-v3` | 0.7.0 to 0.7.3 | `stratum-v2` plus the 5/4 and 4/5 relatives in the tempo family, which change the BPM of tracks stratum answered 5:4 off, and the key from the strongest 3 minutes ("Stratum key"). A `stratum-v2` track keeps its BPM and key until it's reanalyzed |
-| `stratum-v4` | 0.7.4 on | `stratum-v3`'s steps on stratum-dsp 1.4 from crates.io instead of the vendored 1.0.0, whose raw BPM is far more precise and whose key detection was reworked, with stratum's own key settings. A `stratum-v3` track keeps its BPM and key until it's reanalyzed |
+| `stratum-v4` | 0.7.4 on | `stratum-v3`'s steps on stratum-dsp 2.0 from crates.io instead of the vendored 1.0.0, whose raw BPM is far more precise, whose key detection was reworked, and which gives fast tracks such as drum & bass their full tempo (174 rather than 87), with stratum's own key settings. A `stratum-v3` track keeps its BPM and key until it's reanalyzed |
 
 #### stratum speed by version
 
@@ -185,16 +185,17 @@ The release gate (`analysis_release_gate` in
 `scripts/analysis-release-gate.mp3` is present) times one 15:24.7 track
 through decoding, waveform, duration and BPM/key detection in a release
 build. The older versions were timed on the same file, from their release
-tags, over the same steps (bundle writing excluded), all on one machine in
-one session, with no CPU limit. Each time is the median of three runs.
+tags, over the same steps (bundle writing excluded), all on one machine,
+with no CPU limit. Each time is the median of three runs.
 
 | Version | Release | Time | Audio analyzed | BPM | Key |
 | --- | --- | --- | --- | --- | --- |
 | `stratum` | 0.3.3 | 9.07 s | first 9:04 | 158.00 | G# |
 | `stratum-v2` | 0.6.6 | 8.18 s | first 9:04 | 156.00 | G# |
 | `stratum-v3` | 0.7.1 | 3.06 s | whole track | 156.00 | Fm |
+| `stratum-v4` | 0.7.4 | 4.95 s | whole track | 156.00 | G# |
 
-Machine: AMD Ryzen 9 5900X (12 cores / 24 threads), measured 2026-12-01.
+Machine: the maintainer's PC.
 Times from another machine aren't comparable with these; rerun all
 versions together on it instead. Before 0.7.0, analysis decoded at most
 24,000,000 samples (9:04 at 44.1 kHz), so the last six minutes of this

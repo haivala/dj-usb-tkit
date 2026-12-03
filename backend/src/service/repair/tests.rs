@@ -1171,7 +1171,7 @@ fn repair_realigns_misaligned_long_ascii_track_strings() {
 #[test]
 fn diagnostics_fail_misaligned_long_ascii_until_the_user_repairs() {
     // Nothing rewrites misaligned rows on its own: diagnostics shows them as failing, under
-    // "Older Pioneer players", so the user knows to run Preview Fixes.
+    // "Older Pioneer players", so the user knows to run Repair USB.
     let (_td, usb_root) = test_usb_root();
     let mut bytes = build_seed_pdb_bytes_for_alignment_test();
     store_long_ascii_comment_in_place(&mut bytes, &"x".repeat(200));

@@ -16,10 +16,10 @@ database health, which is what this project actually implements.
 | Platform | Windows, macOS, Linux | Windows, macOS only ([no official Linux build](../docs/USB_IMPORT.md)) |
 | License | Open source (AGPL-3.0-or-later) | Closed source, proprietary |
 | Runs fully offline | Yes — local-first, no account or cloud dependency required | Has optional cloud/account-linked features |
-| USB export sync control | Explicit `mirror` or `additive` mode per export (see below) | Playlist re-export behavior is not user-selectable the same way |
+| USB export sync control | Explicit `mirror` or `additive` mode per export, or a purge that leaves only the chosen playlists (see below) | Playlist re-export behavior is not user-selectable the same way |
 | USB playlist sorting | Drag-and-drop or sort playlists already on the USB and the tracks in them, written back to PDB and eDB in place | Requires the library to be managed and re-exported from Rekordbox |
-| USB diagnostics | Dedicated operational + strict-parity reports, read-only | Not exposed as a standalone diagnostic tool |
-| USB repair | Preview-first repair catalog for a defined set of PDB/eDB structural issues, hardware-validated | No equivalent user-facing repair tooling |
+| USB diagnostics | One read-only check of both databases, in player terms, plus Check files for the audio and analysis files | Not exposed as a standalone diagnostic tool |
+| USB repair | One-button repair (backup first, then every fix, then a re-check) for a defined set of PDB/eDB structural issues, hardware-validated | No equivalent user-facing repair tooling |
 | Pre-export backups | Automatic timestamped PDB/eDB backups before every export and repair write | Not automatic in the same way |
 | Analysis scope | Analyze only the tracks a target playlist needs, on demand | Typically analyzes more broadly as tracks are added |
 | History session dates | Multi-source fallback chain fills in a session date even when PDB/eDB have none stored | N/A — imports what's on the USB as-is |
@@ -47,15 +47,18 @@ The full application — indexing, analysis, PDB/eDB writers, diagnostics, and
 repair logic — is AGPL-3.0-or-later licensed and readable. See [LICENSE](../LICENSE) and
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-## Export you can control: mirror vs. additive
+## Export you can control: mirror, additive or purge
 
-Every export chooses one of two explicit sync modes
+Every export chooses one of two explicit sync modes, or purges the USB
 (see [`docs/USB_EXPORT.md`](USB_EXPORT.md)):
 
 - **`mirror`** — the USB playlist is replaced to exactly match the current
   local playlist.
 - **`additive`** — new local tracks are appended to the USB playlist without
   touching or removing existing USB-side members.
+- **purge** — the USB is left holding only the chosen playlists: the other
+  playlists, the play history and every file they don't use are deleted, after
+  a confirmation that says what goes.
 
 This makes it possible to build up a playlist directly on a USB stick from
 multiple sessions/machines without accidentally wiping prior additions, or to

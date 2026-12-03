@@ -313,10 +313,10 @@ fn misplaced(rows: &[PdbPlaylistTreeRow], places: &HashMap<u32, RowPlace>) -> Ve
 /// Checks, on the staged copies, that the save wrote what the edit asked
 /// for: every placed row in each database at its place, in its folder, and
 /// each edited playlist's tracks in the same order in the PDB and the eDB
-/// (those both list; the parity report's comparison,
+/// (those both list; the USB check's parity comparison,
 /// `build_usb_parity_comparison`, read only for those playlists). A
-/// mismatch fails the save before any write-back, with a hint at the strict
-/// parity repair.
+/// mismatch fails the save before any write-back, with a hint to run Repair
+/// USB.
 fn verify_saved_order(
     usb_root: &Path,
     pending: &PendingOrder,

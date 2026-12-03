@@ -415,7 +415,7 @@ pub(super) fn read_usb_pdb(
 
 /// Logs that a USB edit of `media_path` went only to the database the track
 /// is in, for each database (`gaps`) the stick has but lacks it in. The
-/// parity report finds the gap, and its repair adds the track.
+/// USB check finds the gap, and Repair USB adds the track.
 pub(super) fn report_usb_database_gaps(media_path: &str, gaps: &[DbKind]) {
     for gap in gaps {
         logging::emit_text(

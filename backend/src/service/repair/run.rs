@@ -1649,7 +1649,7 @@ impl BackendService {
                 tr::repair_fix_header_description(repair.current_value, repair.target_value),
             ));
         }
-        // Missing and unindexed audio, by the same rule the parity report's
+        // Missing and unindexed audio, by the same rule Check files'
         // "Indexed audio file presence" check uses (`scan_audio_presence`), so
         // every file it lists gets one of the fixes below and one pass of them
         // leaves nothing it still lists.

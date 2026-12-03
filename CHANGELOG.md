@@ -39,6 +39,8 @@
 
 ## Unreleased
 
+- **Fix:** Messages that pointed to Preview Fixes, which 0.7.4 replaced, now point to Repair USB in Health & Diagnostics: a USB with only the eDB, a playlist order that can't be saved, empty duplicate playlists, and a cue edit on a track missing from one of the USB's databases.
+
 ## 0.7.4
 
 **Severity:** feature

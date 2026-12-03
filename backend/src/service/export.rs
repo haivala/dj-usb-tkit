@@ -2701,8 +2701,8 @@ impl BackendService {
                     )?;
                     // Before deleting the files, drop the eDB/PDB rows for tracks
                     // that fell out of this playlist and are referenced nowhere
-                    // else -- otherwise the rows outlive the files and strict
-                    // parity reports them as "missing from USB".
+                    // else -- otherwise the rows outlive the files and the USB
+                    // check reports them as "missing from USB".
                     if let Some(session) = write_session.as_mut() {
                         remove_orphaned_dropped_tracks_from_dbs(session, &run.prunable)?;
                     }
