@@ -269,7 +269,12 @@ fn analyze(path: &Path, reference: (u8, bool)) -> Option<Outcome> {
     timed(&mut || key_of(capped, rate, &cheap_config()).map(|k| k.0));
     timed(&mut || chunked_key(all, rate));
     timed(&mut || {
-        key_of(&all[window.clone()], rate, &stratum_config(BPM_MIN, BPM_MAX)).map(|k| k.0)
+        key_of(
+            &all[window.clone()],
+            rate,
+            &stratum_config(BPM_MIN, BPM_MAX),
+        )
+        .map(|k| k.0)
     });
     timed(&mut || key_of(&all[window.clone()], rate, &cheap_config()).map(|k| k.0));
     let mut bpm_app = None;
@@ -722,9 +727,7 @@ fn sweep_variants() -> Vec<Variant> {
             c.key.spectrogram_time_smoothing = false;
             c.key.harmonic_mask = false;
         }),
-        ("no_smooth", |c| {
-            c.key.spectrogram_time_smoothing = false
-        }),
+        ("no_smooth", |c| c.key.spectrogram_time_smoothing = false),
         ("no_mask", |c| c.key.harmonic_mask = false),
         ("smooth+mask", |c| {
             c.key.spectrogram_time_smoothing = true;

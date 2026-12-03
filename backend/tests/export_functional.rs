@@ -8579,7 +8579,10 @@ fn purge_export_deletes_before_it_copies_new_tracks() {
     assert!(purging < first_copy, "{messages:?}");
 
     assert_eq!(usb_playlist_names_in_order(&backend, &usb), ["New"]);
-    assert!(!on_stick(&old_track).exists(), "the old track's file is deleted");
+    assert!(
+        !on_stick(&old_track).exists(),
+        "the old track's file is deleted"
+    );
     let parsed = parse_pdb(&pdb_path).expect("parse PDB after purge");
     assert_eq!(parsed.tracks.len(), 2, "{:?}", parsed.tracks);
     for track in &parsed.tracks {

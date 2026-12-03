@@ -48,6 +48,6 @@ use overview::*;
 pub(crate) use parity::*;
 pub(crate) use paths::*;
 pub(crate) use pdb_integrity::*;
-pub(crate) use run::CHECK_STEPS;
 use player_counters::*;
+pub(crate) use run::CHECK_STEPS;
 pub(crate) use summary::*;

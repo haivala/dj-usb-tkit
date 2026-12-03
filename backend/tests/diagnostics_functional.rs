@@ -4817,7 +4817,10 @@ fn repair_update_app_analysis_files_fills_an_empty_pvbr_once() {
         "USB: Applying Update Analysis Files From This App",
         "1/1",
     ));
-    assert!(started < item_done && item_done < 100, "{started} {item_done}");
+    assert!(
+        started < item_done && item_done < 100,
+        "{started} {item_done}"
+    );
     // The apply reads the audio: the progress names the file being read,
     // with the count in its detail.
     let file_name = track_path.rsplit('/').next().expect("file name");
