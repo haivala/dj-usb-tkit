@@ -1952,6 +1952,17 @@ library-warning-cloud-only-files = { $count ->
     [one] its file name
    *[other] their file names
 } without reading tags, so nothing is downloaded just to list them. To keep the files on this Mac, choose Keep Downloaded for the folder in Finder.
+# Windows' version of library-warning-cloud-only-files. $count: files; $folder: a source folder's path.
+library-warning-cloud-only-files-windows = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+} in { $folder } { $count ->
+    [one] is
+   *[other] are
+} stored only online, in Dropbox, OneDrive or iCloud. The library shows { $count ->
+    [one] its file name
+   *[other] their file names
+} without reading tags, so nothing is downloaded just to list them. To keep the files on this computer, make the folder available offline in File Explorer.
 
 ## scan
 

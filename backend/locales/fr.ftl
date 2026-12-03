@@ -1452,6 +1452,10 @@ library-warning-cloud-only-files = { $count ->
     [one] { $count } fichier de { $folder } n'est stocké que dans iCloud. La bibliothèque affiche son nom de fichier
    *[other] { $count } fichiers de { $folder } ne sont stockés que dans iCloud. La bibliothèque affiche leurs noms de fichier
 } sans lire les tags, pour ne rien télécharger juste pour les lister. Pour garder les fichiers sur ce Mac, choisissez Garder téléchargé pour le dossier dans le Finder.
+library-warning-cloud-only-files-windows = { $count ->
+    [one] { $count } fichier de { $folder } n'est stocké qu'en ligne, dans Dropbox, OneDrive ou iCloud. La bibliothèque affiche son nom de fichier
+   *[other] { $count } fichiers de { $folder } ne sont stockés qu'en ligne, dans Dropbox, OneDrive ou iCloud. La bibliothèque affiche leurs noms de fichier
+} sans lire les tags, pour ne rien télécharger juste pour les lister. Pour garder les fichiers sur cet ordinateur, rendez le dossier disponible hors connexion dans l'Explorateur de fichiers.
 
 ## scan
 

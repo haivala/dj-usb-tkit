@@ -96,10 +96,35 @@ pub fn is_cloud_only(metadata: &std::fs::Metadata) -> bool {
     metadata.st_flags() & SF_DATALESS != 0
 }
 
-/// Whether the file's bytes are only in the cloud: only macOS has such files.
-#[cfg(not(target_os = "macos"))]
+/// Whether the file's bytes are only in the cloud: on Windows, an online-only
+/// placeholder of a Cloud Files sync client (Dropbox, OneDrive, iCloud for
+/// Windows), which Windows downloads when its data is read
+/// (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`). Its attributes, size and times
+/// come without a download.
+#[cfg(windows)]
+pub fn is_cloud_only(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    metadata.file_attributes() & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0
+}
+
+/// Whether the file's bytes are only in the cloud: Linux sync clients keep
+/// every file on disk.
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn is_cloud_only(_metadata: &std::fs::Metadata) -> bool {
     false
+}
+
+/// The Event Log's note that `count` of `root`'s files are only in the cloud,
+/// in the words of the platform's file manager.
+#[cfg(not(windows))]
+fn cloud_only_warning(count: usize, root: &str) -> crate::i18n::Text {
+    tr::library_warning_cloud_only_files(count, root)
+}
+
+#[cfg(windows)]
+fn cloud_only_warning(count: usize, root: &str) -> crate::i18n::Text {
+    tr::library_warning_cloud_only_files_windows(count, root)
 }
 
 /// One step of reading the source folders for the library list, for the
@@ -307,7 +332,7 @@ impl ScanCache {
                 Level::Warn,
                 "library-scan",
                 "scan.cloud-only-files",
-                &tr::library_warning_cloud_only_files(count, root),
+                &cloud_only_warning(count, root),
             );
         }
     }

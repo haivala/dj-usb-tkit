@@ -50,6 +50,7 @@
 - **Improvement:** Check files reads the USB's audio and analysis files on request (missing or moved audio, damaged analysis files, outdated waveforms and beat grids), so selecting a USB stays fast.
 - **Improvement:** An Engine DJ library that is behind shows as a note with its Write Engine DJ Library Now button, not as a problem with the USB.
 - **Improvement:** The playlist table under Technical details shows how many tracks match with their share, and no longer has an Issues column.
+- **Improvement:** On Windows, music files kept only online by Dropbox, OneDrive or iCloud are listed by their file names without being downloaded, as on macOS, and the Event Log says how many there are and how to keep them on the computer.
 - **Improvement:** On the Export playlists page, a folder's row shows whether its playlists are on the USB: all of them (up to date or changed since), some of them, or none yet.
 
 ## 0.7.3
