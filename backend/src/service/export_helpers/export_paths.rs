@@ -381,7 +381,11 @@ pub fn plan_artwork_for_player(
     }
     let readable = image::ImageReader::open(&source)
         .map_err(image::ImageError::IoError)
-        .and_then(|reader| reader.with_guessed_format().map_err(image::ImageError::IoError))
+        .and_then(|reader| {
+            reader
+                .with_guessed_format()
+                .map_err(image::ImageError::IoError)
+        })
         .and_then(|reader| reader.into_dimensions());
     if let Err(err) = readable {
         warnings.push(logging::log_text(
@@ -530,6 +534,10 @@ pub fn ensure_analysis_bundle_ppth(
 /// colour waveform). The `.DAT` is always resolved from it, so rekordbox's
 /// beat grid (`PQTZ`) and seek index (`PVBR`) reach the stick. A missing
 /// `.2EX` is skipped (the `.2EX` is optional, see `bundle_usable`).
+///
+/// The export itself plans its bundles ([`plan_analysis_bundle_for_track`])
+/// and writes them later ([`write_analysis_bundle`]); this is both at once.
+#[cfg(test)]
 pub fn export_analysis_bundle_for_track(
     track: &ExportTrackData,
     usb_root: &Path,
@@ -635,8 +643,20 @@ pub fn write_analysis_bundle(
     // "bpm is always set at export" invariant.
     let cues = anlz_cues_from_track_cues(&track.cues);
     let edits = anlz_edits_from_export_track(track, cues.as_slice());
-    write_anlz_with_export_path(&plan.local_dat, &plan.dat_path, track_path, Some(&edits), closer)?;
-    write_anlz_with_export_path(&plan.local_ext, &plan.ext_path, track_path, Some(&edits), closer)?;
+    write_anlz_with_export_path(
+        &plan.local_dat,
+        &plan.dat_path,
+        track_path,
+        Some(&edits),
+        closer,
+    )?;
+    write_anlz_with_export_path(
+        &plan.local_ext,
+        &plan.ext_path,
+        track_path,
+        Some(&edits),
+        closer,
+    )?;
     if let Some(local_twoex) = &plan.local_twoex {
         write_anlz_with_export_path(local_twoex, &plan.twoex_path, track_path, None, closer)?;
     } else if plan.twoex_path.is_file() {

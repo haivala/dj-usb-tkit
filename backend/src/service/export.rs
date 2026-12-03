@@ -1,17 +1,18 @@
 //! Export to USB implementation.
 
 use super::export_helpers::{
-    AnalysisBundlePlan, EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData, ExportTrackData,
-    FileCloser, PdbPlaylistWrite, PlaylistPlacement, WriteExportPdbResult,
+    AnalysisBundlePlan, EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData,
+    ExportTrackData, FileCloser, PdbPlaylistWrite, PlaylistPlacement, WriteExportPdbResult,
     analysis_bundle_claimable, canonicalize_track_path_identity, collect_manifest_owned_paths,
     collect_manifest_referenced_paths, copy_if_different, copy_wav_normalized_if_needed,
-    ensure_analysis_bundle_ppth, export_analysis_bundle_for_track, export_artwork_for_player,
-    export_owned_files_setting_key, exported_media_target_path,
-    exported_media_target_path_with_ordinal, filter_prunable_stale_paths_for_playlist,
-    is_safe_export_owned_path, normalize_owned_export_path, plan_analysis_bundle_for_track,
-    plan_artwork_for_player, preview_pdb, prune_stale_export_owned_files, remove_orphaned_dropped_tracks_from_dbs, stable_u32_hash,
-    to_usb_relative_path, usb_relative_path, verify_edb_content, verify_edb_content_with_conn,
-    verify_pdb_content, write_analysis_bundle, write_edb_playlists_in, write_pdb_playlists_in,
+    ensure_analysis_bundle_ppth, export_artwork_for_player, export_owned_files_setting_key,
+    exported_media_target_path, exported_media_target_path_with_ordinal,
+    filter_prunable_stale_paths_for_playlist, is_safe_export_owned_path,
+    normalize_owned_export_path, plan_analysis_bundle_for_track, plan_artwork_for_player,
+    preview_pdb, prune_stale_export_owned_files, remove_orphaned_dropped_tracks_from_dbs,
+    stable_u32_hash, to_usb_relative_path, usb_relative_path, verify_edb_content,
+    verify_edb_content_with_conn, verify_pdb_content, write_analysis_bundle,
+    write_edb_playlists_in, write_pdb_playlists_in,
 };
 use super::export_log::{append_export_log_record, build_export_log_record};
 use super::track_matching::{ContentFingerprint, content_fingerprint_key};
@@ -702,9 +703,8 @@ impl ExportLayout {
     };
 }
 
-/// One playlist of an export run, from its load to its record.
-/// A write to the stick a purge export puts off until its databases are
-/// committed and the files nothing uses are gone (see [`PendingTrackWrites`]).
+/// A write to the stick an export plans while it builds its manifest and
+/// does afterwards (see [`write_planned_tracks`]).
 enum StickWrite {
     Audio {
         source: PathBuf,
@@ -721,12 +721,14 @@ enum StickWrite {
     },
 }
 
-/// One exported track's put-off writes: `runs[run].playlist.tracks[track]`,
-/// exported at `exported_path`. A purge export plans every track first, so
-/// the copy only starts once the purge has made room for it.
-struct PendingTrackWrites {
+/// One exported track's planned writes: `runs[run].playlist.tracks[track]`,
+/// `runs[run].manifest_tracks[manifest]`, exported at `exported_path`;
+/// `step` is its progress step.
+struct PlannedTrackWrites {
     run: usize,
     track: usize,
+    manifest: usize,
+    step: usize,
     exported_path: String,
     writes: Vec<StickWrite>,
 }
@@ -752,50 +754,84 @@ fn copy_progress_message(
     }
 }
 
-/// The track's artwork on the stick: written now, or with `deferred`
-/// planned and put off.
-fn export_or_plan_artwork(
-    source: &str,
+/// Does the writes the export planned, track by track: before the database
+/// write, or for a purge once it has deleted what nothing uses. Returns the
+/// tracks (`(run, manifest)`) whose planned artwork could not be written
+/// after all, with a warning each.
+fn write_planned_tracks<F: crate::progress::ProgressFn>(
+    planned: &[PlannedTrackWrites],
+    runs: &[PlaylistRun],
     usb_root: &Path,
-    track_id: &str,
+    total_steps: usize,
+    on_progress: &mut F,
     warnings: &mut Vec<WarningEntry>,
-    closer: &FileCloser,
-    deferred: Option<&mut Vec<StickWrite>>,
-) -> BackendResult<Option<String>> {
-    let Some(deferred) = deferred else {
-        return export_artwork_for_player(source, usb_root, track_id, warnings, closer);
-    };
-    let planned = plan_artwork_for_player(source, usb_root, track_id, warnings);
-    if planned.is_some() {
-        deferred.push(StickWrite::Artwork {
-            source: source.to_string(),
-        });
+) -> BackendResult<Vec<(usize, usize)>> {
+    // Written files close off-thread; see `deferred_close`.
+    let closer = FileCloser::new();
+    let mut copy_speed = crate::progress::SpeedMeter::new();
+    let mut artwork_failed = Vec::new();
+    for item in planned {
+        let run = &runs[item.run];
+        let track = &run.playlist.tracks[item.track];
+        let message = |mb_per_s: Option<f64>| {
+            copy_progress_message(
+                &track.file_name,
+                &run.playlist.name,
+                (item.track + 1, run.playlist.tracks.len()),
+                (item.run + 1, runs.len()),
+                mb_per_s,
+            )
+        };
+        on_progress(item.step, total_steps, &message(copy_speed.mb_per_s()));
+        for write in &item.writes {
+            match write {
+                StickWrite::Audio {
+                    source,
+                    target,
+                    wav,
+                } => {
+                    let mut on_bytes = |bytes| {
+                        if copy_speed.bytes(bytes) {
+                            on_progress(item.step, total_steps, &message(copy_speed.mb_per_s()));
+                        }
+                    };
+                    if *wav {
+                        copy_wav_normalized_if_needed(source, target, &closer, &mut on_bytes)?;
+                    } else {
+                        copy_if_different(source, target, &closer, &mut on_bytes)?;
+                    }
+                }
+                StickWrite::Artwork { source } => {
+                    if export_artwork_for_player(source, usb_root, &track.id, warnings, &closer)?
+                        .is_none()
+                    {
+                        artwork_failed.push((item.run, item.manifest));
+                    }
+                }
+                StickWrite::AnalysisBundle(plan) => {
+                    write_analysis_bundle(plan, track, &item.exported_path, &closer)?;
+                }
+                StickWrite::AnalysisPpth { analysis } => {
+                    ensure_analysis_bundle_ppth(
+                        usb_root,
+                        analysis,
+                        &item.exported_path,
+                        track,
+                        &closer,
+                    )?;
+                }
+            }
+        }
     }
-    Ok(planned)
-}
-
-/// The track's fresh analysis bundle and how many files it has: written
-/// now, or with `deferred` planned and put off. `planned` holds the bundles
-/// put off so far (see `plan_analysis_bundle_for_track`).
-fn export_or_plan_analysis_bundle(
-    track: &ExportTrackData,
-    usb_root: &Path,
-    track_path: &str,
-    warnings: &mut Vec<WarningEntry>,
-    closer: &FileCloser,
-    deferred: Option<&mut Vec<StickWrite>>,
-    planned: &mut HashMap<PathBuf, String>,
-) -> BackendResult<Option<(String, usize)>> {
-    let Some(deferred) = deferred else {
-        return export_analysis_bundle_for_track(track, usb_root, track_path, warnings, closer);
-    };
-    let Some(plan) = plan_analysis_bundle_for_track(track, usb_root, track_path, planned, warnings)
-    else {
-        return Ok(None);
-    };
-    let planned = (plan.relative(usb_root), plan.files());
-    deferred.push(StickWrite::AnalysisBundle(plan));
-    Ok(Some(planned))
+    if closer.has_pending() {
+        on_progress(
+            total_steps.saturating_sub(1),
+            total_steps,
+            &tr::export_progress_waiting_for_writes().render(),
+        );
+    }
+    closer.finish();
+    Ok(artwork_failed)
 }
 
 /// The eDB part of `verify_export_outputs`: through the export's open
@@ -853,6 +889,7 @@ fn verify_exported_files(
     Ok(warnings)
 }
 
+/// One playlist of an export run, from its load to its record.
 struct PlaylistRun {
     playlist: ExportPlaylistData,
     /// Its library folders, outermost first (see
@@ -2060,18 +2097,12 @@ impl BackendService {
         // later collision against the *same* track (not just the same path)
         // can reuse it rather than minting a new suffix.
         let mut claimed_media_targets = HashMap::<PathBuf, Option<ContentFingerprint>>::new();
-        // Written files close off-thread; see `deferred_close`.
-        let closer = FileCloser::new();
-        let playlist_count = runs.len();
-        // A purge writes nothing to the stick until its databases are
-        // committed and the files they don't use are deleted, so the copy
-        // has the room the purge frees.
-        let defer_writes = layout.purge && !export_dry_run;
-        let mut pending = Vec::<PendingTrackWrites>::new();
+        // Every write to the stick is planned first and done after the
+        // manifest is built (see `write_planned_tracks`): before the database
+        // write, or for a purge once its delete has made room.
+        let mut planned = Vec::<PlannedTrackWrites>::new();
         let mut planned_bundles = HashMap::<PathBuf, String>::new();
         let mut done = 0usize;
-        // Audio copied to the stick, across every playlist of the run.
-        let mut copy_speed = crate::progress::SpeedMeter::new();
 
         for (run_idx, run) in runs.iter_mut().enumerate() {
             let mut exported_tracks = 0usize;
@@ -2081,18 +2112,6 @@ impl BackendService {
             let mut manifest_tracks = Vec::<ExportManifestTrack>::new();
             for (idx, track) in run.playlist.tracks.iter().enumerate() {
                 done += 1;
-                let message = |mb_per_s: Option<f64>| {
-                    copy_progress_message(
-                        &track.file_name,
-                        &run.playlist.name,
-                        (idx + 1, run.playlist.tracks.len()),
-                        (run_idx + 1, playlist_count),
-                        mb_per_s,
-                    )
-                };
-                if !defer_writes {
-                    on_progress(done, total_steps, &message(copy_speed.mb_per_s()));
-                }
                 let mut writes = Vec::<StickWrite>::new();
 
                 let source = PathBuf::from(&track.file_path);
@@ -2157,23 +2176,12 @@ impl BackendService {
                     });
                 let owns_exported_media = existing_exported_path.is_none();
                 let wav = AudioFormat::from_extension(&extension) == Some(AudioFormat::Wav);
-                if defer_writes && owns_exported_media {
+                if !export_dry_run && owns_exported_media {
                     writes.push(StickWrite::Audio {
                         source: source.clone(),
                         target: target.clone(),
                         wav,
                     });
-                } else if !export_dry_run && owns_exported_media {
-                    let mut on_bytes = |bytes| {
-                        if copy_speed.bytes(bytes) {
-                            on_progress(done, total_steps, &message(copy_speed.mb_per_s()));
-                        }
-                    };
-                    if wav {
-                        copy_wav_normalized_if_needed(&source, &target, &closer, &mut on_bytes)?;
-                    } else {
-                        copy_if_different(&source, &target, &closer, &mut on_bytes)?;
-                    }
                 }
                 exported_tracks += 1;
 
@@ -2229,15 +2237,12 @@ impl BackendService {
                         retain_artwork = true;
                     } else if !export_dry_run
                         && let Some(path) = track.artwork_path.as_deref()
-                        && let Some(asset_path) = export_or_plan_artwork(
-                            path,
-                            &usb_root,
-                            &track.id,
-                            &mut warnings,
-                            &closer,
-                            defer_writes.then_some(&mut writes),
-                        )?
+                        && let Some(asset_path) =
+                            plan_artwork_for_player(path, &usb_root, &track.id, &mut warnings)
                     {
+                        writes.push(StickWrite::Artwork {
+                            source: path.to_string(),
+                        });
                         artwork_relative =
                             to_usb_relative_path(&usb_root, &asset_path).or(Some(asset_path));
                         exported_artworks += 1;
@@ -2267,18 +2272,10 @@ impl BackendService {
                     )
                     .filter(claimable)
                     {
-                        if defer_writes {
+                        if !export_dry_run {
                             writes.push(StickWrite::AnalysisPpth {
                                 analysis: existing_analysis.clone(),
                             });
-                        } else if !export_dry_run {
-                            ensure_analysis_bundle_ppth(
-                                &usb_root,
-                                &existing_analysis,
-                                &exported_path,
-                                track,
-                                &closer,
-                            )?;
                         }
                         analysis_relative = Some(existing_analysis);
                         retain_waveform = true;
@@ -2289,48 +2286,40 @@ impl BackendService {
                             .cloned()
                             .filter(claimable)
                         {
-                            if defer_writes {
+                            if !export_dry_run {
                                 writes.push(StickWrite::AnalysisPpth {
                                     analysis: existing_analysis.clone(),
                                 });
-                            } else if !export_dry_run {
-                                ensure_analysis_bundle_ppth(
-                                    &usb_root,
-                                    &existing_analysis,
-                                    &exported_path,
-                                    track,
-                                    &closer,
-                                )?;
                             }
                             analysis_relative = Some(existing_analysis);
                             retain_waveform = true;
                         } else if !export_dry_run
                             && track.waveform_peaks_path.is_some()
-                            && let Some((relative, files_written)) =
-                                export_or_plan_analysis_bundle(
-                                    track,
-                                    &usb_root,
-                                    &exported_path,
-                                    &mut warnings,
-                                    &closer,
-                                    defer_writes.then_some(&mut writes),
-                                    &mut planned_bundles,
-                                )?
+                            && let Some(plan) = plan_analysis_bundle_for_track(
+                                track,
+                                &usb_root,
+                                &exported_path,
+                                &mut planned_bundles,
+                                &mut warnings,
+                            )
                         {
-                            analysis_relative = Some(relative);
-                            exported_analysis_files += files_written;
+                            analysis_relative = Some(plan.relative(&usb_root));
+                            exported_analysis_files += plan.files();
+                            writes.push(StickWrite::AnalysisBundle(plan));
                             owns_waveform = true;
                             retain_waveform = true;
                         }
                     }
                 }
 
-                if defer_writes {
-                    pending.push(PendingTrackWrites {
+                if !writes.is_empty() {
+                    planned.push(PlannedTrackWrites {
                         run: run_idx,
                         track: idx,
+                        manifest: manifest_tracks.len(),
+                        step: done,
                         exported_path: exported_path.clone(),
-                        writes: std::mem::take(&mut writes),
+                        writes,
                     });
                 }
 
@@ -2408,17 +2397,29 @@ impl BackendService {
             run.manifest_tracks = manifest_tracks;
         }
 
-        if closer.has_pending() {
-            on_progress(
-                done,
+        // A purge writes after its databases and delete, so its progress
+        // counts the copy after this step.
+        let database_step = if layout.purge {
+            0
+        } else {
+            let artwork_failed = write_planned_tracks(
+                &planned,
+                &runs,
+                &usb_root,
                 total_steps,
-                &tr::export_progress_waiting_for_writes().render(),
-            );
-        }
-        closer.finish();
-        // A purge copies after the databases are written: its progress
-        // counts the copy, so this step comes first.
-        let database_step = if defer_writes { 0 } else { total_steps };
+                on_progress,
+                &mut warnings,
+            )?;
+            // Not on the stick after all: the databases don't name it.
+            for (run, manifest) in artwork_failed {
+                let run = &mut runs[run];
+                let track = &mut run.manifest_tracks[manifest];
+                track.artwork_path = None;
+                track.owns_artwork = false;
+                run.exported_artworks -= 1;
+            }
+            total_steps
+        };
         on_progress(
             database_step,
             total_steps,
@@ -2445,7 +2446,7 @@ impl BackendService {
             validate_export_manifest_before_db_write(
                 &usb_root,
                 &run.manifest,
-                !export_dry_run && !defer_writes,
+                !export_dry_run && !layout.purge,
             )?;
         }
         // The write to the stick's databases, from the eDB write to the
@@ -2601,7 +2602,7 @@ impl BackendService {
                 // Strict integrity checks can fail when exportExt header/count
                 // bytes are rewritten from eDB-derived values.
                 // A purge checks its files once it has copied them.
-                if !defer_writes {
+                if !layout.purge {
                     warnings.extend(verify_exported_files(&usb_root, &run.manifest)?);
                 }
                 self.verify_export_outputs(
@@ -2610,7 +2611,7 @@ impl BackendService {
                     &run.manifest,
                     Some(EdbCheck {
                         conn: session.edb()?.map(|conn| (&*conn, written.playlist_id)),
-                        assets: !defer_writes,
+                        assets: !layout.purge,
                     }),
                     false,
                 )?;
@@ -2646,7 +2647,7 @@ impl BackendService {
                 writer_warnings,
             } = write_pdb_playlists_in(session, &pdb_writes)?;
             for run in &runs {
-                if !defer_writes {
+                if !layout.purge {
                     warnings.extend(verify_exported_files(&usb_root, &run.manifest)?);
                 }
                 self.verify_export_outputs(
@@ -2744,79 +2745,16 @@ impl BackendService {
                     super::export_purge::SourceFoldersOnStick::read(&local_conn, &usb_root)?;
                 super::export_purge::delete_unused_files(&usb_root, &manifests, &sources)?;
                 // Now the files the purge deleted have made room for the new ones.
-                let closer = FileCloser::new();
-                for (step, item) in pending.iter().enumerate() {
-                    let run = &runs[item.run];
-                    let track = &run.playlist.tracks[item.track];
-                    let message = |mb_per_s: Option<f64>| {
-                        copy_progress_message(
-                            &track.file_name,
-                            &run.playlist.name,
-                            (item.track + 1, run.playlist.tracks.len()),
-                            (item.run + 1, playlist_count),
-                            mb_per_s,
-                        )
-                    };
-                    on_progress(step + 1, total_steps, &message(copy_speed.mb_per_s()));
-                    for write in &item.writes {
-                        match write {
-                            StickWrite::Audio {
-                                source,
-                                target,
-                                wav,
-                            } => {
-                                let mut on_bytes = |bytes| {
-                                    if copy_speed.bytes(bytes) {
-                                        on_progress(
-                                            step + 1,
-                                            total_steps,
-                                            &message(copy_speed.mb_per_s()),
-                                        );
-                                    }
-                                };
-                                if *wav {
-                                    copy_wav_normalized_if_needed(
-                                        source,
-                                        target,
-                                        &closer,
-                                        &mut on_bytes,
-                                    )?;
-                                } else {
-                                    copy_if_different(source, target, &closer, &mut on_bytes)?;
-                                }
-                            }
-                            StickWrite::Artwork { source } => {
-                                export_artwork_for_player(
-                                    source,
-                                    &usb_root,
-                                    &track.id,
-                                    &mut warnings,
-                                    &closer,
-                                )?;
-                            }
-                            StickWrite::AnalysisBundle(plan) => {
-                                write_analysis_bundle(plan, track, &item.exported_path, &closer)?;
-                            }
-                            StickWrite::AnalysisPpth { analysis } => {
-                                ensure_analysis_bundle_ppth(
-                                    &usb_root,
-                                    analysis,
-                                    &item.exported_path,
-                                    track,
-                                    &closer,
-                                )?;
-                            }
-                        }
-                    }
-                }
-                if closer.has_pending() {
-                    on_progress(
-                        total_steps,
-                        total_steps,
-                        &tr::export_progress_waiting_for_writes().render(),
-                    );
-                }
-                closer.finish();
+                // An artwork that fails now stays named in the committed
+                // databases; `verify_exported_files` warns about it.
+                write_planned_tracks(
+                    &planned,
+                    &runs,
+                    &usb_root,
+                    total_steps,
+                    on_progress,
+                    &mut warnings,
+                )?;
                 for run in &runs {
                     validate_export_manifest_after_prune(&usb_root, &run.manifest)?;
                     // The checks the database write left out: the files are here now.
@@ -3405,12 +3343,13 @@ mod tests {
         BackendService, ContentFingerprint, UsbPlaylistNames, UsbTrackSizes,
         compute_playlist_usb_export_status, content_fingerprint_key,
         ensure_playlist_tracks_analysis_ready, estimate_export_new_bytes, estimate_playlist_copy,
-        existing_usb_relative_if_file, verify_exported_files, existing_usb_relative_if_present, export_space_shortfall,
+        existing_usb_relative_if_file, existing_usb_relative_if_present, export_space_shortfall,
         format_notice, has_core_analysis, has_required_analysis, insufficient_space_error,
         normalize_playlist_name_for_compare, playlist_locks_reorder_on_export,
         refused_formats_error, resolve_collision_free_media_target, usb_drive_label,
         usb_playlist_names_for_export_compare, usb_root_last_segment,
         validate_export_manifest_after_prune, validate_export_manifest_before_db_write,
+        verify_exported_files,
     };
     use crate::error::BackendError;
     use crate::models::{CreatePlaylistRequest, ExportToUsbOptions, ExportToUsbRequest, Playlist};
