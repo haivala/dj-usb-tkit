@@ -2,6 +2,7 @@
 //! and removing a playlist from the stick.
 
 use super::cache::CachedUsbPlaylists;
+use crate::service::export_helpers::artwork_size_variants;
 use super::root::resolve_usb_root;
 use super::staging::{UsbDatabases, UsbDatabasesExt};
 use super::text::canonicalize_playlist_name;
@@ -49,16 +50,6 @@ pub(super) fn cleanup_empty_dirs_recursive(dir: &Path) {
             // Try to remove if now empty (ignore errors)
             let _ = std::fs::remove_dir(&path);
         }
-    }
-}
-
-/// An artwork file and its medium variant (`.jpg` → `_m.jpg`).
-pub(super) fn artwork_size_variants(small: &str) -> Vec<String> {
-    let medium = small.replace(".jpg", "_m.jpg").replace(".png", "_m.png");
-    if medium == small {
-        vec![medium]
-    } else {
-        vec![small.to_string(), medium]
     }
 }
 

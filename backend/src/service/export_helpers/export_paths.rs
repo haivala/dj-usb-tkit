@@ -279,6 +279,17 @@ pub fn canonical_artwork_target_paths(usb_root: &Path, track_id: &str) -> (PathB
     )
 }
 
+/// An artwork file and its medium variant (`.jpg` → `_m.jpg`), which the
+/// players read beside it.
+pub fn artwork_size_variants(small: &str) -> Vec<String> {
+    let medium = small.replace(".jpg", "_m.jpg").replace(".png", "_m.png");
+    if medium == small {
+        vec![medium]
+    } else {
+        vec![small.to_string(), medium]
+    }
+}
+
 /// Legacy single-path wrapper (used by tests and manifest path references).
 #[cfg(test)]
 pub fn canonical_artwork_target_path(
@@ -287,6 +298,35 @@ pub fn canonical_artwork_target_path(
     _source_path: &str,
 ) -> PathBuf {
     canonical_artwork_target_paths(usb_root, track_id).0
+}
+
+/// The source image at `source_path`, or `None` with a warning when it is
+/// not there.
+fn artwork_source(source_path: &str, warnings: &mut Vec<WarningEntry>) -> Option<PathBuf> {
+    let source = PathBuf::from(source_path);
+    if source.is_file() {
+        return Some(source);
+    }
+    warnings.push(logging::log_text(
+        Level::Warn,
+        "export",
+        "export.artwork-missing",
+        &tr::export_warning_artwork_source_missing(source.display()),
+    ));
+    None
+}
+
+fn warn_artwork_unreadable(
+    source: &Path,
+    err: image::ImageError,
+    warnings: &mut Vec<WarningEntry>,
+) {
+    warnings.push(logging::log_text(
+        Level::Error,
+        "export",
+        "export.artwork-decode-failed",
+        &tr::export_warning_artwork_unreadable(source.display(), err),
+    ));
 }
 
 /// Resize source artwork to player-compatible square JPEGs (80x80 and 240x240).
@@ -299,26 +339,13 @@ pub fn export_artwork_for_player(
     warnings: &mut Vec<WarningEntry>,
     closer: &FileCloser,
 ) -> BackendResult<Option<String>> {
-    let source = PathBuf::from(source_path);
-    if !source.is_file() {
-        warnings.push(logging::log_text(
-            Level::Warn,
-            "export",
-            "export.artwork-missing",
-            &tr::export_warning_artwork_source_missing(source.display()),
-        ));
+    let Some(source) = artwork_source(source_path, warnings) else {
         return Ok(None);
-    }
-
+    };
     let img = match image::open(&source) {
         Ok(img) => img,
         Err(err) => {
-            warnings.push(logging::log_text(
-                Level::Error,
-                "export",
-                "export.artwork-decode-failed",
-                &tr::export_warning_artwork_unreadable(source.display(), err),
-            ));
+            warn_artwork_unreadable(&source, err, warnings);
             return Ok(None);
         }
     };
@@ -369,16 +396,7 @@ pub fn plan_artwork_for_player(
     track_id: &str,
     warnings: &mut Vec<WarningEntry>,
 ) -> Option<String> {
-    let source = PathBuf::from(source_path);
-    if !source.is_file() {
-        warnings.push(logging::log_text(
-            Level::Warn,
-            "export",
-            "export.artwork-missing",
-            &tr::export_warning_artwork_source_missing(source.display()),
-        ));
-        return None;
-    }
+    let source = artwork_source(source_path, warnings)?;
     let readable = image::ImageReader::open(&source)
         .map_err(image::ImageError::IoError)
         .and_then(|reader| {
@@ -388,12 +406,7 @@ pub fn plan_artwork_for_player(
         })
         .and_then(|reader| reader.into_dimensions());
     if let Err(err) = readable {
-        warnings.push(logging::log_text(
-            Level::Error,
-            "export",
-            "export.artwork-decode-failed",
-            &tr::export_warning_artwork_unreadable(source.display(), err),
-        ));
+        warn_artwork_unreadable(&source, err, warnings);
         return None;
     }
     let (small, _) = canonical_artwork_target_paths(usb_root, track_id);
@@ -763,15 +776,6 @@ fn insert_if_owned_path(owned: &mut HashSet<String>, usb_root: &Path, path: &str
     }
 }
 
-fn insert_with_medium_variant(owned: &mut HashSet<String>, normalized: String) {
-    owned.insert(normalized.clone());
-    let medium = normalized
-        .replace(".jpg", "_m.jpg")
-        .replace(".png", "_m.png");
-    if medium != normalized {
-        owned.insert(medium);
-    }
-}
 
 fn protect_if_stale(
     protected: &mut HashSet<String>,
@@ -788,11 +792,9 @@ fn protect_artwork_variants_if_stale(
     stale_normalized: &HashSet<String>,
     normalized: String,
 ) {
-    protect_if_stale(protected, stale_normalized, normalized.clone());
-    let medium = normalized
-        .replace(".jpg", "_m.jpg")
-        .replace(".png", "_m.png");
-    protect_if_stale(protected, stale_normalized, medium);
+    for variant in artwork_size_variants(&normalized) {
+        protect_if_stale(protected, stale_normalized, variant);
+    }
 }
 
 fn protect_analysis_variants_if_stale(
@@ -845,7 +847,7 @@ fn collect_manifest_paths(
             && let Some(normalized) = normalize_owned_export_path(usb_root, path)
         {
             // Also claim the _m (medium) variant
-            insert_with_medium_variant(&mut owned, normalized);
+            owned.extend(artwork_size_variants(&normalized));
         }
         if (track.owns_waveform || !owned_only)
             && let Some(path) = track.waveform_path.as_deref()

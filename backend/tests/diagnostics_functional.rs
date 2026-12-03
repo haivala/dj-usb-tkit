@@ -422,7 +422,7 @@ fn setup_clean_strict_parity_fixture_with_artwork() -> (TempDir, BackendCommands
 }
 
 #[test]
-fn repair_usb_diagnostics_with_progress_missing_root_returns_api_error() {
+fn check_usb_files_with_progress_missing_root_returns_api_error() {
     let root = tempdir().expect("temp root");
     let data_dir = root.path().join("data");
     let backend = BackendCommands::new(&data_dir).expect("create backend");

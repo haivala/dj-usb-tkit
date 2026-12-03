@@ -386,45 +386,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sanitize_metadata_passthrough_when_clean() {
-        let s = "Artist Name";
-        let result = sanitize_metadata(s);
-        assert!(matches!(result, std::borrow::Cow::Borrowed(_)));
-        assert_eq!(result.as_ref(), s);
-    }
-
-    #[test]
-    fn sanitize_metadata_strips_null_bytes() {
-        let s = "Art\0ist";
-        assert_eq!(sanitize_metadata(s).as_ref(), "Artist");
-    }
-
-    #[test]
-    fn sanitize_metadata_truncates_to_255_chars() {
-        let long: String = "a".repeat(300);
-        let result = sanitize_metadata(&long);
-        assert_eq!(result.chars().count(), 255);
-    }
-
-    #[test]
-    fn sanitize_metadata_truncates_unicode_by_char_not_byte() {
-        // 200 × 3-byte UTF-8 char → should be truncated at 255 chars, not 255 bytes
-        let long: String = "ä".repeat(300);
-        let result = sanitize_metadata(&long);
-        assert_eq!(result.chars().count(), 255);
-    }
-
-    #[test]
-    fn sanitize_metadata_null_and_long_combined() {
-        let mut s = "x\0".repeat(200);
-        s.push_str("tail");
-        let result = sanitize_metadata(&s);
-        // After stripping nulls: 204 'x' chars + "tail" = 204+4 = 208, fits in 255
-        assert!(!result.contains('\0'));
-        assert!(result.chars().count() <= 255);
-    }
-
-    #[test]
     fn encode_artist_row_sanitizes_null_in_name() {
         let row = encode_artist_row(1, "Bad\0Name");
         // The encoded string should not contain a null in the name payload

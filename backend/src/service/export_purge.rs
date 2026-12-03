@@ -12,7 +12,7 @@
 
 use super::BackendService;
 use super::export_helpers::{
-    ExportManifest, ExportTrackData, analysis_bundle_path_variants,
+    ExportManifest, ExportTrackData, analysis_bundle_path_variants, artwork_size_variants,
     canonicalize_track_path_identity, collect_manifest_referenced_paths,
     exported_media_target_path, usb_relative_path,
 };
@@ -291,8 +291,9 @@ fn files_in_use(usb_root: &Path) -> BackendResult<HashSet<String>> {
             }
         }
         for artwork in parsed.artworks.values() {
-            add(artwork);
-            add(&medium_artwork(artwork));
+            for variant in artwork_size_variants(artwork) {
+                add(&variant);
+            }
         }
     }
     if let Some(conn) = databases.as_ref().and_then(UsbDatabases::open_edb_writable) {
@@ -312,15 +313,12 @@ fn files_in_use(usb_root: &Path) -> BackendResult<HashSet<String>> {
             for variant in analysis_bundle_path_variants(path) {
                 add(&variant);
             }
-            add(&medium_artwork(path));
+            for variant in artwork_size_variants(path) {
+                add(&variant);
+            }
         }
     }
     Ok(in_use)
-}
-
-/// An artwork file's medium size, which the players read beside it.
-fn medium_artwork(path: &str) -> String {
-    path.replace(".jpg", "_m.jpg").replace(".png", "_m.png")
 }
 
 /// What [`delete_unused_files`] deleted.

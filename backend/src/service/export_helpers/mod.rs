@@ -35,7 +35,7 @@ pub use crate::edb::{
 pub(crate) use crate::metadata::sanitize_metadata;
 pub use export_paths::{
     AnalysisBundlePlan, CONTENT_FILENAME_MAX_LEN, PruneResult, analysis_bundle_claimable,
-    analysis_bundle_path_variants, analysis_bundle_paths_for_track,
+    analysis_bundle_path_variants, analysis_bundle_paths_for_track, artwork_size_variants,
     canonical_analysis_bundle_paths, canonical_artwork_target_paths, collect_manifest_owned_paths,
     collect_manifest_referenced_paths, copy_if_different, copy_wav_normalized_if_needed,
     ensure_analysis_bundle_ppth, export_artwork_for_player, export_owned_files_setting_key,

@@ -658,18 +658,28 @@ fn check_write_back(usb_root: &Path, kind: DbKind) -> BackendResult<()> {
     ensure_usb_copy_unchanged(&device_dir, kind, &vendor_path(usb_root, kind))
 }
 
+/// Deletes the database file at `path` with its SQLite journal files
+/// (`-wal`, `-shm`). A file that is not there is fine; every file is tried,
+/// and the first failure is returned.
+fn remove_with_journals(path: &Path) -> BackendResult<()> {
+    let mut first_err = None;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        match std::fs::remove_file(&file) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                first_err.get_or_insert(err);
+            }
+            _ => {}
+        }
+    }
+    first_err.map_or(Ok(()), |err| Err(err.into()))
+}
+
 /// Deletes the local copy of `kind` (with the eDB's journal files) and its
 /// synced state. The caller holds `STATE_LOCK`.
 fn remove_local_copy(device_dir: &Path, kind: DbKind, local_path: &Path) -> BackendResult<()> {
-    for suffix in ["", "-wal", "-shm"] {
-        let mut path = local_path.as_os_str().to_owned();
-        path.push(suffix);
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err.into()),
-        }
-    }
+    remove_with_journals(local_path)?;
     let mut state = load_state(device_dir);
     if state.files.remove(kind.state_key()).is_some() {
         let _ = save_state(device_dir, &state);
@@ -1421,14 +1431,7 @@ impl<'s> UsbWriteSession<'s> {
         }
         self.touch(kind)?;
         let path = staged_path(&self.usb_root, kind, false)?;
-        for suffix in ["", "-wal", "-shm"] {
-            let mut file = path.as_os_str().to_owned();
-            file.push(suffix);
-            match std::fs::remove_file(PathBuf::from(file)) {
-                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
-                _ => {}
-            }
-        }
+        remove_with_journals(&path)?;
         write_fresh_database(kind, &path, created_date)
     }
 
@@ -1441,12 +1444,7 @@ impl<'s> UsbWriteSession<'s> {
         if cache_root().is_some() {
             let _ = restage_from_usb(&self.usb_root, kind);
         } else {
-            let path = vendor_path(&self.usb_root, kind);
-            for suffix in ["", "-wal", "-shm"] {
-                let mut file = path.as_os_str().to_owned();
-                file.push(suffix);
-                let _ = std::fs::remove_file(file);
-            }
+            let _ = remove_with_journals(&vendor_path(&self.usb_root, kind));
         }
     }
 
