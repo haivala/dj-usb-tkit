@@ -168,10 +168,6 @@ pub struct ExportDbPlaylist {
 // eDB open/unlock helpers
 // -----------------------------------------------------------------------------
 
-pub fn edb_path_from_usb_root(usb_root: &Path) -> std::path::PathBuf {
-    crate::service::usb::vendor_compat::vendor_edb_path(usb_root)
-}
-
 /// Whether `conn` sees a schema: at least one table or view of its own. A
 /// wrong key reads the file as garbage and sees none.
 fn has_schema(conn: &rusqlite::Connection) -> bool {
@@ -372,7 +368,10 @@ pub fn open_edb_from_usb_root(
                     err = err.english()
                 ),
             );
-            return open_edb(&edb_path_from_usb_root(usb_root), warnings);
+            return open_edb(
+                &crate::service::usb::vendor_compat::vendor_edb_path(usb_root),
+                warnings,
+            );
         }
     };
     open_edb(databases.edb()?, warnings)

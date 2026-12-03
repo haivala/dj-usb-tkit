@@ -776,7 +776,6 @@ fn insert_if_owned_path(owned: &mut HashSet<String>, usb_root: &Path, path: &str
     }
 }
 
-
 fn protect_if_stale(
     protected: &mut HashSet<String>,
     stale_normalized: &HashSet<String>,

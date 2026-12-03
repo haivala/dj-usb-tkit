@@ -526,7 +526,7 @@ fn break_usb_copy(usb: &Path, broken: &Path) {
         .unwrap_or_else(|| fail("break usb", "no analysis"));
     fs::write(emptied, []).unwrap_or_else(|e| fail("empty analysis", e));
 
-    let edb = backend::edb::edb_path_from_usb_root(broken);
+    let edb = backend::service::usb::vendor_compat::vendor_edb_path(broken);
     let conn = rusqlite::Connection::open(&edb).unwrap_or_else(|e| fail("open eDB", e));
     conn.execute_batch(&format!("PRAGMA key='{DEFAULT_USB_EDB_KEY}';"))
         .unwrap_or_else(|e| fail("unlock eDB", e));

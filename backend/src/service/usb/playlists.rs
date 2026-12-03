@@ -2,7 +2,6 @@
 //! and removing a playlist from the stick.
 
 use super::cache::CachedUsbPlaylists;
-use crate::service::export_helpers::artwork_size_variants;
 use super::root::resolve_usb_root;
 use super::staging::{UsbDatabases, UsbDatabasesExt};
 use super::text::canonicalize_playlist_name;
@@ -19,8 +18,9 @@ use crate::models::{
 use crate::pdb_reader::ParsedPdb;
 use crate::service::BackendService;
 use crate::service::export_helpers::{
-    analysis_bundle_path_variants, edb_playlist_exclusive_tracks, prune_stale_export_owned_files,
-    remove_playlist_and_tracks_from_pdb_in, remove_playlist_from_edb,
+    analysis_bundle_path_variants, artwork_size_variants, edb_playlist_exclusive_tracks,
+    prune_stale_export_owned_files, remove_playlist_and_tracks_from_pdb_in,
+    remove_playlist_from_edb,
 };
 use crate::service::track_list::duration_totals;
 use crate::utils::{counted, warning_text};

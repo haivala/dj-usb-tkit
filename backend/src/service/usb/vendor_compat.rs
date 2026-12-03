@@ -47,7 +47,7 @@ pub(crate) fn desktop_master_db_rel_path() -> PathBuf {
         .join("master.db")
 }
 
-pub(crate) fn vendor_edb_path(usb_root: &Path) -> PathBuf {
+pub fn vendor_edb_path(usb_root: &Path) -> PathBuf {
     vendor_db_dir(usb_root).join(EDB_FILE_NAME)
 }
 
