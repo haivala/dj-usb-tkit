@@ -4296,9 +4296,9 @@ checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
 
 [[package]]
 name = "stratum-dsp"
-version = "1.4.1"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8e70887093339059e39d4f8749de547ca3371be1789a70c1cf361254d3f641f"
+checksum = "bbe82fa73646a79be83e9d5f0c94fb3d764e05551af5d3714f10032182f509da"
 dependencies = [
  "log",
  "rustfft",

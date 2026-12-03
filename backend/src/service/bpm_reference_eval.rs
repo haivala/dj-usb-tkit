@@ -206,7 +206,7 @@ fn analyze(
     };
     // Older cache lines have no first beat: run stratum again for those.
     let stratum = cached.filter(|c| c.1.is_some()).or_else(|| {
-        stratum_dsp::analyze_audio(&samples, sample_rate, stratum_config(bpm_min, bpm_max))
+        stratum_dsp::analyze_audio(&samples, sample_rate, &stratum_config(bpm_min, bpm_max))
             .ok()
             .filter(|r| r.bpm > 0.0)
             .map(|r| (r.bpm, r.beat_grid.beats.first().map(|&t| f64::from(t))))
@@ -538,7 +538,7 @@ fn analyze_span(reference: &Reference, bpm_min: u32, bpm_max: u32) -> Option<Spa
     )
     .ok()?;
     let (capped, rate) = (&decoded.head, decoded.sample_rate);
-    let today = stratum_dsp::analyze_bpm(capped, rate, stratum_config(bpm_min, bpm_max))
+    let today = stratum_dsp::analyze_bpm(capped, rate, &stratum_config(bpm_min, bpm_max))
         .ok()
         .filter(|r| r.bpm > 0.0)
         .map(|r| refine_bpm(capped, rate, r.bpm, bpm_min, bpm_max));

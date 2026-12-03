@@ -41,8 +41,7 @@ unicode-script = "0.5"
 unicode-segmentation = "1"
 uuid = { version = "1", features = ["v7", "serde"] }
 walkdir = "2"
-# 1.4: stratum 2.0 will break the API (its roadmap phase 6).
-stratum-dsp = "1.4"
+stratum-dsp = "2.0"
 tauri = { version = "2", optional = true, features = ["protocol-asset"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"], optional = true }
 flate2 = "1"

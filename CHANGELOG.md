@@ -39,10 +39,12 @@
 
 ## Unreleased
 
+**Severity:** feature
+
 - **New feature:** The Export playlists page can purge the USB: the export leaves only the chosen playlists on it and deletes the other playlists, the play history (Engine DJ's too) and every track and file the chosen playlists don't use, including duplicate copies rekordbox wrote. Tracks already on the USB are kept where they are, not copied again, and the USB keeps its name, background color and player menu. A confirmation says what will be deleted first.
 - **New feature:** Settings has a Background tint slider, from neutral grey to the full accent-colored tint, and a Corners option for slightly rounded or square corners. The background tint now follows the accent color, and clicking the color swatch opens the system color picker for choosing it. Picking a grey, white or black gives a monochrome accent: black on the light theme, white on the dark one. Reset restores the color, tint and corners.
 - **New feature:** Analysis measures each track's loudness (LUFS) and peak, and the FMT badge's tooltip shows them. Tracks analyzed earlier get them when reanalyzed.
-- **Improvement:** BPM and key detection use stratum-dsp 1.4, which finds a track's tempo more precisely and its key right more often, with stratum's own key settings. Tracks analyzed earlier keep their BPM and key until reanalyzed; the BPM's tooltip says "stratum-v4" for the new analysis.
+- **Improvement:** BPM and key detection use stratum-dsp 2.0, which finds a track's tempo more precisely and its key right more often, with stratum's own key settings. Fast tracks such as drum & bass now get their full tempo (174 rather than 87). Tracks analyzed earlier keep their BPM and key until reanalyzed; the BPM's tooltip says "stratum-v4" for the new analysis.
 - **Improvement:** Health & Diagnostics is one check: selecting a USB reads its databases, compares the PDB and the eDB, and says in player terms what is wrong (e.g. tracks that show no waveform), what needs your attention, and what hasn't been checked. The Parity Report button is gone; its comparison is part of the check.
 - **Improvement:** Repair USB replaces Preview Fixes and Apply Fixes: one button, shown only when there is something it can fix, backs up the databases, runs every fix, checks the USB again and lists what was repaired. When it adds unlisted audio to a playlist, it asks for the playlist's name first.
 - **Improvement:** Check files reads the USB's audio and analysis files on request (missing or moved audio, damaged analysis files, outdated waveforms and beat grids), so selecting a USB stays fast.

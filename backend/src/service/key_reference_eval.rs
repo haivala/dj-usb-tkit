@@ -69,11 +69,10 @@ const ANALYSIS_RELEASE_GATE_RELATIVE_PATH: &str = "scripts/analysis-release-gate
 /// stratum's key settings without the spectrogram time smoothing and the
 /// harmonic mask, the two slowest steps.
 fn cheap_config() -> AnalysisConfig {
-    AnalysisConfig {
-        enable_key_spectrogram_time_smoothing: false,
-        enable_key_harmonic_mask: false,
-        ..stratum_config(BPM_MIN, BPM_MAX)
-    }
+    let mut config = stratum_config(BPM_MIN, BPM_MAX);
+    config.key.spectrogram_time_smoothing = false;
+    config.key.harmonic_mask = false;
+    config
 }
 
 /// `CHUNK_SECS` pieces of `len` samples. A last piece shorter than half a
@@ -94,7 +93,7 @@ fn chunk_ranges(len: usize, sample_rate: u32) -> Vec<Range<usize>> {
 
 /// Today's BPM: stratum over the capped input, refined.
 fn whole_bpm(samples: &[f32], rate: u32) -> Option<f64> {
-    let r = stratum_dsp::analyze_bpm(samples, rate, stratum_config(BPM_MIN, BPM_MAX)).ok()?;
+    let r = stratum_dsp::analyze_bpm(samples, rate, &stratum_config(BPM_MIN, BPM_MAX)).ok()?;
     (r.bpm > 0.0).then(|| refine_bpm(samples, rate, r.bpm, BPM_MIN, BPM_MAX))
 }
 
@@ -104,7 +103,7 @@ fn chunked_bpm(samples: &[f32], rate: u32) -> Option<f64> {
     let mut votes: HashMap<i64, f32> = HashMap::new();
     for range in chunk_ranges(samples.len(), rate) {
         let Ok(r) =
-            stratum_dsp::analyze_bpm(&samples[range], rate, stratum_config(BPM_MIN, BPM_MAX))
+            stratum_dsp::analyze_bpm(&samples[range], rate, &stratum_config(BPM_MIN, BPM_MAX))
         else {
             continue;
         };
@@ -119,16 +118,16 @@ fn chunked_bpm(samples: &[f32], rate: u32) -> Option<f64> {
     Some(refine_bpm(samples, rate, seed, BPM_MIN, BPM_MAX))
 }
 
-fn key_of(samples: &[f32], rate: u32, config: AnalysisConfig) -> Option<(Key, f32)> {
+fn key_of(samples: &[f32], rate: u32, config: &AnalysisConfig) -> Option<(Key, f32)> {
     let r = stratum_dsp::analyze_key(samples, rate, config).ok()?;
-    (r.key_confidence > 0.0 || r.key_clarity > 0.0).then_some((r.key, r.key_clarity))
+    r.key.map(|key| (key, r.key_clarity))
 }
 
 /// The key of each chunk, voted by stratum's key clarity.
 fn chunked_key(samples: &[f32], rate: u32) -> Option<Key> {
     let mut votes: Vec<(Key, f32)> = Vec::new();
     for range in chunk_ranges(samples.len(), rate) {
-        if let Some((key, clarity)) = key_of(&samples[range], rate, cheap_config()) {
+        if let Some((key, clarity)) = key_of(&samples[range], rate, &cheap_config()) {
             match votes.iter_mut().find(|(k, _)| *k == key) {
                 Some(vote) => vote.1 += clarity.max(1e-4),
                 None => votes.push((key, clarity.max(1e-4))),
@@ -266,13 +265,13 @@ fn analyze(path: &Path, reference: (u8, bool)) -> Option<Outcome> {
         keys.push(f().map(key_parts));
         secs.push(t.elapsed().as_secs_f64());
     };
-    timed(&mut || key_of(capped, rate, stratum_config(BPM_MIN, BPM_MAX)).map(|k| k.0));
-    timed(&mut || key_of(capped, rate, cheap_config()).map(|k| k.0));
+    timed(&mut || key_of(capped, rate, &stratum_config(BPM_MIN, BPM_MAX)).map(|k| k.0));
+    timed(&mut || key_of(capped, rate, &cheap_config()).map(|k| k.0));
     timed(&mut || chunked_key(all, rate));
     timed(&mut || {
-        key_of(&all[window.clone()], rate, stratum_config(BPM_MIN, BPM_MAX)).map(|k| k.0)
+        key_of(&all[window.clone()], rate, &stratum_config(BPM_MIN, BPM_MAX)).map(|k| k.0)
     });
-    timed(&mut || key_of(&all[window.clone()], rate, cheap_config()).map(|k| k.0));
+    timed(&mut || key_of(&all[window.clone()], rate, &cheap_config()).map(|k| k.0));
     let mut bpm_app = None;
     let t = Instant::now();
     let app = analyze_audio_core(
@@ -568,21 +567,21 @@ fn key_memory() {
     let t = Instant::now();
     let (bpm, key) = match setup.as_str() {
         "today" => {
-            let r = stratum_dsp::analyze_audio(samples, rate, stratum_config(BPM_MIN, BPM_MAX))
+            let r = stratum_dsp::analyze_audio(samples, rate, &stratum_config(BPM_MIN, BPM_MAX))
                 .expect("stratum");
             (
                 Some(refine_bpm(samples, rate, r.bpm, BPM_MIN, BPM_MAX)),
-                Some(r.key),
+                r.key,
             )
         }
         "bpm" => (whole_bpm(samples, rate), None),
         "key_window" => (
             None,
-            key_of(&samples[window()], rate, cheap_config()).map(|k| k.0),
+            key_of(&samples[window()], rate, &cheap_config()).map(|k| k.0),
         ),
         "bpm_key_window" => (
             whole_bpm(samples, rate),
-            key_of(&samples[window()], rate, cheap_config()).map(|k| k.0),
+            key_of(&samples[window()], rate, &cheap_config()).map(|k| k.0),
         ),
         other => panic!("unknown MEM_SETUP {other}"),
     };
@@ -716,92 +715,38 @@ type Variant = (&'static str, Change);
 /// first, `base`, is the base itself); some only undo or redo what the base
 /// already sets.
 fn sweep_variants() -> Vec<Variant> {
-    use stratum_dsp::features::key::templates::TemplateSet;
+    use stratum_dsp::TemplateSet;
     vec![
         ("base", |_| {}),
         ("no_smooth+mask", |c| {
-            c.enable_key_spectrogram_time_smoothing = false;
-            c.enable_key_harmonic_mask = false;
+            c.key.spectrogram_time_smoothing = false;
+            c.key.harmonic_mask = false;
         }),
         ("no_smooth", |c| {
-            c.enable_key_spectrogram_time_smoothing = false
+            c.key.spectrogram_time_smoothing = false
         }),
-        ("no_mask", |c| c.enable_key_harmonic_mask = false),
+        ("no_mask", |c| c.key.harmonic_mask = false),
         ("smooth+mask", |c| {
-            c.enable_key_spectrogram_time_smoothing = true;
-            c.enable_key_harmonic_mask = true;
+            c.key.spectrogram_time_smoothing = true;
+            c.key.harmonic_mask = true;
         }),
-        ("smooth", |c| c.enable_key_spectrogram_time_smoothing = true),
-        ("mask", |c| c.enable_key_harmonic_mask = true),
-        ("hpss", |c| c.enable_key_hpss_harmonic = true),
-        ("mode_heur", |c| c.enable_key_mode_heuristic = true),
-        ("mode_heur_strict", |c| {
-            c.enable_key_mode_heuristic = true;
-            c.key_mode_third_ratio_margin = 0.05;
-            c.key_mode_flip_min_score_ratio = 0.92;
-        }),
-        ("minor_bonus_0.2", |c| {
-            c.enable_key_minor_harmonic_bonus = true
-        }),
-        ("minor_bonus_0.5", |c| {
-            c.enable_key_minor_harmonic_bonus = true;
-            c.key_minor_leading_tone_bonus_weight = 0.5;
-        }),
-        ("minor_bonus_0.8", |c| {
-            c.enable_key_minor_harmonic_bonus = true;
-            c.key_minor_leading_tone_bonus_weight = 0.8;
-        }),
-        ("temperley", |c| c.key_template_set = TemplateSet::Temperley),
-        ("kk", |c| c.key_template_set = TemplateSet::KrumhanslKessler),
-        ("faraldo", |c| c.key_template_set = TemplateSet::FaraldoBraw),
-        ("ensemble", |c| c.enable_key_ensemble = true),
-        ("tuning", |c| c.enable_key_tuning_compensation = true),
-        ("edge_trim", |c| c.enable_key_edge_trim = true),
-        ("whitening", |c| c.enable_key_hpcp_whitening = true),
-        ("bass_blend", |c| c.enable_key_hpcp_bass_blend = true),
-        ("no_hpcp", |c| c.enable_key_hpcp = false),
-        ("no_seg_vote", |c| c.enable_key_segment_voting = false),
-        ("seg_vote", |c| c.enable_key_segment_voting = true),
-        ("median", |c| c.enable_key_median = true),
-        ("multi_scale", |c| c.enable_key_multi_scale = true),
-        ("log_freq", |c| c.enable_key_log_frequency = true),
-        ("no_frame_weight", |c| c.enable_key_frame_weighting = false),
-        ("frame_weight", |c| c.enable_key_frame_weighting = true),
-        ("tonal_pow_1", |c| c.key_tonalness_power = 1.0),
-        ("tonal_pow_3", |c| c.key_tonalness_power = 3.0),
-        ("energy_pow_0", |c| c.key_energy_power = 0.0),
-        ("energy_pow_1", |c| c.key_energy_power = 1.0),
-        ("energy_pow_0.5", |c| c.key_energy_power = 0.5),
-        ("stft_4096", |c| c.key_stft_frame_size = 4096),
-        ("stft_16384", |c| c.key_stft_frame_size = 16384),
-        ("hpcp_peaks_12", |c| c.key_hpcp_peaks_per_frame = 12),
-        ("hpcp_peaks_48", |c| c.key_hpcp_peaks_per_frame = 48),
-        ("hpcp_peaks_24", |c| c.key_hpcp_peaks_per_frame = 24),
-        ("hpcp_harm_1", |c| c.key_hpcp_num_harmonics = 1),
-        ("hpcp_harm_8", |c| c.key_hpcp_num_harmonics = 8),
-        ("hpcp_decay_0.8", |c| c.key_hpcp_harmonic_decay = 0.8),
-        ("hpcp_mag_1", |c| c.key_hpcp_mag_power = 1.0),
-        ("hpcp_mag_0.25", |c| c.key_hpcp_mag_power = 0.25),
-        ("hpcp_mag_0.5", |c| c.key_hpcp_mag_power = 0.5),
-        ("seg_len_512", |c| c.key_segment_len_frames = 512),
-        ("seg_len_2048", |c| {
-            c.key_segment_len_frames = 2048;
-            c.key_segment_hop_frames = 1024;
-        }),
-        ("seg_clarity_0", |c| c.key_segment_min_clarity = 0.0),
-        ("seg_clarity_0.4", |c| c.key_segment_min_clarity = 0.4),
-        ("bass_w_0.2", |c| c.key_hpcp_bass_weight = 0.2),
-        ("bass_w_0.5", |c| c.key_hpcp_bass_weight = 0.5),
-        ("bass_fmax_150", |c| c.key_hpcp_bass_fmax_hz = 150.0),
-        ("ms_short", |c| {
-            c.key_multi_scale_lengths = vec![60, 120, 360]
-        }),
-        ("ms_long", |c| {
-            c.key_multi_scale_lengths = vec![360, 720, 1440]
-        }),
-        ("ms_clarity_0.1", |c| c.key_multi_scale_min_clarity = 0.1),
-        ("ms_clarity_0.3", |c| c.key_multi_scale_min_clarity = 0.3),
-        ("tuning_0.2", |c| c.key_tuning_max_abs_semitones = 0.2),
+        ("smooth", |c| c.key.spectrogram_time_smoothing = true),
+        ("mask", |c| c.key.harmonic_mask = true),
+        ("temperley", |c| c.key.templates = TemplateSet::Temperley),
+        ("kk", |c| c.key.templates = TemplateSet::KrumhanslKessler),
+        ("faraldo", |c| c.key.templates = TemplateSet::FaraldoBraw),
+        ("no_hpcp", |c| c.key.hpcp = false),
+        ("stft_4096", |c| c.key.stft_frame_size = 4096),
+        ("stft_16384", |c| c.key.stft_frame_size = 16384),
+        ("hpcp_peaks_12", |c| c.key.hpcp_peaks_per_frame = 12),
+        ("hpcp_peaks_48", |c| c.key.hpcp_peaks_per_frame = 48),
+        ("hpcp_peaks_24", |c| c.key.hpcp_peaks_per_frame = 24),
+        ("hpcp_harm_1", |c| c.key.hpcp_num_harmonics = 1),
+        ("hpcp_harm_8", |c| c.key.hpcp_num_harmonics = 8),
+        ("hpcp_decay_0.8", |c| c.key.hpcp_harmonic_decay = 0.8),
+        ("hpcp_mag_1", |c| c.key.hpcp_mag_power = 1.0),
+        ("hpcp_mag_0.25", |c| c.key.hpcp_mag_power = 0.25),
+        ("hpcp_mag_0.5", |c| c.key.hpcp_mag_power = 0.5),
     ]
 }
 
@@ -891,7 +836,7 @@ fn key_sweep() {
                             let mut config = base();
                             changes.iter().for_each(|change| change(&mut config));
                             let t = Instant::now();
-                            let key = key_of(samples, rate, config).map(|k| key_parts(k.0));
+                            let key = key_of(samples, rate, &config).map(|k| key_parts(k.0));
                             (key, t.elapsed().as_secs_f64())
                         })
                         .collect();

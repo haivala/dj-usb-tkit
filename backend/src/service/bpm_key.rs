@@ -229,11 +229,13 @@ pub fn detect_bpm_key_stratum(
         BackendError::Internal(format!("stratum-dsp analysis failed: {e}"))
     };
     let (bpm_min, bpm_max) = (request.bpm_min, request.bpm_max);
+    // stratum's own key settings: `key_sweep` (key_reference_eval.rs) found no
+    // change to them that helps on both GiantSteps key sets.
+    let config = stratum_config(bpm_min, bpm_max);
 
     let (bpm, first_beat_ms) = if request.detect_bpm {
         let result =
-            stratum_dsp::analyze_bpm(&audio.window, sample_rate, stratum_config(bpm_min, bpm_max))
-                .map_err(failed)?;
+            stratum_dsp::analyze_bpm(&audio.window, sample_rate, &config).map_err(failed)?;
         let harmonic = (result.bpm > 0.0)
             .then(|| audio.refine_bpm_with_coherence(result.bpm, bpm_min, bpm_max));
         let beat = audio
@@ -241,7 +243,7 @@ pub fn detect_bpm_key_stratum(
             .as_deref()
             .filter(|window| !window.is_empty())
             .map(|window| {
-                stratum_dsp::analyze_bpm(window, sample_rate, stratum_config(bpm_min, bpm_max))
+                stratum_dsp::analyze_bpm(window, sample_rate, &config)
                     .map_err(failed)
                     .map(|result| (result.bpm, result.bpm > 0.0))
             })
@@ -282,15 +284,10 @@ pub fn detect_bpm_key_stratum(
     };
 
     let key = if request.detect_key {
-        let result = stratum_dsp::analyze_key(
-            &audio.window,
-            sample_rate,
-            // stratum's own key settings: `key_sweep` (key_reference_eval.rs)
-            // found no change to them that helps on both GiantSteps key sets.
-            stratum_config(bpm_min, bpm_max),
-        )
-        .map_err(failed)?;
-        Some(result.key.name()).filter(|name| !name.is_empty())
+        let result =
+            stratum_dsp::analyze_key(&audio.window, sample_rate, &config).map_err(failed)?;
+        // `None` when the window is too short for key detection.
+        result.key.map(|key| key.name())
     } else {
         None
     };
@@ -303,11 +300,10 @@ pub fn detect_bpm_key_stratum(
 }
 
 pub(super) fn stratum_config(bpm_min: u32, bpm_max: u32) -> stratum_dsp::AnalysisConfig {
-    stratum_dsp::AnalysisConfig {
-        min_bpm: bpm_min as f32,
-        max_bpm: bpm_max as f32,
-        ..Default::default()
-    }
+    let mut config = stratum_dsp::AnalysisConfig::default();
+    config.tempo.min_bpm = bpm_min as f32;
+    config.tempo.max_bpm = bpm_max as f32;
+    config
 }
 
 /// How much of the track the key is detected from.
@@ -1025,10 +1021,10 @@ mod tests {
                 .map(|f| (std::f32::consts::TAU * f * t).sin() * 0.15)
                 .sum::<f32>();
         }
-        let config = || stratum_config(70, 180);
-        let full = stratum_dsp::analyze_audio(&samples, sample_rate, config()).unwrap();
-        let bpm = stratum_dsp::analyze_bpm(&samples, sample_rate, config()).unwrap();
-        let key = stratum_dsp::analyze_key(&samples, sample_rate, config()).unwrap();
+        let config = stratum_config(70, 180);
+        let full = stratum_dsp::analyze_audio(&samples, sample_rate, &config).unwrap();
+        let bpm = stratum_dsp::analyze_bpm(&samples, sample_rate, &config).unwrap();
+        let key = stratum_dsp::analyze_key(&samples, sample_rate, &config).unwrap();
 
         assert!(full.bpm > 0.0, "the full analysis should find a tempo");
         assert_eq!(bpm.bpm.to_bits(), full.bpm.to_bits());
