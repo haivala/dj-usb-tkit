@@ -1566,6 +1566,25 @@ export-complete = Export complete: { $playlist } - { $count ->
 }, { $skipped } skipped [sync: { $mode }]
 export-sync-mirror = mirror
 export-sync-additive = additive
+export-sync-purge = purge
+# The confirmation before a purge export (Export playlists page). $usb: the USB's name.
+# $playlists: the playlists chosen. $others: the other playlists on the USB. $sessions: its
+# play history sessions. $tracks: its tracks no chosen playlist has. $size: their size.
+export-purge-confirm = Afterwards { $usb } holds only the { $playlists ->
+    [one] chosen playlist
+   *[other] { $playlists } chosen playlists
+}. This deletes { $others ->
+    [one] { $others } other playlist
+   *[other] { $others } other playlists
+}, { $sessions ->
+    [one] { $sessions } play history session
+   *[other] { $sessions } play history sessions
+} and { $tracks ->
+    [one] { $tracks } track
+   *[other] { $tracks } tracks
+} ({ $size }) from the USB. Tracks already on the USB aren't copied again. This can't be undone.
+# Added to export-purge-confirm when the USB has an Engine DJ library.
+export-purge-confirm-engine = The Engine DJ library starts over, without its play history.
 # The status line after the Export playlists page's export. $playlists: the playlists
 # exported. $count: their tracks. $skipped: the tracks left out. $mode: export-sync-*.
 batch-export-complete = Export complete: { $playlists ->
@@ -1638,6 +1657,7 @@ export-refused-manifest-after-prune = Export finished with errors: the stale-fil
 export-progress-preparing = USB: Preparing export
 export-progress-finalizing-export-metadata = USB: Finalizing export metadata
 export-progress-writing-engine-dj-library = USB: Writing Engine DJ library
+export-progress-purging = USB: Deleting files nothing uses any more
 export-progress-waiting-for-writes = USB: Waiting for files to finish writing
 # $file: the track's file name. Here and below.
 export-progress-copying = USB: Copying { $file }
@@ -2446,6 +2466,11 @@ ui-export-playlists-force-order-needs-all = Select all playlists to use it
 ui-export-playlists-force-order-hint = The playlists go on top of the USB's list in this order. Without it, playlists already on the USB keep their place and new ones go on top.
 ui-export-playlists-force-track-order = Use the app's track order in playlists already on the USB
 ui-export-playlists-all-warning = Exporting every playlist can take a long time.
+ui-export-playlists-purge = Purge: leave only these playlists on the USB
+ui-export-playlists-purge-hint = Other playlists, play history and tracks nothing chosen uses are deleted. Tracks already on the USB aren't copied again.
+# The confirmation dialog before a purge export (its text: export-purge-confirm).
+ui-export-playlists-purge-confirm-title = Purge the USB?
+ui-export-playlists-purge-confirm = Purge and export
 # The export button. $count: the chosen playlists.
 ui-export-playlists-run = { $count ->
     [one] Export { $count } playlist

@@ -110,6 +110,10 @@
     "ui-export-playlists-force-order-needs-all": "Select all playlists to use it",
     "ui-export-playlists-force-track-order": "Use the app's track order in playlists already on the USB",
     "ui-export-playlists-load-failed": "Could not load the playlists to export: {error}",
+    "ui-export-playlists-purge": "Purge: leave only these playlists on the USB",
+    "ui-export-playlists-purge-confirm": "Purge and export",
+    "ui-export-playlists-purge-confirm-title": "Purge the USB?",
+    "ui-export-playlists-purge-hint": "Other playlists, play history and tracks nothing chosen uses are deleted. Tracks already on the USB aren't copied again.",
     "ui-export-playlists-run": {
       "one": "Export {count} playlist",
       "other": "Export {count} playlists"

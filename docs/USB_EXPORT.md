@@ -71,6 +71,20 @@ the app's order. In additive mode, "Use the app's track order" also reorders the
 playlists already on the USB. Without these, playlists already on the USB keep their place and
 their track order, new playlists go on top and new tracks at the end.
 
+#### Purge
+
+"Purge: leave only these playlists on the USB" makes the export leave the USB holding only the
+chosen playlists. Everything else is deleted: the other playlists, the play history (the
+players' and Engine DJ's), and every track, analysis file and artwork none of the chosen
+playlists use, including copies another app (such as rekordbox) wrote of tracks the chosen
+playlists also have. A track already on the USB is matched first and kept where it is, so it is
+not copied again. The USB keeps its name, its background color and its player menu. Before
+anything is written, a confirmation says how many playlists, history sessions and tracks the
+purge deletes and how much space that frees; that space counts toward whether the export fits.
+The databases are backed up first as for every export. Files outside the USB's `Contents`,
+`PIONEER/USBANLZ` and `PIONEER/Artwork` folders and the Engine DJ library are never touched, and
+neither is a library source folder on the USB: its music stays.
+
 #### Folders
 
 A playlist in app folders is exported into the same folders on the USB, in the PDB and the eDB

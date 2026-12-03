@@ -423,6 +423,40 @@ pub fn ensure_aux_dbs(dir: &Path, m_db_uuid: &str) -> BackendResult<()> {
     Ok(())
 }
 
+/// Delete the library (`m.db`) and the player's play history (`hm.db`), with
+/// their `OverviewData/<uuid>` folders: the next write starts a new library
+/// with no tracks marked played and an empty history. What a purge export
+/// leaves. Returns whether there was anything to delete.
+pub fn remove_library_and_history(dir: &Path) -> BackendResult<bool> {
+    let mut removed = false;
+    for name in ["m.db", "hm.db"] {
+        let path = dir.join(name);
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(uuid) = db_uuid(&path) {
+            let overview = dir.join(ENGINE_OVERVIEW_DIR).join(uuid);
+            if overview.is_dir() {
+                std::fs::remove_dir_all(&overview)?;
+            }
+        }
+        remove_db_files(&path)?;
+        removed = true;
+    }
+    Ok(removed)
+}
+
+/// A database's `Information.uuid`, whatever its schema version.
+fn db_uuid(path: &Path) -> Option<String> {
+    let conn =
+        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.query_row("SELECT uuid FROM Information LIMIT 1", [], |row| {
+        row.get::<_, String>(0)
+    })
+    .ok()
+    .filter(|uuid| !uuid.is_empty() && !uuid.contains(['/', '\\', '.']))
+}
+
 fn compatible_db_uuid(path: &Path) -> Option<String> {
     if !path.is_file() {
         return None;

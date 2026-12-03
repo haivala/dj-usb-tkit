@@ -307,6 +307,10 @@ pub struct GetPlaylistExportSpaceRequest {
 pub struct GetPlaylistsExportSpaceRequest {
     pub playlist_ids: Vec<String>,
     pub usb_root: String,
+    /// The export purges the stick (`ExportPlaylistsToUsbRequest::purge`): what it
+    /// deletes counts as free space, and the answer carries the confirmation text.
+    #[serde(default)]
+    pub purge: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -345,6 +349,10 @@ pub struct PlaylistExportSpace {
     /// The notice says the export is blocked (a track is refused).
     #[serde(default)]
     pub format_notice_blocks: bool,
+    /// For a purge export: what it deletes, for the confirmation before it
+    /// runs. `None` otherwise.
+    #[serde(default)]
+    pub purge_confirm_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

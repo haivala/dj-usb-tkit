@@ -107,6 +107,11 @@ pub struct ExportPlaylistsToUsbRequest {
     /// even in additive mode.
     #[serde(default)]
     pub force_track_order: bool,
+    /// After the export the stick holds only these playlists: the other playlists, the
+    /// play history (the Engine DJ one too) and every track and file nothing chosen uses
+    /// are deleted. Tracks already on the stick are kept, not copied again.
+    #[serde(default)]
+    pub purge: bool,
     #[serde(default)]
     pub options: Option<ExportToUsbOptions>,
 }

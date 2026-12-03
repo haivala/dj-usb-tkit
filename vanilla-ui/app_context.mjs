@@ -121,7 +121,7 @@ export function createAppContext(env) {
   bindActions(usbEngineLibrary, "applyUsbEngineLibrary renderUsbEngineLibrary writeUsbEngineLibrary");
   bindActions(exportPlaylists, `openExportPlaylistsPage renderExportPlaylistsControls selectExportPlaylists
     toggleExportPlaylist clickExportPlaylistRow runExportPlaylists refreshExportPlaylistsPage
-    analyzeExportPlaylistsMissing`);
+    analyzeExportPlaylistsMissing refreshExportPlaylistsSpace`);
   bindActions(trackTable, "buildTrackTableRow renderEmptyTrackTable finishTrackRows");
   bindActions(trackDetail, "openTrackDetail");
   bindActions(trackColumns, "applyTrackColumns renderTrackColumnsButtons");

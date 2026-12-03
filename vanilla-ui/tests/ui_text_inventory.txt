@@ -24,7 +24,7 @@ ignore	app_context.mjs:101	"normalizeTrack applyLibrarySources\n    refreshLibra
 ignore	app_context.mjs:108	"applyPlaylistUsbExportStatus\n    clearUsbDiagnostics hideUsbDiagnostics loadUsbRootFromStorage usbContentChanged\n    pickSourceFolders\n    validateAndSetUsbRoot renameDrive\n    removeUsbPlaylist refreshUsb ensureUsbListLoaded openUsbPlaylistRow openHistoryRow\n    runUsbDiagnostics checkUsbFiles repairUsb exportHistoryTracklist\n    handleUsbPlayerMenuListClick renderUsbPlayerMenuEditor\n    syncUsbPlayerMenuEditorControls loadUsbPlayerMenuConfig addUsbPlayerMenuItems\n    loadUsbBackgroundColor renderUsbBackgroundColor setUsbBackgroundColor\n    removeUsbPlayerMenuItems moveUsbPlayerMenuItems exportPlaylistToUsb\n    initializeUsb pickUsbFolder hydrateUsbTrackMetadata loadUsbDevices\n    pruneUsbDevice updateUsbRootText"
 ignore	app_context.mjs:120	"applyUsbAudioFormats renderUsbAudioFormats"
 ignore	app_context.mjs:121	"applyUsbEngineLibrary renderUsbEngineLibrary writeUsbEngineLibrary"
-ignore	app_context.mjs:122	"openExportPlaylistsPage renderExportPlaylistsControls selectExportPlaylists\n    toggleExportPlaylist clickExportPlaylistRow runExportPlaylists refreshExportPlaylistsPage\n    analyzeExportPlaylistsMissing"
+ignore	app_context.mjs:122	"openExportPlaylistsPage renderExportPlaylistsControls selectExportPlaylists\n    toggleExportPlaylist clickExportPlaylistRow runExportPlaylists refreshExportPlaylistsPage\n    analyzeExportPlaylistsMissing refreshExportPlaylistsSpace"
 ignore	app_context.mjs:125	"buildTrackTableRow renderEmptyTrackTable finishTrackRows"
 ignore	app_context.mjs:127	"applyTrackColumns renderTrackColumnsButtons"
 ignore	components/event-log/actions.mjs:145	".event-log-message"

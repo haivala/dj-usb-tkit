@@ -288,6 +288,7 @@ fn main() {
             playlist_ids,
             force_playlist_order: true,
             force_track_order: false,
+            purge: false,
             options: None,
         },
         |_, _, _| {},

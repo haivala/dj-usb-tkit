@@ -35,10 +35,10 @@ use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
 use crate::models::{
     BatchExportFolderRow, BatchExportFolderStatus, BatchExportOverviewData, BatchExportRow,
-    BatchExportStatus, ExportPlaylistsToUsbData,
-    ExportPlaylistsToUsbRequest, ExportToUsbData, ExportToUsbOptions, ExportToUsbRequest,
-    GetPlaylistExportSpaceData, GetPlaylistExportSpaceRequest, GetPlaylistsExportSpaceRequest,
-    Playlist, PlaylistExportSpace, PlaylistUsbExportStatus, WarningEntry,
+    BatchExportStatus, ExportPlaylistsToUsbData, ExportPlaylistsToUsbRequest, ExportToUsbData,
+    ExportToUsbOptions, ExportToUsbRequest, GetPlaylistExportSpaceData,
+    GetPlaylistExportSpaceRequest, GetPlaylistsExportSpaceRequest, Playlist, PlaylistExportSpace,
+    PlaylistUsbExportStatus, WarningEntry,
 };
 use crate::service::usb::root::{can_write_file_at, resolve_usb_root, resolve_usb_side_path};
 use crate::service::usb::stick_files::{
@@ -689,6 +689,8 @@ struct ExportLayout {
     /// The playlists' entries become the app's tracks in the app's order,
     /// even in additive mode.
     force_track_order: bool,
+    /// Afterwards the stick holds only these playlists (see `export_purge`).
+    purge: bool,
 }
 
 impl ExportLayout {
@@ -696,6 +698,7 @@ impl ExportLayout {
     const SINGLE: Self = Self {
         placement: PlaylistPlacement::MoveToFront,
         force_track_order: false,
+        purge: false,
     };
 }
 
@@ -829,8 +832,11 @@ fn ensure_usb_has_space_for_export(
     playlist: &ExportPlaylistData,
     options: &ExportToUsbOptions,
     on_usb: &UsbTrackSizes,
+    freed: u64,
 ) -> BackendResult<()> {
-    let Some(available) = usb_mount_available_bytes(usb_root) else {
+    let Some(available) =
+        usb_mount_available_bytes(usb_root).map(|free| free.saturating_add(freed))
+    else {
         return Ok(());
     };
     let estimate = estimate_export_new_bytes(usb_root, media_root, playlist, options, on_usb);
@@ -1005,6 +1011,11 @@ impl UsbPlaylistNames {
                     "{path} / {name}"
                 ))),
         }
+    }
+
+    /// How many playlists the USB holds, one per folder path.
+    pub(crate) fn len(&self) -> usize {
+        self.paths.len()
     }
 }
 
@@ -1241,6 +1252,7 @@ impl BackendService {
                 self.playlists_export_space(
                     std::slice::from_ref(&req.playlist_id),
                     Path::new(usb_root),
+                    false,
                 )
             })
             .and_then(Result::ok);
@@ -1255,7 +1267,7 @@ impl BackendService {
     ) -> BackendResult<GetPlaylistExportSpaceData> {
         let usb_root = req.usb_root.trim();
         let export_space = (!usb_root.is_empty() && !req.playlist_ids.is_empty())
-            .then(|| self.playlists_export_space(&req.playlist_ids, Path::new(usb_root)))
+            .then(|| self.playlists_export_space(&req.playlist_ids, Path::new(usb_root), req.purge))
             .and_then(Result::ok);
         Ok(GetPlaylistExportSpaceData { export_space })
     }
@@ -1419,11 +1431,13 @@ impl BackendService {
 
     /// The playlist heading's export estimate (see `estimate_playlist_copy`)
     /// against the USB's free space, and its tracks in formats the USB's
-    /// USB audio formats don't allow.
+    /// USB audio formats don't allow. With `purge`, what the purge deletes
+    /// counts as free space, and the answer carries its confirmation.
     pub(crate) fn playlists_export_space(
         &self,
         playlist_ids: &[String],
         usb_root: &Path,
+        purge: bool,
     ) -> BackendResult<PlaylistExportSpace> {
         let loaded = playlist_ids
             .iter()
@@ -1453,9 +1467,22 @@ impl BackendService {
         }
         let on_usb = self.usb_track_sizes(usb_root)?;
         let estimate = estimate_playlist_copy(usb_root, &playlist, &on_usb);
+        let purge = if purge {
+            let playlists = self.list_playlists()?.items;
+            let chosen = playlists
+                .iter()
+                .filter(|item| playlist_ids.contains(&item.id))
+                .collect::<Vec<_>>();
+            let summary = self.purge_summary(usb_root, &chosen, &playlist.tracks)?;
+            Some((chosen.len(), summary))
+        } else {
+            None
+        };
         let available_bytes = usb_mount_available_bytes(usb_root);
-        let fits = available_bytes
-            .is_none_or(|available| export_space_shortfall(estimate.bytes, available).is_none());
+        let freed = purge.as_ref().map_or(0, |(_, summary)| summary.bytes);
+        let fits = available_bytes.is_none_or(|available| {
+            export_space_shortfall(estimate.bytes, available.saturating_add(freed)).is_none()
+        });
         let (format_notice, format_notice_blocks) = format_notice(&convert, &refused);
         let mut summary_text = export_space_text(
             estimate.tracks,
@@ -1482,6 +1509,14 @@ impl BackendService {
             summary_text,
             format_notice,
             format_notice_blocks,
+            purge_confirm_text: purge.map(|(chosen, summary)| {
+                super::export_purge::purge_confirm_text(
+                    usb_root,
+                    &usb_drive_label(&usb_root.to_string_lossy()).unwrap_or_default(),
+                    chosen,
+                    &summary,
+                )
+            }),
         })
     }
 
@@ -1650,6 +1685,7 @@ impl BackendService {
                 PlaylistPlacement::KeepExisting
             },
             force_track_order: req.force_track_order,
+            purge: req.purge,
         };
         let run = self.run_export(
             &usb_write_guard,
@@ -1666,7 +1702,11 @@ impl BackendService {
             run.playlists.len(),
             exported_tracks,
             skipped_tracks,
-            export_sync_mode_text(&options),
+            if req.purge {
+                tr::export_sync_purge()
+            } else {
+                export_sync_mode_text(&options)
+            },
         )
         .render();
         Ok(ExportPlaylistsToUsbData {
@@ -1797,12 +1837,30 @@ impl BackendService {
             // A USB without a PDB yet holds no tracks.
             let on_usb = self.usb_track_sizes(&usb_root).unwrap_or_default();
             let all_tracks = merged_export_playlist(runs.iter().map(|run| &run.playlist));
+            // What a purge deletes is room for the export.
+            let freed = if layout.purge {
+                let facts = UsbTrackFacts::read(
+                    crate::service::usb::cache::parse_staged_pdb(&usb_root)
+                        .ok()
+                        .as_ref(),
+                    open_edb_from_usb_root(&usb_root, &mut Vec::new()).as_ref(),
+                );
+                let sources = super::export_purge::SourceFoldersOnStick::read(
+                    &*self.db.connect()?,
+                    &usb_root,
+                )?;
+                super::export_purge::tracks_purged(&usb_root, &facts, &all_tracks.tracks, &sources)
+                    .1
+            } else {
+                0
+            };
             ensure_usb_has_space_for_export(
                 &usb_root,
                 &media_root,
                 &all_tracks,
                 &options,
                 &on_usb,
+                freed,
             )?;
         }
         let local_conn = self.db.connect()?;
@@ -2285,6 +2343,9 @@ impl BackendService {
             // whatever the last backup recorded.
             let backup = match (options.backup_before_export, options.prune_stale) {
                 (false, _) => staging::SessionBackup::None,
+                (true, _) if layout.purge => staging::SessionBackup::CountingPlaylists {
+                    reason: "Before export (purge)",
+                },
                 (true, true) => staging::SessionBackup::CountingPlaylists {
                     reason: "Before export (mirror)",
                 },
@@ -2298,8 +2359,11 @@ impl BackendService {
                 backup,
                 &mut warnings,
             ));
-            // A stick with only one database gets the other first, so the
-            // export lands in both.
+            // A purge writes into empty databases; a stick with only one
+            // database gets the other first, so the export lands in both.
+            if layout.purge {
+                super::export_purge::start_from_empty_databases(session, &mut warnings)?;
+            }
             if let Some(rebuilt) = super::repair::rebuild_missing_database(session)? {
                 logging::debug(
                     "export",
@@ -2429,7 +2493,8 @@ impl BackendService {
                     .into_iter()
                     .chain(previous_owned.intersection(&referenced).cloned())
                     .collect::<HashSet<_>>();
-                if options.prune_stale {
+                // A purge deletes every file nothing uses after the commit.
+                if options.prune_stale && !layout.purge {
                     let stale = previous_owned
                         .difference(&current_owned)
                         .filter(|path| !referenced_by_export.contains(*path))
@@ -2475,6 +2540,21 @@ impl BackendService {
                     validate_export_manifest_after_prune(&usb_root, &run.manifest)?;
                 }
             }
+            if layout.purge {
+                on_progress(
+                    total_steps,
+                    total_steps,
+                    &tr::export_progress_purging().render(),
+                );
+                let manifests = runs.iter().map(|run| &run.manifest).collect::<Vec<_>>();
+                let sources =
+                    super::export_purge::SourceFoldersOnStick::read(&local_conn, &usb_root)?;
+                super::export_purge::delete_unused_files(&usb_root, &manifests, &sources)?;
+                for run in &runs {
+                    validate_export_manifest_after_prune(&usb_root, &run.manifest)?;
+                }
+                super::export_purge::forget_engine_history(&usb_root)?;
+            }
             // After the prune, which can still drop PDB rows.
             if super::usb::identity::read_usb_engine_library(&usb_root) {
                 on_progress(
@@ -2494,6 +2574,9 @@ impl BackendService {
             }
             for run in &runs {
                 self.record_playlist_export(&local_conn, &usb_root, run)?;
+            }
+            if layout.purge {
+                self.forget_purged_owned_files(&usb_root, playlist_ids)?;
             }
         }
 
@@ -4817,12 +4900,18 @@ mod tests {
         use crate::models::BatchExportStatus::{New, OnStick, OnStickChanged};
         use crate::service::export::batch_export_folder_status;
         assert_eq!(batch_export_folder_status([New, New]), Folder::New);
-        assert_eq!(batch_export_folder_status([OnStick, OnStick]), Folder::OnStick);
+        assert_eq!(
+            batch_export_folder_status([OnStick, OnStick]),
+            Folder::OnStick
+        );
         assert_eq!(
             batch_export_folder_status([OnStick, OnStickChanged]),
             Folder::OnStickChanged
         );
-        assert_eq!(batch_export_folder_status([OnStickChanged, New]), Folder::Partly);
+        assert_eq!(
+            batch_export_folder_status([OnStickChanged, New]),
+            Folder::Partly
+        );
         assert_eq!(batch_export_folder_status([OnStick, New]), Folder::Partly);
     }
 

@@ -1188,6 +1188,21 @@ export-complete = Export terminé : { $playlist } - { $count ->
 }, { $skipped } ignoré(s) [synchro : { $mode }]
 export-sync-mirror = miroir
 export-sync-additive = additif
+export-sync-purge = purge
+export-purge-confirm = Ensuite, { $usb } ne contient plus que { $playlists ->
+    [one] la playlist choisie
+   *[other] les { $playlists } playlists choisies
+}. Cela supprime de la clé { $others ->
+    [one] { $others } autre playlist
+   *[other] { $others } autres playlists
+}, { $sessions ->
+    [one] { $sessions } session d'historique
+   *[other] { $sessions } sessions d'historique
+} et { $tracks ->
+    [one] { $tracks } morceau
+   *[other] { $tracks } morceaux
+} ({ $size }). Les morceaux déjà sur la clé ne sont pas recopiés. C'est irréversible.
+export-purge-confirm-engine = La bibliothèque Engine DJ repart de zéro, sans son historique.
 batch-export-complete = Export terminé : { $playlists ->
     [one] { $playlists } playlist
    *[other] { $playlists } playlists
@@ -1822,6 +1837,10 @@ ui-export-playlists-force-order-needs-all = Sélectionnez toutes les playlists p
 ui-export-playlists-force-order-hint = Les playlists vont en tête de la liste de la clé USB, dans cet ordre. Sans cette option, les playlists déjà sur la clé gardent leur place et les nouvelles vont en tête.
 ui-export-playlists-force-track-order = Utiliser l'ordre des morceaux de l'application dans les playlists déjà sur la clé
 ui-export-playlists-all-warning = Exporter toutes les playlists peut prendre longtemps.
+ui-export-playlists-purge = Purger : ne garder que ces playlists sur la clé
+ui-export-playlists-purge-hint = Les autres playlists, l'historique et les morceaux qu'aucune playlist choisie n'utilise sont supprimés. Les morceaux déjà sur la clé ne sont pas recopiés.
+ui-export-playlists-purge-confirm-title = Purger la clé USB ?
+ui-export-playlists-purge-confirm = Purger et exporter
 ui-export-playlists-run = { $count ->
     [one] Exporter { $count } playlist
    *[other] Exporter { $count } playlists

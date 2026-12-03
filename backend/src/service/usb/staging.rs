@@ -1137,6 +1137,24 @@ pub struct UsbWriteSession<'s> {
     done: bool,
 }
 
+/// Writes an empty `kind` at `path`, as `initialize_usb` makes it:
+/// `created_date` is the day the stick was made.
+fn write_fresh_database(kind: DbKind, path: &Path, created_date: &str) -> BackendResult<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match kind {
+        DbKind::Pdb => std::fs::write(
+            path,
+            crate::service::usb::initialize::build_fullshape_pdb_bytes(created_date),
+        )?,
+        DbKind::Edb => {
+            crate::service::usb::initialize::initialize_fullshape_edb(path, created_date)?
+        }
+    }
+    Ok(())
+}
+
 fn kind_index(kind: DbKind) -> usize {
     match kind {
         DbKind::Pdb => 0,
@@ -1386,21 +1404,32 @@ impl<'s> UsbWriteSession<'s> {
         }
         let path = restage_from_usb(&self.usb_root, kind)?;
         self.touch(kind)?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        match kind {
-            DbKind::Pdb => {
-                std::fs::write(
-                    &path,
-                    crate::service::usb::initialize::build_fullshape_pdb_bytes(created_date),
-                )?;
-            }
-            DbKind::Edb => {
-                crate::service::usb::initialize::initialize_fullshape_edb(&path, created_date)?
-            }
-        }
+        write_fresh_database(kind, &path, created_date)?;
         Ok(path)
+    }
+
+    /// Replaces `kind`, which the stick has, with an empty one shaped as
+    /// [`Self::create_database`] makes it: a purge export starts from these.
+    /// Dropped without a commit, the session puts the stick's own back.
+    pub(crate) fn recreate_database(
+        &mut self,
+        kind: DbKind,
+        created_date: &str,
+    ) -> BackendResult<()> {
+        if kind == DbKind::Edb {
+            self.close_edb()?;
+        }
+        self.touch(kind)?;
+        let path = staged_path(&self.usb_root, kind, false)?;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut file = path.as_os_str().to_owned();
+            file.push(suffix);
+            match std::fs::remove_file(PathBuf::from(file)) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
+                _ => {}
+            }
+        }
+        write_fresh_database(kind, &path, created_date)
     }
 
     /// Drops `kind`, which [`Self::create_database`] created, again: a failed

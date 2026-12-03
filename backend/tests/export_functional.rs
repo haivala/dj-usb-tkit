@@ -7741,6 +7741,7 @@ fn export_batch(
             playlist_ids,
             force_playlist_order,
             force_track_order,
+            purge: false,
             options: additive_options(),
         },
         |_, _, _| {},
@@ -8101,6 +8102,7 @@ fn batch_export_overview_shows_each_playlists_place_and_state_on_the_stick() {
         .get_playlists_export_space(backend::models::GetPlaylistsExportSpaceRequest {
             playlist_ids: vec![ids["Batch B"].clone(), ids["Batch C"].clone()],
             usb_root: usb.to_string_lossy().to_string(),
+            purge: false,
         })
         .data
         .expect("space data")
@@ -8241,6 +8243,296 @@ fn usb_playlists_with_tracks(backend: &BackendCommands, usb: &Path) -> Vec<(Stri
             (name, files)
         })
         .collect()
+}
+
+/// A purge export leaves only the chosen playlists on the stick: the other
+/// playlists, the play history (the Engine DJ one too) and every file
+/// nothing chosen uses go, while a track already there is reused in place,
+/// not copied again. The stick's background color, player menu and settings
+/// (name, audio formats, Engine DJ library) stay, and so does a library
+/// source folder on the stick.
+#[test]
+fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
+    let root = tempdir().expect("temp root");
+    let usb = root.path().join("usb");
+    let usb_root = Some(usb.to_string_lossy().to_string());
+    let (backend, ids, track_ids) = batch_export_setup(
+        root.path(),
+        &usb,
+        &[("Keep", &["One", "Two"]), ("Drop", &["Two", "Three"])],
+    );
+    let engine = backend.set_usb_engine_library(backend::models::SetUsbEngineLibraryRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+        enabled: true,
+    });
+    assert!(engine.ok, "{engine:?}");
+    let exported = export_batch(
+        &backend,
+        &usb,
+        vec![ids["Keep"].clone(), ids["Drop"].clone()],
+        false,
+        false,
+    );
+    assert!(exported.ok, "export failed: {exported:?}");
+
+    // What the stick has before the purge: a color and a menu set in the app,
+    // a play history (PDB and Engine DJ) and a stray file in Contents.
+    let colored = backend.set_usb_background_color(backend::models::SetUsbBackgroundColorRequest {
+        usb_root: usb_root.clone(),
+        color: 5,
+    });
+    assert!(colored.ok, "{colored:?}");
+    let menu = || {
+        backend
+            .get_usb_player_menu_config(backend::models::GetUsbPlayerMenuConfigRequest {
+                usb_root: usb_root.clone(),
+            })
+            .data
+            .expect("menu config")
+            .current_items
+    };
+    let removable = menu()
+        .into_iter()
+        .find(|item| item.removable)
+        .expect("a menu item to hide");
+    let edited =
+        backend.update_usb_player_menu_config(backend::models::UpdateUsbPlayerMenuConfigRequest {
+            usb_root: usb_root.clone(),
+            action: backend::models::UsbPlayerMenuEdit::Remove,
+            kind: removable.kind,
+        });
+    assert!(edited.ok, "{edited:?}");
+    let menu_before: Vec<u32> = menu().iter().map(|item| item.kind).collect();
+    let named = backend.set_usb_device_name(backend::models::SetUsbDeviceNameRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+        name: "Purge Stick".to_string(),
+    });
+    assert!(named.ok, "{named:?}");
+    // The stick's settings as the USB page shows them: name, audio formats
+    // in their order with their ticks, Engine DJ library.
+    let settings = || {
+        let selected = backend
+            .select_usb(SelectUsbRequest {
+                path: usb.to_string_lossy().to_string(),
+            })
+            .data
+            .expect("select data")
+            .data;
+        (
+            selected.device_name.and_then(|name| name.name),
+            selected
+                .audio_formats
+                .expect("audio formats")
+                .formats
+                .into_iter()
+                .map(|item| (item.format, item.allowed))
+                .collect::<Vec<_>>(),
+            selected.engine_library.map(|engine| engine.enabled),
+        )
+    };
+    let mut formats = backend
+        .select_usb(SelectUsbRequest {
+            path: usb.to_string_lossy().to_string(),
+        })
+        .data
+        .expect("select data")
+        .data
+        .audio_formats
+        .expect("audio formats")
+        .formats;
+    formats.reverse();
+    for item in &mut formats {
+        item.allowed = item.format != "aac";
+    }
+    let set = backend.set_usb_audio_formats(backend::models::SetUsbAudioFormatsRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+        formats,
+    });
+    assert!(set.ok, "{set:?}");
+    let settings_before = settings();
+    assert_eq!(settings_before.0.as_deref(), Some("Purge Stick"));
+    assert_eq!(settings_before.2, Some(true));
+    assert!(
+        settings_before.1.contains(&("aac".to_string(), false)),
+        "{:?}",
+        settings_before.1
+    );
+
+    let pdb_path = common::pdb_path(&usb);
+    let parsed = parse_pdb(&pdb_path).expect("parse PDB");
+    let track_path = |title: &str| {
+        parsed
+            .tracks
+            .iter()
+            .find(|t| t.track_file_path.contains(title))
+            .unwrap_or_else(|| panic!("{title} on the stick"))
+            .track_file_path
+            .clone()
+    };
+    let (one, three) = (track_path("One"), track_path("Three"));
+    let three_id = parsed
+        .tracks
+        .iter()
+        .find(|t| t.track_file_path == three)
+        .expect("Three")
+        .id;
+    common::append_history_to_pdb(&pdb_path, 1, &[three_id]);
+    let engine_dir = usb.join("Engine Library").join("Database2");
+    rusqlite::Connection::open(engine_dir.join("hm.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO Historylist (sessionId, title, startTime, timezone, isDeleted)
+             VALUES (1, 'set', 1, 'UTC', 0)",
+            [],
+        )
+        .unwrap();
+    let stray = usb.join("Contents").join("Elsewhere").join("stray.mp3");
+    fs::create_dir_all(stray.parent().unwrap()).unwrap();
+    fs::write(&stray, b"not in either database").unwrap();
+    // The library's music, kept on the stick: a source folder of its own.
+    let library = usb.join("Contents").join("Library");
+    fs::create_dir_all(&library).unwrap();
+    copy_audio_fixture(
+        &library,
+        "formats/track_format_wav.wav",
+        "Own Artist - Own.wav",
+    );
+    let added = backend.add_source_folders(backend::models::AddSourceFoldersRequest {
+        paths: vec![library.to_string_lossy().to_string()],
+    });
+    assert!(added.ok, "{added:?}");
+    // Adding a folder scans the library again.
+    seed_tracks_as_analyzed(
+        &root.path().join("data"),
+        &track_ids.values().cloned().collect::<Vec<_>>(),
+    );
+    let on_stick = |path: &str| usb.join(path.trim_start_matches('/'));
+    let one_modified = fs::metadata(on_stick(&one)).unwrap().modified().unwrap();
+
+    // The confirmation says what goes, and the space check counts it as room.
+    let space = backend
+        .get_playlists_export_space(backend::models::GetPlaylistsExportSpaceRequest {
+            playlist_ids: vec![ids["Keep"].clone()],
+            usb_root: usb.to_string_lossy().to_string(),
+            purge: true,
+        })
+        .data
+        .expect("space data")
+        .export_space
+        .expect("export space");
+    let confirm = space.purge_confirm_text.expect("purge confirmation");
+    for part in [
+        "holds only the chosen playlist.",
+        "1 other playlist,",
+        "1 play history session",
+        "1 track (",
+        "The Engine DJ library starts over",
+    ] {
+        assert!(confirm.contains(part), "{part:?} in {confirm:?}");
+    }
+
+    let purged = backend.export_playlists_to_usb_with_progress(
+        backend::models::ExportPlaylistsToUsbRequest {
+            usb_root: usb_root.clone(),
+            playlist_ids: vec![ids["Keep"].clone()],
+            force_playlist_order: false,
+            force_track_order: false,
+            purge: true,
+            options: additive_options(),
+        },
+        |_, _, _| {},
+    );
+    assert!(purged.ok, "purge export failed: {purged:?}");
+    let status = purged.data.expect("purge data").data.status_text;
+    assert!(status.contains("[sync: purge]"), "{status}");
+
+    assert_eq!(usb_playlist_names_in_order(&backend, &usb), ["Keep"]);
+    let parsed = parse_pdb(&pdb_path).expect("parse PDB after purge");
+    assert!(
+        parsed
+            .history_playlists
+            .iter()
+            .all(|row| !row.name.starts_with("HISTORY")),
+        "no play history left: {:?}",
+        parsed.history_playlists
+    );
+    let mut paths: Vec<_> = parsed
+        .tracks
+        .iter()
+        .map(|t| t.track_file_path.clone())
+        .collect();
+    paths.sort();
+    assert_eq!(paths.len(), 2, "One and Two only: {paths:?}");
+    assert!(paths.contains(&one));
+    assert_eq!(
+        fs::metadata(on_stick(&one)).unwrap().modified().unwrap(),
+        one_modified,
+        "a track already on the stick isn't copied again"
+    );
+    assert!(!on_stick(&three).exists(), "Three's file is deleted");
+    assert!(!stray.exists(), "a file neither database knows is deleted");
+    assert!(!stray.parent().unwrap().exists(), "its emptied folder too");
+    assert!(
+        library.join("Own Artist - Own.wav").exists(),
+        "a source folder's music stays"
+    );
+    let audio: Vec<_> = WalkDir::new(usb.join("Contents"))
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file() && !e.path().starts_with(&library))
+        .collect();
+    assert_eq!(audio.len(), 2, "{audio:?}");
+
+    let color = backend
+        .get_usb_background_color(backend::models::GetUsbBackgroundColorRequest {
+            usb_root: usb_root.clone(),
+        })
+        .data
+        .expect("color");
+    assert_eq!((color.pdb_color, color.edb_color), (Some(5), Some(5)));
+    assert_eq!(
+        menu().iter().map(|item| item.kind).collect::<Vec<_>>(),
+        menu_before
+    );
+    assert_eq!(settings(), settings_before);
+    let device_name: String = common::open_edb(&common::edb_path(&usb))
+        .query_row("SELECT deviceName FROM property", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        device_name, "Purge Stick",
+        "rekordbox shows the stick's name"
+    );
+
+    let history_rows: i64 = rusqlite::Connection::open(engine_dir.join("hm.db"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM Historylist", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(history_rows, 0, "the Engine DJ history is gone");
+    let engine_playlists: Vec<String> = rusqlite::Connection::open(engine_dir.join("m.db"))
+        .unwrap()
+        .prepare("SELECT title FROM Playlist")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(engine_playlists, ["Keep"]);
+
+    // Nothing left for the checks to find but the source folder's music,
+    // which is in no USB playlist.
+    let checked = backend
+        .check_usb_files(backend::models::CheckUsbFilesRequest {
+            usb_root: usb_root.clone(),
+        })
+        .data
+        .expect("check files");
+    let fixes: Vec<_> = checked.found_fixes.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(
+        fixes,
+        ["add_unindexed_audio_playlist"],
+        "{:?}",
+        checked.found_fixes
+    );
 }
 
 #[test]

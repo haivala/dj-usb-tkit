@@ -85,6 +85,7 @@ use damaged_tracks::*;
 use history::*;
 use overview::*;
 pub(crate) use pdb_fixes::*;
+pub(crate) use player_menu::{shown_player_menu_kinds, write_player_menu_kinds_in};
 use rebuild_tracks::*;
 pub(crate) use strict_parity::*;
 

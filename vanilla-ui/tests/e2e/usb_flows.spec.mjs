@@ -2500,7 +2500,12 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
         });
       }
       if (command === "get_playlists_export_space") {
-        return backend.ok({ exportSpace: { summaryText: `${payload.request.playlistIds.length} playlists to copy`, fits: true } });
+        const { playlistIds, purge } = payload.request;
+        return backend.ok({ exportSpace: {
+          summaryText: `${playlistIds.length} playlists to copy`,
+          fits: true,
+          purgeConfirmText: purge ? `mock purge keeps ${playlistIds.length}` : null
+        } });
       }
       if (command === "export_playlists_to_usb") {
         window.__batchExports.push(payload.request);
@@ -2600,8 +2605,29 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
     playlistIds: ["pl-a", "pl-b", "pl-c"],
     forcePlaylistOrder: true,
     forceTrackOrder: false,
+    purge: false,
   });
   // The page reads the stick again and starts over with everything chosen.
   await expect(forceOrder).not.toBeChecked();
   await expect(run).toHaveText("Export 3 playlists to TEST STICK");
+
+  // Purge asks first, with the backend's text of what it deletes; Cancel
+  // exports nothing.
+  const purge = page.locator("#exportPlaylistsPurge");
+  await expect(purge).not.toBeChecked();
+  await purge.check();
+  await run.click();
+  await expect(page.locator("#confirmTitle")).toHaveText("Purge the USB?");
+  await expect(page.locator("#confirmMessage")).toHaveText("mock purge keeps 3");
+  await expect(page.locator("#confirmOkBtn")).toHaveText("Purge and export");
+  await page.locator("#confirmCancelBtn").click();
+  expect(await page.evaluate(() => window.__batchExports.length)).toBe(1);
+  await run.click();
+  await page.locator("#confirmOkBtn").click();
+  await expect.poll(() => page.evaluate(() => window.__batchExports.length)).toBe(2);
+  expect((await page.evaluate(() => window.__batchExports))[1]).toMatchObject({
+    playlistIds: ["pl-a", "pl-b", "pl-c"],
+    purge: true,
+  });
+  await expect(purge).not.toBeChecked();
 });

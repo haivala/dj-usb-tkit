@@ -110,6 +110,10 @@
     "ui-export-playlists-force-order-needs-all": "[Šééļééçţ ááļļ þļááýļîîšţš ţöö ûûšéé îîţ]",
     "ui-export-playlists-force-track-order": "[ÛÛšéé ţĥéé ááþþ'š ţŕááçķ ööŕðééŕ îîñ þļááýļîîšţš ááļŕééááðý ööñ ţĥéé ÛÛŠƁ]",
     "ui-export-playlists-load-failed": "[Çööûûļð ñööţ ļööááð ţĥéé þļááýļîîšţš ţöö ééẋþööŕţ: {error}]",
+    "ui-export-playlists-purge": "[Þûûŕĝéé: ļééááṽéé ööñļý ţĥééšéé þļááýļîîšţš ööñ ţĥéé ÛÛŠƁ]",
+    "ui-export-playlists-purge-confirm": "[Þûûŕĝéé ááñð ééẋþööŕţ]",
+    "ui-export-playlists-purge-confirm-title": "[Þûûŕĝéé ţĥéé ÛÛŠƁ?]",
+    "ui-export-playlists-purge-hint": "[ÖÖţĥééŕ þļááýļîîšţš, þļááý ĥîîšţööŕý ááñð ţŕááçķš ñööţĥîîñĝ çĥööšééñ ûûšééš ááŕéé ðééļééţééð. Ţŕááçķš ááļŕééááðý ööñ ţĥéé ÛÛŠƁ ááŕééñ'ţ çööþîîééð ááĝááîîñ.]",
     "ui-export-playlists-run": {
       "one": "[ÉÉẋþööŕţ {count} þļááýļîîšţ]",
       "other": "[ÉÉẋþööŕţ {count} þļááýļîîšţš]"

@@ -3,6 +3,8 @@
 // lists' (a row per playlist, the select-all box in the header). The backend
 // says what each playlist holds, what it is on the stick (and each folder,
 // from its playlists) and whether it can be exported (`get_batch_export_overview`); the page keeps only the selection.
+// A purge export asks first, with the backend's text of what it deletes
+// (`get_playlists_export_space` with `purge`).
 import { t, tCount } from "../../ui_texts.mjs";
 import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { exportPlaylistsToUsb } from "./actions.mjs";
@@ -146,6 +148,7 @@ export function renderExportPlaylistsPage(ctx) {
   el.exportPlaylistsList.replaceChildren(...items);
   el.exportPlaylistsForceTrackOrder.checked = false;
   el.exportPlaylistsForceOrder.checked = false;
+  el.exportPlaylistsPurge.checked = false;
   renderExportPlaylistsControls(ctx);
 }
 
@@ -215,16 +218,26 @@ export function refreshExportPlaylistsSpace(ctx) {
   current.space = null;
   renderExportPlaylistsControls(ctx);
   if (!hasUsb(state) || current.selected.size === 0) return;
-  const playlistIds = [...current.selected];
   current.spaceTimer = setTimeout(() => {
-    ctx.command("get_playlists_export_space", { playlistIds, usbRoot: state.usbRoot })
-      .then((data) => {
+    fetchExportPlaylistsSpace(ctx)
+      .then((space) => {
         if (seq !== current.spaceSeq) return;
-        current.space = data?.exportSpace || null;
+        current.space = space;
         renderExportPlaylistsControls(ctx);
       })
       .catch((err) => console.warn("get_playlists_export_space failed:", err));
   }, 250);
+}
+
+// The size line's data for the chosen playlists; with Purge ticked, also
+// what the purge deletes (`purgeConfirmText`).
+async function fetchExportPlaylistsSpace(ctx) {
+  const data = await ctx.command("get_playlists_export_space", {
+    playlistIds: [...page(ctx).selected],
+    usbRoot: ctx.state.usbRoot,
+    purge: ctx.el.exportPlaylistsPurge.checked
+  });
+  return data?.exportSpace || null;
 }
 
 // The boxes of a folder's playlists (its box's `playlistIds`, at any depth)
@@ -279,10 +292,23 @@ export async function runExportPlaylists(ctx) {
   // In the app's order; the backend keeps that order whatever it's sent.
   const playlistIds = (overview?.rows || []).map((row) => row.playlistId).filter((id) => selected.has(id));
   if (playlistIds.length === 0) return;
+  const purge = el.exportPlaylistsPurge.checked;
+  if (purge) {
+    // Asked for now: the stick may have changed since the size line.
+    const space = await fetchExportPlaylistsSpace(ctx);
+    const confirmed = await ctx.openConfirmDialog({
+      title: t("ui-export-playlists-purge-confirm-title"),
+      message: space?.purgeConfirmText || t("ui-export-playlists-purge-hint"),
+      confirmLabel: t("ui-export-playlists-purge-confirm"),
+      danger: true
+    });
+    if (!confirmed) return;
+  }
   const exported = await exportPlaylistsToUsb(ctx, {
     playlistIds,
     forcePlaylistOrder: el.exportPlaylistsForceOrder.checked && allSelected(ctx),
-    forceTrackOrder: el.exportPlaylistsForceTrackOrder.checked
+    forceTrackOrder: el.exportPlaylistsForceTrackOrder.checked,
+    purge
   });
   // What's on the stick changed: the statuses follow, the choice starts over.
   if (exported && ctx.state.activeTab === "export-playlists") await openExportPlaylistsPage(ctx);

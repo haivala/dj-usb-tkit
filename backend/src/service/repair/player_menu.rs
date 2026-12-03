@@ -537,6 +537,43 @@ pub(crate) fn apply_player_menu_edit(
     kinds
 }
 
+/// The menu the stick shows, in order, leaving DATE ADDED out: what a purge
+/// export carries over into the empty databases it starts from. `None` when
+/// the stick's menu can't be read.
+pub(crate) fn shown_player_menu_kinds(usb_root: &std::path::Path) -> Option<Vec<u32>> {
+    let (current, _) = load_usb_player_menu_config(usb_root).ok()?;
+    Some(
+        current
+            .iter()
+            .map(|item| item.kind)
+            .filter(|&kind| kind != DATE_ADDED_KIND)
+            .collect(),
+    )
+}
+
+/// Shows `kinds` in `session`'s databases, both of them, as a menu edit
+/// writes them: the eDB's categories first, the PDB's t17 rows from those.
+/// Nothing is written when the menu shows them already.
+pub(crate) fn write_player_menu_kinds_in(
+    session: &mut staging::UsbWriteSession<'_>,
+    kinds: &[u32],
+    warnings: &mut Vec<WarningEntry>,
+) -> BackendResult<()> {
+    let usb_root = session.usb_root().to_path_buf();
+    if shown_player_menu_kinds(&usb_root).as_deref() == Some(kinds) {
+        return Ok(());
+    }
+    let Some(conn) = session.edb()? else {
+        return Ok(());
+    };
+    mirror_edb_category_from_pdb_kinds(conn, kinds)?;
+    session.close_edb()?;
+    session.will_write(staging::DbKind::Pdb)?;
+    let rows = t17_rows_from_edb(&usb_root, warnings)?;
+    crate::service::export_helpers::patch_pdb_t17_category_snapshot(&usb_root, &rows)?;
+    Ok(())
+}
+
 impl BackendService {
     pub fn get_usb_player_menu_config(
         &self,

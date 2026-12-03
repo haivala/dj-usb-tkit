@@ -246,6 +246,26 @@ pub(crate) fn stored_history_sessions(
         .collect()
 }
 
+/// How many play history sessions the stick holds: both databases' sessions,
+/// one per session number, as USB History merges them.
+pub(crate) fn history_session_count(
+    parsed: Option<&ParsedPdb>,
+    edb_conn: Option<&rusqlite::Connection>,
+) -> usize {
+    let mut numbers = BTreeSet::<u32>::new();
+    if let Some(parsed) = parsed {
+        let (playlists, entries) =
+            select_history_rows(&parsed.history_playlists, &parsed.history_entries);
+        numbers.extend(stored_history_sessions(&playlists, &entries).into_keys());
+    }
+    if let Some((playlists, entries)) =
+        edb_conn.and_then(|conn| crate::edb::read_edb_history(conn).ok())
+    {
+        numbers.extend(stored_history_sessions(&playlists, &entries).into_keys());
+    }
+    numbers.len()
+}
+
 /// A database holding play history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HistoryDb {
