@@ -4890,8 +4890,8 @@ fn repair_usb_diagnostics_strict_upgrade_rewrites_pdb_from_edb() {
         preview
             .found_fixes
             .iter()
-            .any(|f| f.id == "upgrade_export_data_to_strict_parity" && !f.destructive),
-        "strict upgrade fix should be proposed as supported and safe"
+            .any(|f| f.id == "upgrade_export_data_to_strict_parity"),
+        "strict upgrade fix should be proposed as supported"
     );
 
     let applied_response = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {

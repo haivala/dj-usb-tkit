@@ -8,14 +8,6 @@ pub(super) struct PdbHeaderCompatibilityRepair {
     pub(super) target_value: u32,
 }
 
-impl PdbHeaderCompatibilityRepair {
-    /// A value rekordbox writes itself: not an issue, normalized only when
-    /// another repair runs.
-    pub(super) fn is_bookkeeping(&self) -> bool {
-        is_known_pdb_header_compatibility_value(self.current_value)
-    }
-}
-
 pub(in crate::service) fn pdb_header_compatibility_value_from_bytes(bytes: &[u8]) -> Option<u32> {
     bytes
         .get(0x10..0x14)
@@ -29,9 +21,10 @@ pub(in crate::service) fn is_known_pdb_header_compatibility_value(value: u32) ->
 
 /// `docs/PDB.md` "File header `0x10` compatibility field": rekordbox writes
 /// `1`, `4` and `5`. Anything but `5` is patched to `5`, the value our writer
-/// emits and hardware players accepted. `1` and `4` are bookkeeping, so they
-/// only ride along with another repair (see `is_bookkeeping`); any other value
-/// is reported as an issue. The target is always `5`, never a backup
+/// emits and hardware players accepted. It is bookkeeping: it rides along
+/// with every repair. `1` and `4` are no finding; any other value is the
+/// check's own "PDB header compatibility" warning, which makes the USB need
+/// a repair. The target is always `5`, never a backup
 /// snapshot's value, so repeated export and repair cycles can't oscillate.
 pub(super) fn detect_pdb_header_compatibility_repair(
     bytes: &[u8],
@@ -899,6 +892,16 @@ pub(super) fn apply_pdb_track_string_alignment_repair(
 /// `detect_pdb_string_misalignment`). Reads each affected row's existing `artist_id`/name
 /// directly off the raw bytes (nothing semantic changes, only the encoding) and re-encodes it via
 /// `encode_album_row` (already alignment-fixed).
+/// Re-encodes the misaligned track and album rows, in one pass.
+pub(super) fn apply_pdb_string_alignment_repair(
+    bytes: &mut Vec<u8>,
+    track_ids: &[u32],
+    album_ids: &[u32],
+) -> BackendResult<usize> {
+    Ok(apply_pdb_track_string_alignment_repair(bytes, track_ids)?
+        + apply_pdb_album_string_alignment_repair(bytes, album_ids)?)
+}
+
 pub(super) fn apply_pdb_album_string_alignment_repair(
     bytes: &mut Vec<u8>,
     ids: &[u32],

@@ -17,7 +17,7 @@ fn misaligned_row_ids(slots: &[MisalignedStringSlot], table_type: u32) -> Vec<u3
     ids
 }
 
-/// A non-destructive proposal that writes one file -- the shape most fixes
+/// A proposal that writes one file -- the shape most fixes
 /// share. Fixes that differ override fields with struct-update syntax.
 /// `title` and `description` go to the CLI tools and the Technical details.
 fn fix_proposal(
@@ -29,7 +29,6 @@ fn fix_proposal(
         id: id.to_string(),
         title: crate::i18n::shown(title),
         description: crate::i18n::shown(description),
-        destructive: false,
         estimated_writes: 1,
         estimated_deletes: 0,
         link: None,
@@ -142,7 +141,7 @@ fn files_section_group(
 ) -> DiagSectionGroup {
     let mut checks = fixes
         .iter()
-        .filter(|fix| fix.id != PDB_STALE_SENTINEL_BTREE_FIX_ID)
+        .filter(|fix| !is_bookkeeping_fix(&fix.id))
         .map(|fix| {
             let check = DiagCheck::named(fix.title.clone(), DiagStatus::Warn, &fix.description);
             match &fix.link {
@@ -1534,23 +1533,20 @@ impl BackendService {
                 "{} with a misaligned UTF-16 or long ASCII string slot (freezes/comm-errors CDJ hardware while browsing or opening the track list)",
                 counted(pdb_misaligned_track_ids.len(), "track row", "track rows")
             ));
-            estimated_file_writes += 1;
-            proposed_fixes.push(fix_proposal(
-                PDB_TRACK_STRING_ALIGNMENT_FIX_ID,
-                tr::repair_fix_track_alignment(),
-                tr::repair_fix_track_alignment_description(pdb_misaligned_track_ids.len()),
-            ));
         }
         if !pdb_misaligned_album_ids.is_empty() {
             detected_issues.push(format!(
                 "{} with a misaligned UTF-16 name slot (freezes/comm-errors CDJ hardware while browsing)",
                 counted(pdb_misaligned_album_ids.len(), "album row", "album rows")
             ));
+        }
+        let pdb_misaligned_rows = pdb_misaligned_track_ids.len() + pdb_misaligned_album_ids.len();
+        if pdb_misaligned_rows > 0 {
             estimated_file_writes += 1;
             proposed_fixes.push(fix_proposal(
-                PDB_ALBUM_STRING_ALIGNMENT_FIX_ID,
-                tr::repair_fix_album_alignment(),
-                tr::repair_fix_album_alignment_description(pdb_misaligned_album_ids.len()),
+                PDB_STRING_ALIGNMENT_FIX_ID,
+                tr::repair_fix_string_alignment(),
+                tr::repair_fix_string_alignment_description(pdb_misaligned_rows),
             ));
         }
         if !pdb_misaligned_artist_ids.is_empty() {
@@ -1570,7 +1566,7 @@ impl BackendService {
         let pdb_header_compatibility_repair =
             detect_pdb_header_compatibility_repair(&staged_pdb_bytes);
         if let Some(repair) = pdb_header_compatibility_repair.as_ref() {
-            if !repair.is_bookkeeping() {
+            if !is_known_pdb_header_compatibility_value(repair.current_value) {
                 detected_issues.push(format!(
                     "PDB header compatibility field 0x10..0x14 is {}",
                     repair.current_value
@@ -1807,7 +1803,6 @@ impl BackendService {
             ));
             estimated_file_deletes += duplicate_audio_copies.len();
             proposed_fixes.push(RepairFixProposal {
-                destructive: true,
                 estimated_writes: 0,
                 estimated_deletes: duplicate_audio_copies.len(),
                 link: Some("event-log".to_string()),
@@ -1872,7 +1867,6 @@ impl BackendService {
         // candidate file on the USB was paired above and is relinked instead.
         if !missing_audio_paths.is_empty() {
             proposed_fixes.push(RepairFixProposal {
-                destructive: true,
                 estimated_writes: 0,
                 estimated_deletes: missing_audio_paths.len(),
                 link: Some("event-log".to_string()),
@@ -1923,7 +1917,6 @@ impl BackendService {
                 || !history_sync.edb.is_empty()
             {
                 proposed_fixes.push(RepairFixProposal {
-                    destructive: history_sync.edb.iter().any(|w| !w.new_session),
                     estimated_writes: unshared_played_tracks
                         + history_sync
                             .pdb
@@ -2009,15 +2002,6 @@ impl BackendService {
             ));
         }
 
-        // Display order should match the actual apply order below (see
-        // REPAIR_FIX_DISPLAY_ORDER), not the incidental order each fix
-        // happened to be detected in.
-        proposed_fixes.sort_by_key(|f| {
-            REPAIR_FIX_DISPLAY_ORDER
-                .iter()
-                .position(|id| *id == f.id)
-                .unwrap_or(usize::MAX)
-        });
         let found = DetectedRepairs {
             unindexed_playlist: unindexed_playlist_default_name(),
             empty_analysis_paths,
@@ -2133,6 +2117,11 @@ impl BackendService {
             }
         };
 
+        // The fixes run in the order below (docs/DIAGNOSTICS_REPAIRS.md,
+        // "Repair Flow"): the damage repairs first, page structure before
+        // anything reads rows, then damaged track and playlist rows and empty
+        // duplicate playlists; every other fix after them.
+        //
         // Unlike the other structural repairs (which are safe to run after
         // strict parity, since write_pdb's own additive writes establish
         // correct page structure), a truncated table chain must be fixed
@@ -2477,23 +2466,15 @@ impl BackendService {
 
         outcomes.record_with_progress(
             progress,
-            tr::repair_fix_track_alignment(),
-            !pdb_misaligned_track_ids.is_empty(),
+            tr::repair_fix_string_alignment(),
+            !pdb_misaligned_track_ids.is_empty() || !pdb_misaligned_album_ids.is_empty(),
             || {
                 pdb.patch(|bytes| {
-                    apply_pdb_track_string_alignment_repair(bytes, &pdb_misaligned_track_ids)
-                })
-                .map(|n| Detail::File(format!("fixed {}", counted(n, "row", "rows"))))
-            },
-        );
-
-        outcomes.record_with_progress(
-            progress,
-            tr::repair_fix_album_alignment(),
-            !pdb_misaligned_album_ids.is_empty(),
-            || {
-                pdb.patch(|bytes| {
-                    apply_pdb_album_string_alignment_repair(bytes, &pdb_misaligned_album_ids)
+                    apply_pdb_string_alignment_repair(
+                        bytes,
+                        &pdb_misaligned_track_ids,
+                        &pdb_misaligned_album_ids,
+                    )
                 })
                 .map(|n| Detail::File(format!("fixed {}", counted(n, "row", "rows"))))
             },

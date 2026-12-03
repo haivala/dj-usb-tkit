@@ -113,47 +113,17 @@ const DAMAGED_TRACK_ROWS_FIX_ID: &str = "merge_damaged_track_rows";
 const REBUILD_DAMAGED_TRACK_ROWS_FIX_ID: &str = "rebuild_damaged_track_rows";
 const DAMAGED_PLAYLISTS_FIX_ID: &str = "repair_damaged_playlist_rows";
 
-const PDB_TRACK_STRING_ALIGNMENT_FIX_ID: &str = "repair_pdb_track_string_alignment";
+const PDB_STRING_ALIGNMENT_FIX_ID: &str = "repair_pdb_string_alignment";
 const RELINK_MOVED_AUDIO_FIX_ID: &str = "relink_moved_audio";
 const UNINDEXED_AUDIO_PLAYLIST_FIX_ID: &str = "add_unindexed_audio_playlist";
 const DUPLICATE_AUDIO_COPIES_FIX_ID: &str = "remove_duplicate_audio_copies";
-const PDB_ALBUM_STRING_ALIGNMENT_FIX_ID: &str = "repair_pdb_album_string_alignment";
 const PDB_ARTIST_NAME_LAYOUT_FIX_ID: &str = "repair_pdb_artist_name_layout";
 
-/// The order proposed fixes are listed and applied in (see the apply block in
-/// `run.rs`, kept in sync by hand). The damage repairs come first, in the
-/// order they must run: the page structure before anything reads rows (torn
-/// growth before anything grows the file, since its truncation boundary was
-/// worked out on the file as it was), then damaged track rows, damaged
-/// playlist rows, then empty duplicate playlists. Every other fix comes after
-/// them.
-const REPAIR_FIX_DISPLAY_ORDER: &[&str] = &[
-    PDB_TRUNCATED_TABLE_CHAIN_FIX_ID,
-    PDB_TORN_GROWTH_PAGES_FIX_ID,
-    PDB_DAMAGED_PAGE_HEADERS_FIX_ID,
-    DAMAGED_TRACK_ROWS_FIX_ID,
-    REBUILD_DAMAGED_TRACK_ROWS_FIX_ID,
-    DAMAGED_PLAYLISTS_FIX_ID,
-    PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID,
-    EMPTY_ANALYSIS_FILES_FIX_ID,
-    PDB_T19_TEMPLATE_STATE_FIX_ID,
-    STRICT_PARITY_UPGRADE_FIX_ID,
-    PDB_INCONSISTENT_FOOTERS_FIX_ID,
-    PDB_STALE_SENTINEL_BTREE_FIX_ID,
-    PDB_EC_CONFLICT_FIX_ID,
-    PDB_TRACK_STRING_ALIGNMENT_FIX_ID,
-    PDB_ALBUM_STRING_ALIGNMENT_FIX_ID,
-    PDB_ARTIST_NAME_LAYOUT_FIX_ID,
-    PDB_HEADER_COMPATIBILITY_FIX_ID,
-    RELINK_MOVED_AUDIO_FIX_ID,
-    UNINDEXED_AUDIO_PLAYLIST_FIX_ID,
-    DUPLICATE_AUDIO_COPIES_FIX_ID,
-    REMOVE_MISSING_AUDIO_REFERENCES_FIX_ID,
-    // After the fixes that add or remove tracks; before the analysis fixes,
-    // so the played tracks it copies to the PDB get them in the same pass.
-    SYNC_HISTORY_FIX_ID,
-    // Before the BPM fix: it only aligns a bundle that is one track's own.
-    UPDATE_APP_ANALYSIS_FIX_ID,
-    BPM_KEY_MISMATCH_FIX_ID,
-    MISSING_FLAC_SEEK_DATA_FIX_ID,
-];
+/// Fixes that are rekordbox bookkeeping: they run with every repair, but
+/// are never a finding and get no Technical details line.
+fn is_bookkeeping_fix(fix_id: &str) -> bool {
+    matches!(
+        fix_id,
+        PDB_STALE_SENTINEL_BTREE_FIX_ID | PDB_HEADER_COMPATIBILITY_FIX_ID
+    )
+}

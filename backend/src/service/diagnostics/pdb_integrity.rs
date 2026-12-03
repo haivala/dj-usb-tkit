@@ -102,7 +102,7 @@ pub(crate) fn diagnose_pdb_integrity(
             logging::debug(
                 "usb-diagnostics",
                 format!(
-                    "PDB header compatibility field is {header_compat}; run repair_pdb_header_compatibility_field to restore a compatible value."
+                    "PDB header compatibility field is {header_compat}; Repair USB sets it to 5."
                 ),
             );
         }

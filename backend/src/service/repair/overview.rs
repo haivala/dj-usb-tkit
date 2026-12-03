@@ -6,7 +6,8 @@ use super::*;
 use crate::i18n::tr;
 use crate::service::diagnostics::{Findings, Symptom};
 
-/// The symptom a fix fixes. None for bookkeeping (never a finding) and for
+/// The symptom a fix fixes. None for bookkeeping (never a finding; an
+/// unknown header compatibility value is the check's own finding) and for
 /// the strict parity merge, whose findings the check's playlist comparison
 /// words (a missing database aside, see `detected_findings`).
 pub(super) fn fix_symptom(fix_id: &str) -> Option<Symptom> {
@@ -19,11 +20,9 @@ pub(super) fn fix_symptom(fix_id: &str) -> Option<Symptom> {
         | DAMAGED_PLAYLISTS_FIX_ID
         | PDB_INCONSISTENT_FOOTERS_FIX_ID
         | PDB_EC_CONFLICT_FIX_ID
-        | PDB_TRACK_STRING_ALIGNMENT_FIX_ID
-        | PDB_ALBUM_STRING_ALIGNMENT_FIX_ID => Symptom::Damage,
+        | PDB_STRING_ALIGNMENT_FIX_ID => Symptom::Damage,
         PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID => Symptom::DuplicateEntries,
         PDB_T19_TEMPLATE_STATE_FIX_ID => Symptom::TrackCount,
-        PDB_HEADER_COMPATIBILITY_FIX_ID => Symptom::Irregular,
         PDB_ARTIST_NAME_LAYOUT_FIX_ID => Symptom::MissingText,
         SYNC_HISTORY_FIX_ID => Symptom::History,
         RELINK_MOVED_AUDIO_FIX_ID => Symptom::MovedAudio,
@@ -69,14 +68,6 @@ pub(super) fn detected_findings(
 ) -> Findings {
     let mut findings = Findings::default();
     for fix in fixes {
-        let bookkeeping_header = fix.id == PDB_HEADER_COMPATIBILITY_FIX_ID
-            && found
-                .pdb_header_compatibility_repair
-                .as_ref()
-                .is_some_and(PdbHeaderCompatibilityRepair::is_bookkeeping);
-        if bookkeeping_header {
-            continue;
-        }
         if fix.id == STRICT_PARITY_UPGRADE_FIX_ID && found.missing_database.is_some() {
             findings.add(Symptom::DatabaseMissing, 0);
         } else if let Some(symptom) = fix_symptom(&fix.id) {

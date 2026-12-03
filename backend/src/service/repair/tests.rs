@@ -1054,16 +1054,11 @@ fn repair_usb_diagnostics_proposes_and_applies_string_alignment_fixes() {
     assert_eq!(track_ids, vec![1]);
     assert_eq!(album_ids, vec![1]);
 
-    let track_patched = patch_pdb_file(&usb_root, |bytes| {
-        apply_pdb_track_string_alignment_repair(bytes, &track_ids)
+    let patched = patch_pdb_file(&usb_root, |bytes| {
+        apply_pdb_string_alignment_repair(bytes, &track_ids, &album_ids)
     })
-    .expect("apply track repair");
-    assert_eq!(track_patched, 1);
-    let album_patched = patch_pdb_file(&usb_root, |bytes| {
-        apply_pdb_album_string_alignment_repair(bytes, &album_ids)
-    })
-    .expect("apply album repair");
-    assert_eq!(album_patched, 1);
+    .expect("apply string alignment repair");
+    assert_eq!(patched, 2);
 
     assert!(
         detect_pdb_string_misalignment(&read_pdb_file(&pdb_path)).is_empty(),
@@ -2032,13 +2027,38 @@ fn played_track_path_keys_cover_pdb_history_tracks_only() {
 #[test]
 fn every_fix_but_bookkeeping_and_the_merge_has_its_own_symptom_line() {
     use crate::service::diagnostics::Symptom;
-    for id in REPAIR_FIX_DISPLAY_ORDER {
+    let every_fix = [
+        PDB_TRUNCATED_TABLE_CHAIN_FIX_ID,
+        PDB_TORN_GROWTH_PAGES_FIX_ID,
+        PDB_DAMAGED_PAGE_HEADERS_FIX_ID,
+        DAMAGED_TRACK_ROWS_FIX_ID,
+        REBUILD_DAMAGED_TRACK_ROWS_FIX_ID,
+        DAMAGED_PLAYLISTS_FIX_ID,
+        PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID,
+        EMPTY_ANALYSIS_FILES_FIX_ID,
+        PDB_T19_TEMPLATE_STATE_FIX_ID,
+        STRICT_PARITY_UPGRADE_FIX_ID,
+        PDB_INCONSISTENT_FOOTERS_FIX_ID,
+        PDB_STALE_SENTINEL_BTREE_FIX_ID,
+        PDB_EC_CONFLICT_FIX_ID,
+        PDB_STRING_ALIGNMENT_FIX_ID,
+        PDB_ARTIST_NAME_LAYOUT_FIX_ID,
+        PDB_HEADER_COMPATIBILITY_FIX_ID,
+        RELINK_MOVED_AUDIO_FIX_ID,
+        UNINDEXED_AUDIO_PLAYLIST_FIX_ID,
+        DUPLICATE_AUDIO_COPIES_FIX_ID,
+        REMOVE_MISSING_AUDIO_REFERENCES_FIX_ID,
+        SYNC_HISTORY_FIX_ID,
+        UPDATE_APP_ANALYSIS_FIX_ID,
+        BPM_KEY_MISMATCH_FIX_ID,
+        MISSING_FLAC_SEEK_DATA_FIX_ID,
+    ];
+    for id in every_fix {
         let symptom = overview::fix_symptom(id);
-        match *id {
-            PDB_STALE_SENTINEL_BTREE_FIX_ID | STRICT_PARITY_UPGRADE_FIX_ID => {
+        match id {
+            _ if is_bookkeeping_fix(id) || id == STRICT_PARITY_UPGRADE_FIX_ID => {
                 assert_eq!(symptom, None, "{id}")
             }
-            PDB_HEADER_COMPATIBILITY_FIX_ID => assert_eq!(symptom, Some(Symptom::Irregular)),
             _ => assert!(
                 symptom.is_some_and(|s| s != Symptom::Irregular),
                 "{id} has no symptom line"

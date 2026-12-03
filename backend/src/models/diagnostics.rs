@@ -414,7 +414,6 @@ pub struct RepairFixProposal {
     pub id: String,
     pub title: String,
     pub description: String,
-    pub destructive: bool,
     pub estimated_writes: usize,
     pub estimated_deletes: usize,
     /// `"event-log"` when the Event Log already lists the affected items.

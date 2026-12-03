@@ -5246,7 +5246,6 @@ fn repair_deletes_unindexed_copy_of_an_indexed_audio_file() {
         .iter()
         .find(|f| f.id == "remove_duplicate_audio_copies")
         .unwrap_or_else(|| panic!("{:#?}", preview.found_fixes));
-    assert!(fix.destructive);
     assert_eq!(fix.estimated_deletes, 1);
     assert_eq!(fix.link.as_deref(), Some("event-log"));
     assert!(
@@ -5982,7 +5981,6 @@ fn repair_detects_unindexed_audio_under_contents() {
     assert!(
         data.found_fixes.iter().any(|f| {
             f.id == "add_unindexed_audio_playlist"
-                && !f.destructive
                 && f.description.contains(
                     "in no playlist (e.g. after restoring the databases from a backup): 1.",
                 )

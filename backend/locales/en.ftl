@@ -765,7 +765,7 @@ diagnostics-check-string-alignment-ok = All UTF-16 and long ASCII string slots a
 diagnostics-check-string-alignment-misaligned = { $count ->
     [one] { $count } row
    *[other] { $count } rows
-} with a misaligned UTF-16 or long ASCII string slot — freezes/comm-errors CDJ hardware while browsing; run repair_pdb_track_string_alignment / repair_pdb_album_string_alignment / repair_pdb_artist_name_layout to fix. See Event Log for the list.
+} with a misaligned UTF-16 or long ASCII string slot — freezes/comm-errors CDJ hardware while browsing; run repair_pdb_string_alignment / repair_pdb_artist_name_layout to fix. See Event Log for the list.
 diagnostics-check-artist-layout = Artist name layout
 diagnostics-check-artist-layout-ok = All artist names are where rekordbox puts them
 # $count: the artist rows.
@@ -940,18 +940,12 @@ repair-fix-torn-growth-description = The export was interrupted (e.g. USB discon
 repair-fix-torn-growth-description-tail = The export was interrupted (e.g. USB disconnected) while rekordbox was growing the PDB: table empty_candidate pages earmarked as the next slot to write ({ $count }) never received data, leaving non-zero garbage instead of the blank page the writer requires before reuse and left the file extended past next_unused_page with unpopulated content. This zeroes each such page and truncates the never-populated tail and recomputes seqdb. No table chain, page index, or transaction history is touched. This is a structural prerequisite and always runs before other repairs, including the strict-parity upgrade: parity's additive writes can grow the file, and this repair's tail-truncation boundary would otherwise go stale and cut off tracks/playlists parity had just written.
 repair-fix-t19 = Activate PDB History Page
 repair-fix-t19-description = The tt=19 page still has the single sealed row of a never-exported USB, the fixed two rows an older version wrote, or no USB name although the USB has one, so older players count 0 or 1 tracks. Rewrite it as the ring of one row per track rekordbox keeps, with the USB's name, keeping the template row, and mark the page active. No other page is changed.
-repair-fix-track-alignment = Repair Track String Alignment
-# $count: the track rows.
-repair-fix-track-alignment-description = Re-encode { $count ->
-    [one] { $count } track row
-   *[other] { $count } track rows
-} whose title/filename/comment/other UTF-16 or long ASCII string slot doesn't start at a 4-byte aligned offset. MIPS-based CDJ hardware requires 4-byte aligned reads for that 4-byte string header; a misaligned slot freezes/comm-errors the player while browsing, or as soon as the track list opens.
-repair-fix-album-alignment = Repair Album String Alignment
-# $count: the album rows.
-repair-fix-album-alignment-description = Re-encode { $count ->
-    [one] { $count } album row
-   *[other] { $count } album rows
-} whose UTF-16 name slot doesn't start at a 4-byte aligned offset. Same class of issue as the track string alignment repair.
+repair-fix-string-alignment = Repair String Alignment
+# $count: the track and album rows.
+repair-fix-string-alignment-description = Re-encode { $count ->
+    [one] { $count } track or album row
+   *[other] { $count } track and album rows
+} whose UTF-16 or long ASCII string slot (title, file name, comment, album name and so on) doesn't start at a 4-byte aligned offset. MIPS-based CDJ hardware requires 4-byte aligned reads for that 4-byte string header; a misaligned slot freezes/comm-errors the player while browsing, or as soon as the track list opens.
 repair-fix-artist-layout = Repair Artist Name Layout
 # $count: the artist rows.
 repair-fix-artist-layout-description = Re-encode { $count ->

@@ -7,13 +7,13 @@ Keep these until 1.0.0, then remove them (detector, repair, catalog entry in
 this app's own earlier writers. Sticks from those versions keep it, because
 the additive export appends and patches instead of rewriting.
 
-- rekordbox bookkeeping fixes (`bookkeeping: true`): stale sentinel B-tree,
-  header field values 1/4. Keep a test-only check that the writer never
-  produces these shapes.
+- rekordbox bookkeeping: the stale sentinel B-tree fix, and
+  `repair_pdb_header_compatibility_field` setting rekordbox's 1/4 to 5 (keep
+  it for unknown values, then only when the check warns). Keep a test-only
+  check that the writer never produces these shapes.
 - `repair_pdb_ec_data_page_conflict`
 - strict parity's tt=8 duplicate playlist-entry phase
-- `repair_pdb_artist_name_layout`, `repair_pdb_track_string_alignment`,
-  `repair_pdb_album_string_alignment`
+- `repair_pdb_artist_name_layout`, `repair_pdb_string_alignment`
 - `repair_pdb_t19_template_state` (export still rewrites an app-written `t19`)
 - ANLZ: `update_app_analysis_files`, which replaced `fix_beat_grid_header`,
   `add_missing_mp3_seek_data`, `add_analysis_track_path` and

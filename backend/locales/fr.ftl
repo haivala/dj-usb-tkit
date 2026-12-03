@@ -484,7 +484,7 @@ diagnostics-check-string-alignment-ok = Tous les emplacements de chaînes UTF-16
 diagnostics-check-string-alignment-misaligned = { $count ->
     [one] { $count } ligne
    *[other] { $count } lignes
-} avec un emplacement de chaîne UTF-16 ou ASCII longue mal aligné — fige le CDJ ou provoque des erreurs de communication pendant la navigation ; lancez repair_pdb_track_string_alignment / repair_pdb_album_string_alignment / repair_pdb_artist_name_layout pour corriger. Voir le Journal des événements pour la liste.
+} avec un emplacement de chaîne UTF-16 ou ASCII longue mal aligné — fige le CDJ ou provoque des erreurs de communication pendant la navigation ; lancez repair_pdb_string_alignment / repair_pdb_artist_name_layout pour corriger. Voir le Journal des événements pour la liste.
 diagnostics-check-artist-layout = Disposition des noms d'artistes
 diagnostics-check-artist-layout-ok = Tous les noms d'artistes sont là où rekordbox les place
 diagnostics-check-artist-layout-moved = { $count ->
@@ -612,16 +612,11 @@ repair-fix-torn-growth-description = L'export a été interrompu (p. ex. clé US
 repair-fix-torn-growth-description-tail = L'export a été interrompu (p. ex. clé USB débranchée) pendant que rekordbox agrandissait la PDB : les pages empty_candidate des tables réservées comme prochain emplacement d'écriture ({ $count }) n'ont jamais reçu de données, laissant des octets parasites non nuls au lieu de la page vierge que l'écrivain exige avant réutilisation, et le fichier est resté prolongé au-delà de next_unused_page avec un contenu jamais rempli. Cette réparation remet chacune de ces pages à zéro, tronque la fin jamais remplie et recalcule seqdb. Aucune chaîne de table, aucun index de pages ni aucun historique de transactions n'est touché. C'est un prérequis structurel qui s'exécute toujours avant les autres réparations, y compris la mise en parité stricte : les écritures additives de la parité peuvent agrandir le fichier, et la limite de troncature de fin de cette réparation deviendrait sinon obsolète et couperait des morceaux/playlists que la parité vient d'écrire.
 repair-fix-t19 = Activer la page d'historique PDB
 repair-fix-t19-description = La page tt=19 contient encore la ligne scellée unique d'une clé USB jamais exportée, les deux lignes fixes qu'écrivait une ancienne version, ou aucun nom de clé alors que la clé USB en a un, si bien que les anciens lecteurs comptent 0 ou 1 morceau. La réécrit sous forme de l'anneau d'une ligne par morceau que tient rekordbox, avec le nom de la clé USB, en gardant la ligne modèle, et marque la page comme active. Aucune autre page n'est modifiée.
-repair-fix-track-alignment = Réparer l'alignement des chaînes des morceaux
-repair-fix-track-alignment-description = Réencode { $count ->
-    [one] { $count } ligne de morceau
-   *[other] { $count } lignes de morceaux
-} dont l'emplacement de chaîne UTF-16 ou ASCII longue (titre, nom de fichier, commentaire, etc.) ne commence pas à un décalage aligné sur 4 octets. Le matériel CDJ à base de MIPS exige des lectures alignées sur 4 octets pour cet en-tête de chaîne de 4 octets ; un emplacement mal aligné fige le lecteur ou provoque des erreurs de communication pendant la navigation, ou dès que la liste des morceaux s'ouvre.
-repair-fix-album-alignment = Réparer l'alignement des chaînes des albums
-repair-fix-album-alignment-description = Réencode { $count ->
-    [one] { $count } ligne d'album
-   *[other] { $count } lignes d'albums
-} dont l'emplacement de nom UTF-16 ne commence pas à un décalage aligné sur 4 octets. Même type de problème que la réparation de l'alignement des chaînes des morceaux.
+repair-fix-string-alignment = Réparer l'alignement des chaînes
+repair-fix-string-alignment-description = Réencode { $count ->
+    [one] { $count } ligne de morceau ou d'album
+   *[other] { $count } lignes de morceaux et d'albums
+} dont l'emplacement de chaîne UTF-16 ou ASCII longue (titre, nom de fichier, commentaire, nom d'album, etc.) ne commence pas à un décalage aligné sur 4 octets. Le matériel CDJ à base de MIPS exige des lectures alignées sur 4 octets pour cet en-tête de chaîne de 4 octets ; un emplacement mal aligné fige le lecteur ou provoque des erreurs de communication pendant la navigation, ou dès que la liste des morceaux s'ouvre.
 repair-fix-artist-layout = Réparer la disposition des noms d'artistes
 repair-fix-artist-layout-description = Réencode { $count ->
     [one] { $count } ligne d'artiste
