@@ -421,32 +421,6 @@ fn setup_clean_strict_parity_fixture_with_artwork() -> (TempDir, BackendCommands
     (root, backend, usb, playlist_name)
 }
 
-#[test]
-fn check_usb_files_with_progress_missing_root_returns_api_error() {
-    let root = tempdir().expect("temp root");
-    let data_dir = root.path().join("data");
-    let backend = BackendCommands::new(&data_dir).expect("create backend");
-    let missing_usb = root.path().join("missing-usb");
-
-    let mut progress_calls = 0usize;
-    let response = backend.check_usb_files_with_progress(
-        CheckUsbFilesRequest {
-            usb_root: Some(missing_usb.to_string_lossy().to_string()),
-        },
-        |_, _, _| {
-            progress_calls += 1;
-        },
-    );
-
-    assert!(!response.ok, "missing root should fail: {response:?}");
-    let error = response.error.expect("missing-root error payload");
-    assert!(
-        !error.message.trim().is_empty(),
-        "expected non-empty error message"
-    );
-    let _ = progress_calls;
-}
-
 fn setup_two_playlist_strict_parity_fixture() -> (TempDir, BackendCommands, PathBuf, String, String)
 {
     setup_two_playlist_fixture(["noart/track_no_art.mp3", "noart/track_no_art.mp3"])

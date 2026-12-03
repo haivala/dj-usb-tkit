@@ -1021,6 +1021,11 @@ fn check_usb_files_with_progress_returns_api_failure_for_missing_root() {
     );
 
     assert!(!response.ok, "missing root should fail: {response:?}");
+    let error = response.error.expect("missing-root error payload");
+    assert!(
+        !error.message.trim().is_empty(),
+        "expected non-empty error message"
+    );
 }
 
 #[test]
