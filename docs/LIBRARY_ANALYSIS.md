@@ -184,7 +184,8 @@ The release gate (`analysis_release_gate` in
 `service/key_reference_eval.rs`, run by `scripts/release.sh` when
 `scripts/analysis-release-gate.mp3` is present) times one 15:24.7 track
 through decoding, waveform, duration and BPM/key detection in a release
-build. The older versions were timed on the same file, from their release
+build; from 0.7.4 the same decode also measures loudness and peak, so the
+`stratum-v4` time includes it. The older versions were timed on the same file, from their release
 tags, over the same steps (bundle writing excluded), all on one machine,
 with no CPU limit. Each time is the median of three runs.
 
