@@ -680,11 +680,6 @@ repair-strict-parity-same-name-merged = playlists de même nom d'un dossier fusi
     [one] { $count } playlist retirée
    *[other] { $count } playlists retirées
 }) ; { $summary }
-repair-fix-duplicate-entries = Retirer les entrées de playlists PDB en double
-repair-fix-duplicate-entries-description = Retire { $count ->
-    [one] { $count } ligne playlist_entries obsolète en double
-   *[other] { $count } lignes playlist_entries obsolètes en double
-} laissées sur des pages partagées par des exports répétés de la même playlist au fil du temps. Cela ne nettoie que les lignes en double déjà présentes dans la PDB — cela ne fusionne pas les playlists entre l'eDB et la PDB et ne réécrit pas l'export d'une autre façon. Pour cette réparation plus large, utilisez plutôt (ou en plus) « { repair-fix-strict-parity } ».
 repair-fix-empty-duplicate-playlists = Supprimer les playlists vides en double
 repair-fix-empty-duplicate-playlists-description = { $count ->
     [one] { $count } playlist vide de la PDB porte
@@ -926,10 +921,6 @@ repair-outcome-read-failed = Échec de la lecture de la PDB, rien n'a été appl
 repair-outcome-save-failed = Échec de l'enregistrement des bases de données réparées sur la clé USB, les bases de la clé sont inchangées : { $error }
 repair-outcome-detail-fixed-skipped = { $fixed } corrigé(s), { $skipped } ignoré(s)
 repair-outcome-detail-fixed-skipped-failed = { $fixed } corrigé(s), { $skipped } ignoré(s), { $failed } en échec
-repair-outcome-detail-duplicate-entries = { $count ->
-    [one] { $count } entrée en double retirée
-   *[other] { $count } entrées en double retirées
-}
 repair-outcome-detail-empty-duplicate-playlists = { $count ->
     [one] { $count } playlist vide supprimée
    *[other] { $count } playlists vides supprimées

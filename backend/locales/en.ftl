@@ -1032,12 +1032,6 @@ repair-strict-parity-same-name-merged = merged playlists of the same name in one
     [one] { $count } playlist removed
    *[other] { $count } playlists removed
 }); { $summary }
-repair-fix-duplicate-entries = Remove Duplicate PDB Playlist Entries
-# $count: the rows.
-repair-fix-duplicate-entries-description = Remove { $count ->
-    [one] { $count } stale duplicate playlist_entries row
-   *[other] { $count } stale duplicate playlist_entries rows
-} left behind on shared pages from repeated exports of the same playlist over time. This only cleans up duplicate rows already in the PDB — it does not merge playlists between eDB and PDB or otherwise rewrite the export. For that broader repair, use "{ repair-fix-strict-parity }" instead (or in addition).
 repair-fix-empty-duplicate-playlists = Remove Empty Duplicate Playlists
 # $count: the empty playlists.
 repair-fix-empty-duplicate-playlists-description = { $count ->
@@ -1226,10 +1220,6 @@ repair-outcome-save-failed = Saving the repaired databases to the USB failed, th
 # Analysis files (empty analysis files) or tracks (seek data).
 repair-outcome-detail-fixed-skipped = fixed { $fixed }, skipped { $skipped }
 repair-outcome-detail-fixed-skipped-failed = fixed { $fixed }, skipped { $skipped }, failed { $failed }
-repair-outcome-detail-duplicate-entries = removed { $count ->
-    [one] { $count } duplicate entry
-   *[other] { $count } duplicate entries
-}
 repair-outcome-detail-empty-duplicate-playlists = removed { $count ->
     [one] { $count } empty playlist
    *[other] { $count } empty playlists

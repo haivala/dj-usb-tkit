@@ -11,8 +11,7 @@ the additive export appends and patches instead of rewriting.
   header field values 1/4. Keep a test-only check that the writer never
   produces these shapes.
 - `repair_pdb_ec_data_page_conflict`
-- the tt=8 duplicate playlist-entry sweep (standalone repair and strict
-  parity's duplicate-entry phase)
+- strict parity's tt=8 duplicate playlist-entry phase
 - `repair_pdb_artist_name_layout`, `repair_pdb_track_string_alignment`,
   `repair_pdb_album_string_alignment`
 - `repair_pdb_t19_template_state` (export still rewrites an app-written `t19`)

@@ -135,7 +135,7 @@ suite never enable it, so they keep reading/writing the given path directly, mat
 from before staging existed.
 
 USB repair reads and writes through the same staging layer (see `docs/DIAGNOSTICS_REPAIRS.md`).
-Every fix selected in one apply request is written to the local copy first; the batch is flushed
+Every fix in one repair run is written to the local copy first; the batch is flushed
 back to the USB drive once, at the end of the apply, rather than once per fix. The player-menu
 editor (`update_usb_player_menu_config`) is staged the same way, as its own standalone
 backup-then-write-then-flush.

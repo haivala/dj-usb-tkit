@@ -98,7 +98,6 @@ const BPM_KEY_MISMATCH_FIX_ID: &str = "fix_bpm_key_mismatch";
 const UPDATE_APP_ANALYSIS_FIX_ID: &str = "update_app_analysis_files";
 const MISSING_FLAC_SEEK_DATA_FIX_ID: &str = "add_missing_flac_seek_data";
 const STRICT_PARITY_UPGRADE_FIX_ID: &str = "upgrade_export_data_to_strict_parity";
-const PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID: &str = "repair_pdb_duplicate_playlist_entries";
 const SYNC_HISTORY_FIX_ID: &str = "sync_play_history";
 const PDB_HEADER_COMPATIBILITY_FIX_ID: &str = "repair_pdb_header_compatibility_field";
 const PDB_HEADER_COMPATIBILITY_FALLBACK_VALUE: u32 = 5;
@@ -139,7 +138,6 @@ const REPAIR_FIX_DISPLAY_ORDER: &[&str] = &[
     EMPTY_ANALYSIS_FILES_FIX_ID,
     PDB_T19_TEMPLATE_STATE_FIX_ID,
     STRICT_PARITY_UPGRADE_FIX_ID,
-    PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID,
     PDB_INCONSISTENT_FOOTERS_FIX_ID,
     PDB_STALE_SENTINEL_BTREE_FIX_ID,
     PDB_EC_CONFLICT_FIX_ID,

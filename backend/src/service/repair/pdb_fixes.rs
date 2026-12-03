@@ -95,18 +95,6 @@ pub(in crate::service) fn apply_pdb_t19_template_state_repair(
     Ok(true)
 }
 
-/// Standalone counterpart to the duplicate-entry sweep bundled into
-/// `apply_strict_parity_upgrade` (see its "Phase 3b"). Safe to run on its
-/// own: `remove_duplicate_playlist_entries_inplace` is a pure function over
-/// the raw PDB byte image with no dependency on eDB or merged-playlist
-/// state, and it's idempotent (a second call on an already-clean PDB
-/// returns 0 and leaves the bytes untouched).
-pub(super) fn apply_pdb_duplicate_playlist_entries_repair(
-    bytes: &mut [u8],
-) -> BackendResult<usize> {
-    Ok(crate::pdb_writer::remove_duplicate_playlist_entries_inplace(bytes))
-}
-
 /// A PDB playlist with no tracks whose name another playlist in the same
 /// folder also has, and that other one has tracks: a leftover copy. Parity
 /// matches playlists by name, so the empty copy can stand in for the real

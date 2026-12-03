@@ -94,7 +94,6 @@ pub(super) struct DetectedRepairs {
     pub(super) unshared_played_tracks: usize,
     pub(super) strict_upgrade_targets: HashSet<String>,
     pub(super) missing_database: Option<staging::DbKind>,
-    pub(super) pdb_duplicate_entry_count: usize,
 }
 
 /// What the detect phase found: the check (with its findings and Check
@@ -1947,7 +1946,6 @@ impl BackendService {
         }
 
         let mut strict_upgrade_targets = HashSet::<String>::new();
-        let mut pdb_duplicate_entry_count: usize = 0;
         // With one database missing there is nothing to compare: the merge
         // rebuilds it. With an unreadable eDB the check compared nothing.
         let missing_database = missing_database(&usb_root);
@@ -1995,23 +1993,6 @@ impl BackendService {
                             description,
                         )
                     });
-                }
-
-                pdb_duplicate_entry_count = details.iter().map(|d| d.pdb_duplicate_entries).sum();
-                if pdb_duplicate_entry_count > 0 {
-                    detected_issues.push(format!(
-                        "{} detected",
-                        counted(
-                            pdb_duplicate_entry_count,
-                            "duplicate PDB playlist entry",
-                            "duplicate PDB playlist entries"
-                        )
-                    ));
-                    proposed_fixes.push(fix_proposal(
-                        PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID,
-                        tr::repair_fix_duplicate_entries(),
-                        tr::repair_fix_duplicate_entries_description(pdb_duplicate_entry_count),
-                    ));
                 }
             }
         }
@@ -2068,7 +2049,6 @@ impl BackendService {
             unshared_played_tracks,
             strict_upgrade_targets,
             missing_database,
-            pdb_duplicate_entry_count,
         };
         detected_issues.sort();
         detected_issues.dedup();
@@ -2136,7 +2116,6 @@ impl BackendService {
             unshared_played_tracks,
             strict_upgrade_targets,
             missing_database,
-            pdb_duplicate_entry_count,
         } = found;
         let mut outcomes = FixOutcomes::default();
         let usb_root = session.usb_root().to_path_buf();
@@ -2426,19 +2405,6 @@ impl BackendService {
                 }
                 progress.finish();
             }
-        }
-
-        if pdb_duplicate_entry_count > 0 {
-            progress.start(&tr::repair_fix_duplicate_entries());
-            match pdb.patch(|bytes| apply_pdb_duplicate_playlist_entries_repair(bytes)) {
-                Ok(0) => outcomes.nothing_to_apply(tr::repair_fix_duplicate_entries()),
-                Ok(n) => outcomes.applied(
-                    tr::repair_fix_duplicate_entries(),
-                    Detail::Text(tr::repair_outcome_detail_duplicate_entries(n)),
-                ),
-                Err(err) => outcomes.failed(tr::repair_fix_duplicate_entries(), &err),
-            }
-            progress.finish();
         }
 
         // The page and row targets the preview found are stale once the

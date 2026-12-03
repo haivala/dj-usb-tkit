@@ -752,41 +752,6 @@ fn write_pdb_pages_as_usb_root(pages: Vec<Vec<u8>>) -> (tempfile::TempDir, std::
     (td, usb_root)
 }
 
-#[test]
-fn duplicate_playlist_entries_repair_removes_stale_rows_and_is_idempotent() {
-    use crate::pdb_writer::writer_tests::build_tt8_test_page;
-
-    let bytes = build_tt8_test_page(&[
-        (1, 100, 1), // stale duplicate, must be removed
-        (2, 200, 1), // untouched: distinct track
-        (5, 100, 1), // kept: highest entry_index for (playlist=1, track=100)
-    ]);
-    let pages: Vec<Vec<u8>> = bytes.chunks(TEST_PAGE_SIZE).map(|c| c.to_vec()).collect();
-    let (_td, usb_root) = write_pdb_pages_as_usb_root(pages);
-
-    let removed = patch_pdb_file(&usb_root, |bytes| {
-        apply_pdb_duplicate_playlist_entries_repair(bytes)
-    })
-    .unwrap();
-    assert_eq!(removed, 1);
-
-    let removed_again = patch_pdb_file(&usb_root, |bytes| {
-        apply_pdb_duplicate_playlist_entries_repair(bytes)
-    })
-    .unwrap();
-    assert_eq!(removed_again, 0, "repair should be idempotent");
-}
-
-#[test]
-fn duplicate_playlist_entries_repair_is_noop_on_clean_pdb() {
-    let (_td, usb_root) = write_pdb_pages_as_usb_root(vec![header_page(), data_page(1, 8)]);
-    let removed = patch_pdb_file(&usb_root, |bytes| {
-        apply_pdb_duplicate_playlist_entries_repair(bytes)
-    })
-    .unwrap();
-    assert_eq!(removed, 0);
-}
-
 /// A one-group tt=7 page with `slots` row slots and the given footer bits.
 fn playlist_tree_page(slots: u8, u5: u16, num_rl: u16, rowpf: u16, tranrf: u16) -> Vec<u8> {
     let mut p = data_page(1, 7);

@@ -21,9 +21,7 @@ pub(super) fn fix_symptom(fix_id: &str) -> Option<Symptom> {
         | PDB_EC_CONFLICT_FIX_ID
         | PDB_TRACK_STRING_ALIGNMENT_FIX_ID
         | PDB_ALBUM_STRING_ALIGNMENT_FIX_ID => Symptom::Damage,
-        PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID | PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID => {
-            Symptom::DuplicateEntries
-        }
+        PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID => Symptom::DuplicateEntries,
         PDB_T19_TEMPLATE_STATE_FIX_ID => Symptom::TrackCount,
         PDB_HEADER_COMPATIBILITY_FIX_ID => Symptom::Irregular,
         PDB_ARTIST_NAME_LAYOUT_FIX_ID => Symptom::MissingText,
@@ -44,8 +42,6 @@ pub(super) fn fix_symptom(fix_id: &str) -> Option<Symptom> {
 fn fix_count(fix_id: &str, found: &DetectedRepairs) -> usize {
     match fix_id {
         PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID => found.pdb_empty_duplicate_playlists.len(),
-        // Counted by playlist in the check; at least one here.
-        PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID => 1,
         PDB_ARTIST_NAME_LAYOUT_FIX_ID => found.pdb_misaligned_artist_ids.len(),
         SYNC_HISTORY_FIX_ID => (found.history_sync.pdb.len() + found.history_sync.edb.len()).max(1),
         RELINK_MOVED_AUDIO_FIX_ID => found.moved_audio_relinks.len(),

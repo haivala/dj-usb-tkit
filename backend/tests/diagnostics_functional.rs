@@ -27,7 +27,7 @@ use tempfile::{TempDir, tempdir};
 
 const USB_VENDOR_ROOT_DIR: &str = "PIONEER";
 const PDB_HEADER_COMPATIBILITY_FIX_ID: &str = "repair_pdb_header_compatibility_field";
-const PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID: &str = "repair_pdb_duplicate_playlist_entries";
+const STRICT_PARITY_FIX_ID: &str = "upgrade_export_data_to_strict_parity";
 const PDB_DAMAGED_PAGE_HEADERS_FIX_ID: &str = "repair_pdb_damaged_page_headers";
 const PDB_INCONSISTENT_FOOTERS_FIX_ID: &str = "repair_pdb_page_footer_transaction";
 /// A flat waveform with the same level on every band.
@@ -4231,7 +4231,7 @@ fn apply_fix_and_assert_applied(backend: &BackendCommands, usb: &Path, fix_id: &
 }
 
 #[test]
-fn repair_pdb_duplicate_playlist_entries_detects_and_fixes_via_orchestrator() {
+fn strict_parity_removes_duplicate_pdb_playlist_entries() {
     let (_root, backend, usb, _playlist_name) = setup_clean_strict_parity_fixture();
     let pdb_path = vendor_db_dir(&usb).join("export.pdb");
     read_write_pdb(&pdb_path, |bytes, page_size| {
@@ -4279,9 +4279,10 @@ fn repair_pdb_duplicate_playlist_entries_detects_and_fixes_via_orchestrator() {
         bytes[new_off_pos..new_off_pos + 2].copy_from_slice(&(used_s as u16).to_le_bytes());
     });
 
-    assert_fix_proposed(&backend, &usb, PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID);
-    apply_fix_and_assert_applied(&backend, &usb, PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID);
-    assert_fix_not_proposed(&backend, &usb, PDB_DUPLICATE_PLAYLIST_ENTRIES_FIX_ID);
+    // A duplicate entry fails strict parity, whose writer drops it.
+    assert_fix_proposed(&backend, &usb, STRICT_PARITY_FIX_ID);
+    apply_fix_and_assert_applied(&backend, &usb, STRICT_PARITY_FIX_ID);
+    assert_fix_not_proposed(&backend, &usb, STRICT_PARITY_FIX_ID);
 }
 
 #[test]
