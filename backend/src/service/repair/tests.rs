@@ -525,10 +525,12 @@ fn repair_apply_batches_local_writes_and_flushes_pdb_to_usb_once() {
         !result.applied_fixes.is_empty() && result.failed_fixes.is_empty(),
         "expected header-compatibility fix to apply cleanly: {result:?}"
     );
+    // Never backwards, whatever the steps.
+    assert!(progress_messages.windows(2).all(|w| w[0].0 <= w[1].0));
     assert!(
         progress_messages
             .iter()
-            .any(|(percent, message)| *percent == 72
+            .any(|(percent, message)| *percent > 8
                 && message == "USB: Applying Repair PDB Header Compatibility Field")
     );
     assert_eq!(
@@ -541,7 +543,7 @@ fn repair_apply_batches_local_writes_and_flushes_pdb_to_usb_once() {
     assert!(
         progress_messages
             .iter()
-            .any(|(percent, message)| *percent == 95 && message == "USB: Saving repaired databases")
+            .any(|(percent, message)| *percent < 96 && message == "USB: Saving repaired databases")
     );
 
     // The batched end-of-apply write-back must have reached the *raw*

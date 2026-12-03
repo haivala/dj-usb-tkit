@@ -333,13 +333,75 @@ the recorded file size plus the normalized title and artist
   the export's own preflight) count a track as already on the USB when either
   database lists it.
 
-The main technical stages are:
+### Export workflow
 
-1. Resolve export target and selected playlist content.
-2. Ensure required local analysis/artwork/media references exist or report missing prerequisites.
-3. Copy/update media and related assets into expected USB paths.
-4. Write playlist/track metadata into PDB and eDB.
-5. Emit progress and warnings through the job event model.
+Every export, one playlist from its page or several from Export playlists, runs one pipeline
+(`run_export` in `backend/src/service/export.rs`) under the USB write lock. It has three modes:
+additive and mirror (the Settings sync mode, `pruneStale`), and purge (Export playlists' "Purge"
+option, which overrides the sync mode). The steps are the same in all three; where they differ is
+said at each step.
+
+| Step | Additive | Mirror | Purge |
+|---|---|---|---|
+| 1. Check | same | same | same, and counts what the purge deletes as free space |
+| 2. Plan | same | same | same |
+| 3. Copy files | here | here | after the commit (step 7) |
+| 4. Databases | written into the stick's own | written into the stick's own | written into empty ones |
+| 5. Stale tracks | none | rows removed | none (the databases start empty) |
+| 6. Commit | same | same | same |
+| 7. After the commit | nothing deleted | stale files deleted | unused files deleted, then the copy, Engine DJ library and its history deleted |
+| 8. Engine DJ library | rebuilt when on | rebuilt when on | rebuilt when on |
+| 9. Bookkeeping | same | same | also forgets the other playlists' files |
+
+1. **Check.** Nothing is written yet. Each playlist is loaded (an empty one is refused), tracks in a
+   format the players don't play are left off with a warning, and the export is refused when a
+   library source folder is missing or a track lacks analysis (`ensure_playlist_tracks_analysis_ready`).
+   Missing transcodes are made (the progress bar shows "Converting"). Last, what the export copies
+   is checked against the free space (`ensure_usb_has_space_for_export`); for a purge, the size of
+   the tracks it deletes counts as free (`tracks_purged`).
+2. **Plan.** Each track gets its USB path ("Tracks already on the USB" above: names, `-N` suffixes,
+   a file already on the stick reused by its fingerprint), its artwork (reused, or a new file) and
+   its analysis bundle (a claimable one on the stick reused, else a new one). The result is the
+   manifest, what the databases will say, and the list of writes to the stick. Nothing is written yet.
+3. **Copy files** (additive and mirror). The planned audio, artwork and analysis files are written
+   track by track (`write_planned_tracks`); these are the progress bar's steps. An artwork that
+   can't be written is left out of the manifest. A purge copies in step 7 instead, once its delete
+   has made room.
+4. **Databases.** All database writes go to staged copies of the PDB and the eDB
+   (`usb/staging.rs`); the stick's own files don't change before step 6. When "Back up before
+   export" is on, the databases are backed up first ("Before export (additive)", "(mirror)" or
+   "(purge)"). A purge then puts empty databases in their place, keeping the stick's name, the day
+   it was made, its background color and its player menu (`start_from_empty_databases`). A stick
+   with only one of the databases gets the other rebuilt (`rebuild_missing_database`). The eDB is
+   written first and the PDB after it, with the eDB's playlist ids and folders. Additive appends new
+   tracks to a playlist already on the USB; mirror, and "Use the app's track order", replace its
+   entries with the app's. After each database, the export checks the rows it wrote, and except in a
+   purge, that the files they name are on the stick.
+5. **Stale tracks** (mirror). The files this playlist owned on an earlier export and no longer uses,
+   and that no playlist of this export uses, are stale; a track still in another USB playlist or in
+   a play history is not. The stale tracks' rows are removed from both databases
+   (`remove_orphaned_dropped_tracks_from_dbs`). See "Mirror vs additive behavior" below.
+6. **Commit.** Both staged databases go to the stick, both or neither. A failure before this point
+   leaves the stick's databases and every file the export didn't write as they were.
+7. **After the commit.**
+   - Additive deletes nothing.
+   - Mirror deletes the stale files, then checks that it deleted nothing the exported playlists use
+     (`validate_export_manifest_after_prune`).
+   - Purge deletes every file in `Contents`, `PIONEER/USBANLZ` and `PIONEER/Artwork` that neither
+     database names (`delete_unused_files`), and refuses to when the databases on the stick aren't
+     the ones it wrote. Files directly in `USBANLZ` or `Artwork` (rekordbox's own) and files in a
+     library source folder on the stick stay. Then it copies the planned files, checks them, and
+     deletes the Engine DJ library with its play history (`forget_engine_history`).
+8. **Engine DJ library.** Rebuilt when the stick's Engine DJ library setting is on
+   (`refresh_engine_library`, see [ENGINE_DJ.md](ENGINE_DJ.md)). A failure here only warns: the
+   rekordbox side is already written.
+9. **Bookkeeping**, in the app's own database: the files each exported playlist owns on the stick
+   (what a later mirror export may prune), its "last exported" line, and the export log. A purge
+   also forgets the files the other playlists owned on the stick, since it deleted them.
+
+The progress bar counts the tracks to copy, plus one step for the databases. In additive and mirror
+the copy comes first and the databases last; in a purge the databases come first and the copy fills
+the bar after the delete.
 
 If playlist tracks are missing required analysis, export is blocked and UI instructs the user to run "Analyze Missing Tracks" for that playlist before retrying export. That button counts the same tracks the gate blocks, including analyzed tracks whose local analysis files are gone or damaged (`local_analysis_bundle_unusable`; damaged means a `DAT`, `EXT` or, when there is one, `2EX` whose chunks do not walk to its end). A USB-side bundle path can only be checked against the target stick; when only such files are missing or damaged, the message says to Reanalyze those tracks.
 

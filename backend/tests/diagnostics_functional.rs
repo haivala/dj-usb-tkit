@@ -4830,20 +4830,26 @@ fn repair_update_app_analysis_files_fills_an_empty_pvbr_once() {
         |current, _, message| progress.push((current, message.to_string())),
     );
     assert!(repair.ok, "repair failed: {repair:?}");
-    assert!(progress.contains(&(
-        72,
-        "USB: Applying Update Analysis Files From This App".to_string()
-    )));
-    assert!(progress.contains(&(
-        94,
-        backend::progress::with_detail("USB: Applying Update Analysis Files From This App", "1/1")
-    )));
+    // The fix's item moves the bar on from where the fix started.
+    let percent_of = |wanted: &str| {
+        progress
+            .iter()
+            .find(|(_, message)| message == wanted)
+            .map(|(percent, _)| *percent)
+            .unwrap_or_else(|| panic!("no progress {wanted:?}: {progress:?}"))
+    };
+    let started = percent_of("USB: Applying Update Analysis Files From This App");
+    let item_done = percent_of(&backend::progress::with_detail(
+        "USB: Applying Update Analysis Files From This App",
+        "1/1",
+    ));
+    assert!(started < item_done && item_done < 100, "{started} {item_done}");
     // The apply reads the audio: the progress names the file being read,
     // with the count in its detail.
     let file_name = track_path.rsplit('/').next().expect("file name");
     assert!(
         progress.contains(&(
-            72,
+            started,
             backend::progress::with_detail(
                 format!("USB: Applying Update Analysis Files From This App — {file_name}"),
                 "1/1"
@@ -4853,7 +4859,7 @@ fn repair_update_app_analysis_files_fills_an_empty_pvbr_once() {
     );
     // So does the backup's copy of each database.
     assert!(
-        progress.iter().any(|(percent, text)| *percent == 70
+        progress.iter().any(|(percent, text)| *percent < started
             && backend::progress::split(text)
                 == (
                     "USB: Backing up databases before repair — PDB",

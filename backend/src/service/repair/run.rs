@@ -32,6 +32,7 @@ fn fix_proposal(
         estimated_writes: 1,
         estimated_deletes: 0,
         link: None,
+        work_items: 1,
     }
 }
 
@@ -215,44 +216,84 @@ fn repair_report(
     report
 }
 
-/// Progress through the repair's fixes. Each fix owns a segment of the
-/// apply phase; multi-file fixes can report completed items within theirs.
+/// The repair's share of the progress bar for each of its phases: the check
+/// before it, the apply (backup, fixes, save) and the check after it. The
+/// apply writes to the stick file by file, so it gets nearly all of it.
+const DETECT_RANGE: (usize, usize) = (0, 8);
+const APPLY_RANGE: (usize, usize) = (8, 96);
+const RECHECK_RANGE: (usize, usize) = (96, 100);
+
+/// Progress through the repair's apply phase. The backup, every fix and the
+/// save split its range by their work: a fix by its `work_items`, the backup
+/// and the save one step each. Multi-file fixes report items within theirs.
 struct ApplyProgress<'a> {
     emit: &'a mut dyn crate::progress::ProgressFn,
-    total_fixes: usize,
-    started_fixes: usize,
-    start: usize,
-    end: usize,
+    range: (usize, usize),
+    /// Each proposed fix's work, by its title (the preview row's, in the
+    /// current language). A fix proposed twice runs once, with both shares.
+    work: HashMap<String, usize>,
+    /// All the phase's work.
+    total: usize,
+    /// The work before the current segment.
+    done: usize,
+    /// The current segment's work.
+    units: usize,
+    /// The highest value sent: the bar never moves back.
+    last: usize,
     title: String,
 }
 
 impl<'a> ApplyProgress<'a> {
-    fn new(emit: &'a mut dyn crate::progress::ProgressFn, total_fixes: usize) -> Self {
+    fn new(
+        emit: &'a mut dyn crate::progress::ProgressFn,
+        range: (usize, usize),
+        fixes: &[RepairFixProposal],
+    ) -> Self {
+        let mut work = HashMap::<String, usize>::new();
+        for fix in fixes {
+            *work.entry(fix.title.clone()).or_default() += fix.work_items.max(1);
+        }
+        // The backup and the save.
+        let total = work.values().sum::<usize>() + 2;
         Self {
             emit,
-            total_fixes: total_fixes.max(1),
-            started_fixes: 0,
-            start: 70,
-            end: 70,
+            range,
+            work,
+            total,
+            done: 0,
+            units: 0,
+            last: range.0,
             title: String::new(),
         }
     }
 
-    /// The fix's title is the preview row's, in the current language.
+    /// `completed` of `of` through the current segment.
+    fn percent(&self, completed: usize, of: usize) -> usize {
+        let (lo, hi) = self.range;
+        let of = of.max(1);
+        let position = self.done * of + self.units * completed.min(of);
+        (lo + (hi - lo) * position / (self.total * of)).min(hi)
+    }
+
+    fn send(&mut self, percent: usize, label: &str) {
+        self.last = self.last.max(percent);
+        (self.emit)(self.last, 100, label);
+    }
+
+    /// Ends the current segment and starts one of `units`.
+    fn segment(&mut self, units: usize) {
+        self.done += self.units;
+        self.units = units;
+    }
+
+    /// The fix's title is the preview row's, in the current language. A fix
+    /// the preview didn't propose counts one step, at the end of the range.
     fn start(&mut self, title: &Text) {
-        let index = self.started_fixes.min(self.total_fixes - 1);
-        // 70% belongs to the database backup and 71% to opening the staged
-        // copies. Start repair fixes at a later value so their phase event
-        // cannot be mistaken for the backup's final progress event.
-        self.start = 72 + index * 22 / self.total_fixes;
-        self.end = 72 + (index + 1) * 22 / self.total_fixes;
-        self.started_fixes += 1;
         self.title = title.render();
-        (self.emit)(
-            self.start,
-            100,
-            &tr::repair_progress_applying(&self.title).render(),
-        );
+        let units = self.work.remove(&self.title).unwrap_or(1);
+        self.segment(units);
+        let label = tr::repair_progress_applying(&self.title).render();
+        self.send(self.percent(0, 1), &label);
     }
 
     fn item_done(&mut self, completed: usize, total: usize) {
@@ -260,16 +301,12 @@ impl<'a> ApplyProgress<'a> {
             return;
         }
         let completed = completed.min(total);
-        let percent = self.start + (self.end - self.start) * completed / total;
-        (self.emit)(
-            percent,
-            100,
-            &crate::progress::count(
-                tr::repair_progress_applying(&self.title).render(),
-                completed,
-                total,
-            ),
+        let label = crate::progress::count(
+            tr::repair_progress_applying(&self.title).render(),
+            completed,
+            total,
         );
+        self.send(self.percent(completed, total), &label);
     }
 
     /// An item whose file is being read: its name and the read speed.
@@ -278,88 +315,117 @@ impl<'a> ApplyProgress<'a> {
             return;
         }
         let done = done.min(total);
-        let percent = self.start + (self.end - self.start) * done / total;
-        (self.emit)(
-            percent,
-            100,
-            &crate::progress::count_speed(
-                tr::repair_progress_applying_file(&self.title, file).render(),
-                (done + 1).min(total),
-                total,
-                mb_per_s,
-            ),
+        let label = crate::progress::count_speed(
+            tr::repair_progress_applying_file(&self.title, file).render(),
+            (done + 1).min(total),
+            total,
+            mb_per_s,
         );
+        self.send(self.percent(done, total), &label);
     }
 
     fn finish(&mut self) {
-        (self.emit)(
-            self.end,
-            100,
-            &tr::repair_progress_finished(&self.title).render(),
-        );
+        let label = tr::repair_progress_finished(&self.title).render();
+        self.send(self.percent(1, 1), &label);
     }
 
-    /// A step outside the per-fix window (before the first fix, after the last).
-    fn report(&mut self, percent: usize, label: Text) {
-        (self.emit)(percent, 100, &label.render());
+    /// The database backup, the phase's first step.
+    fn backup(&mut self) {
+        self.segment(1);
+        let label = tr::repair_progress_backup().render();
+        self.send(self.percent(0, 1), &label);
     }
 
-    /// The backup's copy of one database file, before the first fix.
+    /// The backup's copy of one database file, by its bytes.
     fn backup_copy(&mut self, copy: &crate::service::usb::vendor_compat::BackupCopy) {
-        (self.emit)(
-            70,
-            100,
-            &crate::progress::bytes_speed(
-                tr::repair_progress_backup_file(copy.database).render(),
-                copy.done_bytes,
-                copy.total_bytes,
-                copy.mb_per_s,
-            ),
+        let label = crate::progress::bytes_speed(
+            tr::repair_progress_backup_file(copy.database).render(),
+            copy.done_bytes,
+            copy.total_bytes,
+            copy.mb_per_s,
         );
+        let percent = self.percent(
+            usize::try_from(copy.done_bytes).unwrap_or(usize::MAX),
+            usize::try_from(copy.total_bytes).unwrap_or(usize::MAX),
+        );
+        self.send(percent, &label);
+    }
+
+    /// Opening the staged copies, after the backup: no work of its own.
+    fn open(&mut self) {
+        let label = tr::repair_progress_open().render();
+        self.send(self.percent(1, 1), &label);
+    }
+
+    /// Saving the staged copies to the stick, the phase's last step.
+    fn save(&mut self) {
+        self.segment(1);
+        let label = tr::repair_progress_save().render();
+        self.send(self.percent(0, 1), &label);
     }
 }
 
 #[cfg(test)]
 mod progress_tests {
-    use super::ApplyProgress;
-    use crate::i18n::{Text, tr};
+    use super::{ApplyProgress, RepairFixProposal, fix_proposal};
+    use crate::i18n::tr;
 
-    const TITLES: [fn() -> Text; 5] = [
-        tr::repair_fix_empty_analysis,
-        tr::repair_fix_bpm_key,
-        tr::repair_fix_header,
-        tr::repair_fix_relink,
-        tr::repair_fix_t19,
-    ];
+    fn proposal(title: crate::i18n::Text, work_items: usize) -> RepairFixProposal {
+        RepairFixProposal {
+            work_items,
+            ..fix_proposal("fix", title, "")
+        }
+    }
 
     #[test]
-    fn five_fixes_each_receive_a_segment_and_item_progress_stays_inside_it() {
+    fn fixes_share_the_range_by_their_work_and_items_move_inside_theirs() {
+        let fixes = [
+            proposal(tr::repair_fix_header(), 1),
+            proposal(tr::repair_fix_bpm_key(), 6),
+            proposal(tr::repair_fix_t19(), 1),
+        ];
         let mut events = Vec::new();
         let mut record = |value, _, label: &str| events.push((value, label.to_string()));
-        let mut progress = ApplyProgress::new(&mut record, 5);
-        for (index, title) in TITLES.iter().enumerate() {
-            progress.start(&title());
-            if index == 2 {
-                progress.item_done(1, 2);
-            }
-            progress.finish();
-        }
-        assert_eq!(events[0].0, 72);
-        assert_eq!(events[2].0, 76);
-        assert_eq!(events[4].0, 80);
+        let mut progress = ApplyProgress::new(&mut record, (8, 96), &fixes);
+        // 8 units of fixes, the backup and the save: 10 units of 8.8%.
+        progress.backup();
+        progress.open();
+        progress.start(&tr::repair_fix_header());
+        progress.finish();
+        progress.start(&tr::repair_fix_bpm_key());
+        progress.item_done(3, 6);
+        progress.finish();
+        progress.start(&tr::repair_fix_t19());
+        progress.finish();
+        progress.save();
+        let values = events.iter().map(|(value, _)| *value).collect::<Vec<_>>();
+        assert_eq!(values, [8, 16, 16, 25, 25, 52, 78, 78, 87, 87]);
         assert_eq!(
-            events[5],
-            (
-                82,
-                crate::progress::with_detail(
-                    "USB: Applying Repair PDB Header Compatibility Field",
-                    "1/2"
-                )
+            events[5].1,
+            crate::progress::with_detail(
+                tr::repair_progress_applying(tr::repair_fix_bpm_key().render()).render(),
+                "3/6"
             )
         );
-        assert_eq!(events[6].0, 85);
-        assert_eq!(events[7].0, 85);
-        assert_eq!(events.last().unwrap().0, 94);
+    }
+
+    #[test]
+    fn a_fix_proposed_twice_runs_once_and_an_unproposed_one_never_passes_the_range() {
+        let fixes = [
+            proposal(tr::repair_fix_strict_parity(), 1),
+            proposal(tr::repair_fix_strict_parity(), 1),
+        ];
+        let mut events = Vec::new();
+        let mut record = |value, _, _: &str| events.push(value);
+        let mut progress = ApplyProgress::new(&mut record, (0, 100), &fixes);
+        progress.backup();
+        progress.start(&tr::repair_fix_strict_parity());
+        progress.finish();
+        progress.start(&tr::repair_fix_header());
+        progress.finish();
+        progress.save();
+        // 2 units of strict parity, the backup and the save: 25% each.
+        assert_eq!(events, [0, 25, 75, 75, 100, 100]);
     }
 }
 
@@ -706,7 +772,7 @@ impl BackendService {
         let start = std::time::Instant::now();
         let _usb_write_guard = self.lock_usb_writes();
         let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
-        let detection = self.detect_usb_repairs(&usb_root, (5, 68), &mut on_progress)?;
+        let detection = self.detect_usb_repairs(&usb_root, DETECT_RANGE, &mut on_progress)?;
         let Detection {
             check,
             findings: before,
@@ -754,10 +820,9 @@ impl BackendService {
         }
         found.unindexed_playlist = unindexed_playlist_name(req.unindexed_playlist_name.as_ref());
 
-        on_progress(70, 100, &tr::repair_progress_apply().render());
-        let fix_count = proposed_fixes.len();
-        let mut progress = ApplyProgress::new(&mut on_progress, fix_count);
-        progress.report(70, tr::repair_progress_backup());
+        on_progress(APPLY_RANGE.0, 100, &tr::repair_progress_apply().render());
+        let mut progress = ApplyProgress::new(&mut on_progress, APPLY_RANGE, &proposed_fixes);
+        progress.backup();
         // Every fix writes the staged copies of this one session: one
         // read-write eDB connection (opened on first use, so SQLCipher key
         // negotiation happens once), and the in-memory PDB.
@@ -791,7 +856,7 @@ impl BackendService {
 
         // The check again, Check files included: what it no longer finds is
         // what the repair fixed.
-        let after = match self.detect_usb_repairs(&usb_root, (96, 99), &mut on_progress) {
+        let after = match self.detect_usb_repairs(&usb_root, RECHECK_RANGE, &mut on_progress) {
             Ok(after) => Some(after),
             Err(err) => {
                 logging::debug(
@@ -890,9 +955,13 @@ impl BackendService {
     {
         let usb_root = usb_root.to_path_buf();
         let (lo, hi) = range;
-        // The detect phase reports 0..=68 of its own; scaled into `range`.
-        let mut on_progress = |c: usize, _t: usize, m: &str| {
-            on_progress(lo + (c.min(68) * (hi - lo)) / 68, 100, m);
+        // The check's steps, then the detector stages below (`note_stage`),
+        // one step each: `done` of `of` through them, scaled into `range`.
+        const DETECTOR_STAGES: usize = 7;
+        let check_steps = crate::service::diagnostics::CHECK_STEPS;
+        let steps = check_steps + DETECTOR_STAGES;
+        let mut on_progress = |done: usize, of: usize, m: &str| {
+            on_progress(lo + (hi - lo) * done.min(of) / of.max(1), 100, m);
         };
         // Open the eDB and stage the PDB exactly once for the whole detect
         // phase, then hand the same connection/path to the check below (and
@@ -907,23 +976,24 @@ impl BackendService {
             .and_then(|databases| databases.pdb())
             .map(Path::to_path_buf);
 
-        on_progress(5, 100, &tr::repair_progress_baseline().render());
+        on_progress(0, 1, &tr::repair_progress_baseline().render());
         let (check, check_findings) = self.run_usb_diagnostics_with_progress_impl(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
             },
             edb_conn.as_ref(),
             staged_pdb_path.as_deref(),
-            |c, t, m| {
-                let pct = 5 + ((c * 60) / t.max(1)).min(60);
-                on_progress(pct, 100, m);
-            },
+            |c, t, m| on_progress(c * check_steps, t.max(1) * steps, m),
         )?;
 
-        on_progress(68, 100, &tr::repair_progress_collect().render());
+        let collect = tr::repair_progress_collect().render();
+        on_progress(check_steps, steps, &collect);
         let mut stage_started = std::time::Instant::now();
+        let mut stages_done = 0;
         let mut note_stage = |name: &str| {
             crate::service::usb::log_stage_timing("usb-repair", name, &mut stage_started, 3_000);
+            stages_done += 1;
+            on_progress(check_steps + stages_done, steps, &collect);
         };
         let mut detected_issues = Vec::<String>::new();
         let mut proposed_fixes = Vec::<RepairFixProposal>::new();
@@ -961,6 +1031,7 @@ impl BackendService {
             estimated_file_writes += writes;
             proposed_fixes.push(RepairFixProposal {
                 estimated_writes: writes,
+                work_items: empty_analysis_paths.len(),
                 ..fix_proposal(
                     EMPTY_ANALYSIS_FILES_FIX_ID,
                     tr::repair_fix_empty_analysis(),
@@ -1075,6 +1146,7 @@ impl BackendService {
                 .sum::<usize>();
             proposed_fixes.push(RepairFixProposal {
                 estimated_writes: writes,
+                work_items: bpm_key_mismatches.len(),
                 link: Some("event-log".to_string()),
                 ..fix_proposal(
                     BPM_KEY_MISMATCH_FIX_ID,
@@ -1234,6 +1306,7 @@ impl BackendService {
             ));
             proposed_fixes.push(RepairFixProposal {
                 estimated_writes: missing.len(),
+                work_items: missing.len(),
                 ..fix_proposal(
                     format.fix_id(),
                     format.title_text(),
@@ -1277,6 +1350,7 @@ impl BackendService {
             ));
             proposed_fixes.push(RepairFixProposal {
                 estimated_writes: count * 3,
+                work_items: count,
                 link: Some("event-log".to_string()),
                 ..fix_proposal(
                     UPDATE_APP_ANALYSIS_FIX_ID,
@@ -1805,6 +1879,7 @@ impl BackendService {
             proposed_fixes.push(RepairFixProposal {
                 estimated_writes: 0,
                 estimated_deletes: duplicate_audio_copies.len(),
+                work_items: duplicate_audio_copies.len(),
                 link: Some("event-log".to_string()),
                 ..fix_proposal(
                     DUPLICATE_AUDIO_COPIES_FIX_ID,
@@ -1828,6 +1903,7 @@ impl BackendService {
             ));
             proposed_fixes.push(RepairFixProposal {
                 estimated_writes: 2,
+                work_items: unindexed_audio_files.len(),
                 link: Some("event-log".to_string()),
                 ..fix_proposal(
                     UNINDEXED_AUDIO_PLAYLIST_FIX_ID,
@@ -2105,7 +2181,7 @@ impl BackendService {
         let usb_root = session.usb_root().to_path_buf();
         let usb_root = usb_root.as_path();
 
-        progress.report(71, tr::repair_progress_open());
+        progress.open();
         let mut pdb = match session
             .will_write(staging::DbKind::Pdb)
             .and_then(|()| StagedPdb::load(usb_root))
@@ -2739,7 +2815,7 @@ impl BackendService {
         // All fixes above changed only the staged copies (see
         // usb/staging.rs); save them to the USB here, both or neither (the
         // session checkpoints its eDB connection's WAL first).
-        progress.report(95, tr::repair_progress_save());
+        progress.save();
         let saved = pdb.save().and_then(|()| session.commit());
         if let Err(err) = &saved {
             outcomes.not_saved(err);

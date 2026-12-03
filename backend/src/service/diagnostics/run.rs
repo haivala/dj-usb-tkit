@@ -6,6 +6,10 @@ use super::*;
 use crate::i18n::tr;
 use crate::service::usb::staging::{UsbDatabases, UsbDatabasesExt};
 
+/// The check's progress steps, one per stage: finding the stick, then its
+/// five numbered parts. It reports `(step, CHECK_STEPS)`.
+pub(crate) const CHECK_STEPS: usize = 6;
+
 impl BackendService {
     pub fn run_usb_diagnostics(
         &self,
@@ -56,7 +60,7 @@ impl BackendService {
                 SLOW_USB_STAGE_MS,
             );
         };
-        on_progress(2, 100, &tr::usb_progress_resolving_root().render());
+        on_progress(0, CHECK_STEPS, &tr::usb_progress_resolving_root().render());
         let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
         let mut raw_warnings = Vec::<WarningEntry>::new();
         logging::debug(
@@ -76,8 +80,8 @@ impl BackendService {
 
         // --- 1. PDB Integrity ---
         on_progress(
-            10,
-            100,
+            1,
+            CHECK_STEPS,
             &tr::diagnostics_progress_checking_pdb_integrity().render(),
         );
         let (mut pdb_integrity, staged_parse) =
@@ -99,8 +103,8 @@ impl BackendService {
 
         // --- 2. DB Access ---
         on_progress(
-            30,
-            100,
+            2,
+            CHECK_STEPS,
             &tr::diagnostics_progress_checking_database_access().render(),
         );
         let mut edb_open_warnings = Vec::<WarningEntry>::new();
@@ -171,8 +175,8 @@ impl BackendService {
 
         // --- 3. Contents Integrity ---
         on_progress(
-            50,
-            100,
+            3,
+            CHECK_STEPS,
             &tr::diagnostics_progress_checking_contents_integrity().render(),
         );
         let pdb_indexed_paths = parsed_pdb
@@ -294,8 +298,8 @@ impl BackendService {
 
         // --- 4. Analysis Integrity ---
         on_progress(
-            70,
-            100,
+            4,
+            CHECK_STEPS,
             &tr::diagnostics_progress_checking_analysis_references().render(),
         );
         let edb_content_rows = conn.and_then(|c| {
@@ -393,8 +397,8 @@ impl BackendService {
 
         // --- 5. Playlists: the two databases compared ---
         on_progress(
-            85,
-            100,
+            5,
+            CHECK_STEPS,
             &tr::diagnostics_progress_comparing_playlist_sources().render(),
         );
         // Only with both databases: one alone has nothing to compare, and the

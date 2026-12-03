@@ -419,6 +419,10 @@ pub struct RepairFixProposal {
     /// `"event-log"` when the Event Log already lists the affected items.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// The files on the stick the fix reads or writes one by one (1 for a fix
+    /// that only changes the databases): its share of the repair's progress.
+    #[serde(skip)]
+    pub work_items: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
