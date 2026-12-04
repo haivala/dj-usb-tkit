@@ -39,6 +39,7 @@
 
 ## Unreleased
 
+- **Improvement:** BPM and key analysis is faster with stratum-dsp 2.2, with the same BPM, first beat and key as before, so tracks don't need reanalyzing.
 - **Improvement:** Edit order on the USB Playlists page waits for the USB check, and stays off while the check finds playlists, folders or tracks that players show differently; its tooltip says to run Repair USB first, since a new order can't be saved the same way for every player until then. Restoring a backup runs the USB check again.
 - **Fix:** The USB check finds an empty playlist folder that only some players show, and Repair USB adds it for the others. Edit order asked you to run Repair USB for such a folder, but Repair USB didn't offer to fix it.
 - **Fix:** Messages that pointed to Preview Fixes, which 0.7.4 replaced, now point to Repair USB in Health & Diagnostics: a USB with only the eDB, a playlist order that can't be saved, empty duplicate playlists, a cue edit on a track missing from one of the USB's databases, and a playlist that lists a track twice. Technical details no longer tells you to run a repair by its internal name, and the job list says "Repairing" instead of "Planning repair fixes" while Repair USB runs.

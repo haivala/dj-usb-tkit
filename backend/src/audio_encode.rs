@@ -659,7 +659,8 @@ fn write_tags(path: &Path, tags: &TranscodeTags) -> Result<(), TranscodeError> {
         tag.set_genre(genre);
     }
     if let Some(year) = tags.year.filter(|year| *year > 0) {
-        tag.set_year(year);
+        // ID3v2 keeps the year in the recording date (TDRC).
+        tag.insert_text(ItemKey::RecordingDate, year.to_string());
     }
     if let Some(number) = tags.track_number.filter(|n| *n > 0) {
         tag.set_track(number);
@@ -676,12 +677,12 @@ fn write_tags(path: &Path, tags: &TranscodeTags) -> Result<(), TranscodeError> {
         } else {
             MimeType::Jpeg
         };
-        tag.push_picture(Picture::new_unchecked(
-            PictureType::CoverFront,
-            Some(mime),
-            None,
-            artwork.clone(),
-        ));
+        tag.push_picture(
+            Picture::unchecked(artwork.clone())
+                .pic_type(PictureType::CoverFront)
+                .mime_type(mime)
+                .build(),
+        );
     }
     if tag.is_empty() {
         return Ok(());
@@ -929,14 +930,18 @@ mod tests {
                 "{format:?}"
             );
             assert_eq!(tag.album().as_deref(), Some("No Such Album"), "{format:?}");
-            assert_eq!(tag.year(), Some(2021), "{format:?}");
             assert_eq!(
-                tag.get_string(&ItemKey::IntegerBpm),
+                tag.get_string(ItemKey::RecordingDate),
+                Some("2021"),
+                "{format:?}"
+            );
+            assert_eq!(
+                tag.get_string(ItemKey::IntegerBpm),
                 Some("128"),
                 "{format:?}"
             );
             assert_eq!(
-                tag.get_string(&ItemKey::InitialKey),
+                tag.get_string(ItemKey::InitialKey),
                 Some("8A"),
                 "{format:?}"
             );

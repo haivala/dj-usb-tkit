@@ -708,34 +708,34 @@ fn read_embedded_metadata(path: &Path) -> EmbeddedMetadata {
             out.track_number = tag.track().filter(|v| *v > 0);
         }
         if out.tonality.is_none() {
-            out.tonality = tag_item_text(tag, &ItemKey::InitialKey);
+            out.tonality = tag_item_text(tag, ItemKey::InitialKey);
         }
         if out.disc_number.is_none() {
             out.disc_number = tag.disk().filter(|v| *v > 0);
         }
         if out.subtitle.is_none() {
-            out.subtitle = tag_item_text(tag, &ItemKey::TrackSubtitle);
+            out.subtitle = tag_item_text(tag, ItemKey::TrackSubtitle);
         }
         if out.comment.is_none() {
-            out.comment = tag_item_text(tag, &ItemKey::Comment);
+            out.comment = tag_item_text(tag, ItemKey::Comment);
         }
         if out.isrc.is_none() {
-            out.isrc = tag_item_text(tag, &ItemKey::Isrc);
+            out.isrc = tag_item_text(tag, ItemKey::Isrc);
         }
         if out.release_year.is_none() {
-            out.release_year = tag.year().filter(|v| *v > 0).or_else(|| {
-                tag_item_text(tag, &ItemKey::Year)
+            out.release_year = tag_year(tag).or_else(|| {
+                tag_item_text(tag, ItemKey::Year)
                     .as_deref()
                     .and_then(normalize_tag_date)
                     .and_then(|date| year_of_tag_date(&date))
             });
         }
         if out.release_date.is_none() {
-            out.release_date = tag_date(tag, &ItemKey::ReleaseDate)
-                .or_else(|| tag_date(tag, &ItemKey::OriginalReleaseDate));
+            out.release_date = tag_date(tag, ItemKey::ReleaseDate)
+                .or_else(|| tag_date(tag, ItemKey::OriginalReleaseDate));
         }
         if out.recorded_date.is_none() {
-            out.recorded_date = tag_date(tag, &ItemKey::RecordingDate);
+            out.recorded_date = tag_date(tag, ItemKey::RecordingDate);
         }
         if out.genre.is_none() {
             out.genre = clean_tag_text(tag.genre().as_deref());
@@ -809,13 +809,28 @@ fn clean_tag_text(value: Option<&str>) -> Option<String> {
         .map(ToString::to_string)
 }
 
-fn tag_item_text(tag: &Tag, key: &ItemKey) -> Option<String> {
+fn tag_item_text(tag: &Tag, key: ItemKey) -> Option<String> {
     clean_tag_text(tag.get_string(key))
 }
 
 /// A date tag as `YYYY-MM-DD`, `YYYY-MM` or `YYYY`, which is what export
 /// expects.
-fn tag_date(tag: &Tag, key: &ItemKey) -> Option<String> {
+/// The year tag (or, without one, the recording date) when it starts with four
+/// digits after any leading whitespace, as lofty's own `year()` read it before
+/// 0.25 replaced it with a date accessor that prefers the recording date.
+fn tag_year(tag: &Tag) -> Option<u32> {
+    let raw = tag
+        .get_string(ItemKey::Year)
+        .or_else(|| tag.get_string(ItemKey::RecordingDate))?
+        .trim_start();
+    let digits = raw.bytes().take_while(u8::is_ascii_digit).count();
+    if digits < 4 {
+        return None;
+    }
+    year_of_tag_date(raw)
+}
+
+fn tag_date(tag: &Tag, key: ItemKey) -> Option<String> {
     tag_item_text(tag, key)
         .as_deref()
         .and_then(normalize_tag_date)
