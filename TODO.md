@@ -75,8 +75,7 @@ cue-by-cue merge. CDJ removals then carry over too.
   rewrite would lose those edits, and "local edits win" is the rule today.
 - The import's time shift for transcoded files still applies.
 
-Checked on a CDJ-2000NXS2 (firmware 1.87), stick copy in
-`USB_CUE_POINTS_FROM_CDJ`. The app exported at 15:58, and the CDJ's own writes
+Checked on a CDJ-2000NXS2 (firmware 1.87). The app exported at 15:58, and the CDJ's own writes
 are the files dated 2024-01-01 02:00, since it has no clock:
 
 - `export.pdb` and `exportLibrary.db` are untouched. The eDB still has no `cue`
