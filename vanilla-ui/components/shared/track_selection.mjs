@@ -140,22 +140,51 @@ export function narrowTrackSelectionToLoaded(ctx, view, loaded) {
 export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions }) {
   const { emitStatus } = ctx;
 
-  body?.addEventListener("change", (event) => {
-    const box = event.target.closest?.(".td-select input[type='checkbox']");
-    if (!box) return;
-    const id = String(box.dataset.id || "");
-    if (!id) return;
-    const selection = trackSelection(ctx, view);
-    if (box.checked) {
+  const rowIndexOf = (box) => Number(box.closest(".track-grid-row")?.dataset?.trackIndex);
+  const setTicked = (selection, id, track, ticked) => {
+    if (ticked) {
       selection.ids.add(id);
-      const index = Number(box.closest(".track-grid-row")?.dataset?.trackIndex);
-      const track = ctl.view[index];
       if (track) selection.rows.set(id, track);
     } else {
       selection.ids.delete(id);
       selection.rows.delete(id);
     }
+  };
+
+  body?.addEventListener("change", (event) => {
+    const box = event.target.closest?.(".td-select input[type='checkbox']");
+    if (!box) return;
+    const id = String(box.dataset.id || "");
+    if (!id) return;
+    setTicked(trackSelection(ctx, view), id, ctl.view[rowIndexOf(box)], box.checked);
     renderSelectionBar(ctx, view);
+  });
+
+  // Shift-click: every loaded row from the last box clicked to this one gets
+  // this box's state. The anchor is kept by id, so a list that changed since
+  // (search, sort, more pages) still finds it, or drops it.
+  let anchorId = null;
+  body?.addEventListener("click", (event) => {
+    const box = event.target.closest?.(".td-select input[type='checkbox']");
+    if (!box) return;
+    const id = String(box.dataset.id || "");
+    if (!id) return;
+    const index = rowIndexOf(box);
+    const anchorIndex =
+      event.shiftKey && anchorId && anchorId !== id
+        ? ctl.view.findIndex((track) => track?.id === anchorId)
+        : -1;
+    anchorId = id;
+    if (anchorIndex < 0 || !Number.isInteger(index)) return;
+    // Shift-click also extends the page's text selection; drop it.
+    ctx.document.getSelection?.()?.removeAllRanges();
+    const selection = trackSelection(ctx, view);
+    const [from, to] = anchorIndex < index ? [anchorIndex, index] : [index, anchorIndex];
+    for (let i = from; i <= to; i += 1) {
+      const track = ctl.view[i];
+      if (track?.id) setTicked(selection, track.id, track, box.checked);
+    }
+    rerender(ctx, view).catch(catchErr(emitStatus));
   });
 
   const box = selectAllBoxOf(ctx, view);

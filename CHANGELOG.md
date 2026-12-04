@@ -39,6 +39,8 @@
 
 ## Unreleased
 
+- **New feature:** Shift-clicking a track's checkbox ticks, or unticks, every track between it and the checkbox clicked before, in all four track lists.
+
 ## 0.7.5
 
 **Severity:** feature

@@ -654,6 +654,27 @@ test("select all loads and adds every matching track across multiple pages, not 
   await expect(page.locator("#playlistPanelTitle")).toContainText(`(${trackCount} tracks)`, { timeout: 15000 });
 });
 
+test("shift-click ticks or unticks every row between it and the last box clicked", async ({ page }) => {
+  await installSelectionMock(page);
+  await page.goto("/");
+  const rows = page.locator("#libraryTableBody .track-grid-row");
+  await expect(rows).toHaveCount(3);
+  const box = (i) => rows.nth(i).locator(".td-select input");
+  const count = page.locator(`${libraryBar} .selection-count`);
+
+  await box(0).click();
+  await box(2).click({ modifiers: ["Shift"] });
+  await expect(count).toHaveText("3 selected");
+  await expect(box(1)).toBeChecked();
+
+  // Unticking with Shift unticks the range back to the last box clicked (the bottom one).
+  await box(1).click({ modifiers: ["Shift"] });
+  await expect(count).toHaveText("1 selected");
+  await expect(box(0)).toBeChecked();
+  await expect(box(1)).not.toBeChecked();
+  await expect(box(2)).not.toBeChecked();
+});
+
 test("USB playlist row selection", async ({ page }) => {
   await installSelectionMock(page, { usb: true });
   await page.goto("/");

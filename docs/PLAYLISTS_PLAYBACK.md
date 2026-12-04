@@ -60,7 +60,8 @@ cell; the rows on screen are then built again. The startup layout comes with
 
 ### Adding selected tracks
 
-Every track list has a checkbox on each row and a select-all box in its header. The selection
+Every track list has a checkbox on each row and a select-all box in its header. Shift-clicking a
+checkbox ticks, or unticks, every row between it and the checkbox clicked before. The selection
 bar beside the search shows what is selected and what can be done with it. Next to the count it
 shows the selected tracks' total time, with a "+" when some of them have no length yet (not yet
 analyzed); hover it to see how many.
