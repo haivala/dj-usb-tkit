@@ -182,6 +182,7 @@ fn command_surface_covers_usb_name_backup_identity_refresh_and_preflight_wrapper
 
     let selected = backend.select_usb(SelectUsbRequest {
         path: usb_root_string.clone(),
+        device_id: None,
     });
     assert!(selected.ok, "select wrapper failed: {selected:?}");
     let selected = selected.data.expect("select data");
@@ -725,6 +726,7 @@ fn list_usb_devices_and_prune_usb_device_roundtrip() {
 
     let validated = backend.select_usb(SelectUsbRequest {
         path: usb_root.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(validated.ok, "validate usb root failed: {validated:?}");
 

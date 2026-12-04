@@ -5,12 +5,14 @@ import { test, expect, uiTextCheck, useTestLanguage } from "./coverage-fixture.m
 // part of the assertion surface.
 function installTauriMock(
   page,
-  { deviceName = null, suggestedName = null, getNameMode = "normal", takenName = null, nameTakenBy = null } = {}
+  { deviceName = null, suggestedName = null, getNameMode = "normal", takenName = null, nameTakenBy = null, movedTo = null } = {}
 ) {
-  return page.addInitScript(({ deviceName, suggestedName, getNameMode, takenName, nameTakenBy }) => {
+  return page.addInitScript(({ deviceName, suggestedName, getNameMode, takenName, nameTakenBy, movedTo }) => {
     const backend = window.__e2eBackend;
     // The names saved: the backend took them.
     window.__setNameCalls = [];
+    // What each select_usb was asked.
+    window.__selectRequests = [];
     // A name saved before a reload (`sessionStorage`) is the drive's from the start.
     let storedName = sessionStorage.getItem("deviceName") || deviceName;
     const usbRoot = "/Volumes/USB-TEST";
@@ -33,8 +35,10 @@ function installTauriMock(
           forgotten.add(r.id);
           return backend.ok({ pruned: true, devices: devices() });
         case "select_usb":
+          window.__selectRequests.push({ path: r.path, deviceId: r.deviceId ?? null });
           return backend.ok({
-            normalizedRoot: String(r.path || ""),
+            // The backend found the clicked drive plugged in at another folder.
+            normalizedRoot: (r.deviceId && movedTo) || String(r.path || ""),
             devices: devices(),
             // The name couldn't be read ("throw"): the backend logs why and sends none.
             deviceName: getNameMode === "throw" ? null : {
@@ -57,7 +61,7 @@ function installTauriMock(
         default: return undefined;
       }
     });
-  }, { deviceName, suggestedName, getNameMode, takenName, nameTakenBy });
+  }, { deviceName, suggestedName, getNameMode, takenName, nameTakenBy, movedTo });
 }
 
 async function openRecentUsbNamingPrompt(page, opts = {}) {
@@ -69,6 +73,17 @@ async function openRecentUsbNamingPrompt(page, opts = {}) {
   await pill.click();
   return pill;
 }
+
+test("a recent pill selects its drive where it's plugged in now", async ({ page }) => {
+  // The pill sends which drive it is; the backend selects it at its new
+  // folder (another drive letter), and that folder is what's shown.
+  await openRecentUsbNamingPrompt(page, { deviceName: "Club Stick", movedTo: "/Volumes/USB-TEST 1" });
+
+  await expect(page.locator("#usbRootPathText")).toHaveText("Club Stick");
+  await expect(page.locator("#usbRootPathText")).toHaveAttribute("data-tooltip", "/Volumes/USB-TEST 1");
+  const requests = await page.evaluate(() => window.__selectRequests);
+  expect(requests.at(-1)).toEqual({ path: "/Volumes/USB-TEST", deviceId: "dev-1" });
+});
 
 test("naming a drive from its recent pill", async ({ page }) => {
   // An unnamed drive's pill opens the naming prompt, saves the name, and shows

@@ -123,6 +123,10 @@ pub struct ValidateUsbRootData {
 pub struct SelectUsbRequest {
     /// The folder to select; empty selects no USB.
     pub path: String,
+    /// The Recent USBs entry clicked, if any: a named drive that is plugged
+    /// in at another folder than `path` is selected there.
+    #[serde(default)]
+    pub device_id: Option<String>,
 }
 
 /// `select_usb`: the folder's check (`valid`, `normalizedRoot`, `statusText`, `canInitialize`,

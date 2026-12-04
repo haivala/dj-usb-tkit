@@ -112,7 +112,7 @@ export function bindUsbEvents(ctx) {
     if (!btn) return;
     const selectedPath = btn.dataset.usbRecentPath;
     if (!selectedPath) return;
-    validateAndSetUsbRoot(selectedPath).catch(catchErr(emitStatus));
+    validateAndSetUsbRoot(selectedPath, btn.dataset.usbRecentDeviceId || null).catch(catchErr(emitStatus));
   });
 
   el.initializeUsbBtn.addEventListener("click", () => {

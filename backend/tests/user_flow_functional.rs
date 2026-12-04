@@ -1335,6 +1335,7 @@ fn export_one_track_with_cues_to(
         let mut formats = backend
             .select_usb(SelectUsbRequest {
                 path: usb.to_string_lossy().to_string(),
+                device_id: None,
             })
             .data
             .expect("select data")
@@ -1717,6 +1718,7 @@ fn re_export_as_a_transcode_keeps_the_tracks_old_file_on_the_stick() {
     let mut formats = backend
         .select_usb(SelectUsbRequest {
             path: usb_text.clone(),
+            device_id: None,
         })
         .data
         .expect("select data")
@@ -3609,6 +3611,7 @@ fn one_database_stick(
     fs::remove_file(keep.dropped(&usb)).expect("delete one database");
     let selected = backend.select_usb(SelectUsbRequest {
         path: usb.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(selected.ok, "select failed: {selected:?}");
     (backend, data_dir, usb, track_id, playlist_id)
@@ -3926,6 +3929,7 @@ fn removing_a_playlist_keeps_a_track_only_the_edb_history_holds() {
         .expect("seed eDB history");
     let selected = backend.select_usb(SelectUsbRequest {
         path: usb.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(selected.ok, "select failed: {selected:?}");
     assert!(

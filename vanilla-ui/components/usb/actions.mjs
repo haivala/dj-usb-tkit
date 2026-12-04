@@ -420,7 +420,9 @@ async function openDriveNameDialog(ctx, initial) {
   return result;
 }
 
-export async function validateAndSetUsbRoot(ctx, path) {
+// `deviceId`: the Recent USBs entry clicked; the backend selects that drive
+// where it's plugged in now when it moved to another folder.
+export async function validateAndSetUsbRoot(ctx, path, deviceId = null) {
   const { state, el, command, emitStatus } = ctx;
 
   const blocked = ctx.actionBlockedReason("switch-usb");
@@ -437,7 +439,7 @@ export async function validateAndSetUsbRoot(ctx, path) {
 
   // Checks the folder, makes it the backend's selected USB (none for an empty
   // path) and saves it as the folder the app reopens with.
-  const data = await command("select_usb", { path: input });
+  const data = await command("select_usb", { path: input, deviceId });
   const { valid, canInitialize } = data;
   state.usbRootValid = valid;
   state.usbRoot = input ? data.normalizedRoot || input : null;
@@ -1295,6 +1297,7 @@ export function renderUsbRecentRoots(ctx) {
     const row = cloneTemplate(document, "tplUsbRecentItem");
     const btn = row.querySelector(".usb-cfg-recent-btn");
     btn.dataset.usbRecentPath = path;
+    btn.dataset.usbRecentDeviceId = device.id;
     // In the list, but this computer keeps no cache of it (the tooltip says so).
     row.classList.toggle("usb-cfg-recent-missing", !!device.missing);
     btn.dataset.tooltip = device.tooltipText || path;

@@ -213,6 +213,7 @@ fn select_usb_saves_the_folder_and_an_empty_path_clears_it() {
     let missing = root.path().join("no-such-usb");
     let selected = backend.select_usb(SelectUsbRequest {
         path: missing.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(selected.ok, "{selected:?}");
     let saved = |backend: &BackendCommands| {
@@ -236,6 +237,7 @@ fn select_usb_saves_the_folder_and_an_empty_path_clears_it() {
     // An empty path selects no USB and forgets the folder (saved empty), without a warning.
     let result = backend.select_usb(SelectUsbRequest {
         path: "   ".to_string(),
+        device_id: None,
     });
     assert!(result.ok, "{result:?}");
     let data = result.data.expect("select data");
@@ -262,6 +264,7 @@ fn validate_usb_root_reports_missing_path_as_invalid() {
 
     let result = backend.select_usb(SelectUsbRequest {
         path: missing.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(result.ok);
     let data = result.data.expect("validate data").data.usb;
@@ -286,6 +289,7 @@ fn validate_usb_root_reports_uninitialized_directory_as_invalid() {
 
     let result = backend.select_usb(SelectUsbRequest {
         path: usb.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(result.ok);
     let data = result.data.expect("validate data").data.usb;
@@ -324,6 +328,7 @@ fn validate_usb_root_reports_initialized_root_as_valid_with_pdb_and_edb() {
 
     let result = backend.select_usb(SelectUsbRequest {
         path: usb.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(result.ok);
     let data = result.data.expect("validate data").data.usb;
@@ -361,6 +366,7 @@ fn connect_and_get_name(
 ) -> backend::models::GetUsbDeviceNameData {
     let selected = backend.select_usb(SelectUsbRequest {
         path: usb.to_string_lossy().to_string(),
+        device_id: None,
     });
     selected
         .data
@@ -765,6 +771,7 @@ fn validate_usb_root_says_what_a_folder_is_and_what_to_do() {
         backend
             .select_usb(SelectUsbRequest {
                 path: path.to_string_lossy().to_string(),
+                device_id: None,
             })
             .data
             .expect("validate data")

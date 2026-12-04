@@ -300,7 +300,25 @@ impl BackendService {
         &self,
         req: crate::models::SelectUsbRequest,
     ) -> BackendResult<crate::models::SelectUsbData> {
-        let path = req.path.trim();
+        let requested = req.path.trim();
+        let relocated = if requested.is_empty() {
+            None
+        } else {
+            let conn = self.db.connect()?;
+            identity::relocated_drive_root(
+                &conn,
+                req.device_id.as_deref(),
+                std::path::Path::new(requested),
+            )?
+            .map(|root| root.to_string_lossy().into_owned())
+        };
+        if let Some(root) = &relocated {
+            logging::debug(
+                "usb-import",
+                format!("selected drive found at {root}, not at {requested}"),
+            );
+        }
+        let path = relocated.as_deref().unwrap_or(requested);
         // Another USB's order edit ends here (refused while it's being saved).
         let new_root = (!path.is_empty())
             .then(|| resolve_usb_root(Some(path)).ok())

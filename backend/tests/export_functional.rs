@@ -4367,6 +4367,7 @@ fn fetch_usb_playlists_reports_reorder_lock_only_for_additive_same_name_collisio
     // The status is the selected USB's, as in the app: the USB is selected first.
     let selected = backend.select_usb(SelectUsbRequest {
         path: usb.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(selected.data.expect("select data").data.usb.valid);
 
@@ -4444,12 +4445,14 @@ fn fetch_usb_playlists_reports_reorder_lock_only_for_additive_same_name_collisio
     };
     backend.select_usb(SelectUsbRequest {
         path: String::new(),
+        device_id: None,
     });
     let listed = backend.list_playlists().data.expect("list data");
     assert_eq!(on_usb(&listed, &exported_id), Some((false, false)));
 
     let validated = backend.select_usb(SelectUsbRequest {
         path: usb.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(
         validated.data.expect("validate data").data.usb.valid,
@@ -4477,6 +4480,7 @@ fn fetch_usb_playlists_reports_reorder_lock_only_for_additive_same_name_collisio
     let cleared = backend
         .select_usb(SelectUsbRequest {
             path: String::new(),
+            device_id: None,
         })
         .data
         .expect("clear data")
@@ -4590,6 +4594,7 @@ fn export_saves_the_sort_it_is_given_unless_the_order_is_locked_on_the_usb() {
 
     let validated = backend.select_usb(SelectUsbRequest {
         path: usb.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(validated.data.expect("validate data").data.usb.valid);
 
@@ -8290,6 +8295,7 @@ fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
         let selected = backend
             .select_usb(SelectUsbRequest {
                 path: usb.to_string_lossy().to_string(),
+                device_id: None,
             })
             .data
             .expect("select data")
@@ -8309,6 +8315,7 @@ fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
     let mut formats = backend
         .select_usb(SelectUsbRequest {
             path: usb.to_string_lossy().to_string(),
+            device_id: None,
         })
         .data
         .expect("select data")
@@ -8721,6 +8728,7 @@ fn export_puts_library_folders_on_the_stick_and_keeps_same_named_playlists_apart
     // Every library playlist shows as on the stick, by its folder path.
     let selected = backend.select_usb(SelectUsbRequest {
         path: usb.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(selected.data.expect("select data").data.usb.valid);
     let state = backend.list_playlists().data.expect("playlists");
@@ -9106,6 +9114,7 @@ fn export_keeps_a_sticks_hidden_vendor_folder() {
     let select = || {
         let selected = backend.select_usb(SelectUsbRequest {
             path: usb_text.clone(),
+            device_id: None,
         });
         assert!(
             selected.data.expect("select data").data.usb.valid,

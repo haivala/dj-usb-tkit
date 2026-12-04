@@ -31,6 +31,10 @@ of its databases or backups; it's deleted the same way. A USB that's only unplug
 The app remembers the last USB between sessions, but doesn't connect to it by itself on start:
 select it again, from **Recent USBs**, once it's plugged in.
 
+A named USB is found wherever it's plugged in. If it comes back at another folder (another drive
+letter on Windows, or `/Volumes/NAME 1` on a Mac), clicking it in **Recent USBs** selects it there,
+by the name it carries.
+
 ## What happens when you select one
 
 1. **The folder is checked.** A folder without the player databases offers **Initialize USB

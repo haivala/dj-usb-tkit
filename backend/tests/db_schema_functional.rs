@@ -169,6 +169,7 @@ fn validate_usb_root_marks_device_mounted() {
     let backend = BackendCommands::new(&data_dir).expect("init");
     let resp = backend.select_usb(SelectUsbRequest {
         path: usb_dir.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(
         resp.ok,
@@ -201,10 +202,12 @@ fn validate_usb_root_unmounts_previously_mounted_device() {
     let backend = BackendCommands::new(&data_dir).expect("init");
     let resp_a = backend.select_usb(SelectUsbRequest {
         path: usb_a.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(resp_a.ok);
     let resp_b = backend.select_usb(SelectUsbRequest {
         path: usb_b.to_string_lossy().to_string(),
+        device_id: None,
     });
     assert!(resp_b.ok);
     drop(backend);

@@ -505,6 +505,72 @@ pub(crate) fn usb_device_id_for_root(
     })
 }
 
+/// Where the named drive meant by a selection is plugged in now, when that
+/// isn't `path`: the one mounted drive whose `drive.json` has its name. On
+/// Windows a stick gets whichever drive letter is free; macOS mounts a
+/// renamed stick, or a second one with the same label, at another
+/// `/Volumes` folder. The drive is the Recent USBs entry `device_id`, else,
+/// when nothing is at `path` (the folder the app reopens with), the named
+/// drive last seen there. `None` when the drive is at `path`, is unnamed, or
+/// is on no mounted drive or on more than one (copies of one drive).
+pub(crate) fn relocated_drive_root(
+    conn: &rusqlite::Connection,
+    device_id: Option<&str>,
+    path: &Path,
+) -> BackendResult<Option<PathBuf>> {
+    relocated_drive_root_among(conn, device_id, path, || {
+        sysinfo::Disks::new_with_refreshed_list()
+            .map(|disks| {
+                disks
+                    .iter()
+                    .map(|disk| disk.mount_point().to_path_buf())
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// [`relocated_drive_root`] among the drives `mounted` lists.
+pub(super) fn relocated_drive_root_among(
+    conn: &rusqlite::Connection,
+    device_id: Option<&str>,
+    path: &Path,
+    mounted: impl FnOnce() -> Vec<PathBuf>,
+) -> BackendResult<Option<PathBuf>> {
+    let wanted: Option<String> = match device_id {
+        Some(id) => conn
+            .query_row(
+                "SELECT name_slug FROM usb_devices WHERE id = ?1 AND deleted_at IS NULL",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten(),
+        None if !path.exists() => conn
+            .query_row(
+                "SELECT name_slug FROM usb_devices
+                 WHERE root_path = ?1 AND name_slug IS NOT NULL AND deleted_at IS NULL
+                 ORDER BY last_seen_at DESC LIMIT 1",
+                params![path.to_string_lossy()],
+                |row| row.get(0),
+            )
+            .optional()?,
+        None => None,
+    };
+    let Some(wanted) = wanted else {
+        return Ok(None);
+    };
+    let has_name = |root: &Path| read_drive_name(root).is_some_and(|name| slug(&name) == wanted);
+    if has_name(path) {
+        return Ok(None);
+    }
+    let mut found = mounted().into_iter().filter(|root| has_name(root));
+    Ok(match (found.next(), found.next()) {
+        (Some(root), None) => Some(root),
+        _ => None,
+    })
+}
+
 /// The unnamed row for a mount path, a forgotten one included.
 fn unnamed_device_id(conn: &rusqlite::Connection, root_key: &str) -> BackendResult<Option<String>> {
     Ok(conn

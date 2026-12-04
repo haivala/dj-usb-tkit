@@ -256,6 +256,7 @@ fn a_warning_shows_the_current_language_and_logs_english() {
     let validated = backend
         .select_usb(SelectUsbRequest {
             path: missing.to_string_lossy().to_string(),
+            device_id: None,
         })
         .data
         .expect("validation data")

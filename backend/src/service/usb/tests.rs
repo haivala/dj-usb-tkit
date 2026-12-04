@@ -898,6 +898,7 @@ fn selecting_a_usb_its_diagnostics_and_playlists_share_one_pdb_parse_and_edb_rea
     let selected = service
         .select_usb(crate::models::SelectUsbRequest {
             path: root_text.clone(),
+            device_id: None,
         })
         .expect("select usb");
     assert!(selected.usb.valid);
@@ -1455,6 +1456,52 @@ fn a_named_drive_keeps_its_row_at_another_path() {
     let devices = service.list_usb_devices().unwrap().items;
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].root_path, usb_root_b.to_string_lossy());
+}
+
+// A named stick plugged in at another folder (another drive letter, or
+// `/Volumes/NAME 1`) is found there by its name.
+#[test]
+fn a_named_drive_is_found_at_another_mount() {
+    let (_dir, service) = test_service();
+    let (_usb_dir_a, old_root) = test_usb_root();
+    let (_usb_dir_b, new_root) = test_usb_root();
+    let (_usb_dir_c, other_root) = test_usb_root();
+    set_name(&service, &old_root, "Club Stick").expect("name drive");
+    validate(&service, &old_root);
+    set_name(&service, &other_root, "Other Stick").expect("name other drive");
+    let id = device_id(&service, &old_root);
+    let marker = |root: &std::path::Path| super::identity::app_marker_dir(root).join("drive.json");
+    std::fs::create_dir_all(super::identity::app_marker_dir(&new_root)).unwrap();
+    std::fs::copy(marker(&old_root), marker(&new_root)).unwrap();
+    std::fs::remove_dir_all(&old_root).unwrap();
+
+    let conn = service.db.connect().unwrap();
+    let mounted = || vec![other_root.clone(), new_root.clone()];
+    let find = |device: Option<&str>, path: &std::path::Path, mounted: Vec<std::path::PathBuf>| {
+        super::identity::relocated_drive_root_among(&conn, device, path, || mounted).unwrap()
+    };
+    // The Recent USBs entry, and the folder the app reopens with.
+    assert_eq!(
+        find(Some(&id), &old_root, mounted()),
+        Some(new_root.clone())
+    );
+    assert_eq!(find(None, &old_root, mounted()), Some(new_root.clone()));
+    // At its own folder, or another stick at the old one: only the entry moves.
+    assert_eq!(find(Some(&id), &new_root, mounted()), None);
+    assert_eq!(
+        find(Some(&id), &other_root, mounted()),
+        Some(new_root.clone())
+    );
+    assert_eq!(find(None, &other_root, mounted()), None);
+    // Not plugged in, or two copies of it: nothing to pick.
+    assert_eq!(find(Some(&id), &old_root, vec![other_root.clone()]), None);
+    let (_usb_dir_d, copy_root) = test_usb_root();
+    std::fs::create_dir_all(super::identity::app_marker_dir(&copy_root)).unwrap();
+    std::fs::copy(marker(&new_root), marker(&copy_root)).unwrap();
+    assert_eq!(
+        find(Some(&id), &old_root, vec![new_root.clone(), copy_root]),
+        None
+    );
 }
 
 // Naming the stick at hand keeps what was read from it before it had a name.
@@ -2941,6 +2988,7 @@ fn usb_order_edit_refuses_changes_while_it_saves() {
             during
                 .select_usb(crate::models::SelectUsbRequest {
                     path: other_root.to_string_lossy().to_string(),
+                    device_id: None
                 })
                 .is_err(),
             "the selected USB can't change"
