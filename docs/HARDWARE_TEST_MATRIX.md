@@ -5,6 +5,11 @@ This matrix tracks compatibility validation results captured on real CDJ/XDJ har
 Only hardware-validated outcomes belong in this file. Automated tests and parity
 reports are useful gates, but they are not substitutes for these rows.
 
+Every CDJ/XDJ reads the same rekordbox databases, so a player that works with the
+app's USBs in one scenario is expected to work in the others, as it does on the
+players already tested. A run on another model checks that; it isn't what makes
+the model work.
+
 **Keep the app up to date.** When the in-app update checker shows the critical
 banner, update before your next USB export — a critical release means it fixes
 a bug that can corrupt an export or break hardware playback (see `CHANGELOG.md`
@@ -33,16 +38,17 @@ Overall status: everything is working on CDJ/XDJ hardware. Every previously
 known issue on those devices is fixed and hardware-confirmed on the hardware
 that originally showed it, the last being `strict-parity-repair` on 0.4.8
 (fixed in 0.4.9, confirmed on CDJ-2000NXS and CDJ-2000NXS2 on 2026-10-30). The one Engine DJ issue (`engine-pdb-import-artists`) is fixed in 0.4.1 but not yet
-confirmed on the player. On 0.1.36 (2026-09-02), a run re-validated every scenario on CDJ-2000NXS2, CDJ-3000, and the newly
-added CDJ-3000X. On 0.2.0 (2026-09-11), CDJ-2000, CDJ-2000NXS and CDJ-2000NXS2
+confirmed on the player. On 0.1.36 (2026-09-02), a run re-validated every scenario on CDJ-2000NXS2, CDJ-3000, and, for the
+first time, CDJ-3000X. On 0.2.0 (2026-09-11), CDJ-2000, CDJ-2000NXS and CDJ-2000NXS2
 each ran every scenario available in that version. `cue-points-and-edited-beatgrid` is hardware-confirmed
 on CDJ-2000NXS and CDJ-2000NXS2 for its first release in 0.2.0, and re-confirmed
 on both on 0.2.4 together with the new `playback-start-position` scenario
 (the cue editor's "Playback starts at" choice).
-The original CDJ-2000 (fw 4.33) was added on that 0.2.0 run, and passed
+The original CDJ-2000 (fw 4.33) was first tested on that 0.2.0 run, and passed
 `playback-start-position` on 0.3.7 (2026-10-09).
-XDJ-1000MK2 (fw 1.44) was added on 0.2.6 and passes every scenario, the
-first XDJ in the matrix.
+XDJ-1000MK2 (fw 1.44) was first tested on 0.2.6 and passes every scenario, the
+first XDJ tested. XDJ-700 (fw 1.13) was first tested on 0.7.4 and passed
+`normal-export` on a fresh stick, as did the XDJ-1000MK2 alongside it.
 On 0.3.1 (2026-10-01), the same CDJ-2000NXS and CDJ-2000NXS2 passed
 `normal-export` (playlist export, mount, browse, load, playback) while
 confirming the fix for exported file names losing their extension: a track
@@ -54,10 +60,10 @@ cues both work.
 On 0.4.0 (2026-10-10), CDJ-3000 ran every scenario, including the cue editor
 and memory cues for the first time on that device. CDJ-3000X and XDJ-AZ have
 not run memory cues yet.
-XDJ-AZ (fw 1.30) was added on 0.3.7-rc.3 (2026-10-09): exports play, and the
+XDJ-AZ (fw 1.30) was first tested on 0.3.7-rc.3 (2026-10-09): exports play, and the
 beat grid and Beat Sync work on app-analysed tracks. Up to 0.3.7-rc.1 it
 refused the app's beat grids; see Known Issues.
-Numark Mixstream Pro, the first Engine DJ player, was added on 0.4.0
+Numark Mixstream Pro, the first Engine DJ player tested, was tested on 0.4.0
 (2026-10-09): it uses the app-written Engine DJ library with the app's beat grid
 and hot cues, and keeps its play history across a rebuild. Its own import of
 `export.pdb` (Engine DJ library not written) showed tracks without an artist; the
@@ -73,23 +79,25 @@ release (0.1.0) and has stayed working through every version since.
 
 | Device model | Test scenario | Status | Last tested app version | Last validated date | Notes |
 |---|---|---|---|---|---|
-| CDJ-2000 | everything tested | pass | 0.3.7 | 2026-10-09 | First validation on this device (fw 4.33) on 0.2.0 (2026-09-11), covering every scenario available then; `playback-start-position` (added in 0.2.4) run on 0.3.7. |
+| CDJ-2000 | everything tested | pass | 0.3.7 | 2026-10-09 | First test on this device (fw 4.33) on 0.2.0 (2026-09-11), covering every scenario available then; `playback-start-position` (added in 0.2.4) run on 0.3.7. |
 | CDJ-2000 | `player-menu-edit` | untested | 0.5.5 | | Added in 0.5.5. |
 | CDJ-2000NXS | everything tested | pass | 0.5.5 | 2026-11-06 | All scenarios run on 0.2.0 (2026-09-11); `player-menu-edit` on 0.5.5; cue-editor scenarios re-run on 0.2.4; `cue-points-and-edited-beatgrid` re-run on 0.3.7 with memory cues. `strict-parity-repair` was `fail` at 0.4.8; fixed in 0.4.9. |
 | CDJ-2000NXS2 | everything tested | pass | 0.5.5 | 2026-11-06 | All scenarios run on 0.2.0 (2026-09-11); `player-menu-edit` on 0.5.5; cue-editor scenarios re-run on 0.2.4; `cue-points-and-edited-beatgrid` re-run on 0.3.7 with memory cues. `more-than-16-tracks-fresh-usb-init` was `fail` at <=0.1.30; fixed in 0.1.31. `strict-parity-repair` was `fail` at 0.4.8; fixed in 0.4.9. |
 | CDJ-2000NXS2 | `track-details-and-date-added` | pass | 0.6.4 | 2026-11-21 | Track details are right. DATE ADDED lists no dates, on the app's USB or on one from rekordbox 6.8.6: a limit of the player, not of the export. |
-| XDJ-1000MK2 | everything tested | pass | 0.2.6 | 2026-09-29 | First validation on this device (fw 1.44). |
+| XDJ-700 | `normal-export` | pass | 0.7.4 | 2026-12-04 | First run on this device (fw 1.13), on a fresh stick. |
+| XDJ-1000MK2 | everything tested | pass | 0.2.6 | 2026-09-29 | First test on this device (fw 1.44). |
 | XDJ-1000MK2 | `player-menu-edit` | untested | 0.5.5 | | Added in 0.5.5. |
-| XDJ-AZ | `normal-export` | pass | 0.3.7-rc.3 | 2026-10-09 | First validation on this device (fw 1.30). |
+| XDJ-1000MK2 | `normal-export` | pass | 0.7.4 | 2026-12-04 | Re-run on a fresh stick; first test on this device since 0.2.6. |
+| XDJ-AZ | `normal-export` | pass | 0.3.7-rc.3 | 2026-10-09 | First test on this device (fw 1.30). |
 | XDJ-AZ | `beat-grid-and-beat-sync` | pass | 0.3.7-rc.3 | 2026-10-09 | `fail` at <=0.3.7-rc.1; fixed in 0.3.7-rc.3. |
-| Mixstream Pro | `engine-library` | pass | 0.4.0 | 2026-10-09 | First validation on this device and the first Engine DJ player. |
+| Mixstream Pro | `engine-library` | pass | 0.4.0 | 2026-10-09 | First test on this device and the first Engine DJ player. |
 | Mixstream Pro | `engine-pdb-import-artists` | untested | 0.4.1 | | `fail` at <=0.4.0; fix in 0.4.1 not yet run on hardware. |
 | CDJ-3000 | everything tested | pass | 0.4.0 | 2026-10-10 | Every CDJ/XDJ scenario run on 0.4.0, the first CDJ-3000 run since 0.1.36 and its first with the cue editor and memory cues. |
 | CDJ-3000 | `player-menu-edit` | untested | 0.5.5 | | Added in 0.5.5. |
-| CDJ-3000X | `normal-export` | pass | 0.1.36 | 2026-09-02 | First validation on this device (fw 1.31). |
-| CDJ-3000X | `strict-parity-repair` | pass | 0.1.36 | 2026-09-02 | First validation on this device (fw 1.31). |
-| CDJ-3000X | `non-ascii-track-string-alignment` | pass | 0.1.36 | 2026-09-02 | First validation on this device (fw 1.31). |
-| CDJ-3000X | `more-than-16-tracks-fresh-usb-init` | pass | 0.1.36 | 2026-09-02 | First validation on this device (fw 1.31). |
+| CDJ-3000X | `normal-export` | pass | 0.1.36 | 2026-09-02 | First test on this device (fw 1.31). |
+| CDJ-3000X | `strict-parity-repair` | pass | 0.1.36 | 2026-09-02 | First test on this device (fw 1.31). |
+| CDJ-3000X | `non-ascii-track-string-alignment` | pass | 0.1.36 | 2026-09-02 | First test on this device (fw 1.31). |
+| CDJ-3000X | `more-than-16-tracks-fresh-usb-init` | pass | 0.1.36 | 2026-09-02 | First test on this device (fw 1.31). |
 
 ## Validation History
 
@@ -128,30 +136,30 @@ tested` row.
 | CDJ-3000 | 3.20 | 0.1.36 | `strict-parity-repair` | pass | 2026-09-02 | maintainer | Strict parity repair output is accepted and playable. First retest since 0.1.0. |
 | CDJ-3000 | 3.20 | 0.1.36 | `non-ascii-track-string-alignment` | pass | 2026-09-02 | maintainer | First direct test of this scenario on CDJ-3000. |
 | CDJ-3000 | 3.20 | 0.1.36 | `more-than-16-tracks-fresh-usb-init` | pass | 2026-09-02 | maintainer | Covered only up to database mount. First direct test of this scenario on CDJ-3000. |
-| CDJ-3000X | 1.31 | 0.1.36 | `normal-export` | pass | 2026-09-02 | maintainer | First validation on CDJ-3000X. Exported USB is accepted and playable. |
-| CDJ-3000X | 1.31 | 0.1.36 | `strict-parity-repair` | pass | 2026-09-02 | maintainer | First validation on CDJ-3000X. Strict parity repair output is accepted and playable. |
-| CDJ-3000X | 1.31 | 0.1.36 | `non-ascii-track-string-alignment` | pass | 2026-09-02 | maintainer | First validation on CDJ-3000X. |
-| CDJ-3000X | 1.31 | 0.1.36 | `more-than-16-tracks-fresh-usb-init` | pass | 2026-09-02 | maintainer | Covered only up to database mount. First validation on CDJ-3000X. |
+| CDJ-3000X | 1.31 | 0.1.36 | `normal-export` | pass | 2026-09-02 | maintainer | First test on CDJ-3000X. Exported USB is accepted and playable. |
+| CDJ-3000X | 1.31 | 0.1.36 | `strict-parity-repair` | pass | 2026-09-02 | maintainer | First test on CDJ-3000X. Strict parity repair output is accepted and playable. |
+| CDJ-3000X | 1.31 | 0.1.36 | `non-ascii-track-string-alignment` | pass | 2026-09-02 | maintainer | First test on CDJ-3000X. |
+| CDJ-3000X | 1.31 | 0.1.36 | `more-than-16-tracks-fresh-usb-init` | pass | 2026-09-02 | maintainer | Covered only up to database mount. First test on CDJ-3000X. |
 | CDJ-2000NXS | 1.44 | 0.2.0 | everything tested | pass | 2026-09-11 | maintainer | First hardware validation of the 0.2.0 cue editor. Cues trigger at their saved positions. |
 | CDJ-2000NXS2 | 1.82 | 0.2.0 | everything tested | pass | 2026-09-11 | maintainer | First hardware validation of the 0.2.0 cue editor. Cues trigger at their saved positions. |
-| CDJ-2000 | 4.33 | 0.2.0 | everything tested | pass | 2026-09-11 | maintainer | First validation on CDJ-2000. |
+| CDJ-2000 | 4.33 | 0.2.0 | everything tested | pass | 2026-09-11 | maintainer | First test on CDJ-2000. |
 | CDJ-2000NXS | 1.44 | 0.2.4 | `cue-points-and-edited-beatgrid` | pass | 2026-09-25 | maintainer | Cue editor works; cues trigger at their saved positions. |
 | CDJ-2000NXS | 1.44 | 0.2.4 | `playback-start-position` | pass | 2026-09-25 | maintainer | First hardware validation of the playback-start editor. Track loads at the chosen start position. |
 | CDJ-2000NXS2 | 1.82 | 0.2.4 | `cue-points-and-edited-beatgrid` | pass | 2026-09-25 | maintainer | Cue editor works; cues trigger at their saved positions. |
 | CDJ-2000NXS2 | 1.82 | 0.2.4 | `playback-start-position` | pass | 2026-09-25 | maintainer | First hardware validation of the playback-start editor. Track loads at the chosen start position. |
-| XDJ-1000MK2 | 1.44 | 0.2.6 | everything tested | pass | 2026-09-29 | nack | First validation on XDJ-1000MK2. |
+| XDJ-1000MK2 | 1.44 | 0.2.6 | everything tested | pass | 2026-09-29 | nack | First test on XDJ-1000MK2. |
 | CDJ-2000NXS | 1.44 | 0.3.1 | `normal-export` | pass | 2026-10-01 | maintainer | Run to check the 0.3.1 fix, covering every `normal-export` operation: exported a playlist with the multi-script album "–5", USB insert, database mount, playlist browse, track load and playback all work. Track 6, re-exported from the original file, now keeps its `.mp3` extension and plays (previously unplayable). Other scenarios not re-run. |
 | CDJ-2000NXS2 | 1.82 | 0.3.1 | `normal-export` | pass | 2026-10-01 | maintainer | Run to check the 0.3.1 fix, covering every `normal-export` operation: exported a playlist with the multi-script album "–5", USB insert, database mount, playlist browse, track load and playback all work. Track 6, re-exported from the original file, now keeps its `.mp3` extension and plays (previously unplayable). Other scenarios not re-run. |
 | XDJ-AZ | 1.30 | <=0.3.6 | `beat-grid-and-beat-sync` | fail | 2026-10-07 | mrantillies | Run stopped at: beat grid. App-analysed tracks load and play with cues, key and BPM, but show no beat grid and refuse Beat Sync. See Known Issues: "0.3.7-rc.1 and earlier — `beat-grid-and-beat-sync`". |
 | XDJ-AZ | 1.30 | 0.3.7-rc.1 | `beat-grid-and-beat-sync` | fail | 2026-10-07 | mrantillies | Run stopped at: beat grid. Same as the <=0.3.6 row after applying **Add Missing Seek Data**, on MP3s and FLACs. Needle search, hot cues and loops on FLACs worked. See Known Issues: "0.3.7-rc.1 and earlier — `beat-grid-and-beat-sync`". |
 | XDJ-AZ | 1.30 | 0.3.7-rc.3 | `beat-grid-and-beat-sync` | pass | 2026-10-08 | mrantillies | Old export fixed with USB repair **Fix Beat Grid** only. Beat grid shown and placed as in the app. |
-| XDJ-AZ | 1.30 | 0.3.7-rc.3 | `normal-export` | pass | 2026-10-09 | mrantillies | First validation on XDJ-AZ. Playlist exported to an empty USB, no repair afterwards. |
+| XDJ-AZ | 1.30 | 0.3.7-rc.3 | `normal-export` | pass | 2026-10-09 | mrantillies | First test on XDJ-AZ. Playlist exported to an empty USB, no repair afterwards. |
 | XDJ-AZ | 1.30 | 0.3.7-rc.3 | `beat-grid-and-beat-sync` | pass | 2026-10-09 | mrantillies | Same fresh export as the `normal-export` row, no repair: beat grid and Beat Sync work. The bundles had rc3's empty MP3 seek index (`PVBR`) and no FLAC one (`PVB2`), so the XDJ-AZ does not need seek data. |
 | CDJ-2000NXS | 1.44 | 0.3.7 | `cue-points-and-edited-beatgrid` | pass | 2026-10-09 | maintainer | First hardware validation of memory cues from the cue editor. Memory cues and hot cues work as expected. |
 | CDJ-2000NXS2 | 1.82 | 0.3.7 | `cue-points-and-edited-beatgrid` | pass | 2026-10-09 | maintainer | First validation of memory cues on a player reading `PCO2`. Memory cues and hot cues work as expected; hot cue pads light in their colours. Cue names not checked. |
 | CDJ-2000 | 4.33 | 0.3.7 | `playback-start-position` | pass | 2026-10-09 | maintainer | First validation of the playback-start editor on CDJ-2000. Track loads at the chosen start position. |
 | Mixstream Pro | not recorded | <=0.4.0 | `engine-pdb-import-artists` | fail | 2026-10-09 | maintainer | Run stopped at: artist shown. With no Engine DJ library on the USB, the player's own import of `export.pdb` showed some tracks without an artist. See Known Issues: "0.4.0 and earlier — `engine-pdb-import-artists`". |
-| Mixstream Pro | not recorded | 0.4.0 | `engine-library` | pass | 2026-10-09 | maintainer | First validation on Mixstream Pro. The player used the app's beat grid without analysing again, and hot cues work. A play recorded on the player was still in `hm.db`, with the track's id and play state, after the library was rebuilt following a later export (checked on the USB afterwards, not on the player). |
+| Mixstream Pro | not recorded | 0.4.0 | `engine-library` | pass | 2026-10-09 | maintainer | First test on Mixstream Pro. The player used the app's beat grid without analysing again, and hot cues work. A play recorded on the player was still in `hm.db`, with the track's id and play state, after the library was rebuilt following a later export (checked on the USB afterwards, not on the player). |
 | CDJ-3000 | not recorded | 0.4.0 | everything tested | pass | 2026-10-10 | maintainer | Every CDJ/XDJ scenario available in 0.4.0. First CDJ-3000 run since 0.1.36, so the first with the cue editor (hot cues, memory cues, edited beat grid, playback start) on this device. |
 | CDJ-2000NXS2 | 1.82 | 0.4.8 | `strict-parity-repair` | fail | 2026-10-27 | maintainer | Run stopped at: database mount. A large USB whose eDB held only a small part of its tracks could not be loaded after the repair; rekordbox desktop refused it too. See Known Issues: "0.4.8 — `strict-parity-repair`". |
 | CDJ-2000NXS | 1.44 | 0.4.8 | `strict-parity-repair` | fail | 2026-10-27 | maintainer | Run stopped at: database mount. Same USB and repair as the CDJ-2000NXS2 row above. See Known Issues: "0.4.8 — `strict-parity-repair`". |
@@ -160,6 +168,8 @@ tested` row.
 | CDJ-2000NXS2 | 1.82 | 0.5.5 | `player-menu-edit` | pass | 2026-11-06 | maintainer | First hardware validation of the Player Menu editor. The edited menu and the background colour show on the player, on a USB with both databases and on one without an eDB. DATE ADDED always shows, as the last item, which the app's editor didn't match until the fix after 0.5.5. |
 | CDJ-2000NXS | 1.44 | 0.5.5 | `player-menu-edit` | pass | 2026-11-06 | maintainer | Same run as the CDJ-2000NXS2 row above. |
 | CDJ-2000NXS2 | 1.82 | 0.6.4 | `track-details-and-date-added` | pass | 2026-11-21 | maintainer | First run. The track details show artist, time, BPM, genre (with the genre icon) and comment; this player has no album line there. DATE ADDED lists no dates on the app's USB, the same with the eDB removed. A 2-track USB exported by rekordbox 6.8.6 behaves the same on this player: its date added doesn't show either. The app's USB matches rekordbox's on this player. |
+| XDJ-700 | 1.13 | 0.7.4 | `normal-export` | pass | 2026-12-04 | nack | First test on XDJ-700. Fresh stick. |
+| XDJ-1000MK2 | 1.44 | 0.7.4 | `normal-export` | pass | 2026-12-04 | nack | Fresh stick. |
 
 ## Known Issues
 

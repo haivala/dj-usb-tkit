@@ -195,6 +195,10 @@ with no CPU limit. Each time is the median of three runs.
 | `stratum-v2` | 0.6.6 | 8.18 s | first 9:04 | 156.00 | G# |
 | `stratum-v3` | 0.7.1 | 3.06 s | whole track | 156.00 | Fm |
 | `stratum-v4` | 0.7.4 | 4.95 s | whole track | 156.00 | G# |
+| `stratum-v4` | 0.7.5 | 3.30 s | whole track | 156.00 | G# |
+
+0.7.5 keeps `stratum-v4`: it moves to stratum-dsp 2.2, which is faster and gives
+the same BPM, first beat and key, so analyzed tracks keep their results.
 
 Machine: the maintainer's PC.
 Times from another machine aren't comparable with these; rerun all
