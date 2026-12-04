@@ -196,6 +196,9 @@ struct PcmSource {
     /// The first packet, decoded by `open` to learn the stream's layout (some
     /// containers, like ALAC in MP4, only state it in the decoded audio).
     primed: bool,
+    /// Frames of silence still to put before the first decoded packet
+    /// (`symphonia_decoder::timeline_lead_in_frames`).
+    lead_in: usize,
 }
 
 impl PcmSource {
@@ -205,6 +208,7 @@ impl PcmSource {
             .ok_or_else(|| failed("no audio track"))?;
         let track_id = track.id;
         let decoder = crate::symphonia_decoder::make_timeline_decoder(params).map_err(failed)?;
+        let lead_in = crate::symphonia_decoder::timeline_lead_in_frames(path, params);
         let bits_per_sample = params
             .bits_per_sample
             .or(decoder.codec_params().bits_per_sample)
@@ -219,6 +223,7 @@ impl PcmSource {
             bits_per_sample,
             buffer: Vec::new(),
             primed: false,
+            lead_in,
         };
         let (channels, sample_rate) = source
             .decode_next()?
@@ -257,6 +262,10 @@ impl PcmSource {
             };
             let layout = (decoded.spec().channels().count(), decoded.spec().rate());
             decoded.copy_to_vec_interleaved(&mut self.buffer);
+            if self.lead_in > 0 {
+                let silence = std::mem::take(&mut self.lead_in) * layout.0;
+                self.buffer.splice(0..0, std::iter::repeat_n(0, silence));
+            }
             return Ok(Some(layout));
         }
     }

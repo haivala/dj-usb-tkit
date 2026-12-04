@@ -21,9 +21,7 @@ use super::usb::cache::usb_track_size_key;
 use super::usb::root::{canonicalize_or_self, resolve_usb_side_path};
 use super::usb::staging::{self, DbKind, UsbDatabases, UsbDatabasesExt};
 use super::usb::track_facts::UsbTrackFacts;
-use super::usb::vendor_compat::{
-    USB_ANALYSIS_DIR, USB_ARTWORK_DIR, USB_CONTENTS_DIR, USB_VENDOR_ROOT_DIR,
-};
+use super::usb::vendor_compat::{USB_CONTENTS_DIR, VendorDir};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging;
@@ -352,8 +350,8 @@ pub(crate) fn delete_unused_files(
     let mut purged = PurgedFiles::default();
     for (folder, keep_top_level) in [
         (format!("/{USB_CONTENTS_DIR}/"), false),
-        (format!("/{USB_VENDOR_ROOT_DIR}/{USB_ANALYSIS_DIR}/"), true),
-        (format!("/{USB_VENDOR_ROOT_DIR}/{USB_ARTWORK_DIR}/"), true),
+        (VendorDir::of(usb_root).analysis_prefix(), true),
+        (VendorDir::of(usb_root).artwork_prefix(), true),
     ] {
         let Some(root) = resolve_usb_side_path(usb_root, &folder).filter(|path| path.is_dir())
         else {

@@ -9074,3 +9074,160 @@ fn edit_order_moves_write_the_rows_export_writes() {
     assert_eq!(moved_pdb, wanted_pdb, "PDB t07 rows");
     assert_eq!(moved_edb, wanted_edb, "eDB playlist rows");
 }
+
+/// A stick rekordbox made with a hidden `.PIONEER` vendor folder (HFS+): the
+/// app keeps that folder, and the databases' analysis and artwork paths name
+/// it. Initializing a stick with no vendor folder that isn't HFS+ gives it
+/// `PIONEER`.
+#[test]
+fn export_keeps_a_sticks_hidden_vendor_folder() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    let usb = root.path().join("usb");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::create_dir_all(&usb).expect("create usb dir");
+    copy_audio_fixture(
+        &media,
+        "formats/track_format_wav.wav",
+        "Artist - Hidden.wav",
+    );
+    let cover_path = media.join("cover.jpg");
+    fs::copy(cover_fixture_path(), &cover_path).expect("copy cover fixture");
+
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    let usb_text = usb.to_string_lossy().to_string();
+    let initialize = || {
+        let initialized = backend.initialize_usb(InitializeUsbRequest {
+            usb_root: usb_text.clone(),
+        });
+        assert!(initialized.ok, "initialize usb failed: {initialized:?}");
+    };
+    let select = || {
+        let selected = backend.select_usb(SelectUsbRequest {
+            path: usb_text.clone(),
+        });
+        assert!(
+            selected.data.expect("select data").data.usb.valid,
+            "the stick is a valid USB"
+        );
+    };
+    let plain = usb.join(USB_VENDOR_ROOT_DIR);
+    let hidden = usb.join(".PIONEER");
+
+    // The stick as rekordbox left it: its vendor folder hidden.
+    initialize();
+    fs::rename(&plain, &hidden).expect("hide the vendor folder");
+    select();
+
+    let scan = backend.scan_library(ScanLibraryRequest {
+        source_roots: vec![media.to_string_lossy().to_string()],
+        incremental: true,
+    });
+    assert!(scan.ok, "scan failed: {scan:?}");
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let track = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: "hidden".to_string(),
+            limit: 10,
+            cursor: None,
+            ..Default::default()
+        })
+        .data
+        .expect("search data")
+        .items
+        .into_iter()
+        .next()
+        .expect("scanned track");
+    seed_tracks_as_analyzed(&data_dir, std::slice::from_ref(&track.id));
+    common::seed_track_artwork_path(&data_dir, &track.id, &cover_path);
+    let created = backend.create_playlist(CreatePlaylistRequest {
+        name: "Hidden Vendor".to_string(),
+        folder_id: None,
+    });
+    let playlist_id = created.data.expect("playlist data").data.playlist_id;
+    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
+        playlist_id: playlist_id.clone(),
+        track_ids: vec![track.id],
+        ..Default::default()
+    });
+    assert!(added.ok, "add tracks failed: {added:?}");
+
+    let exported = backend.export_to_usb(ExportToUsbRequest {
+        usb_root: Some(usb_text.clone()),
+        playlist_id,
+        options: Some(ExportToUsbOptions {
+            include_artwork: true,
+            include_analysis: true,
+            ..Default::default()
+        }),
+        sort: None,
+    });
+    assert!(exported.ok, "export failed: {exported:?}");
+
+    assert!(!plain.exists(), "export makes no PIONEER beside .PIONEER");
+    let files_under = |dir: &str| {
+        WalkDir::new(hidden.join(dir))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_file())
+            .count()
+    };
+    assert!(
+        files_under(USB_ANALYSIS_DIR) >= 3,
+        "analysis bundle in .PIONEER"
+    );
+    assert!(files_under(USB_ARTWORK_DIR) >= 1, "artwork in .PIONEER");
+
+    let parsed = parse_pdb(&hidden.join(USB_VENDOR_DB_DIR).join("export.pdb")).expect("parse PDB");
+    assert!(!parsed.tracks.is_empty());
+    for row in &parsed.tracks {
+        assert!(
+            row.anlz_path.starts_with("/.PIONEER/USBANLZ/"),
+            "PDB analysis path names .PIONEER: {}",
+            row.anlz_path
+        );
+    }
+    assert!(!parsed.artworks.is_empty());
+    for path in parsed.artworks.values() {
+        assert!(
+            path.starts_with("/.PIONEER/Artwork/"),
+            "PDB artwork path names .PIONEER: {path}"
+        );
+    }
+    let edb = open_edb(&hidden.join(USB_VENDOR_DB_DIR).join("exportLibrary.db"));
+    let edb_paths = load_query_rows(
+        &edb,
+        "SELECT analysisDataFilePath FROM content UNION ALL SELECT path FROM image",
+    );
+    assert!(edb_paths.len() >= 2, "eDB rows: {edb_paths:?}");
+    for row in &edb_paths {
+        assert!(
+            row[0].starts_with("/.PIONEER/"),
+            "eDB path names .PIONEER: {row:?}"
+        );
+    }
+
+    let report = backend
+        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
+            usb_root: Some(usb_text.clone()),
+        })
+        .data
+        .expect("diagnostics data")
+        .data;
+    assert!(
+        !matches!(report.overall_status, DiagStatus::Fail),
+        "the check passes on the hidden-folder stick: {report:?}"
+    );
+
+    // Wiped and initialized again, not on HFS+: `PIONEER`.
+    fs::remove_dir_all(&hidden).expect("wipe the vendor folder");
+    initialize();
+    assert!(plain.join(USB_VENDOR_DB_DIR).join("export.pdb").is_file());
+    assert!(!hidden.exists(), "initializing makes .PIONEER only on HFS+");
+}

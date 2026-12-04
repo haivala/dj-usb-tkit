@@ -9,8 +9,8 @@ you've selected it, and stays connected until you select another one or quit the
 ## Selecting a USB
 
 Open **USB Browser** in the sidebar and click **Select USB Folder**. Pick the top folder of the
-stick: the one that holds (or will hold) the `PIONEER` folder. Any folder works, so a folder on
-your hard drive can stand in for a stick, which is handy for testing.
+stick: the one that holds (or will hold) the `PIONEER` folder (`.PIONEER` on an HFS+ stick). Any
+folder works, so a folder on your hard drive can stand in for a stick, which is handy for testing.
 
 Every USB you've selected before is listed under **Recent USBs**, by its name, with its folder in
 the tooltip. Click one to select it again. The list closes once a USB is selected, and clicking its

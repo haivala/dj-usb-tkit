@@ -291,10 +291,13 @@ fn device_dir_for(cache_root: Option<&Path>, usb_root: &Path) -> Option<PathBuf>
     cache_root.map(|root| root.join(cache_key_for_root(usb_root)))
 }
 
-/// The vendor database folder of the local copy in `device_dir`, laid out
-/// as on the stick.
+/// The vendor database folder of the local copy in `device_dir`: always
+/// `PIONEER/rekordbox`, whichever vendor folder the stick has.
 fn local_vendor_db_dir(device_dir: &Path) -> PathBuf {
-    crate::service::usb::vendor_compat::vendor_db_dir(device_dir)
+    use crate::service::usb::vendor_compat::{USB_VENDOR_DB_DIR, VendorDir};
+    device_dir
+        .join(VendorDir::Plain.name())
+        .join(USB_VENDOR_DB_DIR)
 }
 
 /// The HDD-cache-side `backups/` dir for `usb_root`'s device (mirrors the

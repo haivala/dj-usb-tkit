@@ -289,7 +289,8 @@ fn rekordbox_keeps_encoder_delay(params: &AudioCodecParameters) -> bool {
 }
 
 /// A decoder on rekordbox's timeline, for analysis and transcodes, so beat grids, cues and
-/// transcode offsets line up with what rekordbox and the players show.
+/// transcode offsets line up with what rekordbox and the players show. Readers put
+/// `timeline_lead_in_frames` of silence before its first decoded frame.
 pub(crate) fn make_timeline_decoder(
     params: &AudioCodecParameters,
 ) -> Result<Box<dyn AudioDecoder>, SymphoniaError> {
@@ -305,14 +306,74 @@ pub(crate) fn clamps_float_samples(params: &AudioCodecParameters) -> bool {
 
 /// The track's length in frames on rekordbox's timeline (`make_timeline_decoder`): with the
 /// encoder delay and padding, which symphonia's frame count leaves out, for the codecs
-/// rekordbox plays untrimmed.
-pub(crate) fn timeline_frames(track: &Track, params: &AudioCodecParameters) -> Option<u64> {
+/// rekordbox plays untrimmed, and the `timeline_lead_in_frames`.
+pub(crate) fn timeline_frames(
+    path: &Path,
+    track: &Track,
+    params: &AudioCodecParameters,
+) -> Option<u64> {
     let extra = if rekordbox_keeps_encoder_delay(params) {
         u64::from(track.delay.unwrap_or(0)) + u64::from(track.padding.unwrap_or(0))
     } else {
         0
     };
-    track.num_frames.map(|frames| frames + extra)
+    let lead_in = timeline_lead_in_frames(path, params) as u64;
+    track.num_frames.map(|frames| frames + extra + lead_in)
+}
+
+/// Frames of silence rekordbox plays before what symphonia decodes from `path`: an MP3
+/// whose first frame is a Xing/Info header with the MPEG CRC flag set (old LAME versions
+/// with error protection on) has that header frame played as audio by rekordbox, which
+/// symphonia skips as a header. Checked against rekordbox's first beats (2026-12-04);
+/// symphonia 0.5 didn't recognize these headers and decoded them the same way. Readers on
+/// the timeline put this much silence before the first decoded frame. 0 for anything else.
+pub(crate) fn timeline_lead_in_frames(path: &Path, params: &AudioCodecParameters) -> usize {
+    if ![CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3].contains(&params.codec) {
+        return 0;
+    }
+    crc_protected_header_frame_samples(path).unwrap_or(0)
+}
+
+/// The samples per channel of `path`'s first MPEG Layer III frame when it's a Xing/Info
+/// header frame with the CRC flag set; `None` otherwise.
+fn crc_protected_header_frame_samples(path: &Path) -> Option<usize> {
+    let mut file = File::open(path).ok()?;
+    let mut id3 = [0u8; 10];
+    file.read_exact(&mut id3).ok()?;
+    let start = if &id3[..3] == b"ID3" {
+        let size = id3[6..10]
+            .iter()
+            .fold(0u64, |size, byte| (size << 7) | u64::from(byte & 0x7f));
+        let footer = if id3[5] & 0x10 != 0 { 10 } else { 0 };
+        10 + size + footer
+    } else {
+        0
+    };
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.take(4096).read_to_end(&mut buf).ok()?;
+    let pos = buf
+        .windows(2)
+        .position(|pair| pair[0] == 0xff && pair[1] & 0xe0 == 0xe0)?;
+    let header = u32::from_be_bytes(buf.get(pos..pos + 4)?.try_into().ok()?);
+    // Version: 3 MPEG-1, 2 MPEG-2, 0 MPEG-2.5, 1 reserved. Layer: 1 is Layer III.
+    let version = (header >> 19) & 0x3;
+    let layer = (header >> 17) & 0x3;
+    let crc_present = (header >> 16) & 0x1 == 0;
+    if version == 1 || layer != 1 || !crc_present {
+        return None;
+    }
+    let mono = (header >> 6) & 0x3 == 0x3;
+    let mpeg1 = version == 3;
+    // Encoders write the tag right after the side information, CRC flag or not.
+    let side_info = match (mpeg1, mono) {
+        (true, true) => 17,
+        (true, false) => 32,
+        (false, true) => 9,
+        (false, false) => 17,
+    };
+    let tag = buf.get(pos + 4 + side_info..pos + 8 + side_info)?;
+    (tag == b"Xing" || tag == b"Info").then_some(if mpeg1 { 1152 } else { 576 })
 }
 
 #[derive(Debug)]
@@ -623,6 +684,35 @@ mod tests {
         let len = file.metadata().unwrap().len();
         assert!(AiffSsndOffsetSource::detect(&mut file, len).is_none());
         assert!(SeekableSymphoniaSource::open(&path).is_ok());
+    }
+
+    /// An ID3v2 tag, then one MPEG-1 Layer III stereo frame header (`second` is its second
+    /// byte: 0xFA with the CRC flag, 0xFB without) with `tag` written right after the
+    /// 32 bytes of side information.
+    fn write_header_frame(path: &Path, second: u8, tag: &[u8; 4]) {
+        let mut bytes = b"ID3\x04\x00\x00\x00\x00\x00\x05".to_vec();
+        bytes.extend_from_slice(&[0; 5]);
+        bytes.extend_from_slice(&[0xff, second, 0x90, 0x44]);
+        bytes.extend_from_slice(&[0x12; 32]);
+        bytes.extend_from_slice(tag);
+        bytes.extend_from_slice(&[0; 400]);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_crc_protected_header_frame_is_played_as_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("frame.mp3");
+        write_header_frame(&path, 0xfa, b"Xing");
+        assert_eq!(crc_protected_header_frame_samples(&path), Some(1152));
+        write_header_frame(&path, 0xfa, b"Info");
+        assert_eq!(crc_protected_header_frame_samples(&path), Some(1152));
+        // Without the CRC flag rekordbox skips the header, as symphonia does.
+        write_header_frame(&path, 0xfb, b"Xing");
+        assert_eq!(crc_protected_header_frame_samples(&path), None);
+        // An audio frame with the CRC flag isn't a header.
+        write_header_frame(&path, 0xfa, b"\x12\x34\x56\x78");
+        assert_eq!(crc_protected_header_frame_samples(&path), None);
     }
 
     #[test]

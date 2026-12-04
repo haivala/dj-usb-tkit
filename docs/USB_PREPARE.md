@@ -19,8 +19,10 @@ Diagnostics warns when a selected stick differs from this layout (see "USB drive
 [DIAGNOSTICS_REPAIRS.md](DIAGNOSTICS_REPAIRS.md)).
 
 HFS+ (Mac OS Extended), which rekordbox on a Mac can format a stick with, is read by most players
-too, and Diagnostics accepts it like FAT32. Linux opens a journaled HFS+ drive (the macOS default)
-read-only, so the app can't export to one there. Player firmware updates need a FAT32 stick.
+too, and Diagnostics accepts it like FAT32. On an HFS+ stick the folder is `.PIONEER`, as rekordbox
+on a Mac makes it, so Finder hides it; the app uses it in place of `PIONEER`. Linux opens a
+journaled HFS+ drive (the macOS default) read-only, so the app can't export to one there. Player
+firmware updates need a FAT32 stick.
 
 exFAT is supported only by newer players. Check the player's manual before choosing it over
 FAT32. FAT32's 4 GB per-file limit does not matter for audio files.

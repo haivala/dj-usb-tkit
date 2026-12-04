@@ -2,8 +2,7 @@
 
 use super::super::SETTING_EXPORT_OWNED_FILES_PREFIX;
 use super::super::usb::vendor_compat::{
-    USB_ANALYSIS_PREFIX, USB_ARTWORK_DIR, USB_ARTWORK_PREFIX, USB_CONTENTS_PREFIX,
-    USB_VENDOR_ROOT_DIR,
+    USB_ARTWORK_DIR, USB_CONTENTS_PREFIX, VendorDir, vendor_root_dir,
 };
 use super::deferred_close::FileCloser;
 use super::{ExportManifest, ExportTrackData};
@@ -269,10 +268,7 @@ pub fn canonical_artwork_target_paths(usb_root: &Path, track_id: &str) -> (PathB
     };
     let bucket = "00001".to_string();
     let art_id = format!("b{art_num}");
-    let dir = usb_root
-        .join(USB_VENDOR_ROOT_DIR)
-        .join(USB_ARTWORK_DIR)
-        .join(bucket);
+    let dir = vendor_root_dir(usb_root).join(USB_ARTWORK_DIR).join(bucket);
     (
         dir.join(format!("{art_id}.jpg")),
         dir.join(format!("{art_id}_m.jpg")),
@@ -1075,7 +1071,7 @@ pub fn prune_stale_export_owned_files(
             );
             continue;
         };
-        if !is_safe_export_owned_path(&normalized) {
+        if !is_safe_export_owned_path(usb_root, &normalized) {
             skipped += 1;
             logging::debug(
                 "export",
@@ -1139,7 +1135,7 @@ pub fn normalize_owned_export_path(usb_root: &Path, path: &str) -> Option<String
     None
 }
 
-pub fn is_safe_export_owned_path(path: &str) -> bool {
+pub fn is_safe_export_owned_path(usb_root: &Path, path: &str) -> bool {
     let normalized = path.replace('\\', "/");
     if Path::new(&normalized)
         .components()
@@ -1147,9 +1143,10 @@ pub fn is_safe_export_owned_path(path: &str) -> bool {
     {
         return false;
     }
+    let vendor_dir = VendorDir::of(usb_root);
     normalized.starts_with(USB_CONTENTS_PREFIX)
-        || normalized.starts_with(USB_ARTWORK_PREFIX)
-        || normalized.starts_with(USB_ANALYSIS_PREFIX)
+        || normalized.starts_with(&vendor_dir.artwork_prefix())
+        || normalized.starts_with(&vendor_dir.analysis_prefix())
 }
 
 pub fn analysis_bundle_path_variants(path: &str) -> Vec<String> {

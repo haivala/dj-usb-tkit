@@ -27,7 +27,7 @@ use self::root::{
     canonicalize_or_self, has_write_access, normalize_usb_root_path, resolve_usb_root,
 };
 use self::staging::{UsbDatabases, UsbDatabasesExt};
-use self::vendor_compat::{USB_CONTENTS_DIR, USB_VENDOR_ROOT_DIR};
+use self::vendor_compat::USB_CONTENTS_DIR;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging::{self, Level};
@@ -216,7 +216,9 @@ impl BackendService {
         self.check_drive_identity(&mount_conn, &normalized)?;
         crate::service::usb::identity::upsert_usb_device(&mount_conn, &normalized, true, &now())?;
         drop(mount_conn);
-        let has_vendor_root = normalized.join(USB_VENDOR_ROOT_DIR).is_dir();
+        // Before staging below, which reads the databases in it.
+        let vendor_dir = vendor_compat::VendorDir::refresh(&normalized);
+        let has_vendor_root = normalized.join(vendor_dir.name()).is_dir();
         let has_contents = normalized.join(USB_CONTENTS_DIR).is_dir();
 
         if !has_vendor_root {

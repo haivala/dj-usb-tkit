@@ -2,8 +2,7 @@
 //! the stick's databases store against it, and whether it can be written.
 
 use super::vendor_compat::{
-    USB_CONTENTS_DIR, USB_ROOT_ENV_KEY, USB_VENDOR_DB_DIR_LOWER, USB_VENDOR_ROOT_DIR,
-    USB_VENDOR_ROOT_DIR_LOWER, USB_VENDOR_ROOT_PREFIX,
+    USB_CONTENTS_DIR, USB_ROOT_ENV_KEY, USB_VENDOR_DB_DIR_LOWER, VendorDir, names_vendor_dir,
 };
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -39,7 +38,7 @@ pub(crate) fn normalize_usb_root_path(path: PathBuf) -> PathBuf {
     };
 
     let name = lower_name(&path);
-    if (name == USB_CONTENTS_DIR.to_ascii_lowercase() || name == USB_VENDOR_ROOT_DIR_LOWER)
+    if (name == USB_CONTENTS_DIR.to_ascii_lowercase() || VendorDir::from_name(&name).is_some())
         && let Some(parent) = path.parent()
     {
         return parent.to_path_buf();
@@ -47,7 +46,7 @@ pub(crate) fn normalize_usb_root_path(path: PathBuf) -> PathBuf {
 
     if name == USB_VENDOR_DB_DIR_LOWER
         && let Some(parent) = path.parent()
-        && lower_name(parent) == USB_VENDOR_ROOT_DIR_LOWER
+        && VendorDir::from_name(&lower_name(parent)).is_some()
         && let Some(root) = parent.parent()
     {
         return root.to_path_buf();
@@ -116,9 +115,9 @@ pub(crate) fn resolve_usb_root(requested_root: Option<&str>) -> BackendResult<Pa
     ))
 }
 
-/// The file a path from the USB's databases names: `/Contents/…` and
-/// `/PIONEER/…` (or bare relative paths) resolve under `usb_root` and must stay
-/// inside it; absolute paths, `file://` URLs and Windows drive paths pass
+/// The file a path from the USB's databases names: `/Contents/…`,
+/// `/PIONEER/…` and `/.PIONEER/…` (or bare relative paths) resolve under
+/// `usb_root`, as written, and must stay inside it; absolute paths, `file://` URLs and Windows drive paths pass
 /// through. `None` for an empty path or one that escapes `usb_root`.
 pub(crate) fn resolve_usb_side_path(usb_root: &Path, raw: &str) -> Option<PathBuf> {
     resolve_usb_side_path_with(usb_root, raw, canonicalize_or_self)
@@ -162,9 +161,8 @@ fn resolve_usb_side_path_with(
     // Resolve relative paths under usb_root, then verify containment
     let canon_root = normalize(usb_root.to_path_buf());
 
-    let looks_usb_relative = normalized.starts_with(USB_VENDOR_ROOT_PREFIX)
+    let looks_usb_relative = names_vendor_dir(&normalized)
         || normalized.starts_with(format!("/{USB_CONTENTS_DIR}/").as_str())
-        || normalized.starts_with(format!("{USB_VENDOR_ROOT_DIR}/").as_str())
         || normalized.starts_with(format!("{USB_CONTENTS_DIR}/").as_str());
 
     if looks_usb_relative {

@@ -324,7 +324,8 @@ impl StringSources<'_> {
 /// Every analysis bundle's `.DAT`, USB-relative, by the `audio_path_key` of
 /// the track its `PPTH` names.
 fn analysis_bundles_by_track(usb_root: &Path) -> HashMap<String, String> {
-    let anlz_root = usb_root.join("PIONEER").join("USBANLZ");
+    let anlz_root = crate::service::usb::vendor_compat::vendor_root_dir(usb_root)
+        .join(crate::service::usb::vendor_compat::USB_ANALYSIS_DIR);
     walkdir::WalkDir::new(&anlz_root)
         .into_iter()
         .flatten()

@@ -3,7 +3,8 @@
 
 use super::root::can_write_file_at;
 use super::vendor_compat::{
-    DEFAULT_USB_EDB_KEY, USB_CONTENTS_DIR, vendor_db_dir, vendor_edb_path, vendor_pdb_path,
+    DEFAULT_USB_EDB_KEY, USB_CONTENTS_DIR, VendorDir, vendor_db_dir, vendor_edb_path,
+    vendor_pdb_path,
 };
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -31,6 +32,9 @@ pub(crate) fn initialize_usb_for(
         return Err(BackendError::Validation(tr::usb_error_read_only_init()));
     }
 
+    // A stick keeps its vendor folder; one without gets the folder its
+    // filesystem calls for (see `VendorDir`).
+    VendorDir::refresh(root);
     let dirs_to_create = [vendor_db_dir(root), root.join(USB_CONTENTS_DIR)];
 
     // The day the USB is initialized: the eDB's `property.createdDate` and

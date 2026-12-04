@@ -1409,7 +1409,7 @@ pub(crate) fn detect_track_duration_ms(path: &Path) -> Option<u64> {
     let format = crate::symphonia_decoder::probe_format(path, None).ok()?;
     let (track, params) = crate::symphonia_decoder::audio_track(format.as_ref())?;
     let sr = u64::from(params.sample_rate?);
-    let frames = crate::symphonia_decoder::timeline_frames(track, params)?;
+    let frames = crate::symphonia_decoder::timeline_frames(path, track, params)?;
     if sr == 0 || frames == 0 {
         return None;
     }
@@ -1799,6 +1799,7 @@ fn decode_audio_mono_chunks_symphonia(
     let clamp = crate::symphonia_decoder::clamps_float_samples(params);
     let mut decoder =
         crate::symphonia_decoder::make_timeline_decoder(params).map_err(|err| err.to_string())?;
+    let mut lead_in = crate::symphonia_decoder::timeline_lead_in_frames(path, params);
 
     let mut chunk = Vec::<f32>::new();
     let mut produced = false;
@@ -1833,6 +1834,9 @@ fn decode_audio_mono_chunks_symphonia(
         decoded.copy_to_vec_interleaved(&mut samples);
         if clamp {
             samples.iter_mut().for_each(|s| *s = s.clamp(-1.0, 1.0));
+        }
+        if lead_in > 0 {
+            samples.splice(0..0, std::iter::repeat_n(0.0, std::mem::take(&mut lead_in) * channels));
         }
         let inv_channels = 1.0f32 / channels as f32;
         if let Some(meter) = meter.as_deref_mut() {

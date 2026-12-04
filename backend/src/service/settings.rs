@@ -353,9 +353,11 @@ impl UsbPathCheck {
             .filter(|dir| dir.file_name().is_some_and(|name| name == "Contents"))
             .filter_map(Path::parent)
             .any(|root| {
-                *export_roots
-                    .entry(root.to_path_buf())
-                    .or_insert_with(|| root.join(usb::vendor_compat::USB_VENDOR_ROOT_DIR).is_dir())
+                *export_roots.entry(root.to_path_buf()).or_insert_with(|| {
+                    usb::vendor_compat::VendorDir::ALL
+                        .iter()
+                        .any(|dir| root.join(dir.name()).is_dir())
+                })
             })
     }
 }

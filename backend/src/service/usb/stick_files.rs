@@ -2,9 +2,7 @@
 //! bundles, and which bundle the app wrote for which track.
 
 use super::root::resolve_usb_side_path;
-use super::vendor_compat::{
-    USB_ANALYSIS_DIR, USB_CONTENTS_DIR, USB_VENDOR_ROOT_DIR, USB_VENDOR_ROOT_PREFIX,
-};
+use super::vendor_compat::{USB_ANALYSIS_DIR, USB_CONTENTS_DIR, names_vendor_dir, vendor_root_dir};
 use crate::edb::open_edb_from_usb_root;
 use crate::i18n::tr;
 use crate::logging;
@@ -28,7 +26,7 @@ pub(crate) struct AnlzScan {
 }
 
 pub(crate) fn scan_anlz(usb_root: &Path) -> AnlzScan {
-    let anlz_root = usb_root.join(USB_VENDOR_ROOT_DIR).join(USB_ANALYSIS_DIR);
+    let anlz_root = vendor_root_dir(usb_root).join(USB_ANALYSIS_DIR);
     if !anlz_root.exists() {
         return AnlzScan::default();
     }
@@ -242,12 +240,12 @@ pub(crate) fn analysis_bundle_usable(usb_root: &Path, anlz_path: &str) -> bool {
 /// Whether a library track's analysis bundle is gone from the local disk or
 /// damaged: an absolute `anlz_path` whose bundle isn't [`bundle_usable`]. Either way the track
 /// needs analysis again, which writes a new bundle. A USB-side path
-/// (`/PIONEER/...`, `/Contents/...`) only resolves against a stick, so it is
+/// (`/PIONEER/...`, `/.PIONEER/...`, `/Contents/...`) only resolves against a stick, so it is
 /// not checked here; the export gate checks it against the target.
 pub(crate) fn local_analysis_bundle_unusable(anlz_path: &str) -> bool {
     let normalized = anlz_path.trim().replace('\\', "/");
-    let usb_side = normalized.starts_with(USB_VENDOR_ROOT_PREFIX)
-        || normalized.starts_with(&format!("/{USB_CONTENTS_DIR}/"));
+    let usb_side =
+        names_vendor_dir(&normalized) || normalized.starts_with(&format!("/{USB_CONTENTS_DIR}/"));
     let path = Path::new(&normalized);
     !usb_side && path.is_absolute() && !bundle_usable(path)
 }

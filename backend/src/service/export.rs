@@ -23,7 +23,7 @@ use super::transcode_export::{
 use super::usb::cache::UsbTrackSizes;
 use super::usb::staging;
 use super::usb::track_facts::{UsbTrackFact, UsbTrackFacts, UsbTrackIdentity};
-use super::usb::vendor_compat::{USB_ANALYSIS_PREFIX, USB_ARTWORK_PREFIX, USB_CONTENTS_PREFIX};
+use super::usb::vendor_compat::{USB_CONTENTS_PREFIX, VendorDir};
 use super::{
     BackendService, SETTING_EXPORT_MASTER_DB_ID, export_prune_stale_setting, has_core_analysis, now,
 };
@@ -213,7 +213,8 @@ fn validate_manifest_path(
         return None;
     };
 
-    if !is_safe_export_owned_path(&normalized) || !normalized.starts_with(expected_prefix) {
+    if !is_safe_export_owned_path(usb_root, &normalized) || !normalized.starts_with(expected_prefix)
+    {
         issues.record(format!(
             "{label} path for track '{track_id}' is outside {expected_prefix}: {normalized}"
         ));
@@ -358,7 +359,7 @@ fn run_manifest_invariant_check(
                 path,
                 "artwork",
                 &track.id,
-                USB_ARTWORK_PREFIX,
+                &VendorDir::of(usb_root).artwork_prefix(),
                 require_files && track.owns_artwork,
                 &mut issues,
             );
@@ -374,7 +375,7 @@ fn run_manifest_invariant_check(
                 path,
                 "analysis",
                 &track.id,
-                USB_ANALYSIS_PREFIX,
+                &VendorDir::of(usb_root).analysis_prefix(),
                 false,
                 &mut issues,
             );

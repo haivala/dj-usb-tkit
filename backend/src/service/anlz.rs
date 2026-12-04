@@ -16,7 +16,7 @@ use crate::error::BackendResult;
 
 use super::anlz_read::{anlz_chunks, chunk_entries, stream_anlz_chunks};
 use super::anlz_seek::{PVBR_PAYLOAD_LEN, SeekIndex, SeekIndexSkip, seek_index_for_audio};
-use super::usb::vendor_compat::{USB_ANALYSIS_DIR, USB_VENDOR_ROOT_DIR};
+use super::usb::vendor_compat::{USB_ANALYSIS_DIR, vendor_root_dir};
 
 /// Waveform data with both amplitude peaks (0-100) and frequency bands (0-5) per bin.
 ///
@@ -112,8 +112,7 @@ pub fn canonical_analysis_bundle_paths(
     let hash = usb_analysis_path_hash(track_path);
     let dir_group = format!("P{:03X}", usb_analysis_bucket_from_hash(hash));
     let dir_leaf = format!("{hash:08X}");
-    let root = usb_root
-        .join(USB_VENDOR_ROOT_DIR)
+    let root = vendor_root_dir(usb_root)
         .join(USB_ANALYSIS_DIR)
         .join(dir_group)
         .join(dir_leaf);
