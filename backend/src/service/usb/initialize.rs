@@ -134,7 +134,7 @@ fn seed_edb_defaults(conn: &rusqlite::Connection, created_date: &str) -> Backend
     conn.execute(
         "INSERT INTO property (deviceName, dbVersion, numberOfContents, createdDate, backGroundColorType, myTagMasterDBID) VALUES ('', ?1, 0, ?2, ?3, 969967066)",
         rusqlite::params![
-            crate::pdb_writer::T19_DB_VERSION,
+            crate::pdb_writer::EDB_DB_VERSION,
             created_date,
             crate::pdb_writer::INIT_BACKGROUND_COLOR
         ],
@@ -697,8 +697,8 @@ mod tests {
 
     #[test]
     fn t19_property_keeps_the_app_version_whatever_the_edb_says() {
-        // Libraries rekordbox upgraded say `10000` in `dbVersion` while
-        // their t19 rows keep `"1000"`; t19 never takes the eDB's.
+        // rekordbox 7 says `10000` in `dbVersion` while its t19 rows keep
+        // `"1000"`; t19 never takes the eDB's.
         let tmp = tempfile::tempdir().expect("tempdir");
         initialize_usb(tmp.path()).expect("initialize usb");
         let db_path = tmp
@@ -739,7 +739,7 @@ mod tests {
                 row.get(0)
             })
             .expect("property row");
-        assert_eq!(db_version, "1000");
+        assert_eq!(db_version, "10000");
 
         let menu_rows = conn
             .prepare("SELECT menuItem_id, kind, name FROM menuItem ORDER BY menuItem_id")

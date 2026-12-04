@@ -54,7 +54,7 @@ The baseline eDB schema contains these table families:
 | --- | --- | --- |
 | content and metadata dictionaries | `content`, `artist`, `album`, `key`, `genre`, `label`, `color`, `image` | track metadata and id-to-name/path resolution |
 | playlist and membership | `playlist`, `playlist_content` | playlist tree rows and ordered membership |
-| history and membership | `history`, `history_content` | history sessions; who writes them depends on `dbVersion` (see below) |
+| history and membership | `history`, `history_content` | history sessions; a CDJ-3000 writes them at `dbVersion` 10000 (see below) |
 | cue and hot-cue banks | `cue`, `hotCueBankList`, `hotCueBankList_cue` | `cue` is populated on export from the app's `track_cues` (see below); `hotCueBankList*` remain baseline-only |
 | navigation/config | `property`, `menuItem`, `category`, `sort` | device/db metadata, browse catalog, visible category state, sort state |
 | user tags and recommendations | `myTag`, `myTag_content`, `recommendedLike` | user/My Tag tree, tag-to-track links, recommendation rows |
@@ -155,18 +155,21 @@ History rows live in `history` and `history_content`:
 | `history` | history playlist identity, order, name, attribute, and parent id |
 | `history_content` | ordered track membership for history sessions |
 
-How and when players write history to each database isn't fully known. Every
-stick seen with history has it in the PDB's `t11/t12` (`docs/PDB.md`); whether a
-player also writes these tables seems to depend on the eDB's
-`property.dbVersion`. What the sticks seen show:
+Every stick seen with history has it in the PDB's `t11/t12` (`docs/PDB.md`).
+A CDJ-3000 also writes these tables when `property.dbVersion` is 10000, as
+rekordbox 7 and `initialize_usb` write it. What has been seen:
 
-- `dbVersion` 1000: a CDJ-3000 left them alone. A session it recorded after an
-  app export is only in the PDB; the eDB's sessions there are older copies of
-  the PDB's.
-- `dbVersion` 10000: on the one stick seen with history, both databases held
-  the same sessions under the same ids. Its `history_content` names tracks by
-  their PDB id, which on that stick is not always the eDB's `content_id` for the
-  same file, so some entries name a missing or different `content` row.
+- CDJ-2000NXS2 (firmware 1.87): never. It reads and writes only the PDB, also
+  with `dbVersion` 10000 in the eDB and `"10000"` in the PDB's `t19` rows.
+- CDJ-3000, `dbVersion` 1000: it left them alone. A session it recorded after
+  an app export is only in the PDB; the eDB's sessions there are older copies
+  of the PDB's.
+- CDJ-3000, `dbVersion` 10000: it wrote its sessions to both databases, under
+  the same ids. Its `history_content` names tracks by their PDB
+  id, which on that stick is not always the eDB's `content_id` for the same
+  file, so some entries name a missing or different `content` row.
+- eDB history on other sticks, `dbVersion` 1000 and 10000, matches the PDB's
+  sessions with tracks linked by path, as the history sync below writes it.
 
 Because of that, USB History prefers the PDB's copy of a session
 (`docs/USB_IMPORT.md`).
@@ -205,7 +208,7 @@ Navigation/config rows live in `property`, `menuItem`, `category`, and `sort`.
 
 | Table | Usage |
 | --- | --- |
-| `property` | device/db metadata, content count, background color type (player background colour, 0 = default, 1–8 = pink, red, orange, yellow, green, aqua, blue, purple; kept apart from the PDB's `t19` byte 9, see `docs/USB_EXPORT.md` "Background colour"), My Tag master DB id |
+| `property` | device/db metadata (`dbVersion` `10000` as rekordbox 7 and `initialize_usb` write it, `1000` from rekordbox 6), content count, background color type (player background colour, 0 = default, 1–8 = pink, red, orange, yellow, green, aqua, blue, purple; kept apart from the PDB's `t19` byte 9, see `docs/USB_EXPORT.md` "Background colour"), My Tag master DB id |
 | `menuItem` | full browse-category catalog: kind and display name |
 | `category` | Active Category state: linked `menuItem`, visible order, hidden state |
 | `sort` | visible/selected sort settings per menu item |

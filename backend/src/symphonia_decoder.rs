@@ -265,12 +265,15 @@ pub(crate) fn probe_format(
 /// The first track symphonia can decode, with its audio parameters: the audio in a video
 /// file, where the container's default track is often the (undecodable) video.
 pub(crate) fn audio_track(format: &dyn FormatReader) -> Option<(&Track, &AudioCodecParameters)> {
-    format.tracks().iter().find_map(|track| match &track.codec_params {
-        Some(CodecParameters::Audio(params)) if params.codec != CODEC_ID_NULL_AUDIO => {
-            Some((track, params))
-        }
-        _ => None,
-    })
+    format
+        .tracks()
+        .iter()
+        .find_map(|track| match &track.codec_params {
+            Some(CodecParameters::Audio(params)) if params.codec != CODEC_ID_NULL_AUDIO => {
+                Some((track, params))
+            }
+            _ => None,
+        })
 }
 
 /// A decoder for `params`. `gapless` trims the encoder delay and padding.
@@ -500,9 +503,13 @@ impl SeekableSymphoniaSource {
     }
 
     fn refine_position(&mut self, seek_res: SeekedTo) -> Result<(), DecoderError> {
-        let mut samples_to_pass =
-            u64::try_from(seek_res.required_ts.get().saturating_sub(seek_res.actual_ts.get()))
-                .unwrap_or(0);
+        let mut samples_to_pass = u64::try_from(
+            seek_res
+                .required_ts
+                .get()
+                .saturating_sub(seek_res.actual_ts.get()),
+        )
+        .unwrap_or(0);
         let packet = loop {
             let candidate = self
                 .next_track_packet()

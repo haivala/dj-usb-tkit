@@ -1262,12 +1262,16 @@ pub(crate) fn remove_t08_entries_in_place(
 /// Fixed width of a tt=19 (history_runtime) row.
 pub(crate) const T19_ROW_LEN: usize = 40;
 
-/// The version string every tt=19 row the app writes carries, and the
-/// `dbVersion` `initialize_usb` gives the eDB. It is the app's constant, not
-/// copied from the eDB: rekordbox libraries can say `10000` there while
-/// their t19 rows keep `"1000"`, and `"1000"` is what players were
-/// validated against.
+/// The version string every tt=19 row the app writes carries. It is the
+/// app's constant, not copied from the eDB: rekordbox 7 writes `10000` to the
+/// eDB's `dbVersion` ([`EDB_DB_VERSION`]) while its t19 rows keep `"1000"`,
+/// and `"1000"` is what players were validated against.
 pub(crate) const T19_DB_VERSION: &str = "1000";
+
+/// The `dbVersion` `initialize_usb` gives the eDB's `property` row, as
+/// rekordbox 7 initializes a USB (rekordbox 6 wrote `1000`). Players don't
+/// read it: a CDJ-2000NXS2 never opens the eDB (`docs/eDB.md`).
+pub(crate) const EDB_DB_VERSION: &str = "10000";
 
 /// The background color `initialize_usb` gives both databases: purple
 /// (rekordbox's own init writes 0, the default).

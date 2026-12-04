@@ -40,25 +40,17 @@ Engine DJ library, page footer transaction (a crashed rekordbox write breaks it
 too), damaged page headers, the damaged track row merge and rebuild, and the
 damaged playlist repair.
 
-## Hardware: does the CDJ-3000X use eDB play history?
+## Hardware: CDJ-3000 eDB history on an app-initialized stick
 
-The eDB has its own play history (`history`, `history_content`). A player has
-been seen writing it only on a `dbVersion` 10000 stick (see the next section);
-on a 1000 stick a CDJ-3000 wrote the PDB only. Test on a CDJ-3000X: play a few tracks from an exported
-USB, then check whether `history`/`history_content` in `exportLibrary.db`
-gained rows.
-
-## Hardware: dbVersion 10000 so players write history to both databases
-
-On the one `dbVersion` 10000 stick seen with history, the player wrote its
-sessions to both databases (with PDB track ids in the eDB). On a 1000 stick a
-CDJ-3000 wrote the PDB only. Idea: `initialize_usb` and export set
-`dbVersion` 10000, so players write both. The eDB schema is the same on 1000
-and 10000 fixture sticks, and rekordbox itself leaves `t19` rows at "1000"
-beside an eDB 10000, so `T19_DB_VERSION` stays. Test: initialize, export, set
-10000, play a few tracks on the NXS2 and the CDJ-3000, check whether the eDB's
-`history`/`history_content` gained rows. Also check rekordbox still imports
-and exports the stick.
+A CDJ-3000 writes play history to both databases on a `dbVersion` 10000 stick
+and to the PDB only on a 1000 one; the CDJ-2000NXS2 writes the PDB only
+(`docs/eDB.md`). `initialize_usb` now writes 10000, as rekordbox 7 does. Not
+yet tested: play a few tracks on a CDJ-3000 from a stick the app initialized
+and exported, and check that `history`/`history_content` gain rows and that
+the app's history sync leaves the CDJ's eDB sessions matching the PDB's. Also
+untested: whether the CDJ-3000X behaves like the CDJ-3000, and whether
+rekordbox 7 imports the app's 10000 stick as before. Sticks initialized
+before this change stay at 1000; nothing bumps them.
 
 ## Possibility: copy cues added on a CDJ back to the library
 

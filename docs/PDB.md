@@ -263,13 +263,17 @@ history-family surface. Runtime history import keeps `t11/t12` separate from
 `t17/t18` and uses `t11/t12` whenever either table is populated; otherwise it
 uses `t17/t18`.
 
-Every stick seen with play history has it here. How and when players write
-history to each database isn't fully known; whether they also write the eDB's
-`history` / `history_content` seems to depend on the eDB's database version
-(`property.dbVersion`, see `docs/eDB.md`). On a `dbVersion` 1000 stick a CDJ-3000,
-which reads the eDB first, still wrote its sessions to `t11/t12` only: after an
-app export, a new `HISTORY NNN` session appeared in `t11/t12` while the eDB file
-was unchanged since the export. Sessions are numbered in order on the stick (`HISTORY 001`,
+Every stick seen with play history has it here. A CDJ-2000NXS2 (firmware
+1.87) uses only this file: it writes its sessions to `t11/t12` and never to the
+eDB, whatever the version (tested with `dbVersion` 10000 in the eDB, with and
+without `"10000"` in the `t19` rows). It doesn't read the eDB either: with an
+init-shaped PDB (no tracks) beside an eDB of 19 tracks it showed an empty
+database, and with no PDB it showed no database. On a `dbVersion` 1000 stick a
+CDJ-3000, which reads the eDB first, still wrote its sessions to `t11/t12`
+only: after an app export, a new `HISTORY NNN` session appeared in `t11/t12`
+while the eDB file was unchanged since the export. On a `dbVersion` 10000 stick a
+CDJ-3000 writes its sessions to both `t11/t12` and the eDB's `history` /
+`history_content` (`docs/eDB.md`). Sessions are numbered in order on the stick (`HISTORY 001`,
 `HISTORY 002`, …), and the number is the row id. Whether a number is ever
 reused after a session is removed has not been checked; a stick whose first
 session is not `HISTORY 001` has been seen, with no trace of the earlier
@@ -504,9 +508,9 @@ The writer builds the rows from the eDB's `property` row (`T19Property`,
 read by `edb_t19_property` after the eDB export has updated it): the name from
 the eDB, the version always the app's `"1000"` (`T19_DB_VERSION`), and the
 colour from the eDB only on a template-state page; a ring keeps its own colour.
-The version is not copied from the eDB's `dbVersion`: libraries rekordbox
-upgraded say `10000` there while their t19 rows keep `"1000"`, and `"1000"`
-is what players were validated against. The date is the eDB's `createdDate`
+The version is not copied from the eDB's `dbVersion`: rekordbox 7 writes
+`10000` there (and `initialize_usb` does too, `EDB_DB_VERSION`) while its t19
+rows keep `"1000"`, and `"1000"` is what players were validated against. The date is the eDB's `createdDate`
 only when the page is built from template state; a ring keeps its own date,
 as rekordbox leaves the date in existing rows (older libraries keep a
 2020/2021 date beside a newer `createdDate`). Without a readable eDB, a page

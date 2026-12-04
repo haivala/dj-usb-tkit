@@ -204,8 +204,7 @@ mod tests {
     fn decoded_packet_frames() -> Vec<usize> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/audio/formats/track_format_ogg_opus.ogg");
-        let mut format =
-            crate::symphonia_decoder::probe_format(&path, Some("ogg")).expect("probe");
+        let mut format = crate::symphonia_decoder::probe_format(&path, Some("ogg")).expect("probe");
         let (_, params) = crate::symphonia_decoder::audio_track(format.as_ref()).expect("track");
         assert_eq!(params.codec, CODEC_ID_OPUS);
         let mut decoder = crate::symphonia_decoder::make_timeline_decoder(params)

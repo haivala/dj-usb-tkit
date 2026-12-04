@@ -1836,7 +1836,10 @@ fn decode_audio_mono_chunks_symphonia(
             samples.iter_mut().for_each(|s| *s = s.clamp(-1.0, 1.0));
         }
         if lead_in > 0 {
-            samples.splice(0..0, std::iter::repeat_n(0.0, std::mem::take(&mut lead_in) * channels));
+            samples.splice(
+                0..0,
+                std::iter::repeat_n(0.0, std::mem::take(&mut lead_in) * channels),
+            );
         }
         let inv_channels = 1.0f32 / channels as f32;
         if let Some(meter) = meter.as_deref_mut() {
