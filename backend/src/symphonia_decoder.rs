@@ -22,16 +22,20 @@ use std::time::Duration;
 
 use rodio::Source;
 use rodio::source::SeekError as RodioSeekError;
-use symphonia::core::audio::{AudioBufferRef, SampleBuffer, SignalSpec};
-use symphonia::core::codecs::{
-    CODEC_TYPE_NULL, CodecRegistry, Decoder as CodecDecoder, DecoderOptions,
+use symphonia::core::codecs::CodecParameters;
+use symphonia::core::codecs::audio::well_known::{
+    CODEC_ID_AAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_VORBIS,
 };
+use symphonia::core::codecs::audio::{
+    AudioCodecParameters, AudioDecoder, AudioDecoderOptions, CODEC_ID_NULL_AUDIO,
+};
+use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, SeekedTo};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, SeekedTo, Track};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use symphonia::core::units::{self, Time};
+use symphonia::core::units::{Duration as Frames, Time};
 
 // Decode errors are not considered fatal — retry on the next packet, up to a point.
 const MAX_DECODE_RETRIES: usize = 3;
@@ -78,7 +82,7 @@ impl Seek for FileMediaSource {
 ///
 /// AIFF/AIFF-C files whose `SSND` chunk has a non-zero `offset` (padding between the chunk
 /// header and the first sample; some encoders write a few KB of it) are rejected by
-/// symphonia 0.5 ("No support for AIFF block-aligned data"). For those, the file is served
+/// symphonia ("No support for AIFF block-aligned data"). For those, the file is served
 /// through `AiffSsndOffsetSource`, which hides the padding so the file reads like one with
 /// `offset == 0`.
 pub(crate) fn open_media_source(path: &Path) -> std::io::Result<Box<dyn MediaSource>> {
@@ -228,15 +232,87 @@ impl Seek for AiffSsndOffsetSource {
 }
 
 /// The codecs every symphonia decoder in the backend is made from: symphonia's own, plus
-/// the libopus-backed Opus decoder (`opus_decoder`), which symphonia 0.5 lacks.
-pub(crate) fn codecs() -> &'static CodecRegistry {
+/// the libopus-backed Opus decoder (`opus_decoder`), which symphonia lacks.
+fn codecs() -> &'static CodecRegistry {
     static CODECS: std::sync::OnceLock<CodecRegistry> = std::sync::OnceLock::new();
     CODECS.get_or_init(|| {
         let mut registry = CodecRegistry::new();
         symphonia::default::register_enabled_codecs(&mut registry);
-        registry.register_all::<crate::opus_decoder::OpusDecoder>();
+        registry.register_audio_decoder::<crate::opus_decoder::OpusDecoder>();
         registry
     })
+}
+
+/// Opens and probes `path` for every symphonia reader in the backend. The format hint is
+/// `extension`, or the file's own extension when `None`.
+pub(crate) fn probe_format(
+    path: &Path,
+    extension: Option<&str>,
+) -> Result<Box<dyn FormatReader>, SymphoniaError> {
+    let source = open_media_source(path)?;
+    let mut hint = Hint::new();
+    if let Some(ext) = extension.or_else(|| path.extension().and_then(|ext| ext.to_str())) {
+        hint.with_extension(ext);
+    }
+    symphonia::default::get_probe().probe(
+        &hint,
+        MediaSourceStream::new(source, Default::default()),
+        FormatOptions::default(),
+        MetadataOptions::default(),
+    )
+}
+
+/// The first track symphonia can decode, with its audio parameters: the audio in a video
+/// file, where the container's default track is often the (undecodable) video.
+pub(crate) fn audio_track(format: &dyn FormatReader) -> Option<(&Track, &AudioCodecParameters)> {
+    format.tracks().iter().find_map(|track| match &track.codec_params {
+        Some(CodecParameters::Audio(params)) if params.codec != CODEC_ID_NULL_AUDIO => {
+            Some((track, params))
+        }
+        _ => None,
+    })
+}
+
+/// A decoder for `params`. `gapless` trims the encoder delay and padding.
+fn make_decoder(
+    params: &AudioCodecParameters,
+    gapless: bool,
+) -> Result<Box<dyn AudioDecoder>, SymphoniaError> {
+    codecs().make_audio_decoder(params, &AudioDecoderOptions::default().gapless(gapless))
+}
+
+/// Whether rekordbox plays `params`' codec with its encoder delay and padding kept: MP3 (it
+/// ignores the LAME delay field) and AAC (it doesn't skip the priming). Every other codec
+/// is trimmed as its spec says; a Vorbis stream's first packet, for one, isn't audio.
+fn rekordbox_keeps_encoder_delay(params: &AudioCodecParameters) -> bool {
+    [CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_AAC].contains(&params.codec)
+}
+
+/// A decoder on rekordbox's timeline, for analysis and transcodes, so beat grids, cues and
+/// transcode offsets line up with what rekordbox and the players show.
+pub(crate) fn make_timeline_decoder(
+    params: &AudioCodecParameters,
+) -> Result<Box<dyn AudioDecoder>, SymphoniaError> {
+    make_decoder(params, !rekordbox_keeps_encoder_delay(params))
+}
+
+/// Whether symphonia 0.5's decoder for `params` clamped float samples to [-1, 1]: its MPEG
+/// audio and Vorbis decoders did, 0.6's don't. Float readers clamp these themselves to keep
+/// their results.
+pub(crate) fn clamps_float_samples(params: &AudioCodecParameters) -> bool {
+    [CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_VORBIS].contains(&params.codec)
+}
+
+/// The track's length in frames on rekordbox's timeline (`make_timeline_decoder`): with the
+/// encoder delay and padding, which symphonia's frame count leaves out, for the codecs
+/// rekordbox plays untrimmed.
+pub(crate) fn timeline_frames(track: &Track, params: &AudioCodecParameters) -> Option<u64> {
+    let extra = if rekordbox_keeps_encoder_delay(params) {
+        u64::from(track.delay.unwrap_or(0)) + u64::from(track.padding.unwrap_or(0))
+    } else {
+        0
+    };
+    track.num_frames.map(|frames| frames + extra)
 }
 
 #[derive(Debug)]
@@ -256,63 +332,48 @@ fn to_decoder_error(err: SymphoniaError) -> DecoderError {
 
 /// A streaming, seekable audio source backed directly by symphonia. Produces `i16` samples,
 /// matching rodio's own decoder convention, so it's a drop-in for `sink.append(...)`.
+/// Gapless: the encoder delay and padding are trimmed.
 pub struct SeekableSymphoniaSource {
-    decoder: Box<dyn CodecDecoder>,
+    decoder: Box<dyn AudioDecoder>,
     format: Box<dyn FormatReader>,
+    track_id: u32,
     current_frame_offset: usize,
     total_duration: Option<Time>,
-    buffer: SampleBuffer<i16>,
-    spec: SignalSpec,
-    /// Added to every seek target (`opus_decoder::seek_offset_frames`).
-    seek_offset: Time,
+    /// The last decoded packet, interleaved.
+    buffer: Vec<i16>,
+    rate: u32,
+    channels: u16,
 }
 
 impl SeekableSymphoniaSource {
     pub fn open(path: &Path) -> Result<Self, DecoderError> {
-        let source = open_media_source(path).map_err(|err| DecoderError(err.to_string()))?;
-        let mss = MediaSourceStream::new(source, Default::default());
-
-        let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|v| v.to_str()) {
-            hint.with_extension(ext);
-        }
-
-        let format_opts = FormatOptions {
-            enable_gapless: true,
-            ..Default::default()
-        };
-        let metadata_opts = MetadataOptions::default();
-        let mut probed = symphonia::default::get_probe()
-            .format(&hint, mss, &format_opts, &metadata_opts)
-            .map_err(to_decoder_error)?;
-
-        let track = probed
-            .format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-            .ok_or_else(|| DecoderError("no track with a supported codec".to_string()))?
-            .clone();
-
-        let mut decoder = codecs()
-            .make(&track.codec_params, &DecoderOptions::default())
-            .map_err(to_decoder_error)?;
-        let seek_offset = track
-            .codec_params
-            .time_base
-            .map_or(Time::default(), |base| {
-                base.calc_time(crate::opus_decoder::seek_offset_frames(&track.codec_params))
-            });
+        let format = probe_format(path, None).map_err(to_decoder_error)?;
+        let (track, params) = audio_track(format.as_ref())
+            .ok_or_else(|| DecoderError("no track with a supported codec".to_string()))?;
+        let decoder = make_decoder(params, true).map_err(to_decoder_error)?;
+        let track_id = track.id;
         let total_duration = track
-            .codec_params
             .time_base
-            .zip(track.codec_params.n_frames)
-            .map(|(base, frames)| base.calc_time(frames));
+            .zip(track.num_frames)
+            .and_then(|(base, frames)| base.calc_duration(Frames::new(frames)));
 
+        let mut source = Self {
+            decoder,
+            format,
+            track_id,
+            current_frame_offset: 0,
+            total_duration,
+            buffer: Vec::new(),
+            rate: 0,
+            channels: 0,
+        };
         let mut decode_errors: usize = 0;
-        let decoded = loop {
-            let packet = match probed.format.next_packet() {
-                Ok(packet) => packet,
+        loop {
+            let packet = match source.format.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => {
+                    return Err(DecoderError("audio file produced no samples".to_string()));
+                }
                 Err(SymphoniaError::IoError(err))
                     if err.kind() == std::io::ErrorKind::UnexpectedEof =>
                 {
@@ -320,11 +381,11 @@ impl SeekableSymphoniaSource {
                 }
                 Err(err) => return Err(to_decoder_error(err)),
             };
-            if packet.track_id() != track.id {
+            if packet.track_id != track_id {
                 continue;
             }
-            match decoder.decode(&packet) {
-                Ok(decoded) => break decoded,
+            match source.decoder.decode(&packet) {
+                Ok(_) => break,
                 Err(SymphoniaError::DecodeError(_)) => {
                     decode_errors += 1;
                     if decode_errors > MAX_DECODE_RETRIES {
@@ -332,55 +393,78 @@ impl SeekableSymphoniaSource {
                             "too many consecutive decode errors".to_string(),
                         ));
                     }
-                    continue;
                 }
                 Err(err) => return Err(to_decoder_error(err)),
             }
-        };
-
-        let spec = *decoded.spec();
-        let buffer = Self::to_buffer(decoded, &spec);
-
-        Ok(Self {
-            decoder,
-            format: probed.format,
-            current_frame_offset: 0,
-            total_duration,
-            buffer,
-            spec,
-            seek_offset,
-        })
+        }
+        source.take_decoded();
+        Ok(source)
     }
 
-    fn to_buffer(decoded: AudioBufferRef, spec: &SignalSpec) -> SampleBuffer<i16> {
-        let duration = units::Duration::from(decoded.capacity() as u64);
-        let mut buffer = SampleBuffer::<i16>::new(duration, *spec);
-        buffer.copy_interleaved_ref(decoded);
-        buffer
+    /// Copies the decoder's last packet into `buffer`.
+    fn take_decoded(&mut self) {
+        let decoded = self.decoder.last_decoded();
+        self.rate = decoded.spec().rate();
+        self.channels = u16::try_from(decoded.spec().channels().count()).unwrap_or(u16::MAX);
+        decoded.copy_to_vec_interleaved(&mut self.buffer);
+    }
+
+    /// The next packet of the track, `None` at the end of the stream or on a read error.
+    fn next_track_packet(&mut self) -> Option<symphonia::core::packet::Packet> {
+        loop {
+            let packet = self.format.next_packet().ok().flatten()?;
+            if packet.track_id == self.track_id {
+                return Some(packet);
+            }
+        }
+    }
+
+    /// Decodes the next packet of the track into `buffer`, retrying past a few undecodable
+    /// packets.
+    fn decode_next(&mut self) -> Option<()> {
+        let packet = self.next_track_packet()?;
+        let mut ok = self.decoder.decode(&packet).is_ok();
+        for _ in 0..MAX_DECODE_RETRIES {
+            if ok {
+                break;
+            }
+            let packet = self.next_track_packet()?;
+            ok = self.decoder.decode(&packet).is_ok();
+        }
+        if !ok {
+            return None;
+        }
+        self.take_decoded();
+        Some(())
     }
 
     fn refine_position(&mut self, seek_res: SeekedTo) -> Result<(), DecoderError> {
-        let mut samples_to_pass = seek_res.required_ts.saturating_sub(seek_res.actual_ts);
+        let mut samples_to_pass =
+            u64::try_from(seek_res.required_ts.get().saturating_sub(seek_res.actual_ts.get()))
+                .unwrap_or(0);
         let packet = loop {
-            let candidate = self.format.next_packet().map_err(to_decoder_error)?;
-            if candidate.dur() > samples_to_pass {
+            let candidate = self
+                .next_track_packet()
+                .ok_or_else(|| DecoderError("end of stream while seeking".to_string()))?;
+            if candidate.dur.get() > samples_to_pass {
                 break candidate;
             }
-            samples_to_pass -= candidate.dur();
+            samples_to_pass -= candidate.dur.get();
         };
 
-        let mut decoded = self.decoder.decode(&packet);
+        let mut decoded = self.decoder.decode(&packet).map(|_| ());
         for _ in 0..MAX_DECODE_RETRIES {
             if decoded.is_err() {
-                let packet = self.format.next_packet().map_err(to_decoder_error)?;
-                decoded = self.decoder.decode(&packet);
+                let packet = self
+                    .next_track_packet()
+                    .ok_or_else(|| DecoderError("end of stream while seeking".to_string()))?;
+                decoded = self.decoder.decode(&packet).map(|_| ());
             } else {
                 break;
             }
         }
-        let decoded = decoded.map_err(to_decoder_error)?;
-        self.spec = *decoded.spec();
-        self.buffer = Self::to_buffer(decoded, &self.spec);
+        decoded.map_err(to_decoder_error)?;
+        self.take_decoded();
         self.current_frame_offset = samples_to_pass as usize * self.channels() as usize;
         Ok(())
     }
@@ -390,24 +474,12 @@ impl Iterator for SeekableSymphoniaSource {
     type Item = i16;
 
     fn next(&mut self) -> Option<i16> {
-        if self.current_frame_offset >= self.buffer.samples().len() {
-            let packet = self.format.next_packet().ok()?;
-            let mut decoded = self.decoder.decode(&packet);
-            for _ in 0..MAX_DECODE_RETRIES {
-                if decoded.is_err() {
-                    let packet = self.format.next_packet().ok()?;
-                    decoded = self.decoder.decode(&packet);
-                } else {
-                    break;
-                }
-            }
-            let decoded = decoded.ok()?;
-            self.spec = *decoded.spec();
-            self.buffer = Self::to_buffer(decoded, &self.spec);
+        if self.current_frame_offset >= self.buffer.len() {
+            self.decode_next()?;
             self.current_frame_offset = 0;
         }
 
-        let sample = *self.buffer.samples().get(self.current_frame_offset)?;
+        let sample = *self.buffer.get(self.current_frame_offset)?;
         self.current_frame_offset += 1;
         Some(sample)
     }
@@ -415,20 +487,22 @@ impl Iterator for SeekableSymphoniaSource {
 
 impl Source for SeekableSymphoniaSource {
     fn current_frame_len(&self) -> Option<usize> {
-        Some(self.buffer.samples().len())
+        Some(self.buffer.len())
     }
 
     fn channels(&self) -> u16 {
-        self.spec.channels.count() as u16
+        self.channels
     }
 
     fn sample_rate(&self) -> u32 {
-        self.spec.rate
+        self.rate
     }
 
     fn total_duration(&self) -> Option<Duration> {
-        self.total_duration
-            .map(|Time { seconds, frac }| Duration::new(seconds, (frac * 1e9) as u32))
+        self.total_duration.map(|time| {
+            let (seconds, nanos) = time.parts();
+            Duration::new(u64::try_from(seconds).unwrap_or(0), nanos)
+        })
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), RodioSeekError> {
@@ -440,7 +514,7 @@ impl Source for SeekableSymphoniaSource {
             let time = self.total_duration.expect("checked by seek_beyond_end");
             skip_back_a_tiny_bit(time)
         } else {
-            (pos.as_secs_f64() + self.seek_offset.seconds as f64 + self.seek_offset.frac).into()
+            Time::try_from_secs_f64(pos.as_secs_f64()).unwrap_or(Time::ZERO)
         };
 
         let to_skip = self.current_frame_offset % self.channels().max(1) as usize;
@@ -464,18 +538,12 @@ impl Source for SeekableSymphoniaSource {
     }
 }
 
-fn skip_back_a_tiny_bit(
-    Time {
-        mut seconds,
-        mut frac,
-    }: Time,
-) -> Time {
-    frac -= 0.0001;
-    if frac < 0.0 {
-        seconds = seconds.saturating_sub(1);
-        frac = 1.0 - frac;
+/// 0.1 ms before `time`, not before zero: a seek target just inside the end of the track.
+fn skip_back_a_tiny_bit(time: Time) -> Time {
+    match time.checked_sub_micros(100) {
+        Some(earlier) if !earlier.is_negative() => earlier,
+        _ => Time::ZERO,
     }
-    Time { seconds, frac }
 }
 
 #[cfg(test)]
@@ -564,35 +632,21 @@ mod tests {
     }
 
     #[test]
-    fn skip_back_a_tiny_bit_subtracts_small_fraction() {
-        let t = Time {
-            seconds: 10,
-            frac: 0.5,
-        };
-        let result = skip_back_a_tiny_bit(t);
-        assert_eq!(result.seconds, 10);
-        assert!((result.frac - 0.4999).abs() < 1e-9);
+    fn skip_back_a_tiny_bit_subtracts_a_tenth_of_a_millisecond() {
+        let result = skip_back_a_tiny_bit(Time::from_millis(10_500));
+        assert_eq!(result.parts(), (10, 499_900_000));
     }
 
     #[test]
-    fn skip_back_a_tiny_bit_borrows_a_second_when_frac_underflows() {
-        let t = Time {
-            seconds: 5,
-            frac: 0.00005,
-        };
-        let result = skip_back_a_tiny_bit(t);
-        assert_eq!(result.seconds, 4);
-        assert!(result.frac > 1.0);
+    fn skip_back_a_tiny_bit_borrows_a_second() {
+        let result = skip_back_a_tiny_bit(Time::try_new(5, 50_000).unwrap());
+        assert_eq!(result.parts(), (4, 999_950_000));
     }
 
     #[test]
-    fn skip_back_a_tiny_bit_saturates_at_zero_seconds() {
-        let t = Time {
-            seconds: 0,
-            frac: 0.00001,
-        };
-        let result = skip_back_a_tiny_bit(t);
-        assert_eq!(result.seconds, 0);
+    fn skip_back_a_tiny_bit_saturates_at_zero() {
+        let result = skip_back_a_tiny_bit(Time::try_new(0, 10_000).unwrap());
+        assert_eq!(result, Time::ZERO);
     }
 
     #[test]

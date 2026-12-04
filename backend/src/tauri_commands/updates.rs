@@ -15,6 +15,9 @@ use uuid::Uuid;
 /// provider first; whichever of us or the updater runs first wins.
 pub(super) fn http_client() -> Result<reqwest::Client, String> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // Deprecated since rustls 0.23.48 for lacking post-quantum key exchange; still
+        // supported, and the only provider without the aws-lc C build.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     reqwest::Client::builder()

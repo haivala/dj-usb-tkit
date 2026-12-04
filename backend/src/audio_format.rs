@@ -203,13 +203,21 @@ impl UsbAudioFormat {
 /// Whether an MP4 container (`.m4a`) holds ALAC rather than AAC. Probes the
 /// file's header; an unreadable file counts as AAC.
 pub fn is_alac_file(path: &Path) -> bool {
-    file_holds_codec(path, "m4a", symphonia::core::codecs::CODEC_TYPE_ALAC)
+    file_holds_codec(
+        path,
+        "m4a",
+        symphonia::core::codecs::audio::well_known::CODEC_ID_ALAC,
+    )
 }
 
 /// Whether an Ogg container (`.ogg`) holds Opus audio rather than Vorbis.
 /// Probes the file's header; an unreadable file counts as not Opus.
 pub fn is_opus_in_ogg(path: &Path) -> bool {
-    file_holds_codec(path, "ogg", symphonia::core::codecs::CODEC_TYPE_OPUS)
+    file_holds_codec(
+        path,
+        "ogg",
+        symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS,
+    )
 }
 
 /// Whether the container at `path`, probed as an `extension` file, has a
@@ -217,27 +225,17 @@ pub fn is_opus_in_ogg(path: &Path) -> bool {
 fn file_holds_codec(
     path: &Path,
     extension: &str,
-    codec: symphonia::core::codecs::CodecType,
+    codec: symphonia::core::codecs::audio::AudioCodecId,
 ) -> bool {
-    let Ok(media) = crate::symphonia_decoder::open_media_source(path) else {
-        return false;
-    };
-    let mut hint = symphonia::core::probe::Hint::new();
-    hint.with_extension(extension);
-    symphonia::default::get_probe()
-        .format(
-            &hint,
-            symphonia::core::io::MediaSourceStream::new(media, Default::default()),
-            &Default::default(),
-            &Default::default(),
-        )
-        .is_ok_and(|probed| {
-            probed
-                .format
-                .tracks()
-                .iter()
-                .any(|track| track.codec_params.codec == codec)
+    crate::symphonia_decoder::probe_format(path, Some(extension)).is_ok_and(|format| {
+        format.tracks().iter().any(|track| {
+            matches!(
+                &track.codec_params,
+                Some(symphonia::core::codecs::CodecParameters::Audio(params))
+                    if params.codec == codec
+            )
         })
+    })
 }
 
 /// The format the scan records for a file: its extension, except an `.ogg`

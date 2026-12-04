@@ -1,6 +1,6 @@
 //! An Opus decoder for symphonia, backed by libopus.
 //!
-//! symphonia 0.5 reads Ogg Opus files (its Ogg demuxer maps the stream and fills the codec
+//! symphonia reads Ogg Opus files (its Ogg demuxer maps the stream and fills the codec
 //! parameters from the `OpusHead` packet) but has no Opus decoder. `OpusDecoder` fills that
 //! gap and is registered next to symphonia's own decoders in
 //! `symphonia_decoder::codecs`, so playback, analysis and transcodes all decode Opus the same
@@ -9,7 +9,9 @@
 //! What the decoder does on top of libopus, from the Ogg Opus spec (RFC 7845):
 //! - drops the stream's pre-skip (the encoder's warm-up samples, `OpusHead` bytes 10..12)
 //!   from the start of the decoded audio, so the first sample out is the first sample of
-//!   the track;
+//!   the track. This doesn't rely on the packets' trims: symphonia 0.6.1's Ogg demuxer
+//!   leaves them out when the whole stream is one Ogg page. The padding after the last
+//!   sample (under one packet) is kept;
 //! - applies the output gain (`OpusHead` bytes 16..18, Q7.8 dB).
 //!
 //! Only mono and stereo streams (channel mapping family 0, or family 1 with up to two
@@ -17,14 +19,18 @@
 
 use std::sync::Mutex;
 
+use symphonia::core::audio::layouts::{CHANNEL_LAYOUT_MONO, CHANNEL_LAYOUT_STEREO};
 use symphonia::core::audio::{
-    AsAudioBufferRef, AudioBuffer, AudioBufferRef, Channels, Signal, SignalSpec,
+    AsGenericAudioBufferRef, AudioBuffer, AudioMut, AudioSpec, GenericAudioBufferRef,
 };
-use symphonia::core::codecs::{
-    CODEC_TYPE_OPUS, CodecDescriptor, CodecParameters, Decoder, DecoderOptions, FinalizeResult,
+use symphonia::core::codecs::CodecInfo;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::codecs::audio::{
+    AudioCodecParameters, AudioDecoder, AudioDecoderOptions, FinalizeResult,
 };
+use symphonia::core::codecs::registry::{RegisterableAudioDecoder, SupportedAudioCodec};
 use symphonia::core::errors::{Error, Result, unsupported_error};
-use symphonia::core::formats::Packet;
+use symphonia::core::packet::PacketRef;
 
 /// Opus always decodes at 48 kHz.
 const SAMPLE_RATE: u32 = 48_000;
@@ -32,10 +38,10 @@ const SAMPLE_RATE: u32 = 48_000;
 /// The longest Opus packet: 120 ms at 48 kHz.
 const MAX_PACKET_FRAMES: usize = 5_760;
 
-/// The Opus decoder symphonia's codec registry hands out for `CODEC_TYPE_OPUS`.
+/// The Opus decoder symphonia's codec registry hands out for `CODEC_ID_OPUS`.
 pub(crate) struct OpusDecoder {
-    params: CodecParameters,
-    /// libopus's decoder is `Send` but not `Sync`; symphonia's `Decoder` must be both. Only
+    params: AudioCodecParameters,
+    /// libopus's decoder is `Send` but not `Sync`; symphonia's `AudioDecoder` must be both. Only
     /// ever used through `&mut self` (`Mutex::get_mut`), so the lock is never taken.
     opus: Mutex<opus::Decoder>,
     channels: usize,
@@ -69,13 +75,22 @@ impl OpusHead {
 }
 
 impl OpusDecoder {
-    fn spec(&self) -> SignalSpec {
+    const CODECS: &'static [SupportedAudioCodec] = &[SupportedAudioCodec {
+        id: CODEC_ID_OPUS,
+        info: CodecInfo {
+            short_name: "opus",
+            long_name: "Opus (libopus)",
+            profiles: &[],
+        },
+    }];
+
+    fn spec(&self) -> AudioSpec {
         let channels = if self.channels == 1 {
-            Channels::FRONT_LEFT
+            CHANNEL_LAYOUT_MONO
         } else {
-            Channels::FRONT_LEFT | Channels::FRONT_RIGHT
+            CHANNEL_LAYOUT_STEREO
         };
-        SignalSpec::new(SAMPLE_RATE, channels)
+        AudioSpec::new(SAMPLE_RATE, channels)
     }
 
     fn decode_packet(&mut self, data: &[u8]) -> Result<()> {
@@ -83,25 +98,26 @@ impl OpusDecoder {
         let frames = opus
             .decode_float(data, &mut self.scratch, false)
             .map_err(|_| Error::DecodeError("opus: invalid packet"))?;
-        let skip = self.skip.min(frames);
-        self.skip -= skip;
+        let start = self.skip.min(frames);
+        self.skip -= start;
+        let end = frames;
 
         self.buf.clear();
-        self.buf.render_reserved(Some(frames - skip));
+        self.buf.render_uninit(Some(end - start));
         let channels = self.channels;
-        let samples = &self.scratch[skip * channels..frames * channels];
+        let samples = &self.scratch[start * channels..end * channels];
         for ch in 0..channels {
-            let plane = self.buf.chan_mut(ch);
+            let Some(plane) = self.buf.plane_mut(ch) else {
+                continue;
+            };
             for (out, frame) in plane.iter_mut().zip(samples.chunks_exact(channels)) {
                 *out = frame[ch];
             }
         }
         Ok(())
     }
-}
 
-impl Decoder for OpusDecoder {
-    fn try_new(params: &CodecParameters, _options: &DecoderOptions) -> Result<Self> {
+    fn try_new(params: &AudioCodecParameters, _options: &AudioDecoderOptions) -> Result<Self> {
         let head = params
             .extra_data
             .as_deref()
@@ -125,21 +141,27 @@ impl Decoder for OpusDecoder {
             channels,
             skip: usize::from(head.pre_skip),
             scratch: vec![0.0; MAX_PACKET_FRAMES * channels],
-            buf: AudioBuffer::unused(),
+            buf: AudioBuffer::default(),
         };
-        decoder.buf = AudioBuffer::new(MAX_PACKET_FRAMES as u64, decoder.spec());
+        decoder.buf = AudioBuffer::new(decoder.spec(), MAX_PACKET_FRAMES);
         Ok(decoder)
     }
+}
 
-    fn supported_codecs() -> &'static [CodecDescriptor] {
-        &[CodecDescriptor {
-            codec: CODEC_TYPE_OPUS,
-            short_name: "opus",
-            long_name: "Opus (libopus)",
-            inst_func: |params, options| Ok(Box::new(OpusDecoder::try_new(params, options)?)),
-        }]
+impl RegisterableAudioDecoder for OpusDecoder {
+    fn try_registry_new(
+        params: &AudioCodecParameters,
+        options: &AudioDecoderOptions,
+    ) -> Result<Box<dyn AudioDecoder>> {
+        Ok(Box::new(OpusDecoder::try_new(params, options)?))
     }
 
+    fn supported_codecs() -> &'static [SupportedAudioCodec] {
+        Self::CODECS
+    }
+}
+
+impl AudioDecoder for OpusDecoder {
     fn reset(&mut self) {
         // After a seek the stream continues mid-way: there is no pre-skip left to drop.
         if let Ok(opus) = self.opus.get_mut() {
@@ -148,73 +170,51 @@ impl Decoder for OpusDecoder {
         self.skip = 0;
     }
 
-    fn codec_params(&self) -> &CodecParameters {
+    fn codec_info(&self) -> &CodecInfo {
+        &Self::CODECS[0].info
+    }
+
+    fn codec_params(&self) -> &AudioCodecParameters {
         &self.params
     }
 
-    fn decode(&mut self, packet: &Packet) -> Result<AudioBufferRef<'_>> {
-        if let Err(err) = self.decode_packet(&packet.data) {
+    fn decode_ref(&mut self, packet: &PacketRef<'_>) -> Result<GenericAudioBufferRef<'_>> {
+        if let Err(err) = self.decode_packet(packet.data) {
             self.buf.clear();
             return Err(err);
         }
-        Ok(self.buf.as_audio_buffer_ref())
+        Ok(self.buf.as_generic_audio_buffer_ref())
     }
 
     fn finalize(&mut self) -> FinalizeResult {
         FinalizeResult::default()
     }
 
-    fn last_decoded(&self) -> AudioBufferRef<'_> {
-        self.buf.as_audio_buffer_ref()
+    fn last_decoded(&self) -> GenericAudioBufferRef<'_> {
+        self.buf.as_generic_audio_buffer_ref()
     }
-}
-
-/// Frames to add to a seek target in an Opus stream: its packet timestamps count the
-/// pre-skip the decoder drops, so time `t` in the decoded audio sits `pre_skip` frames
-/// later in the stream. Zero for any other codec.
-pub(crate) fn seek_offset_frames(params: &CodecParameters) -> u64 {
-    if params.codec != CODEC_TYPE_OPUS {
-        return 0;
-    }
-    params
-        .extra_data
-        .as_deref()
-        .and_then(OpusHead::parse)
-        .map_or(0, |head| u64::from(head.pre_skip))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use symphonia::core::formats::FormatOptions;
-    use symphonia::core::io::MediaSourceStream;
-    use symphonia::core::probe::Hint;
 
     /// Decodes the 1 s mono Ogg Opus fixture (pre-skip 312, 51 packets of 20 ms, all in
     /// one Ogg page) and returns the frame count of each decoded packet.
     fn decoded_packet_frames() -> Vec<usize> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/audio/formats/track_format_ogg_opus.ogg");
-        let media = crate::symphonia_decoder::open_media_source(&path).expect("open");
-        let mut format = symphonia::default::get_probe()
-            .format(
-                Hint::new().with_extension("ogg"),
-                MediaSourceStream::new(media, Default::default()),
-                &FormatOptions::default(),
-                &Default::default(),
-            )
-            .expect("probe")
-            .format;
-        let track = format.default_track().expect("track").clone();
-        assert_eq!(track.codec_params.codec, CODEC_TYPE_OPUS);
-        let mut decoder = crate::symphonia_decoder::codecs()
-            .make(&track.codec_params, &DecoderOptions::default())
+        let mut format =
+            crate::symphonia_decoder::probe_format(&path, Some("ogg")).expect("probe");
+        let (_, params) = crate::symphonia_decoder::audio_track(format.as_ref()).expect("track");
+        assert_eq!(params.codec, CODEC_ID_OPUS);
+        let mut decoder = crate::symphonia_decoder::make_timeline_decoder(params)
             .expect("an Opus decoder is registered");
         let mut frames = Vec::new();
-        while let Ok(packet) = format.next_packet() {
+        while let Ok(Some(packet)) = format.next_packet() {
             let decoded = decoder.decode(&packet).expect("decode");
-            assert_eq!(decoded.spec().rate, SAMPLE_RATE);
-            assert_eq!(decoded.spec().channels.count(), 1);
+            assert_eq!(decoded.spec().rate(), SAMPLE_RATE);
+            assert_eq!(decoded.spec().channels().count(), 1);
             frames.push(decoded.frames());
         }
         frames

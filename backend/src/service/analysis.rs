@@ -35,13 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{FormatOptions, Track as SymphoniaTrack};
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 use uuid::Uuid;
 
 mod coordinator;
@@ -1409,25 +1403,13 @@ pub(crate) fn write_waveform_bundle_for_audio(
 }
 
 pub(crate) fn detect_track_duration_ms(path: &Path) -> Option<u64> {
-    // Deterministic single-source duration resolution: Symphonia metadata only.
-    let source = crate::symphonia_decoder::open_media_source(path).ok()?;
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-        hint.with_extension(ext);
-    }
-    let source = MediaSourceStream::new(source, Default::default());
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            source,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .ok()?;
-    let format = probed.format;
-    let track = first_audio_track(format.tracks())?;
-    let sr = u64::from(track.codec_params.sample_rate?);
-    let frames = track.codec_params.n_frames?;
+    // Deterministic single-source duration resolution: Symphonia metadata only, on
+    // rekordbox's timeline: an MP3's frame count includes the encoder delay and padding
+    // (see `anlz::detail_entry_count`).
+    let format = crate::symphonia_decoder::probe_format(path, None).ok()?;
+    let (track, params) = crate::symphonia_decoder::audio_track(format.as_ref())?;
+    let sr = u64::from(params.sample_rate?);
+    let frames = crate::symphonia_decoder::timeline_frames(track, params)?;
     if sr == 0 || frames == 0 {
         return None;
     }
@@ -1698,14 +1680,6 @@ pub(crate) fn normalize_text(value: &str) -> String {
         .collect::<String>()
 }
 
-/// The first track Symphonia can decode -- the audio in a video file, where
-/// the container's default track is often the (undecodable) video.
-fn first_audio_track(tracks: &[SymphoniaTrack]) -> Option<&SymphoniaTrack> {
-    tracks
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-}
-
 pub(crate) fn decode_audio_mono_samples(
     path: &Path,
     max_samples: usize,
@@ -1816,38 +1790,24 @@ fn decode_audio_mono_chunks_symphonia(
     mut meter: Option<&mut LoudnessMeter>,
     on_chunk: &mut dyn FnMut(&[f32], u32) -> bool,
 ) -> Result<u32, String> {
-    let source =
-        crate::symphonia_decoder::open_media_source(path).map_err(|err| err.to_string())?;
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-        hint.with_extension(ext);
-    }
-    let source = MediaSourceStream::new(source, Default::default());
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            source,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .map_err(|err| err.to_string())?;
-
-    let mut format = probed.format;
-    let track = first_audio_track(format.tracks()).ok_or_else(|| "no audio track".to_string())?;
+    let mut format =
+        crate::symphonia_decoder::probe_format(path, None).map_err(|err| err.to_string())?;
+    let (track, params) = crate::symphonia_decoder::audio_track(format.as_ref())
+        .ok_or_else(|| "no audio track".to_string())?;
     let track_id = track.id;
-    let mut decoder = crate::symphonia_decoder::codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
-        .map_err(|err| err.to_string())?;
+    let mut sample_rate = params.sample_rate.unwrap_or(44_100).max(1);
+    let clamp = crate::symphonia_decoder::clamps_float_samples(params);
+    let mut decoder =
+        crate::symphonia_decoder::make_timeline_decoder(params).map_err(|err| err.to_string())?;
 
     let mut chunk = Vec::<f32>::new();
     let mut produced = false;
-    let mut sample_rate = track.codec_params.sample_rate.unwrap_or(44_100).max(1);
-    let mut sample_buffer: Option<SampleBuffer<f32>> = None;
-    let mut buffer_spec: Option<(u32, usize)> = None;
+    let mut samples = Vec::<f32>::new();
 
     loop {
         let packet = match format.next_packet() {
-            Ok(packet) => packet,
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
             Err(SymphoniaError::IoError(err))
                 if err.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
@@ -1858,7 +1818,7 @@ fn decode_audio_mono_chunks_symphonia(
             }
             Err(err) => return Err(err.to_string()),
         };
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
 
@@ -1868,37 +1828,22 @@ fn decode_audio_mono_chunks_symphonia(
             Err(err) => return Err(err.to_string()),
         };
 
-        sample_rate = decoded.spec().rate.max(1);
-        let channels = decoded.spec().channels.count().max(1);
-        let spec_key = (sample_rate, channels);
-        let needs_recreate = buffer_spec != Some(spec_key)
-            || sample_buffer
-                .as_ref()
-                .map(|buf| buf.capacity() < decoded.capacity() as usize)
-                .unwrap_or(true);
-        if needs_recreate {
-            sample_buffer = Some(SampleBuffer::<f32>::new(
-                decoded.capacity() as u64,
-                *decoded.spec(),
-            ));
-            buffer_spec = Some(spec_key);
+        sample_rate = decoded.spec().rate().max(1);
+        let channels = decoded.spec().channels().count().max(1);
+        decoded.copy_to_vec_interleaved(&mut samples);
+        if clamp {
+            samples.iter_mut().for_each(|s| *s = s.clamp(-1.0, 1.0));
         }
-        let sample_buffer_ref = match sample_buffer.as_mut() {
-            Some(buf) => buf,
-            None => return Err("decoder buffer allocation failed".to_string()),
-        };
-        sample_buffer_ref.copy_interleaved_ref(decoded);
         let inv_channels = 1.0f32 / channels as f32;
         if let Some(meter) = meter.as_deref_mut() {
-            for frame in sample_buffer_ref.samples().chunks_exact(channels) {
+            for frame in samples.chunks_exact(channels) {
                 meter.push_frame(frame, sample_rate);
             }
         }
 
         chunk.clear();
         chunk.extend(
-            sample_buffer_ref
-                .samples()
+            samples
                 .chunks(channels)
                 .map(|frame| frame.iter().copied().sum::<f32>() * inv_channels),
         );

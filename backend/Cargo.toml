@@ -27,8 +27,10 @@ opus = "0.4"
 # always-on `cpal` dependency) — no decoder feature flags are needed for that.
 rodio = { version = "0.20", default-features = false }
 # Used directly by src/symphonia_decoder.rs for all audio decoding/seeking (every format in
-# scanner.rs's AUDIO_EXTENSIONS, via symphonia's own format probing).
-symphonia = { version = "0.5", default-features = false, features = ["all-formats", "all-codecs"] }
+# scanner.rs's AUDIO_EXTENSIONS, via symphonia's own format probing). `opt-simd` is left off:
+# it only speeds up the AAC/Vorbis FFT (decoding is a sliver of analysis time) and makes their
+# decoded samples depend on the CPU's SIMD path.
+symphonia = { version = "0.6", default-features = false, features = ["all-formats", "all-codecs", "all-meta"] }
 r2d2 = "0.8"
 r2d2_sqlite = "0.25"
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }

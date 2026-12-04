@@ -18,13 +18,9 @@ use lofty::config::WriteOptions;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::{Accessor, ItemKey, Tag, TagExt, TagType};
 use mp3lame_encoder::{Bitrate, Builder, FlushGap, InterleavedPcm, MonoPcm, Quality};
-use symphonia::core::audio::{SampleBuffer, SignalSpec};
-use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+use symphonia::core::codecs::audio::AudioCodecParameters;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_ALAC;
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::FormatOptions;
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 /// MP3 decoders output this many samples of their own filter delay before
 /// the first encoded sample (the "529" of the LAME/gapless docs).
@@ -190,12 +186,13 @@ impl Sink {
 
 struct PcmSource {
     format: Box<dyn symphonia::core::formats::FormatReader>,
-    decoder: Box<dyn symphonia::core::codecs::Decoder>,
+    decoder: Box<dyn symphonia::core::codecs::audio::AudioDecoder>,
     track_id: u32,
     channels: u16,
     sample_rate: u32,
     bits_per_sample: u32,
-    buffer: Option<SampleBuffer<i32>>,
+    /// The last decoded packet, interleaved.
+    buffer: Vec<i32>,
     /// The first packet, decoded by `open` to learn the stream's layout (some
     /// containers, like ALAC in MP4, only state it in the decoded audio).
     primed: bool,
@@ -203,34 +200,15 @@ struct PcmSource {
 
 impl PcmSource {
     fn open(path: &Path) -> Result<Self, TranscodeError> {
-        let media = crate::symphonia_decoder::open_media_source(path).map_err(failed)?;
-        let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
-            hint.with_extension(ext);
-        }
-        let probed = symphonia::default::get_probe()
-            .format(
-                &hint,
-                MediaSourceStream::new(media, Default::default()),
-                &FormatOptions::default(),
-                &MetadataOptions::default(),
-            )
-            .map_err(failed)?;
-        let format = probed.format;
-        let track = format
-            .tracks()
-            .iter()
-            .find(|track| track.codec_params.codec != CODEC_TYPE_NULL)
+        let format = crate::symphonia_decoder::probe_format(path, None).map_err(failed)?;
+        let (track, params) = crate::symphonia_decoder::audio_track(format.as_ref())
             .ok_or_else(|| failed("no audio track"))?;
         let track_id = track.id;
-        let decoder = crate::symphonia_decoder::codecs()
-            .make(&track.codec_params, &DecoderOptions::default())
-            .map_err(failed)?;
-        let bits_per_sample = track
-            .codec_params
+        let decoder = crate::symphonia_decoder::make_timeline_decoder(params).map_err(failed)?;
+        let bits_per_sample = params
             .bits_per_sample
             .or(decoder.codec_params().bits_per_sample)
-            .or_else(|| alac_cookie_bit_depth(&track.codec_params))
+            .or_else(|| alac_cookie_bit_depth(params))
             .unwrap_or(16);
         let mut source = Self {
             format,
@@ -239,14 +217,14 @@ impl PcmSource {
             channels: 0,
             sample_rate: 0,
             bits_per_sample,
-            buffer: None,
+            buffer: Vec::new(),
             primed: false,
         };
-        let spec = source
+        let (channels, sample_rate) = source
             .decode_next()?
             .ok_or_else(|| failed("the file has no audio"))?;
-        source.channels = u16::try_from(spec.channels.count()).map_err(failed)?;
-        source.sample_rate = spec.rate;
+        source.channels = u16::try_from(channels).map_err(failed)?;
+        source.sample_rate = sample_rate;
         if source.channels == 0 || source.sample_rate == 0 {
             return Err(failed("unknown channel count or sample rate"));
         }
@@ -254,12 +232,13 @@ impl PcmSource {
         Ok(source)
     }
 
-    /// Decodes the next packet of the track into `self.buffer`. `None` at
-    /// the end of the stream.
-    fn decode_next(&mut self) -> Result<Option<SignalSpec>, TranscodeError> {
+    /// Decodes the next packet of the track into `self.buffer`; its channel
+    /// count and sample rate. `None` at the end of the stream.
+    fn decode_next(&mut self) -> Result<Option<(usize, u32)>, TranscodeError> {
         loop {
             let packet = match self.format.next_packet() {
-                Ok(packet) => packet,
+                Ok(Some(packet)) => packet,
+                Ok(None) => return Ok(None),
                 Err(SymphoniaError::IoError(err))
                     if err.kind() == std::io::ErrorKind::UnexpectedEof =>
                 {
@@ -268,7 +247,7 @@ impl PcmSource {
                 Err(SymphoniaError::ResetRequired) => return Ok(None),
                 Err(err) => return Err(failed(err)),
             };
-            if packet.track_id() != self.track_id {
+            if packet.track_id != self.track_id {
                 continue;
             }
             let decoded = match self.decoder.decode(&packet) {
@@ -276,18 +255,9 @@ impl PcmSource {
                 Err(SymphoniaError::DecodeError(_)) => continue,
                 Err(err) => return Err(failed(err)),
             };
-            let spec = *decoded.spec();
-            if self
-                .buffer
-                .as_ref()
-                .is_none_or(|buf| buf.capacity() < decoded.capacity())
-            {
-                self.buffer = Some(SampleBuffer::<i32>::new(decoded.capacity() as u64, spec));
-            }
-            if let Some(buf) = self.buffer.as_mut() {
-                buf.copy_interleaved_ref(decoded);
-            }
-            return Ok(Some(spec));
+            let layout = (decoded.spec().channels().count(), decoded.spec().rate());
+            decoded.copy_to_vec_interleaved(&mut self.buffer);
+            return Ok(Some(layout));
         }
     }
 
@@ -303,21 +273,17 @@ impl PcmSource {
                 return Err(TranscodeError::Cancelled);
             }
             if !std::mem::take(&mut self.primed) {
-                let Some(spec) = self.decode_next()? else {
+                let Some((channels, sample_rate)) = self.decode_next()? else {
                     return Ok(());
                 };
-                if spec.channels.count() != usize::from(self.channels)
-                    || spec.rate != self.sample_rate
-                {
+                if channels != usize::from(self.channels) || sample_rate != self.sample_rate {
                     return Err(failed(
                         "the stream changes its channel count or sample rate",
                     ));
                 }
             }
-            if let Some(buf) = self.buffer.as_ref()
-                && !buf.samples().is_empty()
-            {
-                on_chunk(buf.samples())?;
+            if !self.buffer.is_empty() {
+                on_chunk(&self.buffer)?;
             }
         }
     }
@@ -326,8 +292,8 @@ impl PcmSource {
 /// ALAC in MP4 states its bit depth only in the codec's "magic cookie"
 /// (`ALACSpecificConfig`: frame length u32, version u8, bit depth u8, ...),
 /// which symphonia reads but doesn't expose.
-fn alac_cookie_bit_depth(params: &symphonia::core::codecs::CodecParameters) -> Option<u32> {
-    if params.codec != symphonia::core::codecs::CODEC_TYPE_ALAC {
+fn alac_cookie_bit_depth(params: &AudioCodecParameters) -> Option<u32> {
+    if params.codec != CODEC_ID_ALAC {
         return None;
     }
     let cookie = params.extra_data.as_deref()?;
