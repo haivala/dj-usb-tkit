@@ -308,6 +308,9 @@ jobs:
             target/release/bundle/**/*.exe
             target/release/bundle/**/*.app.tar.gz
             target/release/bundle/**/*.sig
+            # The AppImage step downloads its linuxdeploy tools into the
+            # bundle folder; they are build tools, not release assets.
+            !target/release/bundle/**/linuxdeploy*
 
       # Saved after the upload so the finished bundles can be left out of it.
       - name: Drop bundles from the cached target directory
@@ -396,7 +399,7 @@ jobs:
               -name '*.exe' -o \
               -name '*.app.tar.gz' -o \
               -name 'latest.json' \
-            \) -print0 | sort -z
+            \) ! -name 'linuxdeploy*' -print0 | sort -z
           )
 
           if [[ "${#files[@]}" -eq 0 ]]; then
