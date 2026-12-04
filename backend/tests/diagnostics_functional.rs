@@ -190,15 +190,13 @@ fn assert_pdb_crossrefs_clean(usb: &Path) {
     );
 }
 
-fn thin_first_pdb_track_row_fields(pdb_path: &Path, clear_key_id: bool, clear_duration: bool) {
+/// Runs `patch` on the PDB's first track row (from the row's start to its
+/// page's end) and writes the file back.
+fn patch_first_pdb_track_row(pdb_path: &Path, patch: impl FnOnce(&mut [u8])) {
     let mut bytes = fs::read(pdb_path).expect("read export pdb");
     let len_page = u32::from_le_bytes(bytes[4..8].try_into().expect("len_page bytes")) as usize;
-    let mut mutated = false;
     for page_idx in 1..(bytes.len() / len_page) {
         let start = page_idx * len_page;
-        if start + 128 > bytes.len() {
-            break;
-        }
         let page_index =
             u32::from_le_bytes(bytes[start + 4..start + 8].try_into().expect("page index"));
         let table_type =
@@ -208,68 +206,51 @@ fn thin_first_pdb_track_row_fields(pdb_path: &Path, clear_key_id: bool, clear_du
         if page_index == 0 || table_type != 0 || used_s == 0 {
             continue;
         }
-        let row_start = start + 40;
+        patch(&mut bytes[start + 40..start + len_page]);
+        fs::write(pdb_path, bytes).expect("write patched export pdb");
+        return;
+    }
+    panic!("expected a PDB track row to patch");
+}
+
+fn thin_first_pdb_track_row_fields(pdb_path: &Path, clear_key_id: bool, clear_duration: bool) {
+    patch_first_pdb_track_row(pdb_path, |row| {
         if clear_key_id {
-            bytes[row_start + 32..row_start + 36].copy_from_slice(&0u32.to_le_bytes());
+            row[32..36].copy_from_slice(&0u32.to_le_bytes());
         }
         if clear_duration {
-            bytes[row_start + 84..row_start + 86].copy_from_slice(&0u16.to_le_bytes());
+            row[84..86].copy_from_slice(&0u16.to_le_bytes());
         }
-        mutated = true;
-        break;
-    }
-    assert!(mutated, "expected to mutate one PDB track row");
-    fs::write(pdb_path, bytes).expect("write thinned export pdb");
+    });
 }
 
 fn mutate_first_pdb_analysis_path(pdb_path: &Path) {
-    let mut bytes = fs::read(pdb_path).expect("read export pdb");
-    let len_page = u32::from_le_bytes(bytes[4..8].try_into().expect("len_page bytes")) as usize;
-    let mut mutated = false;
-    for page_idx in 1..(bytes.len() / len_page) {
-        let start = page_idx * len_page;
-        if start + 180 > bytes.len() {
-            break;
-        }
-        let page_index =
-            u32::from_le_bytes(bytes[start + 4..start + 8].try_into().expect("page index"));
-        let table_type =
-            u32::from_le_bytes(bytes[start + 8..start + 12].try_into().expect("table type"));
-        let used_s =
-            u16::from_le_bytes(bytes[start + 30..start + 32].try_into().expect("used_s")) as usize;
-        if page_index == 0 || table_type != 0 || used_s == 0 {
-            continue;
-        }
+    patch_first_pdb_track_row(pdb_path, |row| {
+        let offset = |slot: usize| {
+            u16::from_le_bytes(
+                row[94 + slot * 2..96 + slot * 2]
+                    .try_into()
+                    .expect("offset"),
+            ) as usize
+        };
+        let (body_start, body_end) = (offset(14) + 1, offset(15));
+        let current = String::from_utf8(row[body_start..body_end].to_vec()).expect("anlz utf8");
+        let replacement = current.replace("ANLZ0000.DAT", "ANLZ9999.DAT");
+        assert_ne!(replacement, current, "expected analysis mutation target");
+        assert_eq!(replacement.len(), current.len());
+        row[body_start..body_end].copy_from_slice(replacement.as_bytes());
+    });
+}
 
-        let row_start = start + 40;
-        let anlz_start = u16::from_le_bytes(
-            bytes[row_start + 94 + 14 * 2..row_start + 94 + 14 * 2 + 2]
-                .try_into()
-                .expect("anlz start"),
-        ) as usize;
-        let anlz_end = u16::from_le_bytes(
-            bytes[row_start + 94 + 15 * 2..row_start + 94 + 15 * 2 + 2]
-                .try_into()
-                .expect("anlz end"),
-        ) as usize;
-        let anlz_body_start = row_start + anlz_start + 1;
-        let anlz_body_end = row_start + anlz_end;
-
-        let current_anlz =
-            String::from_utf8(bytes[anlz_body_start..anlz_body_end].to_vec()).expect("anlz utf8");
-        let replacement_anlz = current_anlz.replace("ANLZ0000.DAT", "ANLZ9999.DAT");
-        assert_ne!(
-            replacement_anlz, current_anlz,
-            "expected analysis mutation target"
-        );
-        assert_eq!(replacement_anlz.len(), current_anlz.len());
-
-        bytes[anlz_body_start..anlz_body_end].copy_from_slice(replacement_anlz.as_bytes());
-        mutated = true;
-        break;
-    }
-    assert!(mutated, "expected to mutate one PDB track analysis path");
-    fs::write(pdb_path, bytes).expect("write analysis-path-mutated export pdb");
+/// Sets the PDB's first track row's bit depth to 0, as rekordbox writes it
+/// for a file it couldn't fully read. Returns the track's id.
+fn clear_first_pdb_track_bit_depth(pdb_path: &Path) -> u32 {
+    let mut id = 0;
+    patch_first_pdb_track_row(pdb_path, |row| {
+        row[82..84].copy_from_slice(&0u16.to_le_bytes());
+        id = u32::from_le_bytes(row[72..76].try_into().expect("track id"));
+    });
+    id
 }
 
 fn mutate_first_pdb_artist_id(pdb_path: &Path, artist_id: u32) {
@@ -2068,6 +2049,51 @@ fn strict_repair_rebuilds_a_missing_edb_from_the_pdb() {
         "exportLibrary.db",
         "rebuilt the missing eDB from the PDB",
     );
+}
+
+/// A track rekordbox gave bit depth 0 (a file it couldn't fully read): the
+/// eDB rebuilt from the PDB keeps the 0 rather than the writer's default of
+/// 16, so one pass leaves nothing for a second.
+#[test]
+fn strict_repair_keeps_a_zero_bit_depth_when_rebuilding_the_edb() {
+    let (_root, backend, usb, _target, _control) = setup_two_playlist_strict_parity_fixture();
+    use_real_usb_bundles(&usb);
+    let pdb_path = vendor_db_dir(&usb).join("export.pdb");
+    let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
+    let id = clear_first_pdb_track_bit_depth(&pdb_path);
+    fs::remove_file(&edb_path).expect("delete the eDB");
+
+    let repair = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
+        usb_root: Some(usb.to_string_lossy().to_string()),
+        unindexed_playlist_name: None,
+    });
+    assert!(repair.ok, "repair failed: {repair:?}");
+    let data = repair.data.expect("repair data").data;
+    assert!(data.failed_fixes.is_empty(), "{data:?}");
+    assert!(edb_path.is_file(), "the eDB should be rebuilt");
+
+    let after = preview_repair(&backend, &usb);
+    assert!(
+        after.found_fixes.is_empty(),
+        "one pass should leave nothing to fix: {:?}",
+        after.found_fixes
+    );
+    let parsed = parse_pdb(&pdb_path).expect("parse PDB");
+    let track = parsed
+        .tracks
+        .iter()
+        .find(|track| track.id == id)
+        .expect("the track");
+    // The reader gives 0 as none.
+    assert_eq!(track.bit_depth, None, "the PDB keeps 0");
+    let bit_depth: i64 = open_edb(&edb_path)
+        .query_row(
+            "SELECT bitDepth FROM content WHERE path = ?1",
+            [&track.track_file_path],
+            |row| row.get(0),
+        )
+        .expect("the eDB row");
+    assert_eq!(bit_depth, 0, "the rebuilt eDB keeps 0");
 }
 
 #[test]

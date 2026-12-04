@@ -302,6 +302,14 @@ fn merged_number(edb: Option<i64>, pdb: Option<i64>) -> Option<i64> {
     [edb, pdb].into_iter().flatten().find(|v| *v > 0)
 }
 
+/// [`merged_number`], but a 0 either side holds stays 0 rather than
+/// unknown: for a field whose eDB writer fills in a non-zero default for
+/// unknown (`bitDepth`: 16), so a track rekordbox gave 0 keeps it in both
+/// databases.
+fn merged_number_keeping_zero(edb: Option<i64>, pdb: Option<i64>) -> Option<i64> {
+    merged_number(edb, pdb).or_else(|| [edb, pdb].into_iter().flatten().find(|v| *v == 0))
+}
+
 /// A release date as `YYYY-MM-DD` when `raw` holds one: already in that
 /// form, or with its digits run together (`20150316`, which rekordbox can
 /// write as `20150316-01-01` -- and the PDB's 10-character field then cuts
@@ -557,8 +565,12 @@ pub(super) fn merged_manifest_track(
             en(|r| r.sampling_rate),
             p_num(|t| t.sample_rate_hz.map(i64::from)),
         )),
-        bit_depth: merged_number(en(|r| r.bit_depth), p_num(|t| t.bit_depth.map(i64::from)))
-            .and_then(|v| u8::try_from(v).ok()),
+        // The PDB always holds a bit depth; its reader gives 0 as none.
+        bit_depth: merged_number_keeping_zero(
+            en(|r| r.bit_depth),
+            p_num(|t| Some(i64::from(t.bit_depth.unwrap_or(0)))),
+        )
+        .and_then(|v| u8::try_from(v).ok()),
         bitrate_kbps: to_u32(merged_number(
             en(|r| r.bitrate),
             p_num(|t| t.bitrate_kbps.map(i64::from)),

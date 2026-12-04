@@ -93,6 +93,9 @@ pub(super) struct DetectedRepairs {
     /// to the other first.
     pub(super) unshared_played_tracks: usize,
     pub(super) strict_upgrade_targets: HashSet<String>,
+    /// Empty folders only one database has, which strict parity adds to the
+    /// other even when every playlist matches.
+    pub(super) folders_missing: bool,
     pub(super) missing_database: Option<staging::DbKind>,
 }
 
@@ -2011,6 +2014,7 @@ impl BackendService {
         }
 
         let mut strict_upgrade_targets = HashSet::<String>::new();
+        let mut folders_missing = false;
         // With one database missing there is nothing to compare: the merge
         // rebuilds it. With an unreadable eDB the check compared nothing.
         let missing_database = missing_database(&usb_root);
@@ -2030,6 +2034,7 @@ impl BackendService {
                 // every folder into the other database.
                 let folder_count =
                     check_findings.count(crate::service::diagnostics::Symptom::FoldersMissing);
+                folders_missing = folder_count > 0;
                 if strict_count > 0 || folder_count > 0 {
                     if strict_count > 0 {
                         detected_issues.push(format!(
@@ -2117,6 +2122,7 @@ impl BackendService {
             history_sync,
             unshared_played_tracks,
             strict_upgrade_targets,
+            folders_missing,
             missing_database,
         };
         detected_issues.sort();
@@ -2184,6 +2190,7 @@ impl BackendService {
             history_sync,
             unshared_played_tracks,
             strict_upgrade_targets,
+            folders_missing,
             missing_database,
         } = found;
         let mut outcomes = FixOutcomes::default();
@@ -2459,7 +2466,7 @@ impl BackendService {
         // that write_pdb establishes correct page structure before the
         // remaining structural repairs (especially stale B-tree) run over
         // the final result in one clean pass.
-        if !strict_upgrade_targets.is_empty() || missing_database.is_some() {
+        if !strict_upgrade_targets.is_empty() || folders_missing || missing_database.is_some() {
             {
                 let target_names = Some(&strict_upgrade_targets);
                 progress.start(&tr::repair_fix_strict_parity());
@@ -2467,7 +2474,9 @@ impl BackendService {
                     self.apply_strict_parity_upgrade(usb_root, target_names, &mut session)
                 }) {
                     Ok(result)
-                        if result.merged_playlists > 0 || result.rebuilt_database.is_some() =>
+                        if result.merged_playlists > 0
+                            || result.folders_added > 0
+                            || result.rebuilt_database.is_some() =>
                     {
                         outcomes.applied(
                             tr::repair_fix_strict_parity(),
