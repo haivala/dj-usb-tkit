@@ -598,6 +598,8 @@ impl BackendService {
             }
         }
         session.commit()?;
+        // Other databases: Edit order waits for the check of them.
+        self.forget_order_edit_gate();
 
         // The response has no warnings; the log has them.
         self.refresh_engine_library(&usb_root);

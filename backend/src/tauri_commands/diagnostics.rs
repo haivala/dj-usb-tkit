@@ -65,7 +65,7 @@ pub async fn repair_usb_diagnostics(
         &app,
         JobType::Diagnostics,
         "repair_usb_diagnostics",
-        tr::job_repair_usb_diagnostics_started(),
+        tr::repair_progress_apply(),
         tr::job_repair_usb_diagnostics_completed(),
         move |mut progress| {
             commands.repair_usb_diagnostics_with_progress(request, move |c, t, m| {

@@ -151,7 +151,11 @@ get a mark. Nothing is written until **Save order**, which saves it all in one w
 `commit_usb_order_edit` in `docs/COMMANDS.md`); **Cancel** drops it. A failed save keeps the edit
 on. Going to any other page with unsaved changes asks to save, discard or stay (with nothing
 changed, the edit just ends), so the other USB pages' writes and selecting another stick only
-happen once the edit is over. The app playlist and the USB playlist share
+happen once the edit is over. Edit order stays off until the USB check has run, and while the
+check finds playlists that players show differently (a playlist, folder, track or database
+missing on some players, or a playlist's tracks or place differing between the databases): a new order
+can't be written the same way to both databases then, so the button's tooltip says to run Repair
+USB first. Restoring a backup runs the check again. The app playlist and the USB playlist share
 the track-row drag code (`components/shared/track_drag_reorder.mjs`), both committing a view sort
 the moment a drag starts.
 

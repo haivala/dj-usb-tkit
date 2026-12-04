@@ -1304,3 +1304,104 @@ pub(crate) fn playlist_comparison_warnings(
         })
         .collect()
 }
+
+/// An empty folder only one of the two databases has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FolderInOneDatabase {
+    /// Its path, as shown ("Style A / Opening").
+    pub(crate) name: String,
+    /// The PDB has it (else the eDB).
+    pub(crate) in_pdb: bool,
+}
+
+/// The empty folders only one database has, matched by path like the
+/// playlists (`PlaylistPath::key`). A folder with a playlist anywhere below
+/// it isn't one: when only one database has it, its playlists are already
+/// missing on some players, so counting the folder too would report one
+/// problem twice. Players reading the other database don't show these, and
+/// an order edit can't move anything into them. The check reports them and
+/// the strict parity repair writes each into the other database, so both use
+/// this one detector.
+pub(crate) fn folders_in_one_database(
+    pdb_tree: &[crate::pdb_reader::PdbPlaylistTreeRow],
+    edb_tree: &[crate::pdb_reader::PdbPlaylistTreeRow],
+) -> Vec<FolderInOneDatabase> {
+    /// Every folder by path key: its shown path, and whether it is empty
+    /// (no playlist anywhere below it).
+    fn folders(rows: &[crate::pdb_reader::PdbPlaylistTreeRow]) -> HashMap<String, (String, bool)> {
+        let tree = crate::pdb_reader::PlaylistTree::new(rows);
+        let by_id = rows
+            .iter()
+            .filter(|row| row.is_folder)
+            .map(|row| (row.id, row))
+            .collect::<HashMap<_, _>>();
+        let mut holding = HashSet::<u32>::new();
+        for playlist in rows.iter().filter(|row| !row.is_folder) {
+            let mut parent = playlist.parent_id;
+            // A damaged tree can loop; a folder already marked ends the walk.
+            while let Some(folder) = by_id.get(&parent) {
+                if !holding.insert(folder.id) {
+                    break;
+                }
+                parent = folder.parent_id;
+            }
+        }
+        rows.iter()
+            .filter(|row| row.is_folder)
+            .map(|row| {
+                let path = tree.path(row);
+                (path.key(), (path.display(), !holding.contains(&row.id)))
+            })
+            .collect()
+    }
+    let pdb = folders(pdb_tree);
+    let edb = folders(edb_tree);
+    let only = |ours: &HashMap<String, (String, bool)>,
+                theirs: &HashMap<String, (String, bool)>,
+                in_pdb| {
+        ours.iter()
+            .filter(|(key, (_, empty))| *empty && !theirs.contains_key(*key))
+            .map(|(_, (name, _))| FolderInOneDatabase {
+                name: name.clone(),
+                in_pdb,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut found = only(&pdb, &edb, true);
+    found.extend(only(&edb, &pdb, false));
+    found.sort_by(|a, b| (&a.name, !a.in_pdb).cmp(&(&b.name, !b.in_pdb)));
+    found
+}
+
+/// Technical details' line for [`folders_in_one_database`].
+pub(crate) fn folder_parity_check(folders: &[FolderInOneDatabase]) -> DiagCheck {
+    DiagCheck::new(
+        tr::diagnostics_check_parity_folders(),
+        if folders.is_empty() {
+            DiagStatus::Pass
+        } else {
+            DiagStatus::Fail
+        },
+        tr::diagnostics_check_parity_folders_detail(folders.len()),
+    )
+}
+
+/// The Event Log's line for each folder only one database has.
+pub(crate) fn folder_parity_warnings(folders: &[FolderInOneDatabase]) -> Vec<WarningEntry> {
+    folders
+        .iter()
+        .map(|folder| {
+            let text = if folder.in_pdb {
+                tr::diagnostics_warning_folder_pdb_only(&folder.name)
+            } else {
+                tr::diagnostics_warning_folder_edb_only(&folder.name)
+            };
+            logging::log_text(
+                Level::Warn,
+                "usb-diagnostics",
+                "usb.diagnostics.playlist-resolution",
+                &text,
+            )
+        })
+        .collect()
+}

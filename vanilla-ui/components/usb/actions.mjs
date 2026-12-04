@@ -90,6 +90,9 @@ export function renderDiagnosticsReport(ctx, data) {
   el.diagDuration.textContent = data.durationText;
 
   el.diagSections.replaceChildren(renderHealthSummary(ctx, data.summary));
+  // Edit order waits for this check, and stays off while it finds playlists
+  // that players show differently (the backend's `orderEditBlockedText`).
+  applyUsbOrderEdit(ctx, ctx.state.usbOrderEdit, data.orderEditBlockedText);
   renderTechnicalDetails(ctx, data);
 }
 

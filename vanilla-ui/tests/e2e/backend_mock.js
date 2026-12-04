@@ -563,6 +563,7 @@
         statusText: "mock diagnostics status",
         durationText: "mock duration",
         statusLabel: "PASS", healthText: "USB health: good",
+        orderEditBlockedText: null,
         playlistUsbExportStatus: [],
         ...overrides,
         summary: backend.healthSummary(overrides.summary)

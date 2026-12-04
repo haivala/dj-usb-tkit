@@ -37,6 +37,9 @@ pub(super) struct StrictParityUpgradeApplyResult {
     pub(super) history_sessions_synced: usize,
     /// Played tracks copied into the rebuilt database.
     pub(super) played_tracks_copied: usize,
+    /// Empty folders written into the database that lacked them
+    /// (`folders_in_one_database`).
+    pub(super) folders_added: usize,
 }
 
 /// The database to rebuild from the other: the one the stick lacks while
@@ -218,6 +221,10 @@ pub(super) fn strict_parity_summary(result: &StrictParityUpgradeApplyResult) -> 
     let summary = match result.flattened_copies_removed {
         0 => summary,
         count => tr::repair_strict_parity_flattened_copies(count, summary),
+    };
+    let summary = match result.folders_added {
+        0 => summary,
+        count => tr::repair_strict_parity_folders_added(count, summary),
     };
     let summary = match result.same_name_playlists_merged {
         0 => summary,
@@ -1126,7 +1133,12 @@ fn collect_merge_write(
         &flattened,
     );
     result.merged_playlists = merged.len();
-    if merged.is_empty() && flattened.is_empty() {
+    // An empty folder only one database has needs the write even with no
+    // playlist to merge: the folder loops below put it in the other.
+    result.folders_added =
+        crate::service::diagnostics::folders_in_one_database(&parsed.playlist_tree, &edb_tree)
+            .len();
+    if merged.is_empty() && flattened.is_empty() && result.folders_added == 0 {
         return Ok(result);
     }
     let inputs: Vec<(ExportPlaylistData, ExportManifest)> = merged

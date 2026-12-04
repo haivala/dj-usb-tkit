@@ -490,11 +490,15 @@ applies them as they come and never asks for the list again after a change.
 - `begin_usb_order_edit` — `{ usbRoot }`, starts Edit order on the USB Playlists page: a
   pending order of the USB's playlists and of the tracks in them, held by the backend and written
   only by `commit_usb_order_edit`. Refused (`usb_read_only`) when the USB can't be written, and
-  while another USB write runs. `fetch_usb_playlists` and `fetch_usb_playlist_tracks` show the
+  while another USB write runs. Refused (validation) until `run_usb_diagnostics` has checked this
+  USB, and while that check's findings need the strict parity repair (a database, playlist,
+  empty folder or track missing on some players, or a playlist's tracks, order or place differing): the
+  backend keeps the last check's verdict for the selected USB, and selecting a USB or restoring a
+  backup clears it, so the frontend runs the check again. `fetch_usb_playlists` and `fetch_usb_playlist_tracks` show the
   pending order while the edit is on; `fetch_usb_playlists` answers with `orderEdit` (`active`,
   `changed`, `editedPlaylistIds`, `editingText`), each playlist's `orderEdited`, and
-  `orderEditBlockedText` (why Edit order can't start, e.g. a read-only USB). Selecting another
-  USB ends the edit.
+  `orderEditBlockedText` (why Edit order can't start: a read-only USB, a check still to run, or
+  Repair USB to run first). Selecting another USB ends the edit.
 - `move_usb_playlist` — `{ usbRoot, playlistId, beforePlaylistId?, afterPlaylistId?,
   intoFolderId? }`, moves a playlist or a folder (with what it holds) in the pending order: to
   just before or after another item, in that item's folder, or to the end of `intoFolderId`
@@ -624,7 +628,8 @@ databases change the playlists' USB marks.
 ### Diagnostics and repairs
 
 - `run_usb_diagnostics` — the automatic check: reads the PDB and eDB only, and compares their
-  playlists.
+  playlists. Answers with `orderEditBlockedText` from its own findings, so Edit order follows
+  the check.
 - `check_usb_files` — the check plus what reading `Contents/` and `USBANLZ` finds. Writes nothing.
 - `repair_usb_diagnostics` — `{ usbRoot, unindexedPlaylistName? }`: backs up, runs every fix the
   files check finds, then checks again.

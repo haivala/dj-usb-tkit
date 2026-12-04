@@ -5282,6 +5282,23 @@ fn order_edit_ok(
     response.data.expect("order edit data")
 }
 
+/// Runs the USB check, as selecting a USB does; Edit order waits for it.
+fn check_usb(backend: &BackendCommands, usb: &Path) {
+    let check = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
+        usb_root: Some(usb.to_string_lossy().to_string()),
+    });
+    assert!(check.ok, "USB check failed: {check:?}");
+}
+
+/// Edit order on a USB the check says needs Repair USB: refused.
+fn assert_order_edit_waits_for_repair(backend: &BackendCommands, usb: &Path) {
+    check_usb(backend, usb);
+    let refused = backend.begin_usb_order_edit(usb_order_edit_request(usb));
+    assert!(!refused.ok, "Edit order waits for Repair USB");
+    let message = refused.error.expect("error").message;
+    assert!(message.contains("Run Repair USB"), "{message}");
+}
+
 fn usb_order_edit_request(usb: &Path) -> UsbOrderEditRequest {
     UsbOrderEditRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
@@ -5482,6 +5499,7 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
         "expected 3 reorder playlists on device: {ids:?}"
     );
     ids.reverse();
+    check_usb(&backend, &usb);
     order_edit_ok(
         backend.begin_usb_order_edit(usb_order_edit_request(&usb)),
         "begin",
@@ -5712,37 +5730,18 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
         "cancel",
     );
 
-    // One database at a time, on copies of the stick the app made.
-    for (missing, kept) in [("exportLibrary.db", "PDB"), ("export.pdb", "eDB")] {
+    // A copy without one database: some players show no music, so Edit
+    // order waits for Repair USB to rebuild it.
+    for missing in ["exportLibrary.db", "export.pdb"] {
         let copy = root.path().join(format!("usb-without-{missing}"));
         copy_dir(&usb, &copy);
-        let missing_path = copy
-            .join(USB_VENDOR_ROOT_DIR)
-            .join(USB_VENDOR_DB_DIR)
-            .join(missing);
-        fs::remove_file(&missing_path).expect("remove a database");
-        let (copy_target, _) = usb_playlist_ids(&backend, &copy, "Reorder Playlist 0")
-            .into_iter()
-            .next()
-            .expect("playlist 0 on the copy");
-        order_edit_ok(
-            backend.begin_usb_order_edit(usb_order_edit_request(&copy)),
-            "begin",
-        );
-        move_usb_row(&backend, &copy, &copy_target, &file(1), None);
-        order_edit_ok(
-            backend.commit_usb_order_edit(usb_order_edit_request(&copy)),
-            "commit with one database",
-        );
-        let moved = file_names(&[3, 2, 0, 1]);
-        assert_eq!(names(&usb_view_rows(&backend, &copy, &copy_target)), moved);
-        let held = if kept == "PDB" {
-            pdb_playlist_files(&copy, "Reorder Playlist 0").0
-        } else {
-            edb_playlist_files(&copy, "Reorder Playlist 0")
-        };
-        assert_eq!(held, moved, "the {kept} holds the new order");
-        assert!(!missing_path.exists(), "{missing} not recreated");
+        fs::remove_file(
+            copy.join(USB_VENDOR_ROOT_DIR)
+                .join(USB_VENDOR_DB_DIR)
+                .join(missing),
+        )
+        .expect("remove a database");
+        assert_order_edit_waits_for_repair(&backend, &copy);
     }
 
     // Databases that differ: the eDB lacks one of the playlist's tracks.
@@ -5776,32 +5775,9 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
         file_names(&[1, 3, 0]),
         "the view shows the eDB's rows"
     );
-    order_edit_ok(
-        backend.begin_usb_order_edit(usb_order_edit_request(&divergent)),
-        "begin",
-    );
-    move_usb_row(
-        &backend,
-        &divergent,
-        &divergent_target,
-        &file(0),
-        Some(&file(1)),
-    );
-    order_edit_ok(
-        backend.commit_usb_order_edit(usb_order_edit_request(&divergent)),
-        "commit divergent",
-    );
-    assert_eq!(
-        edb_playlist_files(&divergent, "Reorder Playlist 0"),
-        file_names(&[0, 1, 3])
-    );
-    let (pdb_order, distinct) = pdb_playlist_files(&divergent, "Reorder Playlist 0");
-    assert_eq!(
-        pdb_order,
-        file_names(&[0, 1, 3, 2]),
-        "the PDB entry the eDB lacks keeps its place after the listed ones"
-    );
-    assert!(distinct, "no two PDB entries share an entry_index");
+    // Players show the playlist with different tracks: Edit order waits
+    // for Repair USB.
+    assert_order_edit_waits_for_repair(&backend, &divergent);
 
     let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
@@ -8854,6 +8830,7 @@ fn edit_order_moves_folders_and_playlists_in_both_databases() {
             into_folder_id: None,
         })
     };
+    check_usb(&backend, &usb);
     assert!(backend.begin_usb_order_edit(order()).ok, "begin order edit");
     let sets_id = usb_tree_id(&backend, &usb, "Sets", 0);
     let inner_id = usb_tree_id(&backend, &usb, "Inner", 1);
@@ -9059,6 +9036,7 @@ fn edit_order_moves_write_the_rows_export_writes() {
     let order = || UsbOrderEditRequest {
         usb_root: usb_root.clone(),
     };
+    check_usb(&backend, &moved);
     assert!(backend.begin_usb_order_edit(order()).ok, "begin order edit");
     let sets_id = usb_tree_id(&backend, &moved, "Sets", 0);
     let warm_id = usb_tree_id(&backend, &moved, "Warm", 1);

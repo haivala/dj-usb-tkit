@@ -2415,7 +2415,14 @@ fn usb_edb_files(usb_root: &Path, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Starts Edit order as the window can: after the USB check that selecting
+/// the USB runs (Edit order waits for it).
 fn begin_order_edit(service: &crate::service::BackendService, usb_root: &Path) {
+    service
+        .run_usb_diagnostics(crate::models::RunUsbDiagnosticsRequest {
+            usb_root: root_text(usb_root),
+        })
+        .expect("USB check");
     service
         .begin_usb_order_edit(crate::models::UsbOrderEditRequest {
             usb_root: root_text(usb_root),
@@ -2560,6 +2567,44 @@ fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
     }
 
     let items = names_in_order(&service);
+    assert!(
+        items
+            .iter()
+            .any(|p| p.name == "C" && p.id.starts_with("usb-pl-name-"))
+    );
+
+    // Players reading the PDB don't show C: Edit order waits for Repair USB.
+    service
+        .run_usb_diagnostics(crate::models::RunUsbDiagnosticsRequest {
+            usb_root: root.clone(),
+        })
+        .expect("USB check");
+    let refused = service
+        .begin_usb_order_edit(crate::models::UsbOrderEditRequest {
+            usb_root: root.clone(),
+        })
+        .expect_err("Edit order waits for Repair USB");
+    assert!(
+        refused.english().contains("Run Repair USB"),
+        "{}",
+        refused.english()
+    );
+
+    // With C in the PDB too, the order goes to both databases.
+    {
+        let tracks = [("t1", "Song", "a.mp3")];
+        let playlist = crate::edb::ExportPlaylistData {
+            id: "pl-c".to_string(),
+            name: "C".to_string(),
+            tracks: vec![make_export_track("t1", "Song", "a.mp3")],
+        };
+        let manifest = make_export_manifest("pl-c", "C", &usb_root, &tracks);
+        crate::service::export_helpers::write_pdb(
+            &usb_root, &playlist, &manifest, true, None, None,
+        )
+        .expect("write pdb playlist");
+    }
+    let items = names_in_order(&service);
     let id_of = |name: &str| {
         items
             .iter()
@@ -2567,7 +2612,6 @@ fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
             .map(|p| p.id.clone())
             .expect("playlist id")
     };
-    assert!(id_of("C").starts_with("usb-pl-name-"));
 
     for order in [["C", "B", "A"], ["B", "C", "A"], ["A", "B", "C"]] {
         let ids: Vec<String> = order.iter().map(|name| id_of(name)).collect();
@@ -2803,7 +2847,30 @@ fn usb_order_edit_that_comes_out_different_in_the_two_databases_is_not_saved() {
         .expect("validate usb");
     let playlist_id = only_playlist_id(&service, &usb_root);
 
-    begin_order_edit(&service, &usb_root);
+    // The check finds it, so Edit order waits for Repair USB.
+    service
+        .run_usb_diagnostics(crate::models::RunUsbDiagnosticsRequest {
+            usb_root: root_text(&usb_root),
+        })
+        .expect("USB check");
+    let refused = service
+        .begin_usb_order_edit(crate::models::UsbOrderEditRequest {
+            usb_root: root_text(&usb_root),
+        })
+        .expect_err("Edit order waits for Repair USB");
+    assert!(
+        refused.english().contains("Run Repair USB"),
+        "{}",
+        refused.english()
+    );
+
+    // The save checks both databases itself too, for what a check misses.
+    service.record_order_edit_gate(&usb_root, false);
+    service
+        .begin_usb_order_edit(crate::models::UsbOrderEditRequest {
+            usb_root: root_text(&usb_root),
+        })
+        .expect("begin order edit");
     move_file(
         &service,
         &usb_root,
@@ -2816,7 +2883,7 @@ fn usb_order_edit_that_comes_out_different_in_the_two_databases_is_not_saved() {
     let err = commit_order_edit(&service, &usb_root).expect_err("orders differ");
     let message = err.english();
     assert!(
-        message.contains("My Playlist") && message.contains("Upgrade Export Data To Strict Parity"),
+        message.contains("My Playlist") && message.contains("Run Repair USB"),
         "{message}"
     );
     assert_eq!(usb_db_bytes(&usb_root), before, "nothing written back");

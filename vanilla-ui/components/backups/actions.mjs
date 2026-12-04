@@ -80,6 +80,11 @@ export async function restoreUsbBackup(ctx, timestamp) {
   ctx.applyPlaylistsState(data);
   await ctx.renderCurrentPlaylistTracksFromState();
   applyBackups(ctx, data.backups);
+  // The restored databases get the check USB select runs, so Health &
+  // Diagnostics and Edit order (which waits for it) follow them. The
+  // status line still says what the restore did.
+  await ctx.runUsbDiagnostics();
+  ctx.emitStatus(data.statusText);
 }
 
 export async function deleteUsbBackup(ctx, timestamp) {

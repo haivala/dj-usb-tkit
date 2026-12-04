@@ -14,7 +14,7 @@
 //! tracks, history, player menu and diagnostics, each export's progress
 //! messages and result, and -- for a copy of the USB at `brokenUsbRoot` with
 //! one audio file renamed, one analysis file emptied and one playlist entry
-//! dropped from the eDB only -- the diagnostics and the repair preview.
+//! dropped from the eDB only -- the diagnostics and Check files.
 //! With `batchExport` in the spec, also the Export playlists page's overview,
 //! after one exported playlist is changed and an empty one added.
 //!

@@ -1956,6 +1956,7 @@ fn check_facts<'a>(
         stages,
         playlist_details: details,
         compared: true,
+        folders_one_db: 0,
         tracks_one_db: 0,
         artist_layout_rows: 0,
         bpm_key_mismatches: 0,

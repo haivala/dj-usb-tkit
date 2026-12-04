@@ -18,10 +18,11 @@ use backend::models::{
     AddLibrarySelectionToPlaylistRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
     ExportToUsbOptions, ExportToUsbRequest, FetchUsbPlaylistsRequest, InitializeUsbRequest,
     MoveUsbPlaylistRequest, MoveUsbPlaylistTrackRequest, RemoveTracksFromPlaylistRequest,
-    RemoveUsbPlaylistRequest, RepairUsbDiagnosticsRequest, SaveUsbTrackAnalysisEditsRequest,
-    SaveUsbTrackMetadataEditsRequest, ScanLibraryRequest, SetExportSyncModeRequest,
-    SetUsbBackgroundColorRequest, SortUsbPlaylistTracksRequest, UpdateUsbPlayerMenuConfigRequest,
-    UsbMetadataEditTrack, UsbOrderEditRequest, UsbPlayerMenuEdit, UsbPlaylist,
+    RemoveUsbPlaylistRequest, RepairUsbDiagnosticsRequest, RunUsbDiagnosticsRequest,
+    SaveUsbTrackAnalysisEditsRequest, SaveUsbTrackMetadataEditsRequest, ScanLibraryRequest,
+    SetExportSyncModeRequest, SetUsbBackgroundColorRequest, SortUsbPlaylistTracksRequest,
+    UpdateUsbPlayerMenuConfigRequest, UsbMetadataEditTrack, UsbOrderEditRequest, UsbPlayerMenuEdit,
+    UsbPlaylist,
 };
 use backend::pdb_page;
 use backend::service::pdb_shape_problems;
@@ -315,6 +316,11 @@ fn run_every_write(rekordbox_shaped: bool) {
     let order = || UsbOrderEditRequest {
         usb_root: root.clone(),
     };
+    // Edit order waits for the USB check, as after selecting the USB.
+    let check = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
+        usb_root: root.clone(),
+    });
+    assert!(check.ok, "USB check: {check:?}");
     assert!(backend.begin_usb_order_edit(order()).ok, "begin order edit");
     let a = stick.usb_playlist("Gate A");
     let c = stick.usb_playlist("Gate C");

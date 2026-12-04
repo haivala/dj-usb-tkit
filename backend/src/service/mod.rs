@@ -296,6 +296,10 @@ pub struct BackendService {
     /// USB's playlists and tracks, until it's saved or cancelled. Shared
     /// across `.clone()`s.
     pub(crate) usb_order_edit: Arc<usb::order_edit::UsbOrderEditSlot>,
+    /// The last USB check's verdict for Edit order (`usb::order_edit`):
+    /// the USB it checked and whether it needs the parity repair. None
+    /// until a check of the selected USB has finished.
+    pub(crate) usb_order_edit_gate: Arc<std::sync::Mutex<Option<usb::order_edit::OrderEditGate>>>,
     /// Bumped by every `fetch_usb_playlist_tracks` / `fetch_usb_history_tracks`
     /// call, so a page load can tell a newer one started and stop reading
     /// files for a page the frontend will discard.
@@ -325,6 +329,7 @@ impl BackendService {
             selected_usb_root: Arc::new(std::sync::Mutex::new(None)),
             usb_write_lock: Arc::new(std::sync::Mutex::new(())),
             usb_order_edit: Arc::new(std::sync::Mutex::new(None)),
+            usb_order_edit_gate: Arc::new(std::sync::Mutex::new(None)),
             usb_playlist_page_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             usb_history_page_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             data_migration_running: Arc::new(AtomicBool::new(false)),

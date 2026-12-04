@@ -21,7 +21,7 @@ use super::root::{can_write_file_at, has_write_access, resolve_usb_root};
 use super::staging::{SessionBackup, UsbDatabases, UsbWriteGuard};
 use super::text::canonicalize_playlist_name;
 use crate::error::{BackendError, BackendResult};
-use crate::i18n::tr;
+use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
 use crate::models::{
     MoveUsbPlaylistRequest, MoveUsbPlaylistTrackRequest, SortUsbPlaylistTracksRequest,
@@ -86,6 +86,15 @@ pub(crate) struct UsbOrderEdit {
 }
 
 pub(crate) type UsbOrderEditSlot = std::sync::Mutex<Option<UsbOrderEdit>>;
+
+/// The last USB check's verdict, for Edit order.
+#[derive(Debug, Clone)]
+pub(crate) struct OrderEditGate {
+    pub(crate) usb_root: PathBuf,
+    /// Some players show the playlists differently
+    /// (`Findings::needs_parity_repair`).
+    pub(crate) needs_parity_repair: bool,
+}
 
 /// Puts `rows` in the pending order: the rows whose key `pending` lists come
 /// first, in its order, then the rest in their existing relative order. The
@@ -464,9 +473,51 @@ impl BackendService {
         self.order_edit_slot().is_some()
     }
 
-    /// Edit order's tooltip while the USB can't be written; `None` when it can.
-    pub(crate) fn usb_order_edit_blocked_text(usb_root: &Path) -> Option<String> {
-        (!has_write_access(usb_root)).then(|| tr::usb_order_edit_read_only().render())
+    /// Why Edit order can't start on `usb_root`; `None` when it can. It
+    /// can't on a USB that can't be written, until the USB check of it has
+    /// finished, and while that check says some players show its playlists
+    /// differently: the save writes both databases and checks they agree,
+    /// so Repair USB has to make them agree first.
+    pub(crate) fn usb_order_edit_block(&self, usb_root: &Path) -> Option<Text> {
+        if !has_write_access(usb_root) {
+            return Some(tr::usb_order_edit_read_only());
+        }
+        match self
+            .usb_order_edit_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            Some(gate) if gate.usb_root == usb_root => gate
+                .needs_parity_repair
+                .then(tr::usb_order_edit_needs_repair),
+            _ => Some(tr::usb_order_edit_checking()),
+        }
+    }
+
+    /// Edit order's tooltip: [`Self::usb_order_edit_block`], rendered.
+    pub(crate) fn usb_order_edit_blocked_text(&self, usb_root: &Path) -> Option<String> {
+        self.usb_order_edit_block(usb_root)
+            .map(|text| text.render())
+    }
+
+    /// Records the USB check's verdict on `usb_root` for Edit order.
+    pub(crate) fn record_order_edit_gate(&self, usb_root: &Path, needs_parity_repair: bool) {
+        *self
+            .usb_order_edit_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(OrderEditGate {
+            usb_root: usb_root.to_path_buf(),
+            needs_parity_repair,
+        });
+    }
+
+    /// Edit order waits for the next USB check.
+    pub(crate) fn forget_order_edit_gate(&self) {
+        *self
+            .usb_order_edit_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// `usb_root` (none: no USB) becomes the selected USB: another USB's edit
@@ -530,6 +581,9 @@ impl BackendService {
             return Err(BackendError::Validation(tr::usb_write_busy()));
         }
         ensure_usb_writable(&usb_root)?;
+        if let Some(block) = self.usb_order_edit_block(&usb_root) {
+            return Err(BackendError::Validation(block));
+        }
         let mut slot = self.order_edit_slot();
         match slot.as_ref() {
             Some(edit) if edit.saving => {

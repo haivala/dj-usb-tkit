@@ -89,7 +89,7 @@ impl BackendService {
             items,
             tree: super::playlist_tree::tree_rows(&walked, &pending),
             order_edit,
-            order_edit_blocked_text: Self::usb_order_edit_blocked_text(usb_root),
+            order_edit_blocked_text: self.usb_order_edit_blocked_text(usb_root),
             stats: resolved.stats.clone(),
             status_text: tr::usb_playlists_loaded(playlist_count).render(),
             done_text: tr::usb_playlists_done(&summary_text).render(),

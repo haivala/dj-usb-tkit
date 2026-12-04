@@ -221,6 +221,10 @@ usb-order-edit-move-name-taken = There is already a playlist or folder named “
 usb-order-edit-saving = The new order is being saved to the USB; wait for it to finish
 usb-write-busy = Another USB write is running; try again when it's done
 usb-order-edit-read-only = This USB can't be written to, so its order can't be changed
+# Edit order's tooltip until the USB check of the selected USB has finished.
+usb-order-edit-checking = Wait for the USB check to finish.
+# Edit order's tooltip while the USB check says some players show the playlists differently.
+usb-order-edit-needs-repair = Some players show this USB's playlists differently, so a new order can't be saved. Run Repair USB in Health & Diagnostics first.
 usb-order-edit-history-refused = A history list's order is the play order; it can't be changed
 # $id: the row that isn't in the playlist.
 usb-order-edit-track-not-found = Track { $id } isn't in this USB playlist
@@ -235,7 +239,7 @@ usb-order-edit-verify-failed = The new order came out different in the PDB and t
 # A save wrote one database and then failed on the other. $saved, $failed: "PDB" or "eDB".
 # $error: why.
 # Event Log: a playlist whose PDB holds a track twice keeps its PDB order. $playlist: its id.
-usb-order-edit-warning-pdb-duplicates = PDB track order not changed for { $playlist }: the PDB lists a track twice in it (USB diagnostics can repair that)
+usb-order-edit-warning-pdb-duplicates = PDB track order not changed for { $playlist }: the PDB lists a track twice in it (Repair USB in Health & Diagnostics fixes that)
 
 ## usb-history
 
@@ -466,6 +470,10 @@ usb-symptom-playlists-missing = { $count ->
     [one] { $count } playlist is missing on some players.
    *[other] { $count } playlists are missing on some players.
 }
+usb-symptom-folders-missing = { $count ->
+    [one] { $count } playlist folder is missing on some players.
+   *[other] { $count } playlist folders are missing on some players.
+}
 usb-symptom-playlist-tracks = { $count ->
     [one] { $count } playlist has different tracks depending on the player.
    *[other] { $count } playlists have different tracks depending on the player.
@@ -581,7 +589,7 @@ diagnostics-check-pdb-structure-ok = sentinel b-tree, page shapes, row IDs, and 
 # $parts: what rekordbox left, joined with "; ".
 diagnostics-check-pdb-structure-ok-bookkeeping = sentinel b-tree, page shapes, row IDs, and write pointers OK; rekordbox transaction bookkeeping: { $parts }
 # $parts: the problems, joined with "; ".
-diagnostics-check-pdb-structure-fails = { $parts } — run repair_usb_diagnostics to fix
+diagnostics-check-pdb-structure-fails = { $parts } — Repair USB fixes it
 # The parts. $count: what the part counts.
 diagnostics-check-pdb-structure-stale-btree = { $count ->
     [one] { $count } sentinel
@@ -710,6 +718,9 @@ diagnostics-warning-playlist-edb-only = { $playlist }: present in eDB only ({ $c
     [one] { $count } entry
    *[other] { $count } entries
 }), missing from PDB
+# Event Log lines for an empty playlist folder only one database has. $folder: its path.
+diagnostics-warning-folder-pdb-only = { $folder }: empty folder present in PDB only, missing from eDB
+diagnostics-warning-folder-edb-only = { $folder }: empty folder present in eDB only, missing from PDB
 # The playlist table's matched column. $matched: tracks in both databases. $percent: their share of the larger side, such as 98.
 diagnostics-matched-percent = { $matched } ({ $percent }%)
 diagnostics-check-overall-resolution = Overall resolution
@@ -760,21 +771,21 @@ diagnostics-check-string-alignment-ok = All UTF-16 and long ASCII string slots a
 diagnostics-check-string-alignment-misaligned = { $count ->
     [one] { $count } row
    *[other] { $count } rows
-} with a misaligned UTF-16 or long ASCII string slot — freezes/comm-errors CDJ hardware while browsing; run repair_pdb_string_alignment / repair_pdb_artist_name_layout to fix. See Event Log for the list.
+} with a misaligned UTF-16 or long ASCII string slot — freezes/comm-errors CDJ hardware while browsing; Repair USB fixes it. See Event Log for the list.
 diagnostics-check-artist-layout = Artist name layout
 diagnostics-check-artist-layout-ok = All artist names are where rekordbox puts them
 # $count: the artist rows.
 diagnostics-check-artist-layout-moved = { $count ->
     [one] { $count } artist row
    *[other] { $count } artist rows
-} with the name at a different offset than rekordbox uses; an Engine DJ player importing the PDB shows the artist's tracks without an artist; run repair_pdb_artist_name_layout to fix
+} with the name at a different offset than rekordbox uses; an Engine DJ player importing the PDB shows the artist's tracks without an artist; Repair USB fixes it
 diagnostics-check-bpm-key = BPM/key consistency
 diagnostics-check-bpm-key-ok = The PDB and the eDB agree on BPM and key for every track
 # $count: the audio files.
 diagnostics-check-bpm-key-mismatch = { $count ->
     [one] { $count } audio file
    *[other] { $count } audio files
-} whose rows in the PDB and the eDB disagree on BPM or key -- CDJs may show a different BPM/key than the app; run the repair (fix_bpm_key_mismatch, which takes the BPM from the analysis file's beat grid) to fix. See Event Log for the list.
+} whose rows in the PDB and the eDB disagree on BPM or key -- CDJs may show a different BPM/key than the app; Repair USB fixes it, taking the BPM from the analysis file's beat grid. See Event Log for the list.
 diagnostics-check-shared-analysis = Shared analysis files
 diagnostics-check-shared-analysis-ok = every track has its own analysis file
 # $tracks: the tracks. $files: the analysis files they share.
@@ -784,7 +795,7 @@ diagnostics-check-shared-analysis-shared = { $tracks ->
 } sharing { $files ->
     [one] { $files } analysis file
    *[other] { $files } analysis files
-}, so players can show one track's waveform and beat grid for another; run the repair (update_app_analysis_files) to fix. See Event Log for the list.
+}, so players can show one track's waveform and beat grid for another; Repair USB fixes it. See Event Log for the list.
 # The Engine DJ library's checks.
 diagnostics-check-engine-missing = Not on this USB
 diagnostics-check-engine-missing-detail = Only needed for Denon Prime / Numark Mixstream players. Turn on "Engine DJ library" for this USB before using it in one; otherwise the player imports the PDB itself and analyzes every track again
@@ -829,6 +840,13 @@ diagnostics-check-parity-identity-detail = { $count ->
 diagnostics-check-parity-membership = Playlist membership parity
 # $pdb: the playlist tracks only the PDB has. $edb: those only the eDB has.
 diagnostics-check-parity-membership-detail = membership deltas: only-in-PDB={ $pdb }, only-in-eDB={ $edb }
+diagnostics-check-parity-folders = Playlist folder parity
+# $count: the empty folders that only one of the PDB and the eDB has.
+diagnostics-check-parity-folders-detail = { $count ->
+    [0] no empty folder is only in the PDB or only in the eDB
+    [one] { $count } empty folder only in the PDB or only in the eDB
+   *[other] { $count } empty folders only in the PDB or only in the eDB
+}
 diagnostics-check-parity-ordering = Playlist ordering parity
 # $entries: the playlists whose tracks are in a different order. $playlists: those sorted differently.
 diagnostics-check-parity-ordering-detail = entry-order mismatches={ $entries }, playlist-sort-order mismatches={ $playlists }
@@ -1015,6 +1033,12 @@ repair-strict-parity-flattened-copies = removed { $count ->
     [one] { $count } top-level eDB copy
    *[other] { $count } top-level eDB copies
 } of playlists in folders; { $summary }
+# The same, when empty folders only one database had were added to the other. $count: the
+# folders; $summary: the line above.
+repair-strict-parity-folders-added = added { $count ->
+    [one] { $count } empty folder
+   *[other] { $count } empty folders
+} only one database had; { $summary }
 # The same, when playlists of one folder whose names differ only in case or punctuation were
 # merged into the first of them. $count: playlist rows removed (both databases); $summary: the line above.
 repair-strict-parity-same-name-merged = merged playlists of the same name in one folder ({ $count ->
@@ -1299,8 +1323,7 @@ job-run-usb-diagnostics-started = USB: Running diagnostics
 job-run-usb-diagnostics-completed = USB: Diagnostics complete
 job-check-usb-files-started = USB: Checking files
 job-check-usb-files-completed = USB: File check complete
-job-repair-usb-diagnostics-started = USB: Planning repair fixes
-job-repair-usb-diagnostics-completed = USB: Repair planning complete
+job-repair-usb-diagnostics-completed = USB: Repair complete
 job-initialize-usb-started = USB: Initializing structure
 job-initialize-usb-completed = USB: Initialization complete
 job-initialize-usb-progress = USB: Creating External library directories

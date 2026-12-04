@@ -102,6 +102,7 @@ The playlist comparison checks:
 | Area | What it checks |
 | --- | --- |
 | Playlist identity | every playlist is in both PDB and eDB, matched by its folder path and name, so same-named playlists in different folders are different playlists. The ids may differ: rekordbox numbers each database's playlists separately, so a playlist its sync recreates gets a reused id in the PDB and a new one in the eDB |
+| Empty folders | an empty playlist folder (no playlist anywhere below it) that only one database has, matched by folder path like playlists: shown as "playlist folders are missing on some players". A folder holding playlists isn't counted, since its playlists are reported. Same-named folders under different folder paths are different folders |
 | Playlist membership | tracks only in PDB, tracks only in eDB, and duplicate PDB entries |
 | Playlist order | common entries appear in the same order within a playlist, and each playlist sits in the same place in both databases' playlist list: its position among the playlists both have in its folder, by PDB `t07.sort_order` and eDB `playlist.sequenceNo` (the values themselves may differ, as rekordbox writes them); both dimensions are reported together as "Playlist ordering parity" |
 | Track metadata | title, artist, album, key, track number, BPM, duration |
@@ -340,7 +341,9 @@ to the export writers. The repair writes nothing itself:
   every `content` row with its dictionary names (raw values; nothing is
   substituted for a missing one).
 - **Merge** the playlists that fail strict parity, by the rules in
-  "Merge rules" below.
+  "Merge rules" below. Every folder of each database goes into the other,
+  empty ones included, so the repair also runs when only an empty folder
+  differs.
 - **Write once, all or nothing.** The eDB writer writes every merged playlist
   in one transaction; the PDB writer builds the new PDB in memory from the
   staged copy (same transaction's t19 property; duplicate playlist entries

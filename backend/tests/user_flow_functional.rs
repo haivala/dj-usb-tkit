@@ -2963,7 +2963,7 @@ fn usb_save_of_a_track_missing_from_a_database_saves_where_it_is() {
     assert!(!blocked.ok, "in neither database: save must be blocked");
     let message = blocked.error.expect("error").message;
     assert!(
-        message.contains("isn't in the USB's player database") && message.contains("Preview Fixes"),
+        message.contains("isn't in the USB's player database") && message.contains("Repair USB"),
         "{message}"
     );
     assert_eq!(fs::read(&ext).unwrap(), ext_before, "ANLZ untouched");

@@ -281,6 +281,9 @@ impl BackendService {
     }
 
     fn set_selected_usb_root(&self, root: Option<std::path::PathBuf>) {
+        // Selecting a USB, the same one too, re-stages its databases: Edit
+        // order waits for the check that follows.
+        self.forget_order_edit_gate();
         *self
             .selected_usb_root
             .lock()

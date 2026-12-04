@@ -898,7 +898,10 @@ parent-scoped order.
 ## Playlist Reordering
 
 Outside of export, the USB Playlists page's Edit order puts the USB
-playlists, and the tracks in each of them, in a new order: the backend holds
+playlists, and the tracks in each of them, in a new order. It starts only
+once the USB check has found the two databases' playlists, folders and
+orders matching (else Repair USB first); the save still verifies both
+databases came out the same. The backend holds
 the pending order (`begin_usb_order_edit`, `move_usb_playlist`,
 `move_usb_playlist_track`, `sort_usb_playlist_tracks`) and
 `commit_usb_order_edit` writes it, after one backup, in one pass per

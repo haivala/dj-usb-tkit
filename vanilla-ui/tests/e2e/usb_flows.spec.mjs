@@ -185,6 +185,12 @@ function installTauriMock(page, mode) {
       playlistUsbExportStatus: []
     };
 
+    // What the backend's last USB check says about Edit order: a test sets
+    // `window.__usbNeedsRepair` for a USB that needs Repair USB.
+    const orderEditBlockedText = () => (window.__usbNeedsRepair
+      ? "Some players show this USB's playlists differently, so a new order can't be saved. Run Repair USB in Health & Diagnostics first."
+      : null);
+
     backend.install(async (command, request, payload) => {
       if (command === "pick_usb_folder" && mode === "toggle-usb") {
         state.pickCount += 1;
@@ -199,7 +205,11 @@ function installTauriMock(page, mode) {
         return { ok: true, data: { playlistId: "p-new", name: payload?.request?.name } };
       }
       if (command === "run_usb_diagnostics") {
-        return backend.ok(backend.usbDiagnostics({ ...diagnosticsPayload, summary: { ...diagnosticsPayload.summary, notes: engineNotes() } }));
+        return backend.ok(backend.usbDiagnostics({
+          ...diagnosticsPayload,
+          summary: { ...diagnosticsPayload.summary, notes: engineNotes() },
+          orderEditBlockedText: orderEditBlockedText()
+        }));
       }
       if (command === "set_usb_engine_library") {
         window.__engineLibraryCalls.push(payload.request);
@@ -348,7 +358,7 @@ function installTauriMock(page, mode) {
             removeConfirmText: `mock remove ${p.name}?`
           })),
           orderEdit: orderEditState(),
-          orderEditBlockedText: null,
+          orderEditBlockedText: orderEditBlockedText(),
           summaryText: `${state.usbPlaylists.length} playlists`,
           statusText: `USB playlists loaded: ${state.usbPlaylists.length}`,
           doneText: "Done",
@@ -1439,6 +1449,28 @@ test("USB playlist reorder", async ({ page }) => {
 
 // A failed save re-reads the list, shows the error and keeps the edit on, also when it was the
 // leave dialog's Save (the view stays). The save's failure shows even when the re-read fails.
+test("Edit order stays off while the USB check finds playlists players show differently", async ({ page }) => {
+  await installTauriMock(page, "valid");
+  await page.addInitScript(() => { window.__usbNeedsRepair = true; });
+  await page.goto("/");
+  await openUsb(page);
+  await page.locator('.nav-item[data-view="usb-playlists"]').click();
+
+  const editBtn = page.locator("#usbEditOrderBtn");
+  await expect(editBtn).toBeDisabled();
+  await expect(editBtn).toHaveAttribute("data-tooltip", /Run Repair USB in Health & Diagnostics first/);
+
+  // The next check finds nothing to repair: Edit order unlocks with it.
+  await page.evaluate(() => { window.__usbNeedsRepair = false; });
+  await page.locator('.nav-item[data-view="usb"]').click();
+  await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
+  await page.locator("#reDiagnoseBtn").click();
+  await expect(page.locator("#diagOverallStatus")).not.toBeEmpty();
+  await page.locator('.nav-item[data-view="usb-playlists"]').click();
+  await expect(editBtn).toBeEnabled();
+  await expect(editBtn).not.toHaveAttribute("data-tooltip", /Repair USB/);
+});
+
 test("failed USB playlist reorder", async ({ page }) => {
   await installTauriMock(page, "reorder");
   await page.addInitScript(() => {
@@ -1854,6 +1886,7 @@ test("restoring a backup", async ({ page }) => {
     window.__restores = 0;
     window.__deletes = [];
     window.__backupLists = 0;
+    window.__checks = 0;
     const backup = { timestamp: "2020-01-01_00-00-00", timeText: "the time", reasonText: "the reason", detailText: "the detail", restoreConfirmText: "Restore it?", deleteConfirmText: "Delete it?", files: ["export.pdb"], reason: "export", sizeBytes: 1024, location: "usb" };
     const backups = (summaryText) => ({ summaryText, emptyText: "none", items: [backup] });
     const backend = window.__e2eBackend;
@@ -1864,6 +1897,17 @@ test("restoring a backup", async ({ page }) => {
         return { ok: true, data: backups("the summary") };
       }
       if (command === "fetch_usb_playlists") window.__playlistReads += 1;
+      if (command === "run_usb_diagnostics") {
+        window.__checks += 1;
+        // Every check answers with the export marks as they are: after the
+        // restore, "Local Set" is on the USB.
+        if (window.__restoredMarks) {
+          const answer = await next();
+          // Without the mock's own playlists, so its fill keeps these marks.
+          const { __mockFilledPlaylists, playlists, folders, sidebar, ...check } = answer.data;
+          return { ...answer, data: { ...check, playlistUsbExportStatus: window.__restoredMarks } };
+        }
+      }
       if (command === "delete_usb_backup") {
         window.__deletes.push(payload.request.timestamp);
         return { ok: true, data: { deleted: true, statusText: "Deleted PDB backup", backups: backups("after the delete") } };
@@ -1871,6 +1915,7 @@ test("restoring a backup", async ({ page }) => {
       if (command === "restore_usb_backup") {
         window.__restores += 1;
         if (window.__failRestore) return { ok: false, error: { code: "IO", message: "Restore failed: disk gone" } };
+        window.__restoredMarks = [{ playlistId: "pl-1", playlistName: "Local Set", usbSelected: true, sameNameExistsOnUsb: true, markLabel: "On this USB" }];
         return backend.ok({
           restored: true,
           statusText: "Restored eDB and PDB from backup",
@@ -1924,10 +1969,13 @@ test("restoring a backup", async ({ page }) => {
   await expect(mark).not.toHaveClass(/exported/);
 
   await page.evaluate(() => { window.__failRestore = false; });
+  const checksBefore = await page.evaluate(() => window.__checks);
   await restoreBtn.click();
   await page.locator("#confirmOkBtn").click();
   await expect(page.locator("#statusText")).toContainText("Restored eDB and PDB from backup");
-  await expect(report).toHaveText("");
+  // The restored databases get the check USB select runs: a fresh report.
+  await expect.poll(() => page.evaluate(() => window.__checks)).toBe(checksBefore + 1);
+  await expect(report).toHaveText("WARN");
   await expect(usbRow).toHaveCount(0);
   await expect(mark).toHaveClass(/exported/);
   await expect(mark).toHaveAttribute("aria-label", "On this USB");

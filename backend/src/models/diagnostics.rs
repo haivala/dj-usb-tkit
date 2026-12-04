@@ -190,6 +190,10 @@ pub struct RunUsbDiagnosticsData {
     /// "USB health: good", the health dots' tooltip.
     #[serde(default)]
     pub health_text: String,
+    /// Why Edit order can't start on this USB after this check (none: it
+    /// can), as `fetch_usb_playlists` gives it.
+    #[serde(default)]
+    pub order_edit_blocked_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

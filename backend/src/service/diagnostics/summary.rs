@@ -15,6 +15,7 @@ pub(crate) enum Symptom {
     Damage,
     DatabaseMissing,
     PlaylistsMissing,
+    FoldersMissing,
     PlaylistTracks,
     PlaylistOrder,
     PlaylistPosition,
@@ -40,6 +41,7 @@ impl Symptom {
             Symptom::Damage => tr::usb_symptom_damage(),
             Symptom::DatabaseMissing => tr::usb_symptom_database_missing(),
             Symptom::PlaylistsMissing => tr::usb_symptom_playlists_missing(count),
+            Symptom::FoldersMissing => tr::usb_symptom_folders_missing(count),
             Symptom::PlaylistTracks => tr::usb_symptom_playlist_tracks(count),
             Symptom::PlaylistOrder => tr::usb_symptom_playlist_order(count),
             Symptom::PlaylistPosition => tr::usb_symptom_playlist_position(count),
@@ -66,6 +68,7 @@ impl Symptom {
             self,
             Symptom::DatabaseMissing
                 | Symptom::PlaylistsMissing
+                | Symptom::FoldersMissing
                 | Symptom::PlaylistTracks
                 | Symptom::PlaylistOrder
                 | Symptom::PlaylistPosition
@@ -100,6 +103,30 @@ impl Findings {
         }
         let entry = self.symptoms.entry(symptom).or_default();
         *entry = (*entry).max(count);
+    }
+
+    /// Some players show the USB's playlists differently: what the strict
+    /// parity merge of Repair USB fixes. An order edit can't be saved to
+    /// both databases until it has run.
+    pub(crate) fn needs_parity_repair(&self) -> bool {
+        self.symptoms.keys().any(|symptom| {
+            matches!(
+                symptom,
+                Symptom::DatabaseMissing
+                    | Symptom::PlaylistsMissing
+                    | Symptom::FoldersMissing
+                    | Symptom::PlaylistTracks
+                    | Symptom::PlaylistOrder
+                    | Symptom::PlaylistPosition
+                    | Symptom::DuplicateEntries
+                    | Symptom::TracksMissing
+            )
+        })
+    }
+
+    /// The count of one kind of finding; 0 when not found.
+    pub(crate) fn count(&self, symptom: Symptom) -> usize {
+        self.symptoms.get(&symptom).copied().unwrap_or(0)
     }
 
     pub(crate) fn attention(&mut self, text: impl crate::i18n::IntoArg) {
@@ -230,6 +257,8 @@ pub(super) struct CheckFacts<'a> {
     pub(super) playlist_details: &'a [UsbParityPlaylistDetail],
     /// The playlists were compared across both databases.
     pub(super) compared: bool,
+    /// Folders only one database has (`folders_in_one_database`).
+    pub(super) folders_one_db: usize,
     /// Tracks only one database lists.
     pub(super) tracks_one_db: usize,
     pub(super) artist_layout_rows: usize,
@@ -283,6 +312,7 @@ pub(super) fn check_findings(facts: &CheckFacts<'_>) -> Findings {
         |f: &dyn Fn(&UsbParityPlaylistDetail) -> bool| details.iter().filter(|d| f(d)).count();
     if facts.compared {
         findings.add(Symptom::PlaylistsMissing, count(&|d| !d.playlist_in_both));
+        findings.add(Symptom::FoldersMissing, facts.folders_one_db);
         findings.add(
             Symptom::PlaylistTracks,
             count(&|d| d.playlist_in_both && (d.only_in_pdb > 0 || d.only_in_edb > 0)),
@@ -363,6 +393,7 @@ pub(super) fn check_findings(facts: &CheckFacts<'_>) -> Findings {
             tr::diagnostics_check_overall_resolution,
             tr::diagnostics_check_unresolved_playlists,
             tr::diagnostics_check_parity_identity,
+            tr::diagnostics_check_parity_folders,
             tr::diagnostics_check_parity_membership,
             tr::diagnostics_check_parity_ordering,
             tr::diagnostics_check_parity_duplicates,
@@ -439,6 +470,7 @@ pub(super) fn usb_check_data(
         duration_text: tr::diagnostics_duration(duration_ms).render(),
         status_label: String::new(),
         health_text: String::new(),
+        order_edit_blocked_text: None,
     };
     with_findings(data, findings, false, None, None)
 }

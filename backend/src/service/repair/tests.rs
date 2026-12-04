@@ -3106,3 +3106,99 @@ fn history_session_appends_on_fresh_pages_like_a_cdj() {
     }
     assert!(pdb_write_problems(Some(&before), &bytes).is_empty());
 }
+
+/// The USB check's symptom lines.
+fn check_symptoms(service: &BackendService, usb_root: &Path) -> Vec<String> {
+    service
+        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
+            usb_root: Some(usb_root.to_string_lossy().to_string()),
+        })
+        .expect("USB check")
+        .summary
+        .symptoms
+}
+
+fn edb_execute(usb_root: &Path, sql: &str) {
+    let conn = staging::UsbDatabases::of(usb_root)
+        .expect("databases")
+        .open_edb_writable()
+        .expect("open eDB");
+    conn.execute_batch(sql).expect("change the eDB");
+}
+
+const FOLDER_MISSING: &str = "1 playlist folder is missing on some players.";
+
+#[test]
+fn an_empty_folder_only_the_pdb_has_is_found_and_added_to_the_edb() {
+    let (_td, usb_root, _data_dir, service) = folder_tree_stick_with_rebuilt_edb();
+    edb_execute(
+        &usb_root,
+        "DELETE FROM playlist WHERE attribute = 1 AND name = 'Empty'",
+    );
+    assert!(
+        check_symptoms(&service, &usb_root).contains(&FOLDER_MISSING.to_string()),
+        "{:?}",
+        check_symptoms(&service, &usb_root)
+    );
+
+    apply_strict_parity(&service, &usb_root);
+
+    let edb = tree_paths(&edb_tree_of(&usb_root));
+    assert!(edb.contains(&("Empty".to_string(), true)), "{edb:?}");
+    assert_eq!(edb, tree_paths(&pdb_tree_of(&usb_root)));
+    assert!(!check_symptoms(&service, &usb_root).contains(&FOLDER_MISSING.to_string()));
+}
+
+#[test]
+fn an_empty_folder_only_the_edb_has_is_found_and_added_to_the_pdb() {
+    let (_td, usb_root, _data_dir, service) = folder_tree_stick_with_rebuilt_edb();
+    edb_execute(
+        &usb_root,
+        "INSERT INTO playlist (playlist_id, sequenceNo, name, attribute, playlist_id_parent) \
+         SELECT MAX(playlist_id) + 1, 4, 'Only eDB', 1, 0 FROM playlist",
+    );
+    assert!(
+        check_symptoms(&service, &usb_root).contains(&FOLDER_MISSING.to_string()),
+        "{:?}",
+        check_symptoms(&service, &usb_root)
+    );
+
+    apply_strict_parity(&service, &usb_root);
+
+    let pdb = tree_paths(&pdb_tree_of(&usb_root));
+    assert!(pdb.contains(&("Only eDB".to_string(), true)), "{pdb:?}");
+    assert_eq!(pdb, tree_paths(&edb_tree_of(&usb_root)));
+    assert!(!check_symptoms(&service, &usb_root).contains(&FOLDER_MISSING.to_string()));
+}
+
+#[test]
+fn a_folder_with_playlists_only_one_database_has_is_reported_by_its_playlists() {
+    let (_td, usb_root, _data_dir, service) = folder_tree_stick_with_rebuilt_edb();
+    // Style B, its Opening folder and their Warmup leave the eDB.
+    let edb_rows = edb_tree_of(&usb_root);
+    let tree = crate::pdb_reader::PlaylistTree::new(&edb_rows);
+    let ids = edb_rows
+        .iter()
+        .filter(|row| tree.path(row).display().starts_with("Style B"))
+        .map(|row| row.id.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    assert!(!ids.is_empty());
+    edb_execute(
+        &usb_root,
+        &format!(
+            "DELETE FROM playlist_content WHERE playlist_id IN ({ids}); \
+             DELETE FROM playlist WHERE playlist_id IN ({ids});"
+        ),
+    );
+
+    let symptoms = check_symptoms(&service, &usb_root);
+    assert!(
+        symptoms.contains(&"1 playlist is missing on some players.".to_string()),
+        "{symptoms:?}"
+    );
+    assert!(
+        !symptoms.iter().any(|line| line.contains("folder")),
+        "a folder holding a playlist is not counted on its own: {symptoms:?}"
+    );
+}

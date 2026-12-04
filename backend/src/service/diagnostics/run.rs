@@ -409,7 +409,7 @@ impl BackendService {
             .filter(|_| has_pdb)
             .map(|library| library.resolved_playlists(&usb_root));
         let mut rating_colour_mismatches = 0usize;
-        let (playlist_resolution, playlist_details) = match catalog {
+        let (playlist_resolution, playlist_details, folders_one_db) = match catalog {
             None => (
                 DiagSection {
                     key: "",
@@ -422,6 +422,7 @@ impl BackendService {
                     )],
                     counts: None,
                 },
+                Vec::new(),
                 Vec::new(),
             ),
             Some(parsed) => {
@@ -440,6 +441,7 @@ impl BackendService {
                 };
                 let (mut checks, _, mut details, _) =
                     build_usb_parity_comparison(parsed, edb_map, &rating_colour, &field_notes);
+                let mut folders = Vec::new();
                 if edb_playlists.is_none() {
                     // Resolution alone: a PDB-only check.
                     checks = playlist_resolution_checks(&details);
@@ -450,6 +452,18 @@ impl BackendService {
                             DiagStatus::Pass
                         };
                     }
+                } else if let Some(conn) = conn {
+                    match crate::edb::read_edb_playlist_tree(conn) {
+                        Ok(edb_tree) => {
+                            folders = folders_in_one_database(&parsed.playlist_tree, &edb_tree);
+                        }
+                        Err(err) => logging::debug(
+                            "usb-diagnostics",
+                            format!("eDB playlist tree unreadable, folders not compared: {err:?}"),
+                        ),
+                    }
+                    // After the playlist identity line.
+                    checks.insert(1.min(checks.len()), folder_parity_check(&folders));
                 }
                 rating_colour_mismatches = rating_colour.mismatched_tracks;
                 let status =
@@ -463,6 +477,7 @@ impl BackendService {
                         counts: None,
                     },
                     details,
+                    folders,
                 )
             }
         };
@@ -470,6 +485,7 @@ impl BackendService {
             &playlist_details,
             edb_playlists.is_some(),
         ));
+        raw_warnings.extend(folder_parity_warnings(&folders_one_db));
         note_stage("compare playlists");
 
         let engine_library_section = Some(self.engine_library_section(&usb_root));
@@ -500,6 +516,7 @@ impl BackendService {
             ],
             playlist_details: &playlist_details,
             compared: edb_playlists.is_some(),
+            folders_one_db: folders_one_db.len(),
             tracks_one_db: pdb_only_count + if has_pdb { edb_only_count } else { 0 },
             artist_layout_rows,
             bpm_key_mismatches,
@@ -539,7 +556,8 @@ impl BackendService {
                 .as_ref()
                 .map_or(&DiagStatus::Pass, |section| &section.status),
         ]);
-        let data = usb_check_data(
+        self.record_order_edit_gate(&usb_root, findings.needs_parity_repair());
+        let mut data = usb_check_data(
             UsbCheckParts {
                 section_groups,
                 pdb_integrity,
@@ -557,6 +575,7 @@ impl BackendService {
             &findings,
             start.elapsed().as_millis() as u64,
         );
+        data.order_edit_blocked_text = self.usb_order_edit_blocked_text(&usb_root);
         Ok((data, findings))
     }
 }

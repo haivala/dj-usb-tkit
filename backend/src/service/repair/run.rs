@@ -2026,11 +2026,23 @@ impl BackendService {
                     .filter(|d| playlist_requires_strict_upgrade(d))
                     .map(|d| canonicalize_playlist_name(&d.name))
                     .collect();
-                if strict_count > 0 {
-                    detected_issues.push(format!(
-                        "{} failing strict parity",
-                        counted(strict_count, "playlist", "playlists")
-                    ));
+                // Empty folders only one database has: the merge writes
+                // every folder into the other database.
+                let folder_count =
+                    check_findings.count(crate::service::diagnostics::Symptom::FoldersMissing);
+                if strict_count > 0 || folder_count > 0 {
+                    if strict_count > 0 {
+                        detected_issues.push(format!(
+                            "{} failing strict parity",
+                            counted(strict_count, "playlist", "playlists")
+                        ));
+                    }
+                    if folder_count > 0 {
+                        detected_issues.push(format!(
+                            "{} in one database only",
+                            counted(folder_count, "empty folder", "empty folders")
+                        ));
+                    }
                     // A dry run of the apply: same collect, merge and
                     // writers, eDB rolled back and PDB bytes dropped.
                     let (estimated_writes, description) = match run_strict_parity_upgrade(
@@ -2045,7 +2057,8 @@ impl BackendService {
                                 + dry.pdb_tracks_inserted
                                 + dry.pdb_tracks_changed
                                 + dry.pdb_playlists_inserted
-                                + dry.duplicate_entries_removed,
+                                + dry.duplicate_entries_removed
+                                + dry.folders_added,
                             tr::repair_fix_strict_parity_description(strict_parity_summary(&dry)),
                         ),
                         Err(err) => (0, tr::repair_fix_strict_parity_description_failed(err)),

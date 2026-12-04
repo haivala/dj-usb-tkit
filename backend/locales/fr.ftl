@@ -145,6 +145,8 @@ usb-order-edit-move-name-taken = Il y a déjà une playlist ou un dossier nommé
 usb-order-edit-saving = Le nouvel ordre est en cours d'enregistrement sur la clé USB ; attendez la fin
 usb-write-busy = Une autre écriture USB est en cours ; réessayez quand elle sera terminée
 usb-order-edit-read-only = Cette clé USB n'est pas accessible en écriture, son ordre ne peut donc pas être modifié
+usb-order-edit-checking = Attendez la fin de la vérification de la clé USB.
+usb-order-edit-needs-repair = Certains lecteurs affichent les playlists de cette clé USB différemment, un nouvel ordre ne peut donc pas être enregistré. Lancez « Réparer l'USB » dans « État et diagnostics » d'abord.
 usb-order-edit-history-refused = L'ordre d'une liste d'historique est l'ordre de lecture ; il ne peut pas être modifié
 usb-order-edit-track-not-found = Le morceau { $id } n'est pas dans cette playlist USB
 usb-order-edit-edb-open-failed = L'eDB de la clé USB n'a pas pu être ouverte, rien n'a donc été enregistré
@@ -152,7 +154,7 @@ usb-edb-checkpoint-failed = L'eDB n'a pas pu finir d'écrire ses modifications, 
 usb-order-edit-save-failed = Échec de l'enregistrement de l'ordre : { $error }
 usb-order-edit-folder-missing = « { $item } » ne peut pas aller dans « { $folder } » : la { $database } de la clé USB n'a pas ce dossier, rien n'a donc été enregistré sur la clé USB. Lancez « Réparer l'USB » dans « État et diagnostics », puis enregistrez à nouveau l'ordre.
 usb-order-edit-verify-failed = Le nouvel ordre est différent dans la PDB et dans l'eDB pour { $playlists }, rien n'a donc été enregistré sur la clé USB. Lancez « Réparer l'USB » dans « État et diagnostics », puis enregistrez à nouveau l'ordre.
-usb-order-edit-warning-pdb-duplicates = Ordre des morceaux dans la PDB inchangé pour { $playlist } : la PDB y liste un morceau deux fois (les diagnostics USB peuvent le réparer)
+usb-order-edit-warning-pdb-duplicates = Ordre des morceaux dans la PDB inchangé pour { $playlist } : la PDB y liste un morceau deux fois (« Réparer l'USB » dans « État et diagnostics » le corrige)
 
 ## usb-history
 
@@ -333,7 +335,7 @@ diagnostics-check-pdb-page-headers-footer = { $count ->
 diagnostics-check-pdb-structure = Intégrité structurelle de la PDB
 diagnostics-check-pdb-structure-ok = b-tree sentinelle, formes des pages, ID de lignes et pointeurs d'écriture OK
 diagnostics-check-pdb-structure-ok-bookkeeping = b-tree sentinelle, formes des pages, ID de lignes et pointeurs d'écriture OK ; suivi des transactions de rekordbox : { $parts }
-diagnostics-check-pdb-structure-fails = { $parts } — lancez repair_usb_diagnostics pour corriger
+diagnostics-check-pdb-structure-fails = { $parts } — « Réparer l'USB » le corrige
 diagnostics-check-pdb-structure-stale-btree = { $count ->
     [one] { $count } sentinelle
    *[other] { $count } sentinelles
@@ -446,6 +448,8 @@ diagnostics-warning-playlist-edb-only = { $playlist } : présente seulement dan
     [one] { $count } entrée
    *[other] { $count } entrées
 }), absente de la PDB
+diagnostics-warning-folder-pdb-only = { $folder } : dossier vide présent seulement dans la PDB, absent de l'eDB
+diagnostics-warning-folder-edb-only = { $folder } : dossier vide présent seulement dans l'eDB, absent de la PDB
 diagnostics-check-overall-resolution = Résolution globale
 diagnostics-check-overall-resolution-detail = { $resolved }/{ $total } entrées résolues ({ NUMBER($percent) } %) sur { $playlists ->
     [one] { $playlists } playlist
@@ -484,19 +488,19 @@ diagnostics-check-string-alignment-ok = Tous les emplacements de chaînes UTF-16
 diagnostics-check-string-alignment-misaligned = { $count ->
     [one] { $count } ligne
    *[other] { $count } lignes
-} avec un emplacement de chaîne UTF-16 ou ASCII longue mal aligné — fige le CDJ ou provoque des erreurs de communication pendant la navigation ; lancez repair_pdb_string_alignment / repair_pdb_artist_name_layout pour corriger. Voir le Journal des événements pour la liste.
+} avec un emplacement de chaîne UTF-16 ou ASCII longue mal aligné — fige le CDJ ou provoque des erreurs de communication pendant la navigation ; « Réparer l'USB » le corrige. Voir le Journal des événements pour la liste.
 diagnostics-check-artist-layout = Disposition des noms d'artistes
 diagnostics-check-artist-layout-ok = Tous les noms d'artistes sont là où rekordbox les place
 diagnostics-check-artist-layout-moved = { $count ->
     [one] { $count } ligne d'artiste
    *[other] { $count } lignes d'artistes
-} avec le nom à un autre décalage que celui de rekordbox ; un lecteur Engine DJ qui importe la PDB affiche les morceaux de l'artiste sans artiste ; lancez repair_pdb_artist_name_layout pour corriger
+} avec le nom à un autre décalage que celui de rekordbox ; un lecteur Engine DJ qui importe la PDB affiche les morceaux de l'artiste sans artiste ; « Réparer l'USB » le corrige
 diagnostics-check-bpm-key = Cohérence BPM/tonalité
 diagnostics-check-bpm-key-ok = La PDB et l'eDB concordent sur le BPM et la tonalité de chaque morceau
 diagnostics-check-bpm-key-mismatch = { $count ->
     [one] { $count } fichier audio
    *[other] { $count } fichiers audio
-} dont les lignes dans la PDB et l'eDB divergent sur le BPM ou la tonalité -- les CDJ peuvent afficher un autre BPM/une autre tonalité que l'application ; lancez la réparation (fix_bpm_key_mismatch, qui prend le BPM dans la beatgrid du fichier d'analyse) pour corriger. Voir le Journal des événements pour la liste.
+} dont les lignes dans la PDB et l'eDB divergent sur le BPM ou la tonalité -- les CDJ peuvent afficher un autre BPM/une autre tonalité que l'application ; « Réparer l'USB » le corrige, en prenant le BPM dans la beatgrid du fichier d'analyse. Voir le Journal des événements pour la liste.
 diagnostics-check-shared-analysis = Fichiers d'analyse partagés
 diagnostics-check-shared-analysis-ok = chaque morceau a son propre fichier d'analyse
 diagnostics-check-shared-analysis-shared = { $tracks ->
@@ -505,7 +509,7 @@ diagnostics-check-shared-analysis-shared = { $tracks ->
 } partageant { $files ->
     [one] { $files } fichier d'analyse
    *[other] { $files } fichiers d'analyse
-}, les lecteurs peuvent donc afficher la forme d'onde et la beatgrid d'un morceau pour un autre ; lancez la réparation (update_app_analysis_files) pour corriger. Voir le Journal des événements pour la liste.
+}, les lecteurs peuvent donc afficher la forme d'onde et la beatgrid d'un morceau pour un autre ; « Réparer l'USB » le corrige. Voir le Journal des événements pour la liste.
 diagnostics-check-engine-missing = Absente de cette clé USB
 diagnostics-check-engine-missing-detail = Nécessaire uniquement pour les lecteurs Denon Prime / Numark Mixstream. Activez « Bibliothèque Engine DJ » pour cette clé USB avant de l'utiliser dans l'un d'eux ; sinon le lecteur importe lui-même la PDB et analyse à nouveau chaque morceau
 diagnostics-check-engine-upkeep = Tenue à jour
@@ -536,6 +540,12 @@ diagnostics-check-parity-identity-detail = { $count ->
 } dont l'id diffère ou n'est pas résolu entre la PDB et l'eDB
 diagnostics-check-parity-membership = Parité du contenu des playlists
 diagnostics-check-parity-membership-detail = écarts de contenu : seulement-dans-PDB={ $pdb }, seulement-dans-eDB={ $edb }
+diagnostics-check-parity-folders = Parité des dossiers de playlists
+diagnostics-check-parity-folders-detail = { $count ->
+    [0] aucun dossier vide seulement dans la PDB ou seulement dans l'eDB
+    [one] { $count } dossier vide seulement dans la PDB ou seulement dans l'eDB
+   *[other] { $count } dossiers vides seulement dans la PDB ou seulement dans l'eDB
+}
 diagnostics-check-parity-ordering = Parité de l'ordre des playlists
 diagnostics-check-parity-ordering-detail = ordre des entrées différent={ $entries }, ordre de tri des playlists différent={ $playlists }
 diagnostics-check-parity-duplicates = Entrées PDB en double
@@ -671,6 +681,10 @@ repair-strict-parity-flattened-copies = { $count ->
     [one] { $count } copie eDB de premier niveau d'une playlist rangée dans un dossier retirée
    *[other] { $count } copies eDB de premier niveau de playlists rangées dans des dossiers retirées
 } ; { $summary }
+repair-strict-parity-folders-added = { $count ->
+    [one] { $count } dossier vide ajouté
+   *[other] { $count } dossiers vides ajoutés
+} qu'une seule base de données avait ; { $summary }
 repair-strict-parity-same-name-merged = playlists de même nom d'un dossier fusionnées ({ $count ->
     [one] { $count } playlist retirée
    *[other] { $count } playlists retirées
@@ -771,6 +785,10 @@ usb-symptom-database-missing = Certains lecteurs n'afficheront aucune musique :
 usb-symptom-playlists-missing = { $count ->
     [one] { $count } playlist manque sur certains lecteurs.
    *[other] { $count } playlists manquent sur certains lecteurs.
+}
+usb-symptom-folders-missing = { $count ->
+    [one] { $count } dossier de playlists manque sur certains lecteurs.
+   *[other] { $count } dossiers de playlists manquent sur certains lecteurs.
 }
 usb-symptom-playlist-tracks = { $count ->
     [one] { $count } playlist a des morceaux différents selon le lecteur.
@@ -998,8 +1016,7 @@ job-run-usb-diagnostics-started = USB : diagnostics en cours
 job-run-usb-diagnostics-completed = USB : diagnostics terminés
 job-check-usb-files-started = USB : vérification des fichiers
 job-check-usb-files-completed = USB : vérification des fichiers terminée
-job-repair-usb-diagnostics-started = USB : préparation des corrections
-job-repair-usb-diagnostics-completed = USB : préparation des corrections terminée
+job-repair-usb-diagnostics-completed = USB : réparation terminée
 job-initialize-usb-started = USB : initialisation de la structure
 job-initialize-usb-completed = USB : initialisation terminée
 job-initialize-usb-progress = USB : création des dossiers External library
