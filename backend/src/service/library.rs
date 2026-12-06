@@ -404,6 +404,33 @@ pub(crate) fn browse_path_matches_root(file_path: &str, root: &str) -> bool {
     !root_key.is_empty() && (file_key == root_key || file_key.starts_with(&format!("{root_key}/")))
 }
 
+/// The library as built for a set of source folders and libraries, with each
+/// track's search text (`TrackQuery::search_text`), kept between searches.
+#[derive(Debug, Default)]
+pub(crate) struct BuiltLibrary {
+    pub(crate) tracks: Vec<Track>,
+    search_texts: Vec<String>,
+}
+
+impl BuiltLibrary {
+    fn new(tracks: Vec<Track>) -> Self {
+        let search_texts = tracks.iter().map(TrackQuery::search_text).collect();
+        Self {
+            tracks,
+            search_texts,
+        }
+    }
+
+    /// The tracks a search finds, in the list's order.
+    pub(crate) fn matching<'a>(&'a self, query: &'a TrackQuery) -> impl Iterator<Item = &'a Track> {
+        self.tracks
+            .iter()
+            .zip(&self.search_texts)
+            .filter(move |(_, text)| query.as_str().is_empty() || query.matches_text(text))
+            .map(|(track, _)| track)
+    }
+}
+
 /// Whether a library row's length counts toward a "Total time": an analyzed
 /// track's, or a rekordbox library track's own.
 pub(super) fn library_length_known(track: &Track) -> bool {
@@ -824,7 +851,7 @@ impl BackendService {
         conn: &rusqlite::Connection,
         source_roots: &[String],
         libraries: ExternalLibraries,
-    ) -> BackendResult<Vec<Track>> {
+    ) -> BackendResult<Arc<BuiltLibrary>> {
         let mut source_roots = source_roots
             .iter()
             .map(|root| root.trim().to_string())
@@ -833,17 +860,49 @@ impl BackendService {
         source_roots.sort();
         source_roots.dedup();
         if source_roots.is_empty() && !libraries.any() {
-            return Ok(Vec::new());
+            return Ok(Arc::default());
+        }
+        let key = (source_roots, libraries);
+        // Kept from the last build while nothing it was built from changed:
+        // a search or a sort filters it instead of building it again.
+        let built_from = self.library_built_from(conn)?;
+        if let Some(kept) = self
+            .library_built
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .filter(|kept| kept.built_from == built_from)
+        {
+            return Ok(Arc::clone(&kept.built));
         }
         // The window's pages load at once, each wanting the whole list: they
         // share one build.
-        let built = self
-            .library_builds
-            .run((source_roots.clone(), libraries), || {
-                self.build_library_tracks(conn, &source_roots, libraries)
-                    .map(Arc::new)
-            })?;
-        Ok(Arc::unwrap_or_clone(built))
+        self.library_builds.run(key.clone(), || {
+            // Read before building: a change made meanwhile builds again.
+            let built_from = self.library_built_from(conn)?;
+            let tracks = self.build_library_tracks(conn, &key.0, key.1)?;
+            let built = Arc::new(BuiltLibrary::new(tracks));
+            let mut kept = self.library_built.lock().unwrap_or_else(|e| e.into_inner());
+            // The library view's list and the source chips' each, at most.
+            if kept.len() >= 2 && !kept.contains_key(&key) {
+                kept.clear();
+            }
+            kept.insert(
+                key.clone(),
+                KeptLibrary {
+                    built_from,
+                    built: Arc::clone(&built),
+                },
+            );
+            Ok(built)
+        })
+    }
+
+    /// What a built library list comes from: the `tracks` table's revision
+    /// and the folder listings' version.
+    fn library_built_from(&self, conn: &rusqlite::Connection) -> BackendResult<(i64, u64)> {
+        let revision = conn.query_row("SELECT revision FROM tracks_revision", [], |row| row.get(0))?;
+        Ok((revision, self.library_scan_cache.listings_version()))
     }
 
     /// `compute_all_library_tracks`' build, for sorted, deduplicated roots.
@@ -856,6 +915,9 @@ impl BackendService {
         // Walking the folders and reading new files' tags is the slow part:
         // shown as a job when it takes a while.
         let mut progress = self.library_scan_cache.progress();
+        // The source folders may change while this runs (see the tag reads).
+        let mut generation = self.library_scan_cache.listings_generation();
+        let mut kept_roots: Option<Vec<String>> = None;
         let listed = if source_roots.is_empty() {
             Vec::new()
         } else {
@@ -951,6 +1013,20 @@ impl BackendService {
             }
             if let Some(existing) = indexed_by_path.get(scanned_key) {
                 items.push((*existing).clone());
+                continue;
+            }
+            // A folder removed while it was being listed: its files' tags
+            // aren't read for a list nobody will see.
+            let now_generation = self.library_scan_cache.listings_generation();
+            if now_generation != generation {
+                generation = now_generation;
+                kept_roots = Some(LibrarySources::load(conn)?.roots);
+            }
+            if kept_roots.as_ref().is_some_and(|roots| {
+                !roots
+                    .iter()
+                    .any(|root| browse_path_matches_root(scanned_key, root))
+            }) {
                 continue;
             }
             let done = tags_read;
@@ -1060,10 +1136,9 @@ impl BackendService {
         query: &str,
     ) -> BackendResult<Vec<Track>> {
         let sources = LibrarySources::load(conn)?;
-        let mut items =
+        let built =
             self.compute_all_library_tracks(conn, &sources.listed_roots(), sources.external())?;
-        TrackQuery::new(query).retain(&mut items);
-        Ok(items)
+        Ok(built.matching(&TrackQuery::new(query)).cloned().collect())
     }
 
     pub fn browse_source_files(
@@ -1118,18 +1193,17 @@ impl BackendService {
         ]);
         let cursor = decode_track_page_cursor(req.cursor.as_deref(), &signature)?;
 
-        let all_items = self.compute_all_library_tracks(&conn, &source_roots, libraries)?;
-        let (list_track_count, list_size_bytes) = list_totals(&all_items);
+        let built = self.compute_all_library_tracks(&conn, &source_roots, libraries)?;
+        let (list_track_count, list_size_bytes) = list_totals(&built.tracks);
 
-        let mut items = all_items;
-        query.retain(&mut items);
+        let mut items = built.matching(&query).collect::<Vec<_>>();
         // Client-driven column sort, applied server-side so it spans the whole
         // library, not just the page already loaded. Stable, so equal keys keep
         // the natural file-path order from compute_all_library_tracks.
         sort.apply(&mut items);
 
         let (total_duration_ms, duration_unknown_count) =
-            duration_totals_where(&items, library_length_known);
+            duration_totals_where(items.iter().copied(), library_length_known);
 
         let total = items.len();
         let start_idx = if let Some(offset) = req.offset {
@@ -1150,6 +1224,7 @@ impl BackendService {
             .into_iter()
             .skip(start_idx)
             .take(limit + 1)
+            .cloned()
             .collect::<Vec<_>>();
         let (has_more, next_cursor) = paginate_tracks(&mut page_items, limit, &signature);
         // Only the page's rows read their waveforms, as a USB page does.

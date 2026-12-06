@@ -389,11 +389,12 @@ impl BackendService {
             .filter(|root| source_root_is_usable(Path::new(root)))
             .cloned()
             .collect();
-        let tracks = if present.is_empty() {
-            Vec::new()
+        let built = if present.is_empty() {
+            Default::default()
         } else {
             self.compute_all_library_tracks(conn, &present, ExternalLibraries::default())?
         };
+        let tracks = &built.tracks;
         let parents = source_root_parents(&sources.roots);
         let folders = source_tree_order(&parents)
             .into_iter()
@@ -409,7 +410,7 @@ impl BackendService {
                     parent,
                     enabled: sources.is_enabled(root),
                     missing,
-                    fully_analyzed: !missing && folder_fully_analyzed(root, &tracks),
+                    fully_analyzed: !missing && folder_fully_analyzed(root, tracks),
                 }
             })
             .collect();
@@ -423,8 +424,8 @@ impl BackendService {
         // A library chip's analyzed status, like a folder's: every track it
         // imported has its core analysis, switched on or not.
         let library_fully_analyzed = |libraries: ExternalLibraries| -> BackendResult<bool> {
-            let tracks = self.compute_all_library_tracks(conn, &[], libraries)?;
-            Ok(!tracks.is_empty() && tracks.iter().all(has_core_analysis))
+            let built = self.compute_all_library_tracks(conn, &[], libraries)?;
+            Ok(!built.tracks.is_empty() && built.tracks.iter().all(has_core_analysis))
         };
         let rekordbox_db_fully_analyzed = rekordbox_switchable
             && library_fully_analyzed(ExternalLibraries::from_flags(true, false))?;

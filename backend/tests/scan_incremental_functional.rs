@@ -7,7 +7,7 @@ use backend::commands::BackendCommands;
 use backend::models::{
     AddLibrarySelectionToPlaylistRequest, AddSourceFoldersRequest, AnalyzeNewTracksRequest,
     BrowseSourceFilesRequest, CreatePlaylistRequest, GetPlaylistTracksRequest,
-    RelocateSourceRootRequest, ScanLibraryRequest,
+    RelocateSourceRootRequest, SaveTrackMetadataEditsRequest, ScanLibraryRequest,
 };
 use tempfile::tempdir;
 
@@ -99,6 +99,44 @@ fn scan_incremental_covers_unchanged_new_and_deleted_files() {
         .data
         .expect("final search data");
     assert_eq!(final_tracks.total, 2, "expected A and C after delete");
+}
+
+// A search is answered from the library list kept since the last one, so
+// that list must follow a track's edit and a file added to its folder.
+#[test]
+fn library_search_sees_track_edits_and_new_files() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::write(media.join("Artist - Song.mp3"), b"audio-a").expect("write indexed");
+    let backend = BackendCommands::new(root.path().join("data")).expect("create backend");
+    library_sources::show_only(&backend, vec![media.to_string_lossy().to_string()], false, false);
+    let search = |query: &str| {
+        backend
+            .browse_source_files(BrowseSourceFilesRequest {
+                query: query.to_string(),
+                limit: 10,
+                ..Default::default()
+            })
+            .data
+            .expect("browse")
+            .items
+    };
+    let all = search("");
+    assert_eq!(all.len(), 1);
+    assert!(search("neurofunk").is_empty());
+
+    let saved = backend.save_track_metadata_edits(SaveTrackMetadataEditsRequest {
+        track_ids: vec![all[0].id.clone()],
+        genre: Some("Neurofunk".to_string()),
+        ..Default::default()
+    });
+    assert!(saved.ok, "{:?}", saved.error);
+    assert_eq!(search("neurofunk").len(), 1);
+
+    fs::write(media.join("Other - Neurofunk Tune.mp3"), b"audio-b").expect("write new");
+    backend.forget_source_folder_listings();
+    assert_eq!(search("neurofunk").len(), 2);
 }
 
 // The scan's analysis picks what the library shows as unanalyzed. A file

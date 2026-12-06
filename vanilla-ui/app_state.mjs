@@ -132,6 +132,7 @@ export function createInitialState() {
     unlistenJobsBlocked: null,
     unlistenPlaybackEvent: null,
     unlistenBackendLogEvent: null,
+    unlistenListingChanged: null,
     activeWaveform: null,
     playbackRowKey: null,
     // The row the cue editor was last opened from: marked in the lists so

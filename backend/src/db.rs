@@ -300,6 +300,23 @@ impl Db {
               ON usb_devices (root_path_key) WHERE name_slug IS NULL;
             "#,
         )?;
+        // Counts every change to `tracks`, whichever command makes it: the
+        // built library list is reused while it stays the same.
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS tracks_revision (
+              id INTEGER PRIMARY KEY CHECK (id = 0),
+              revision INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO tracks_revision (id, revision) VALUES (0, 0);
+            CREATE TRIGGER IF NOT EXISTS tracks_revision_insert AFTER INSERT ON tracks
+              BEGIN UPDATE tracks_revision SET revision = revision + 1; END;
+            CREATE TRIGGER IF NOT EXISTS tracks_revision_update AFTER UPDATE ON tracks
+              BEGIN UPDATE tracks_revision SET revision = revision + 1; END;
+            CREATE TRIGGER IF NOT EXISTS tracks_revision_delete AFTER DELETE ON tracks
+              BEGIN UPDATE tracks_revision SET revision = revision + 1; END;
+            "#,
+        )?;
         set_schema_version(&conn, CURRENT_SCHEMA_VERSION)?;
 
         Ok(())
@@ -786,6 +803,40 @@ fn set_schema_version(conn: &Connection, version: i64) -> BackendResult<()> {
 mod tests {
     use super::{CURRENT_SCHEMA_VERSION, Db, ensure_tracks_column};
     use rusqlite::Connection;
+
+    #[test]
+    fn every_change_to_tracks_moves_the_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::new(dir.path()).unwrap();
+        let conn = db.connect().unwrap();
+        let revision = || -> i64 {
+            conn.query_row("SELECT revision FROM tracks_revision", [], |row| row.get(0))
+                .unwrap()
+        };
+        let start = revision();
+        conn.execute(
+            "INSERT INTO tracks (id, title, artist, file_path, created_at, updated_at) \
+             VALUES ('t1', 'Song', 'Artist', '/music/a.mp3', 'now', 'now')",
+            [],
+        )
+        .unwrap();
+        let inserted = revision();
+        assert!(inserted > start);
+        conn.execute("UPDATE tracks SET bpm = 174 WHERE id = 't1'", []).unwrap();
+        let updated = revision();
+        assert!(updated > inserted);
+        conn.execute("DELETE FROM tracks WHERE id = 't1'", []).unwrap();
+        assert!(revision() > updated);
+        // Migrating again keeps the count.
+        drop(conn);
+        let again = Db::new(dir.path()).unwrap();
+        let count: i64 = again
+            .connect()
+            .unwrap()
+            .query_row("SELECT revision FROM tracks_revision", [], |row| row.get(0))
+            .unwrap();
+        assert!(count > updated);
+    }
 
     #[test]
     fn migrate_sets_schema_version() {

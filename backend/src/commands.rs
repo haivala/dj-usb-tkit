@@ -437,6 +437,15 @@ impl BackendCommands {
         self.service.forget_source_folder_listings();
     }
 
+    /// Walks the source folders again in the background, the library pages
+    /// keeping the old listings meanwhile; `on_changed` when a folder's
+    /// files changed.
+    pub fn refresh_source_folder_listings(&self, on_changed: impl Fn() + Send + 'static) {
+        self.service
+            .library_scan_cache
+            .refresh_listings_in_background(on_changed);
+    }
+
     /// Where the library listing reports reading the source folders: the
     /// desktop app sets it once at startup.
     pub fn set_listing_sink(&self, sink: crate::scanner::ListingSink) {

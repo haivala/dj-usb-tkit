@@ -522,6 +522,18 @@ test("the window shows before the source folders are read", async ({ page }) => 
   await expect(page.locator("#progressText")).toHaveText("Source folders read");
   await page.waitForTimeout(300);
   expect(await sourceReads()).toBe(readsBefore);
+
+  // The backend's focus refresh found the folders changed: the library and
+  // its chips are read again (once the startup's own reads are done).
+  const count = (command) => page.evaluate((name) => window.__calls.filter((c) => c.command === name).length, command);
+  await expect.poll(() => called("browse_source_files")).toBe(true);
+  const browsesBefore = await count("browse_source_files");
+  const sourcesBefore = await sourceReads();
+  await expect.poll(async () => {
+    await page.evaluate(() => window.__emit("library:listing-changed", null));
+    return count("browse_source_files");
+  }).toBeGreaterThan(browsesBefore);
+  await expect.poll(sourceReads).toBeGreaterThan(sourcesBefore);
 });
 
 test("tooltips show after a hover delay and on keyboard focus, a click, Escape and leaving hide them, and they stay inside the window", async ({ page }) => {

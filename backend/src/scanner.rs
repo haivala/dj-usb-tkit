@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -71,11 +72,11 @@ pub struct ScannedTrack {
 }
 
 pub fn scan_audio_files(source_roots: &[String]) -> BackendResult<Vec<ScannedTrack>> {
-    walk_audio_files(source_roots, scan_audio_file, |_| {})
+    walk_audio_files(source_roots, |entry| scan_audio_file(entry.path()), |_| {})
 }
 
 /// One audio file in a source folder: what a listing knows without opening it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ListedAudioFile {
     pub path: PathBuf,
     pub len: u64,
@@ -218,8 +219,9 @@ impl std::fmt::Debug for ListingSinkSlot {
 /// What the library view knows about the source folders, shared across
 /// `browse_source_files` pages, select-all and the analysis baseline:
 /// - each folder's file listing, kept until `forget_listings` (a library scan,
-///   or the app window regaining focus -- the folders only change from
-///   outside the app), so paging and select-all don't walk the disk;
+///   or a background refresh when the app window regains focus -- the
+///   folders only change from outside the app), so paging and select-all
+///   don't walk the disk;
 /// - per-file tag reads, and whether two files hold the same bytes, reused
 ///   while the files' size and modification time are unchanged.
 #[derive(Debug, Default)]
@@ -231,6 +233,15 @@ pub struct ScanCache {
     /// listed again on every focus warns only when its count changes.
     cloud_only_warned: Mutex<HashMap<String, usize>>,
     sink: ListingSinkSlot,
+    /// Bumped by every `forget_listings`: a listing in progress can tell the
+    /// source folders may have changed under it.
+    generation: AtomicU64,
+    /// Bumped by every change to `listings`: a list built from them is
+    /// reused while it stays the same.
+    version: AtomicU64,
+    /// A background refresh runs, and whether one more was asked meanwhile.
+    refresh_running: AtomicBool,
+    refresh_again: AtomicBool,
 }
 
 type FileStamp = (u64, Option<SystemTime>);
@@ -263,6 +274,79 @@ impl ScanCache {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        self.version.fetch_add(1, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Changes with every change to the listings.
+    pub fn listings_version(&self) -> u64 {
+        self.version.load(Ordering::SeqCst)
+    }
+
+    /// Changes with every `forget_listings`.
+    pub fn listings_generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    /// Walks every listed folder again and replaces the listings that
+    /// changed, while pages keep using the old ones. True when one did.
+    /// A folder forgotten meanwhile is left to the next listing.
+    pub fn refresh_listings(&self) -> BackendResult<bool> {
+        let generation = self.listings_generation();
+        let roots = self
+            .listings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut changed = false;
+        for root in roots {
+            let fresh = self.walk_root(&root, &mut ListingProgress::silent(), 0)?;
+            if self.listings_generation() != generation {
+                return Ok(false);
+            }
+            let mut listings = self.listings.lock().unwrap_or_else(|e| e.into_inner());
+            if listings.get(&root).is_some_and(|old| *old != fresh) {
+                listings.insert(root, fresh);
+                self.version.fetch_add(1, Ordering::SeqCst);
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// `refresh_listings` on a thread of its own, calling `on_changed` when a
+    /// listing changed. One refresh at a time: asked while one runs, it runs
+    /// once more after it, so the last ask is always followed by a walk.
+    pub fn refresh_listings_in_background(
+        self: &Arc<Self>,
+        on_changed: impl Fn() + Send + 'static,
+    ) {
+        self.refresh_again.store(true, Ordering::SeqCst);
+        if self.refresh_running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let cache = Arc::clone(self);
+        std::thread::spawn(move || {
+            loop {
+                cache.refresh_again.store(false, Ordering::SeqCst);
+                match cache.refresh_listings() {
+                    Ok(true) => on_changed(),
+                    Ok(false) => {}
+                    Err(err) => logging::debug(
+                        "library-scan",
+                        format!("source folder refresh failed: {}", err.english()),
+                    ),
+                }
+                cache.refresh_running.store(false, Ordering::SeqCst);
+                if !cache.refresh_again.load(Ordering::SeqCst)
+                    || cache.refresh_running.swap(true, Ordering::SeqCst)
+                {
+                    break;
+                }
+            }
+        });
     }
 
     /// Where listings report their progress from now on. Set once; the
@@ -294,35 +378,51 @@ impl ScanCache {
             let listing = match cached {
                 Some(listing) => listing,
                 None => {
-                    let found = files.len();
-                    let listing = Arc::new(walk_audio_files(
-                        std::slice::from_ref(root),
-                        |path| {
-                            let metadata = read_file_metadata(path)?;
-                            Ok(ListedAudioFile {
-                                path: path.to_path_buf(),
-                                len: metadata.len(),
-                                modified: metadata.modified().ok(),
-                                cloud_only: is_cloud_only(&metadata),
-                            })
-                        },
-                        |listed| {
-                            progress.step(ListingStep::Listing {
-                                found: found + listed,
-                            });
-                        },
-                    )?);
-                    self.warn_cloud_only(root, &listing);
+                    let listing = self.walk_root(root, progress, files.len())?;
                     self.listings
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .insert(root.clone(), Arc::clone(&listing));
+                    self.version.fetch_add(1, Ordering::SeqCst);
                     listing
                 }
             };
             files.extend(listing.iter().cloned());
         }
         Ok(files)
+    }
+
+    /// `root`'s audio files, sorted by path; `found` files were listed
+    /// before it, for the progress. Each file's size, time and cloud flag
+    /// come with the folder's entries: on Windows reading a folder gives
+    /// them, so a network folder costs no request per file.
+    fn walk_root(
+        &self,
+        root: &str,
+        progress: &mut ListingProgress,
+        found: usize,
+    ) -> BackendResult<Arc<Vec<ListedAudioFile>>> {
+        let root = root.to_string();
+        let mut listing = walk_audio_files(
+            std::slice::from_ref(&root),
+            |entry| {
+                let metadata = entry_metadata(entry)?;
+                Ok(ListedAudioFile {
+                    path: entry.path().to_path_buf(),
+                    len: metadata.len(),
+                    modified: metadata.modified().ok(),
+                    cloud_only: is_cloud_only(&metadata),
+                })
+            },
+            |listed| {
+                progress.step(ListingStep::Listing {
+                    found: found + listed,
+                });
+            },
+        )?;
+        listing.sort_by(|a, b| a.path.cmp(&b.path));
+        self.warn_cloud_only(&root, &listing);
+        Ok(Arc::new(listing))
     }
 
     /// Says in the Event Log how many of `root`'s files are only in the
@@ -408,7 +508,7 @@ impl ScanCache {
 /// with the count so far.
 fn walk_audio_files<T>(
     source_roots: &[String],
-    mut scan: impl FnMut(&Path) -> BackendResult<T>,
+    mut scan: impl FnMut(&walkdir::DirEntry) -> BackendResult<T>,
     mut listed: impl FnMut(usize),
 ) -> BackendResult<Vec<T>> {
     let mut tracks = Vec::new();
@@ -434,7 +534,7 @@ fn walk_audio_files<T>(
                 continue;
             }
 
-            match scan(path) {
+            match scan(&entry) {
                 Ok(track) => {
                     tracks.push(track);
                     listed(tracks.len());
@@ -918,6 +1018,23 @@ fn year_of_tag_date(date: &str) -> Option<u32> {
     date.get(..4)?.parse::<u32>().ok().filter(|year| *year > 0)
 }
 
+/// A walked file's metadata: on Windows what reading its folder gave, on
+/// other systems a `stat` (a followed link's always is).
+fn entry_metadata(entry: &walkdir::DirEntry) -> BackendResult<std::fs::Metadata> {
+    entry.metadata().map_err(|err| {
+        let kind = err
+            .io_error()
+            .map_or(std::io::ErrorKind::Other, std::io::Error::kind);
+        BackendError::Io(std::io::Error::new(
+            kind,
+            format!(
+                "failed to read file metadata for {}: {err}",
+                entry.path().display()
+            ),
+        ))
+    })
+}
+
 fn read_file_metadata(path: &Path) -> BackendResult<std::fs::Metadata> {
     std::fs::metadata(path).map_err(|err| {
         BackendError::Io(std::io::Error::new(
@@ -1222,11 +1339,12 @@ mod tests {
         let roots = [dir.path().to_string_lossy().to_string()];
         let found = walk_audio_files(
             &roots,
-            |path| {
+            |entry| {
+                let path = entry.path();
                 if path.ends_with("a.mp3") {
                     fs::remove_file(path).unwrap();
                 }
-                read_file_metadata(path).map(|_| path.to_path_buf())
+                entry_metadata(entry).map(|_| path.to_path_buf())
             },
             |_| {},
         )
@@ -1444,6 +1562,35 @@ mod tests {
         let changed = scan_audio_files_cached(&roots, &cache).unwrap();
         assert_eq!(kind(&changed), Some(WavFormatIssue::ExtensibleOther));
         assert_eq!(changed.len(), 2);
+    }
+
+    #[test]
+    fn a_refresh_replaces_only_listings_that_changed() {
+        let dir = tempdir().unwrap();
+        let roots = [dir.path().to_string_lossy().to_string()];
+        fs::write(dir.path().join("a.wav"), make_minimal_wav()).unwrap();
+        let cache = Arc::new(ScanCache::default());
+        let listed = |cache: &ScanCache| {
+            cache
+                .list_audio_files(&roots, &mut ListingProgress::silent())
+                .unwrap()
+                .len()
+        };
+        assert_eq!(listed(&cache), 1);
+        assert!(!cache.refresh_listings().unwrap());
+
+        fs::write(dir.path().join("b.wav"), make_minimal_wav()).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        cache.refresh_listings_in_background(move || tx.send(()).unwrap());
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the new file changes the listing");
+        assert_eq!(listed(&cache), 2);
+        assert!(!cache.refresh_listings().unwrap());
+
+        // A forgotten folder isn't listed again by a refresh.
+        cache.forget_listings();
+        assert!(!cache.refresh_listings().unwrap());
+        assert!(cache.listings.lock().unwrap().is_empty());
     }
 
     #[test]

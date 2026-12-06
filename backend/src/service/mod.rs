@@ -317,11 +317,23 @@ pub struct BackendService {
     /// pages, sources and selections that ask at the same time share one
     /// build (see `compute_all_library_tracks`).
     pub(crate) library_builds: Arc<LibraryBuilds>,
+    /// The last library lists built, reused while neither the `tracks`
+    /// table nor the folder listings changed (`compute_all_library_tracks`).
+    pub(crate) library_built:
+        Arc<std::sync::Mutex<std::collections::HashMap<LibraryKey, KeptLibrary>>>,
 }
 
 /// A built library list's key: its sorted source folders and libraries.
-pub(crate) type LibraryBuilds =
-    shared_builds::SharedBuilds<(Vec<String>, ExternalLibraries), Arc<Vec<crate::models::Track>>>;
+pub(crate) type LibraryKey = (Vec<String>, ExternalLibraries);
+pub(crate) type LibraryBuilds = shared_builds::SharedBuilds<LibraryKey, Arc<library::BuiltLibrary>>;
+
+/// A built library list and what it was built from: the `tracks` table's
+/// revision and the folder listings' version.
+#[derive(Debug)]
+pub(crate) struct KeptLibrary {
+    pub(crate) built_from: (i64, u64),
+    pub(crate) built: Arc<library::BuiltLibrary>,
+}
 
 impl BackendService {
     pub fn new(data_dir: impl AsRef<std::path::Path>) -> BackendResult<Self> {
@@ -344,6 +356,7 @@ impl BackendService {
             data_migration_running: Arc::new(AtomicBool::new(false)),
             library_scan_cache: Arc::new(ScanCache::default()),
             library_builds: Arc::default(),
+            library_built: Arc::default(),
         };
         // Deliberately NOT called here (see `usb::staging::init_cache_root`'s
         // doc comment): `BackendService::new`/`BackendCommands::new` are the

@@ -72,6 +72,43 @@ macro_rules! impl_list_track {
 impl_list_track!(Track);
 impl_list_track!(UsbTrack);
 
+/// A list of references sorts and searches as the tracks do.
+impl<T: ListTrack> ListTrack for &T {
+    fn id(&self) -> &str {
+        (*self).id()
+    }
+    fn title(&self) -> &str {
+        (*self).title()
+    }
+    fn artist(&self) -> &str {
+        (*self).artist()
+    }
+    fn album(&self) -> Option<&str> {
+        (*self).album()
+    }
+    fn year(&self) -> Option<u32> {
+        (*self).year()
+    }
+    fn genre(&self) -> Option<&str> {
+        (*self).genre()
+    }
+    fn format_ext(&self) -> Option<&str> {
+        (*self).format_ext()
+    }
+    fn bpm(&self) -> Option<f64> {
+        (*self).bpm()
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        (*self).duration_ms()
+    }
+    fn key(&self) -> Option<&str> {
+        (*self).key()
+    }
+    fn file_size_bytes(&self) -> Option<i64> {
+        (*self).file_size_bytes()
+    }
+}
+
 /// Track count and summed file size of a whole list, taken before the search
 /// filter: what an export of it copies, shown in the list's heading. Tracks
 /// without a known size add nothing.
@@ -175,21 +212,31 @@ impl TrackQuery {
     }
 
     pub(crate) fn matches<T: ListTrack>(&self, track: &T) -> bool {
-        if self.lowered.is_empty() {
-            return true;
-        }
+        self.lowered.is_empty() || self.matches_text(&Self::search_text(track))
+    }
+
+    /// The text a search looks in: the searched fields, lowercased, one per
+    /// line. A list kept between searches keeps it with each track.
+    pub(crate) fn search_text<T: ListTrack>(track: &T) -> String {
         let year = track.year().map(|y| y.to_string()).unwrap_or_default();
-        let fields = [
+        [
             track.title(),
             track.artist(),
             track.album().unwrap_or_default(),
             track.genre().unwrap_or_default(),
             &year,
         ]
-        .map(str::to_lowercase);
+        .map(str::to_lowercase)
+        .join("\n")
+    }
+
+    /// Whether every word of the search is in one of the fields of
+    /// `search_text`. A word never holds a line break, so one found in the
+    /// whole text lies inside a single field.
+    pub(crate) fn matches_text(&self, text: &str) -> bool {
         self.lowered
             .split_whitespace()
-            .all(|word| fields.iter().any(|field| field.contains(word)))
+            .all(|word| text.contains(word))
     }
 
     pub(crate) fn retain<T: ListTrack>(&self, items: &mut Vec<T>) {
@@ -232,22 +279,11 @@ impl SortColumn {
     /// `artist` is tie-broken by title, and keys follow the Camelot wheel with
     /// unknown keys last.
     fn compare<T: ListTrack>(self, a: &T, b: &T) -> Ordering {
-        let ci = |value: &str| value.to_lowercase();
         match self {
-            Self::Title => ci(a.title()).cmp(&ci(b.title())),
-            Self::Artist => ci(a.artist())
-                .cmp(&ci(b.artist()))
-                .then_with(|| ci(a.title()).cmp(&ci(b.title()))),
-            Self::Album => {
-                ci(a.album().unwrap_or_default()).cmp(&ci(b.album().unwrap_or_default()))
-            }
-            Self::Genre => {
-                ci(a.genre().unwrap_or_default()).cmp(&ci(b.genre().unwrap_or_default()))
+            Self::Title | Self::Artist | Self::Album | Self::Genre | Self::Format => {
+                self.text_key(a).cmp(&self.text_key(b))
             }
             Self::Year => a.year().unwrap_or(0).cmp(&b.year().unwrap_or(0)),
-            Self::Format => {
-                ci(a.format_ext().unwrap_or_default()).cmp(&ci(b.format_ext().unwrap_or_default()))
-            }
             Self::Bpm => a
                 .bpm()
                 .unwrap_or(0.0)
@@ -259,6 +295,29 @@ impl SortColumn {
                 .cmp(&b.duration_ms().unwrap_or(0)),
             Self::Key => key_notation::compare_keys(a.key(), b.key()),
         }
+    }
+}
+
+impl SortColumn {
+    fn is_text(self) -> bool {
+        matches!(
+            self,
+            Self::Title | Self::Artist | Self::Album | Self::Genre | Self::Format
+        )
+    }
+
+    /// A text column's key, lowercased once per track rather than on every
+    /// comparison: the same order as `compare`. None for the other columns.
+    fn text_key<T: ListTrack>(self, track: &T) -> Option<(String, String)> {
+        let ci = |value: Option<&str>| value.unwrap_or_default().to_lowercase();
+        Some(match self {
+            Self::Title => (ci(Some(track.title())), String::new()),
+            Self::Artist => (ci(Some(track.artist())), ci(Some(track.title()))),
+            Self::Album => (ci(track.album()), String::new()),
+            Self::Genre => (ci(track.genre()), String::new()),
+            Self::Format => (ci(track.format_ext()), String::new()),
+            Self::Year | Self::Bpm | Self::DurationMs | Self::Key => return None,
+        })
     }
 }
 
@@ -294,6 +353,15 @@ impl<'a> TrackSort<'a> {
             return;
         };
         let desc = self.dir == "desc";
+        if column.is_text() {
+            // Stable, as `sort_by`.
+            if desc {
+                items.sort_by_cached_key(|track| std::cmp::Reverse(column.text_key(track)));
+            } else {
+                items.sort_by_cached_key(|track| column.text_key(track));
+            }
+            return;
+        }
         items.sort_by(|a, b| {
             let ord = column.compare(a, b);
             if desc { ord.reverse() } else { ord }

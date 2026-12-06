@@ -746,12 +746,16 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Files dropped into a source folder while the app was in the
-        // background show up on the next library load.
+        // background: the folders are walked again behind the scenes, and the
+        // library reloads when they changed. Nothing waits for the walk.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event
                 && let Some(commands) = window.try_state::<BackendCommands>()
             {
-                commands.forget_source_folder_listings();
+                let app = window.app_handle().clone();
+                commands.refresh_source_folder_listings(move || {
+                    let _ = app.emit("library:listing-changed", ());
+                });
             }
         })
         .setup(|app| {

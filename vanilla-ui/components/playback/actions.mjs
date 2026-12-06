@@ -492,11 +492,12 @@ export function handlePlaybackEvent(ctx, payload) {
 export async function unregisterBackendJobEvents(ctx) {
   const { state } = ctx;
   const unlistenFns = [state.unlistenJobEvent, state.unlistenJobsBlocked, state.unlistenPlaybackEvent,
-    state.unlistenBackendLogEvent].filter((fn) => typeof fn === "function");
+    state.unlistenBackendLogEvent, state.unlistenListingChanged].filter((fn) => typeof fn === "function");
   state.unlistenJobEvent = null;
   state.unlistenJobsBlocked = null;
   state.unlistenPlaybackEvent = null;
   state.unlistenBackendLogEvent = null;
+  state.unlistenListingChanged = null;
   for (const fn of unlistenFns) {
     try {
       await Promise.resolve(fn());
@@ -540,6 +541,18 @@ export async function registerBackendJobEvents(ctx) {
   });
   if (typeof unlistenBackendLog === "function") {
     state.unlistenBackendLogEvent = unlistenBackendLog;
+  }
+
+  // The source folders changed outside the app (seen by the backend's
+  // refresh when the window regains focus): the library list and the
+  // folder chips are read again. The startup reads them itself.
+  const unlistenListingChanged = await listen("library:listing-changed", () => {
+    if (state.startupPhase) return;
+    ctx.libraryTracksCtl.load().catch((err) => console.error(err));
+    ctx.refreshLibrarySources();
+  });
+  if (typeof unlistenListingChanged === "function") {
+    state.unlistenListingChanged = unlistenListingChanged;
   }
 }
 
