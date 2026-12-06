@@ -432,6 +432,13 @@ export function createTrackListController(config = {}) {
   // Re-fetch from the top with the current scope/query/sort (search or sort change).
   ctl.reload = () => loadFresh({});
 
+  // Show the list as loading before its load is asked for (the library while
+  // the startup reads the source folders); the load that follows ends it.
+  ctl.showLoading = () => {
+    freshLoadMode = "page";
+    updateLoadingIndicator({ immediate: true });
+  };
+
   // Rebuild the rendered rows without a fetch -- the loaded tracks changed in
   // place (a row-click re-hydrate, a cross-view analysis patch) and the
   // in-place row patch couldn't find its DOM node.

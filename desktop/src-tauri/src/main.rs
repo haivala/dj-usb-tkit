@@ -820,9 +820,10 @@ fn main() {
                 &backend::i18n::tr::system_data_folder(data_dir.display()),
             );
             // The source folders the covers come from, before the window asks for one. A USB
-            // gets in when it's validated.
-            if let Some(sources) = commands.get_library_sources().data {
-                backend::tauri_commands::library::allow_library_sources_asset_scope(app.handle(), &sources);
+            // gets in when it's validated. Only their paths: listing them walks every folder
+            // and reads new files' tags, which comes after the window shows, as a job.
+            if let Some(folders) = commands.source_folder_paths().data {
+                backend::tauri_commands::library::allow_asset_scope(app.handle(), &folders);
             }
             emit_backend_log(
                 &app_handle,

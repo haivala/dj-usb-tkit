@@ -485,6 +485,12 @@ test("the window shows before the source folders are read", async ({ page }) => 
   await expect.poll(() => called("get_library_sources")).toBe(true);
   expect(await called("show_window")).toBe(true);
   await expect(page.locator("#sourceChipsContainer .source-chip")).toHaveCount(0);
+  // The app's playlists don't wait for the folders.
+  expect(await called("list_playlists")).toBe(true);
+  // Meanwhile the library shows as loading, not empty, and the Analyze
+  // button keeps its own label until the sources bring theirs.
+  await expect(page.locator("#libraryTableBody")).toHaveAttribute("data-loading", "page");
+  await expect(page.locator("#analyzeLibraryBtn")).toHaveText("Analyze Library");
 
   await page.waitForFunction(() => window.__hasJobListener?.());
   const job = { jobId: "listing-1", jobType: "listing", stage: "list_source_folders" };
@@ -503,6 +509,19 @@ test("the window shows before the source folders are read", async ({ page }) => 
     window.__finishReadingSources();
   }, job);
   await expect(page.locator("#sourceChipsContainer .source-chip")).toHaveCount(1);
+
+  // A listing's end doesn't read the sources again: that read is a listing
+  // of its own, and its end would read them again, endlessly.
+  const sourceReads = () => page.evaluate(() => window.__calls.filter((c) => c.command === "get_library_sources").length);
+  const readsBefore = await sourceReads();
+  await page.evaluate((j) => {
+    const next = { ...j, jobId: "listing-2" };
+    window.__emitJobEvent({ ...next, event: "job.started", percent: 0, message: "Reading source folders" });
+    window.__emitJobEvent({ ...next, event: "job.completed", percent: 100, message: "Source folders read" });
+  }, job);
+  await expect(page.locator("#progressText")).toHaveText("Source folders read");
+  await page.waitForTimeout(300);
+  expect(await sourceReads()).toBe(readsBefore);
 });
 
 test("tooltips show after a hover delay and on keyboard focus, a click, Escape and leaving hide them, and they stay inside the window", async ({ page }) => {

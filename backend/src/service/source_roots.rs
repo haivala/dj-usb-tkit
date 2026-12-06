@@ -319,6 +319,12 @@ pub(crate) fn has_core_analysis(track: &impl CoreAnalysisFields) -> bool {
 }
 
 impl BackendService {
+    /// The library's source folders as saved, without reading any of them:
+    /// what the app needs before its window shows.
+    pub fn source_folder_paths(&self) -> BackendResult<Vec<String>> {
+        Ok(LibrarySources::load(&*self.db.connect()?)?.roots)
+    }
+
     pub fn get_library_sources(&self) -> BackendResult<LibrarySourcesData> {
         let conn = self.db.connect()?;
         let mut sources = LibrarySources::load(&conn)?;

@@ -37,6 +37,7 @@ mod playlist_tree;
 mod playlists;
 mod rekordbox_resources;
 mod settings;
+mod shared_builds;
 mod source_roots;
 #[cfg(test)]
 mod tests;
@@ -199,7 +200,7 @@ fn trimmed_string(value: Option<&str>) -> Option<String> {
 
 /// Which imported desktop libraries the library view includes alongside its
 /// source folders (the rekordbox `master.db` and Mixxx chips).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct ExternalLibraries {
     pub rekordbox_db: bool,
     pub mixxx_db: bool,
@@ -312,7 +313,15 @@ pub struct BackendService {
     /// `browse_source_files` (which lists the folders on every page),
     /// select-all and analysis. Shared across `.clone()`s of the service.
     pub(crate) library_scan_cache: Arc<ScanCache>,
+    /// The library lists being built, by source folders and libraries: the
+    /// pages, sources and selections that ask at the same time share one
+    /// build (see `compute_all_library_tracks`).
+    pub(crate) library_builds: Arc<LibraryBuilds>,
 }
+
+/// A built library list's key: its sorted source folders and libraries.
+pub(crate) type LibraryBuilds =
+    shared_builds::SharedBuilds<(Vec<String>, ExternalLibraries), Arc<Vec<crate::models::Track>>>;
 
 impl BackendService {
     pub fn new(data_dir: impl AsRef<std::path::Path>) -> BackendResult<Self> {
@@ -334,6 +343,7 @@ impl BackendService {
             usb_history_page_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             data_migration_running: Arc::new(AtomicBool::new(false)),
             library_scan_cache: Arc::new(ScanCache::default()),
+            library_builds: Arc::default(),
         };
         // Deliberately NOT called here (see `usb::staging::init_cache_root`'s
         // doc comment): `BackendService::new`/`BackendCommands::new` are the

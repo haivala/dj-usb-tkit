@@ -248,6 +248,13 @@ struct CachedScan {
     track: ScannedTrack,
 }
 
+impl CachedScan {
+    /// Whether this read is still `file`'s: same size and modification time.
+    fn is_for(&self, file: &ListedAudioFile) -> bool {
+        self.len == file.len && self.modified == file.modified
+    }
+}
+
 impl ScanCache {
     /// The next listing walks the folders again. Tag reads are kept: they're
     /// checked against each file's size and modification time.
@@ -337,6 +344,18 @@ impl ScanCache {
         }
     }
 
+    /// Whether `scan` answers `file` without opening it: a cloud-only file,
+    /// or one read before with the same size and modification time.
+    pub fn is_scanned(&self, file: &ListedAudioFile) -> bool {
+        file.cloud_only
+            || self
+                .entries
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&file.path)
+                .is_some_and(|hit| hit.is_for(file))
+    }
+
     /// `scan_audio_file`, but a file whose size and modification time match
     /// its last read isn't opened again, and a cloud-only one is never
     /// opened: its row comes from its path ([`track_from_path`]).
@@ -346,8 +365,7 @@ impl ScanCache {
         }
         let lock = || self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(hit) = lock().get(&file.path)
-            && hit.len == file.len
-            && hit.modified == file.modified
+            && hit.is_for(file)
         {
             return Ok(hit.track.clone());
         }
@@ -1388,8 +1406,19 @@ mod tests {
                 .map(|file| cache.scan(file))
                 .collect::<BackendResult<Vec<_>>>()
         };
+        let is_scanned = |cache: &ScanCache| {
+            cache.forget_listings();
+            cache
+                .list_audio_files(&roots, &mut ListingProgress::silent())
+                .unwrap()
+                .iter()
+                .map(|file| cache.is_scanned(file))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(is_scanned(&cache), [false]);
         let first = scan_audio_files_cached(&roots, &cache).unwrap();
         assert_eq!(kind(&first), Some(WavFormatIssue::ExtensiblePcm));
+        assert_eq!(is_scanned(&cache), [true]);
 
         // Same size and modification time: the cached result, file not reread.
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
@@ -1410,6 +1439,7 @@ mod tests {
             .unwrap()
             .set_modified(modified + std::time::Duration::from_secs(5))
             .unwrap();
+        assert_eq!(is_scanned(&cache), [false]);
         fs::write(dir.path().join("b.wav"), make_minimal_wav()).unwrap();
         let changed = scan_audio_files_cached(&roots, &cache).unwrap();
         assert_eq!(kind(&changed), Some(WavFormatIssue::ExtensibleOther));

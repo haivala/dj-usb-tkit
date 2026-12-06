@@ -158,6 +158,10 @@ impl BackendCommands {
         wrap(self.service.browse_source_files(req))
     }
 
+    pub fn source_folder_paths(&self) -> ApiResponse<Vec<String>> {
+        wrap(self.service.source_folder_paths())
+    }
+
     pub fn get_library_sources(&self) -> ApiResponse<LibrarySourcesData> {
         wrap(self.service.get_library_sources())
     }

@@ -96,7 +96,9 @@ export function updateUsbEmptyState(ctx) {
 
 export function updateAnalyzeLibraryButtonLabel(ctx) {
   const { state, el } = ctx;
-  el.analyzeLibraryBtn.textContent = state.librarySources.analyzeButtonLabel;
+  // Empty until the backend's sources arrive: the page's own label stays.
+  const label = state.librarySources.analyzeButtonLabel;
+  if (label) el.analyzeLibraryBtn.textContent = label;
 }
 
 export function closeSettingsDrawer(ctx) {

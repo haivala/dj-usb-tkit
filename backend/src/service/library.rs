@@ -835,7 +835,24 @@ impl BackendService {
         if source_roots.is_empty() && !libraries.any() {
             return Ok(Vec::new());
         }
+        // The window's pages load at once, each wanting the whole list: they
+        // share one build.
+        let built = self
+            .library_builds
+            .run((source_roots.clone(), libraries), || {
+                self.build_library_tracks(conn, &source_roots, libraries)
+                    .map(Arc::new)
+            })?;
+        Ok(Arc::unwrap_or_clone(built))
+    }
 
+    /// `compute_all_library_tracks`' build, for sorted, deduplicated roots.
+    fn build_library_tracks(
+        &self,
+        conn: &rusqlite::Connection,
+        source_roots: &[String],
+        libraries: ExternalLibraries,
+    ) -> BackendResult<Vec<Track>> {
         // Walking the folders and reading new files' tags is the slow part:
         // shown as a job when it takes a while.
         let mut progress = self.library_scan_cache.progress();
@@ -843,7 +860,7 @@ impl BackendService {
             Vec::new()
         } else {
             self.library_scan_cache
-                .list_audio_files(&source_roots, &mut progress)?
+                .list_audio_files(source_roots, &mut progress)?
         };
         let listed = listed
             .into_iter()
@@ -936,22 +953,27 @@ impl BackendService {
                 items.push((*existing).clone());
                 continue;
             }
-            progress.step(ListingStep::ReadingTags {
-                done: tags_read,
-                total: not_indexed,
-            });
+            let done = tags_read;
             tags_read += 1;
+            // Progress counts only files actually opened: a listing that
+            // reads nothing new never shows a job, however long it takes.
+            let mut compared = false;
             let is_copy = !file.cloud_only
                 && indexed_files_by_size.get(&file.len).is_some_and(|kept| {
                     kept.iter().any(|kept| {
                         kept.path != file.path
-                            && self.library_scan_cache.same_bytes(
-                                file,
-                                kept,
-                                track_matching::same_file_bytes,
-                            )
+                            && self.library_scan_cache.same_bytes(file, kept, |a, b| {
+                                compared = true;
+                                track_matching::same_file_bytes(a, b)
+                            })
                     })
                 });
+            if compared || !(is_copy || self.library_scan_cache.is_scanned(file)) {
+                progress.step(ListingStep::ReadingTags {
+                    done,
+                    total: not_indexed,
+                });
+            }
             if is_copy {
                 continue;
             }

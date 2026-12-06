@@ -218,14 +218,18 @@ export function runDeferredInitialLoad(ctx) {
       failed: t("ui-startup-progress-failed")
     };
     ctx.withProgress(texts, async (progress) => {
+      // The app's playlists first: they're quick, and the sidebar shouldn't
+      // wait for the source folders.
+      ctx.libraryTracksCtl.showLoading();
+      progress(10, t("ui-common-loading-playlists"));
+      await ctx.loadPlaylists();
       // The library's folders and their switches: they draw the chips and let
       // the folders into the asset scope. Reading the folders walks them and
       // reads the tags of files not in the library yet, which takes a while
       // on a slow disk or a first start: the backend then shows it as a
       // `listing` job.
+      progress(35, t("ui-startup-progress"));
       await ctx.refreshLibrarySources();
-      progress(35, t("ui-common-loading-playlists"));
-      await ctx.loadPlaylists();
       progress(70, t("ui-common-loading-tracks"));
       await ctx.resetAndLoadLibraryTracks("");
 

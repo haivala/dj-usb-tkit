@@ -363,8 +363,10 @@ export function handleJobEvent(ctx, payload) {
         ctx.refreshExportPlaylistsPage().catch((err) => console.error(err));
       }
     }
-    // A folder may now be fully analyzed.
-    refreshLibrarySources();
+    // A folder may now be fully analyzed. Not after a listing: it analyzes
+    // nothing, and the refresh lists the folders again -- a slow listing is
+    // a job of its own, whose end would refresh again, endlessly.
+    if (jobType !== "listing") refreshLibrarySources();
     finishJob(ctx, jobId, jobType, ownsProgressBar, 350);
     return;
   }
