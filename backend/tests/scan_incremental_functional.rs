@@ -144,6 +144,43 @@ fn library_search_sees_track_edits_and_new_files() {
     assert_eq!(search("neurofunk").len(), 2);
 }
 
+// A listed file's tags are kept for the next start until a library scan
+// takes the file in: from then on its library row holds them.
+#[test]
+fn library_scan_drops_the_saved_tags_of_files_it_takes_in() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    let data = root.path().join("data");
+    let backend = BackendCommands::new(&data).expect("create backend");
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    fs::write(media.join("Artist - New.mp3"), b"audio-a").expect("write new file");
+    backend.forget_source_folder_listings();
+    let listed = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            limit: 10,
+            ..Default::default()
+        })
+        .data
+        .expect("browse");
+    assert_eq!(listed.total, 1);
+    let saved_reads = || -> i64 {
+        rusqlite::Connection::open(data.join("library_tag_cache.sqlite"))
+            .expect("tag cache")
+            .query_row("SELECT COUNT(*) FROM file_tags", [], |row| row.get(0))
+            .expect("count")
+    };
+    assert_eq!(saved_reads(), 1);
+
+    scan(&backend, &media);
+    assert_eq!(saved_reads(), 0);
+}
+
 // The scan's analysis picks what the library shows as unanalyzed. A file
 // the scan hasn't indexed is listed by its path but has no track to analyze:
 // it's skipped.

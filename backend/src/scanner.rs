@@ -336,6 +336,32 @@ impl ScanCache {
         }
     }
 
+    /// Drops the tag reads of `paths`, here and in the saved ones: a library
+    /// scan took these files in, and their library rows hold the tags now.
+    pub fn forget_reads<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
+        self.load_saved_reads();
+        let paths = paths.into_iter().collect::<HashSet<_>>();
+        if paths.is_empty() {
+            return;
+        }
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|path, _| !paths.contains(path.as_path()));
+        self.unsaved_reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|path| !paths.contains(path.as_path()));
+        if let Some(store) = &self.tag_store
+            && let Err(err) = store.forget(&paths)
+        {
+            logging::debug(
+                "library-scan",
+                format!("saved tag reads could not be dropped: {err}"),
+            );
+        }
+    }
+
     /// The next listing walks the folders again. Tag reads are kept: they're
     /// checked against each file's size and modification time.
     pub fn forget_listings(&self) {
@@ -584,9 +610,9 @@ impl ScanCache {
 const TAG_STORE_FILE: &str = "library_tag_cache.sqlite";
 
 /// A file of saved tag reads (`ScanCache::with_saved_reads`): each file's
-/// `ScannedTrack` with the size and modification time it was read at. It is
-/// emptied when the app's version changes, as a new version may read tags
-/// differently.
+/// `ScannedTrack` with the size and modification time it was read at. A
+/// library scan reads the tags of these files again and drops them here
+/// (`ScanCache::forget_reads`), as it does for files already in the library.
 #[derive(Debug)]
 struct TagStore {
     conn: Mutex<rusqlite::Connection>,
@@ -637,7 +663,6 @@ fn system_time_ns(time: SystemTime) -> Option<i64> {
 
 impl TagStore {
     fn open(path: &Path) -> rusqlite::Result<Self> {
-        use rusqlite::OptionalExtension;
         let conn = rusqlite::Connection::open(path)?;
         conn.execute_batch(
             r#"
@@ -650,26 +675,8 @@ impl TagStore {
               modified_ns INTEGER,
               tags TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS store_info (
-              key TEXT PRIMARY KEY,
-              value TEXT NOT NULL
-            );
             "#,
         )?;
-        let version: Option<String> = conn
-            .query_row(
-                "SELECT value FROM store_info WHERE key = 'app_version'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if version.as_deref() != Some(env!("CARGO_PKG_VERSION")) {
-            conn.execute("DELETE FROM file_tags", [])?;
-            conn.execute(
-                "INSERT OR REPLACE INTO store_info (key, value) VALUES ('app_version', ?1)",
-                [env!("CARGO_PKG_VERSION")],
-            )?;
-        }
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -707,6 +714,18 @@ impl TagStore {
             ));
         }
         Ok(saved)
+    }
+
+    fn forget(&self, paths: &HashSet<&Path>) -> rusqlite::Result<()> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare("DELETE FROM file_tags WHERE path = ?1")?;
+            for path in paths.iter().filter_map(|path| path.to_str()) {
+                stmt.execute([path])?;
+            }
+        }
+        tx.commit()
     }
 
     fn save(&self, rows: &[TagStoreRow]) -> rusqlite::Result<()> {
@@ -1833,22 +1852,22 @@ mod tests {
         assert!(!changed_run.is_scanned(&listed(&changed_run)[0]));
         drop(changed_run);
 
-        // Another app version reads every file again.
-        let conn = rusqlite::Connection::open(data.path().join(TAG_STORE_FILE)).unwrap();
-        conn.execute(
-            "UPDATE store_info SET value = '0.0.0' WHERE key = 'app_version'",
-            [],
-        )
-        .unwrap();
-        drop(conn);
+        // A file a library scan took in is read from its library row: its
+        // saved read is dropped, for this run and the next.
         fs::File::options()
             .write(true)
             .open(&path)
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        let updated_app = ScanCache::with_saved_reads(data.path());
-        assert!(!updated_app.is_scanned(&listed(&updated_app)[0]));
+        let scanning_run = ScanCache::with_saved_reads(data.path());
+        let file = listed(&scanning_run).remove(0);
+        assert!(scanning_run.is_scanned(&file));
+        scanning_run.forget_reads([path.as_path()]);
+        assert!(!scanning_run.is_scanned(&file));
+        drop(scanning_run);
+        let after_scan = ScanCache::with_saved_reads(data.path());
+        assert!(!after_scan.is_scanned(&listed(&after_scan)[0]));
     }
 
     #[test]

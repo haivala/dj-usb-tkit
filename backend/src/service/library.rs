@@ -818,6 +818,10 @@ impl BackendService {
         }
 
         tx.commit()?;
+        // The files are in the library now: their rows hold the tags, and
+        // the tags saved for them as listed files are not needed.
+        self.library_scan_cache
+            .forget_reads(scanned.iter().map(|item| Path::new(&item.path)));
 
         Ok(ScanLibraryData {
             job_id: Uuid::now_v7().to_string(),
