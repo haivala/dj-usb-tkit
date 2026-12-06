@@ -394,7 +394,8 @@ impl BackendService {
         } else {
             self.compute_all_library_tracks(conn, &present, ExternalLibraries::default())?
         };
-        let tracks = &built.tracks;
+        let analyzed =
+            folders_fully_analyzed(&sources.roots, built.tracks.iter().map(|track| &**track));
         let parents = source_root_parents(&sources.roots);
         let folders = source_tree_order(&parents)
             .into_iter()
@@ -410,7 +411,7 @@ impl BackendService {
                     parent,
                     enabled: sources.is_enabled(root),
                     missing,
-                    fully_analyzed: !missing && folder_fully_analyzed(root, tracks),
+                    fully_analyzed: !missing && analyzed[index],
                 }
             })
             .collect();
@@ -425,7 +426,8 @@ impl BackendService {
         // imported has its core analysis, switched on or not.
         let library_fully_analyzed = |libraries: ExternalLibraries| -> BackendResult<bool> {
             let built = self.compute_all_library_tracks(conn, &[], libraries)?;
-            Ok(!built.tracks.is_empty() && built.tracks.iter().all(has_core_analysis))
+            Ok(!built.tracks.is_empty()
+                && built.tracks.iter().all(|track| has_core_analysis(&**track)))
         };
         let rekordbox_db_fully_analyzed = rekordbox_switchable
             && library_fully_analyzed(ExternalLibraries::from_flags(true, false))?;
@@ -830,12 +832,33 @@ pub(crate) fn delete_unreferenced_tracks(
 /// Whether every one of `tracks` under `root` has its core analysis, and
 /// there is at least one. Callers pass the full, unfiltered track set so a
 /// folder's status never depends on a search query.
-pub(super) fn folder_fully_analyzed(root: &str, tracks: &[Track]) -> bool {
-    let mut under_root = tracks
+/// Whether each of `roots` is fully analyzed: it shows tracks and every one
+/// has its core analysis. One pass over the tracks, each path's key made
+/// once, as a library holds tens of thousands of tracks and many folders.
+pub(super) fn folders_fully_analyzed<'a>(
+    roots: &[String],
+    tracks: impl IntoIterator<Item = &'a Track>,
+) -> Vec<bool> {
+    let root_keys = roots
         .iter()
-        .filter(|track| browse_path_matches_root(&track.file_path, root))
-        .peekable();
-    under_root.peek().is_some() && under_root.all(has_core_analysis)
+        .map(|root| browse_root_key(root))
+        .collect::<Vec<_>>();
+    // Per root: (shows a track, every track shown is analyzed).
+    let mut status = vec![(false, true); roots.len()];
+    for track in tracks {
+        let key = browse_path_key(&track.file_path);
+        let analyzed = has_core_analysis(track);
+        for (root_key, (shown, all_analyzed)) in root_keys.iter().zip(status.iter_mut()) {
+            if path_key_under_root(&key, root_key) {
+                *shown = true;
+                *all_analyzed &= analyzed;
+            }
+        }
+    }
+    status
+        .into_iter()
+        .map(|(shown, all_analyzed)| shown && all_analyzed)
+        .collect()
 }
 
 pub(super) fn source_root_keys_equal(left: &str, right: &str) -> bool {

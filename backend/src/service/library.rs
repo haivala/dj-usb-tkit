@@ -399,35 +399,167 @@ pub(crate) fn merge_track_into(
 }
 
 pub(crate) fn browse_path_matches_root(file_path: &str, root: &str) -> bool {
-    let file_key = browse_path_key(file_path);
-    let root_key = browse_path_key(root).trim_end_matches('/').to_string();
-    !root_key.is_empty() && (file_key == root_key || file_key.starts_with(&format!("{root_key}/")))
+    path_key_under_root(&browse_path_key(file_path), &browse_root_key(root))
+}
+
+/// A source folder's key for `path_key_under_root`.
+pub(super) fn browse_root_key(root: &str) -> String {
+    browse_path_key(root).trim_end_matches('/').to_string()
+}
+
+/// Whether a path's key (`browse_path_key`) is the root's or lies under it.
+pub(super) fn path_key_under_root(file_key: &str, root_key: &str) -> bool {
+    !root_key.is_empty()
+        && file_key
+            .strip_prefix(root_key)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// The library as built for a set of source folders and libraries, with each
 /// track's search text (`TrackQuery::search_text`), kept between searches.
+/// It also records where each row came from, so a change to library tracks
+/// alone rebuilds it without going through the listed files again.
 #[derive(Debug, Default)]
 pub(crate) struct BuiltLibrary {
-    pub(crate) tracks: Vec<Track>,
-    search_texts: Vec<String>,
+    pub(crate) tracks: Vec<Arc<Track>>,
+    search_texts: Vec<Arc<str>>,
+    /// Each row's library rowid; None for a listed file's row.
+    rowids: Vec<Option<i64>>,
+    /// The folder listings' version and the library rows shown
+    /// (`LibraryRows::signature`) this was built from.
+    listings_version: u64,
+    rows_signature: u64,
 }
 
 impl BuiltLibrary {
-    fn new(tracks: Vec<Track>) -> Self {
-        let search_texts = tracks.iter().map(TrackQuery::search_text).collect();
-        Self {
-            tracks,
-            search_texts,
-        }
-    }
-
     /// The tracks a search finds, in the list's order.
     pub(crate) fn matching<'a>(&'a self, query: &'a TrackQuery) -> impl Iterator<Item = &'a Track> {
         self.tracks
             .iter()
             .zip(&self.search_texts)
             .filter(move |(_, text)| query.as_str().is_empty() || query.matches_text(text))
-            .map(|(track, _)| track)
+            .map(|(track, _)| &**track)
+    }
+
+    fn push(&mut self, rowid: Option<i64>, track: Arc<Track>, search_text: Arc<str>) {
+        self.tracks.push(track);
+        self.search_texts.push(search_text);
+        self.rowids.push(rowid);
+    }
+
+    /// The same list with its library rows read again (taken from `rows`,
+    /// by rowid) and its listed files' rows as they were. None, taking
+    /// nothing, when one of its rows is missing.
+    fn with_library_rows(&self, rows: &mut HashMap<i64, Track>) -> Option<Self> {
+        if !self
+            .rowids
+            .iter()
+            .flatten()
+            .all(|rowid| rows.contains_key(rowid))
+        {
+            return None;
+        }
+        let mut built = Self {
+            listings_version: self.listings_version,
+            rows_signature: self.rows_signature,
+            ..Self::default()
+        };
+        for ((track, text), rowid) in self.tracks.iter().zip(&self.search_texts).zip(&self.rowids) {
+            match rowid {
+                Some(rowid) => {
+                    let track = rows.remove(rowid)?;
+                    let text = TrackQuery::search_text(&track).into();
+                    built.push(Some(*rowid), Arc::new(track), text);
+                }
+                None => built.push(None, Arc::clone(track), Arc::clone(text)),
+            }
+        }
+        Some(built)
+    }
+}
+
+/// The library rows a list shows: their rowids and a signature of which rows
+/// at which paths, unchanged while no row is added, removed or moved.
+struct LibraryRows {
+    rowids: Vec<i64>,
+    signature: u64,
+}
+
+/// The library rows of `rowids`, by rowid.
+fn read_library_rows(
+    conn: &rusqlite::Connection,
+    rowids: &[i64],
+) -> BackendResult<HashMap<i64, Track>> {
+    let mut rows = HashMap::with_capacity(rowids.len());
+    for chunk in rowids.chunks(10_000) {
+        let placeholders = vec!["?"; chunk.len()].join(", ");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {TRACK_COLS}, rowid FROM tracks WHERE rowid IN ({placeholders})"
+        ))?;
+        let found = stmt.query_map(params_from_iter(chunk), |row| {
+            Ok((row.get::<_, i64>("rowid")?, row_to_track(row, false)?))
+        })?;
+        for row in found {
+            let (rowid, track) = row?;
+            rows.insert(rowid, track);
+        }
+    }
+    Ok(rows)
+}
+
+/// A listed file's row: a file in a source folder that isn't in the library,
+/// shown from its tags.
+fn listed_file_track(scanned: ScannedTrack) -> Track {
+    let now = now();
+    let wav_extensible_kind = scanned
+        .wav_extensible_kind
+        .map(|kind| kind.as_db_str().to_string());
+    let format_compat = format_compat::compute_format_compat(
+        scanned.format_ext.as_deref(),
+        scanned.sample_rate_hz,
+        scanned.bit_depth,
+        scanned.bitrate_kbps,
+        wav_extensible_kind.as_deref(),
+    );
+    Track {
+        id: scanned.path.clone(),
+        title: scanned.title,
+        artist: scanned.artist,
+        album: scanned.album,
+        year: scanned.release_year,
+        genre: scanned.genre,
+        track_number: scanned.track_number,
+        bpm: None,
+        bpm_analyzer: None,
+        bpm_source_text: None,
+        key_source_text: None,
+        key: scanned.tonality,
+        key_display: None,
+        key_color: None,
+        key_source: None,
+        file_path: scanned.path,
+        file_size_bytes: scanned.file_size_bytes,
+        format_ext: scanned.format_ext,
+        sample_rate_hz: scanned.sample_rate_hz,
+        bit_depth: scanned.bit_depth,
+        bitrate_kbps: scanned.bitrate_kbps,
+        wav_extensible_kind,
+        duration_ms: None,
+        artwork_path: None,
+        artwork_data_url: None,
+        waveform_peaks_path: None,
+        waveform_preview: None,
+        created_at: now.clone(),
+        updated_at: now,
+        rekordbox_db_source: false,
+        mixxx_db_source: false,
+        is_usb_path: false,
+        // Freshly scanned, not yet indexed -- no analysis.
+        analysis_ready: false,
+        format_compat,
+        transcodes: Vec::new(),
+        export_file: None,
+        file_source: None,
     }
 }
 
@@ -884,11 +1016,18 @@ impl BackendService {
         self.library_builds.run(key.clone(), || {
             // Read before building: a change made meanwhile builds again.
             let built_from = self.library_built_from(conn)?;
-            let tracks = self.build_library_tracks(conn, &key.0, key.1)?;
-            let built = Arc::new(BuiltLibrary::new(tracks));
+            let previous = self
+                .library_built
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&key)
+                .map(|kept| Arc::clone(&kept.built));
+            let built =
+                Arc::new(self.build_library_tracks(conn, &key.0, key.1, previous.as_deref())?);
             let mut kept = self.library_built.lock().unwrap_or_else(|e| e.into_inner());
-            // The library view's list and the source chips' each, at most.
-            if kept.len() >= 2 && !kept.contains_key(&key) {
+            // At most the library view's list, the source chips' and one per
+            // imported library (the chips' analyzed status).
+            if kept.len() >= 4 && !kept.contains_key(&key) {
                 kept.clear();
             }
             kept.insert(
@@ -911,15 +1050,22 @@ impl BackendService {
     }
 
     /// `compute_all_library_tracks`' build, for sorted, deduplicated roots.
+    /// With the same listings and the same library rows shown as `previous`
+    /// (as during an analysis, which changes only rows' contents), only the
+    /// library rows are read again.
     fn build_library_tracks(
         &self,
         conn: &rusqlite::Connection,
         source_roots: &[String],
         libraries: ExternalLibraries,
-    ) -> BackendResult<Vec<Track>> {
+        previous: Option<&BuiltLibrary>,
+    ) -> BackendResult<BuiltLibrary> {
         // Walking the folders and reading new files' tags is the slow part:
         // shown as a job when it takes a while.
         let mut progress = self.library_scan_cache.progress();
+        // Read before listing: a listing walked now changes it, and the next
+        // build then goes through the files again.
+        let listings_version = self.library_scan_cache.listings_version();
         // The source folders may change while this runs (see the tag reads).
         let mut generation = self.library_scan_cache.listings_generation();
         let mut kept_roots: Option<Vec<String>> = None;
@@ -934,57 +1080,18 @@ impl BackendService {
             .map(|file| (browse_path_key(&file.path.to_string_lossy()), file))
             .collect::<Vec<_>>();
 
-        // Rows are built only for what the view shows -- the listed files
-        // and the enabled libraries' tracks -- not for the whole library.
-        // Matching paths reads only the `file_path` index.
-        let listed_keys = listed
-            .iter()
-            .map(|(key, _)| key.as_str())
-            .collect::<HashSet<_>>();
-        let mut shown_rowids = Vec::new();
+        let shown = self.library_rows_shown(conn, &listed, libraries)?;
+        let mut library_rows = read_library_rows(conn, &shown.rowids)?;
+        if let Some(previous) = previous.filter(|previous| {
+            previous.listings_version == listings_version
+                && previous.rows_signature == shown.signature
+        }) && let Some(built) = previous.with_library_rows(&mut library_rows)
         {
-            let mut stmt = conn.prepare("SELECT rowid, file_path FROM tracks")?;
-            let mut rows = stmt.query([])?;
-            while let Some(row) = rows.next()? {
-                if row
-                    .get_ref(1)?
-                    .as_str()
-                    .is_ok_and(|path| listed_keys.contains(browse_path_key(path).as_str()))
-                {
-                    shown_rowids.push(row.get::<_, i64>(0)?);
-                }
-            }
+            return Ok(built);
         }
-        if libraries.any() {
-            let mut stmt = conn.prepare(
-                "SELECT rowid FROM tracks \
-                 WHERE (?1 AND COALESCE(rekordbox_db_source, 0) != 0) \
-                    OR (?2 AND COALESCE(mixxx_db_source, 0) != 0)",
-            )?;
-            let rows = stmt
-                .query_map(params![libraries.rekordbox_db, libraries.mixxx_db], |row| {
-                    row.get::<_, i64>(0)
-                })?;
-            for rowid in rows {
-                shown_rowids.push(rowid?);
-            }
-        }
-        shown_rowids.sort_unstable();
-        shown_rowids.dedup();
-        let mut indexed_tracks = Vec::with_capacity(shown_rowids.len());
-        for chunk in shown_rowids.chunks(10_000) {
-            let placeholders = vec!["?"; chunk.len()].join(", ");
-            let mut stmt = conn.prepare(&format!(
-                "SELECT {TRACK_COLS} FROM tracks WHERE rowid IN ({placeholders})"
-            ))?;
-            let rows = stmt.query_map(params_from_iter(chunk), |row| row_to_track(row, false))?;
-            for track in rows {
-                indexed_tracks.push(track?);
-            }
-        }
-        let indexed_by_path = indexed_tracks
+        let indexed_by_path = library_rows
             .iter()
-            .map(|track| (browse_path_key(&track.file_path), track))
+            .map(|(rowid, track)| (browse_path_key(&track.file_path), *rowid))
             .collect::<HashMap<_, _>>();
 
         // A file not in the library that is a copy of one that is stays
@@ -1009,15 +1116,25 @@ impl BackendService {
             .collect::<HashSet<_>>()
             .len();
         let mut tags_read = 0;
-        let mut seen_paths = HashSet::<String>::new();
-        let mut items = Vec::with_capacity(listed.len());
+        let mut seen_paths = HashSet::<&str>::new();
+        // (path key, library rowid, row, search text)
+        let mut items =
+            Vec::<(&str, Option<i64>, Arc<Track>, Arc<str>)>::with_capacity(listed.len());
+        let library_row = |rows: &mut HashMap<i64, Track>, rowid: i64| {
+            rows.remove(&rowid).map(|track| {
+                let text = TrackQuery::search_text(&track).into();
+                (Arc::new(track), text)
+            })
+        };
         for (scanned_key, file) in &listed {
             // A folder inside another switched-on one lists its files again.
-            if !seen_paths.insert(scanned_key.clone()) {
+            if !seen_paths.insert(scanned_key) {
                 continue;
             }
-            if let Some(existing) = indexed_by_path.get(scanned_key) {
-                items.push((*existing).clone());
+            if let Some(rowid) = indexed_by_path.get(scanned_key) {
+                if let Some((track, text)) = library_row(&mut library_rows, *rowid) {
+                    items.push((scanned_key, Some(*rowid), track, text));
+                }
                 continue;
             }
             // A folder removed while it was being listed: its files' tags
@@ -1058,77 +1175,91 @@ impl BackendService {
             if is_copy {
                 continue;
             }
-            let scanned = self.library_scan_cache.scan(file)?;
-            let now = now();
-            let wav_extensible_kind = scanned
-                .wav_extensible_kind
-                .map(|kind| kind.as_db_str().to_string());
-            let format_compat = format_compat::compute_format_compat(
-                scanned.format_ext.as_deref(),
-                scanned.sample_rate_hz,
-                scanned.bit_depth,
-                scanned.bitrate_kbps,
-                wav_extensible_kind.as_deref(),
-            );
-            items.push(Track {
-                id: scanned.path.clone(),
-                title: scanned.title,
-                artist: scanned.artist,
-                album: scanned.album,
-                year: scanned.release_year,
-                genre: scanned.genre,
-                track_number: scanned.track_number,
-                bpm: None,
-                bpm_analyzer: None,
-                bpm_source_text: None,
-                key_source_text: None,
-                key: scanned.tonality,
-                key_display: None,
-                key_color: None,
-                key_source: None,
-                file_path: scanned.path,
-                file_size_bytes: scanned.file_size_bytes,
-                format_ext: scanned.format_ext,
-                sample_rate_hz: scanned.sample_rate_hz,
-                bit_depth: scanned.bit_depth,
-                bitrate_kbps: scanned.bitrate_kbps,
-                wav_extensible_kind,
-                duration_ms: None,
-                artwork_path: None,
-                artwork_data_url: None,
-                waveform_peaks_path: None,
-                waveform_preview: None,
-                created_at: now.clone(),
-                updated_at: now,
-                rekordbox_db_source: false,
-                mixxx_db_source: false,
-                is_usb_path: false,
-                // Freshly scanned, not yet indexed -- no analysis.
-                analysis_ready: false,
-                format_compat,
-                transcodes: Vec::new(),
-                export_file: None,
-                file_source: None,
-            });
+            let track = listed_file_track(self.library_scan_cache.scan(file)?);
+            let text = TrackQuery::search_text(&track).into();
+            items.push((scanned_key, None, Arc::new(track), text));
         }
 
-        if libraries.any() {
-            for track in indexed_tracks
-                .into_iter()
-                .filter(|track| libraries.includes(track))
+        // The enabled libraries' tracks outside the listed folders.
+        let mut library_keys = Vec::new();
+        for rowid in &shown.rowids {
+            if let Some(track) = library_rows.get(rowid)
+                && libraries.includes(track)
             {
-                let path_key = browse_path_key(&track.file_path);
-                if seen_paths.insert(path_key) {
-                    items.push(track);
-                }
+                library_keys.push((browse_path_key(&track.file_path), *rowid));
+            }
+        }
+        for (key, rowid) in &library_keys {
+            if seen_paths.insert(key)
+                && let Some((track, text)) = library_row(&mut library_rows, *rowid)
+            {
+                items.push((key, Some(*rowid), track, text));
             }
         }
 
-        items.sort_by_cached_key(|track| (browse_path_key(&track.file_path), track.id.clone()));
+        items.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.2.id.cmp(&b.2.id)));
         // The next run of the app opens only files new or changed by then.
         self.library_scan_cache.save_new_reads();
 
-        Ok(items)
+        let mut built = BuiltLibrary {
+            listings_version,
+            rows_signature: shown.signature,
+            ..BuiltLibrary::default()
+        };
+        for (_, rowid, track, text) in items {
+            built.push(rowid, track, text);
+        }
+        Ok(built)
+    }
+
+    /// The library rows a list of `listed` files shows -- those at a listed
+    /// path, and the enabled libraries' -- reading only the `file_path`
+    /// index, and their signature: which rows, at which paths.
+    fn library_rows_shown(
+        &self,
+        conn: &rusqlite::Connection,
+        listed: &[(String, ListedAudioFile)],
+        libraries: ExternalLibraries,
+    ) -> BackendResult<LibraryRows> {
+        use std::hash::{Hash, Hasher};
+        let listed_keys = listed
+            .iter()
+            .map(|(key, _)| key.as_str())
+            .collect::<HashSet<_>>();
+        let mut shown = Vec::new();
+        {
+            let mut stmt = conn.prepare("SELECT rowid, file_path FROM tracks")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                if let Ok(path) = row.get_ref(1)?.as_str()
+                    && listed_keys.contains(browse_path_key(path).as_str())
+                {
+                    shown.push((row.get::<_, i64>(0)?, path.to_string()));
+                }
+            }
+        }
+        if libraries.any() {
+            let mut stmt = conn.prepare(
+                "SELECT rowid, file_path FROM tracks \
+                 WHERE (?1 AND COALESCE(rekordbox_db_source, 0) != 0) \
+                    OR (?2 AND COALESCE(mixxx_db_source, 0) != 0)",
+            )?;
+            let rows = stmt
+                .query_map(params![libraries.rekordbox_db, libraries.mixxx_db], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?;
+            for row in rows {
+                shown.push(row?);
+            }
+        }
+        shown.sort_unstable();
+        shown.dedup();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        shown.hash(&mut hasher);
+        Ok(LibraryRows {
+            rowids: shown.into_iter().map(|(rowid, _)| rowid).collect(),
+            signature: hasher.finish(),
+        })
     }
 
     /// The library as its sources are set (`LibrarySources`: the switched-on
@@ -1201,7 +1332,13 @@ impl BackendService {
         let cursor = decode_track_page_cursor(req.cursor.as_deref(), &signature)?;
 
         let built = self.compute_all_library_tracks(&conn, &source_roots, libraries)?;
-        let (list_track_count, list_size_bytes) = list_totals(&built.tracks);
+        let (list_track_count, list_size_bytes) = list_totals(
+            &built
+                .tracks
+                .iter()
+                .map(|track| &**track)
+                .collect::<Vec<_>>(),
+        );
 
         let mut items = built.matching(&query).collect::<Vec<_>>();
         // Client-driven column sort, applied server-side so it spans the whole

@@ -39,6 +39,9 @@
 
 ## Unreleased
 
+- **Improvement:** With a large library, scrolling, searching and sorting stay quick while an analysis runs: a track the analysis finishes no longer makes the next page rebuild the whole library list, only its library tracks are read again.
+- **Improvement:** The source folder chips turn green for a fully analyzed folder much faster with many folders and a large library, at startup and after every finished job.
+
 ## 0.7.6
 
 **Severity:** feature
