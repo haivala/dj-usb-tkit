@@ -125,9 +125,11 @@ function installTrackDetailMock(page, opts = {}) {
           const t = tracks.find((track) => track.id === r.trackId);
           const bpmSet = r.bpm != null;
           Object.assign(t, {
-            bpm: r.bpm ?? null,
-            bpmAnalyzer: bpmSet ? "user" : null, bpmSourceText: bpmSet ? "Manually set" : null,
-            key: r.key ?? null,
+            // A null bpm or key leaves the stored one as it is.
+            bpm: r.bpm ?? t.bpm,
+            bpmAnalyzer: bpmSet ? "user" : t.bpmAnalyzer, bpmSourceText: bpmSet ? "Manually set" : t.bpmSourceText,
+            // A null key leaves the stored key as it is.
+            key: r.key ?? t.key,
             keyColor: opts.camelot && r.key === "F#m" ? 10 : t.keyColor,
           });
           const cues = r.cues ?? [];
@@ -136,9 +138,9 @@ function installTrackDetailMock(page, opts = {}) {
             trackId: t.id,
             firstBeatMs: r.firstBeatMs ?? null,
             cues,
-            bpm: r.bpm ?? null,
+            bpm: t.bpm,
             bpmAnalyzer: t.bpmAnalyzer, bpmSourceText: t.bpmSourceText,
-            key: r.key ?? null,
+            key: t.key,
             keySource: r.key != null ? "user" : null,
             ...(opts.camelot && r.key === "F#m" ? { keyDisplay: "11A", keyColor: 10 } : {}),
             anlzRegenerated: true,
@@ -330,7 +332,7 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
             window.__emitJobEvent({ ...job, event: "job.completed", percent: 100, message: "USB: Cue edits saved" });
           }
           const bpmSet = r.bpm != null;
-          const saved = { bpm: r.bpm ?? null, bpmAnalyzer: bpmSet ? "user" : null, bpmSourceText: bpmSet ? "Manually set" : null, key: r.key ?? null };
+          const saved = { bpm: r.bpm ?? usbTrack.bpm, bpmAnalyzer: bpmSet ? "user" : usbTrack.bpmAnalyzer, bpmSourceText: bpmSet ? "Manually set" : usbTrack.bpmSourceText, key: r.key ?? usbTrack.key };
           Object.assign(usbTrack, saved);
           Object.assign(localTrack, saved);
           const cues = r.cues ?? [];
@@ -1085,7 +1087,8 @@ test("cues follow grid", async ({ page }) => {
 
     // Back to 128 BPM: the moved cue keeps its new beat (64.02), the other its old one.
     await setBpmInput(page, "128");
-    expect(await savedCuePositions(page)).toEqual({ bpm: 128, firstBeatMs: 120, positions: [120, 30129, 60000] });
+    // The grid is as opened again, so the save sends no BPM or first beat.
+    expect(await savedCuePositions(page)).toEqual({ bpm: null, firstBeatMs: null, positions: [120, 30129, 60000] });
   }
 });
 
@@ -1260,10 +1263,9 @@ test("adding, editing and saving cues", async ({ page }) => {
     expect(saveCall.request.cues).toHaveLength(1);
     expect(saveCall.request.cues[0].positionMs).toBeGreaterThan(15000);
     expect(saveCall.request.cues[0].positionMs).toBeLessThan(45000);
-    // A cue-only edit still carries the track's current (unedited) bpm, not
-    // null -- the on-device beat-grid rewrite needs a real bpm value even when
-    // bpm itself wasn't touched this save.
-    expect(saveCall.request.bpm).toBe(128);
+    // A cue-only edit sends no BPM or first beat: the stored grid stays as it is.
+    expect(saveCall.request.bpm).toBeNull();
+    expect(saveCall.request.firstBeatMs).toBeNull();
     expect(
       await page.evaluate(() => window.__calls.some((c) => c.command === "play_resolved_track"))
     ).toBe(false);
@@ -2112,10 +2114,23 @@ test("cue editor on USB rows", async ({ page }) => {
     expect(saveCall.request.localTrackId).toBe("local-1");
     expect(saveCall.request.cues).toHaveLength(2);
     expect(saveCall.request.key).toBe("Dm");
-    // A USB edit without a BPM change still carries the current bpm -- the
-    // on-device beat-grid rewrite always needs a real value, not null.
-    expect(saveCall.request.bpm).toBe(126);
+    // Without a BPM or first-beat change the device grid is left alone.
+    expect(saveCall.request.bpm).toBeNull();
+    expect(saveCall.request.firstBeatMs).toBeNull();
     await expect(page.locator("#statusText")).toContainText("to USB");
+    await expect(row.locator(".td-key .key-pill")).toHaveText("Dm");
+  }
+  // A cue-only save sends no key, so the stored key is never rewritten.
+  {
+    const row = page.locator("#usbPlaylistTracks .track-grid-row");
+    await row.locator('[data-action="edit-track-detail"]').click();
+    await expect(page.locator("#trackDetailView")).toBeVisible();
+    await page.locator("#trackDetailAddCue").click();
+    await page.locator("#trackDetailSaveBtn").click();
+    await expect(page.locator("#trackDetailView")).toBeHidden();
+
+    const saveCall = await page.evaluate(() => window.__calls.findLast((c) => c.command === "save_usb_track_analysis_edits"));
+    expect(saveCall.request.key).toBeNull();
     await expect(row.locator(".td-key .key-pill")).toHaveText("Dm");
   }
   // A save that fails on the device is surfaced, not silently dropped.

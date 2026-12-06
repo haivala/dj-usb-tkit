@@ -2444,18 +2444,27 @@ fn add_rekordbox_style_cues(usb: &Path, media_raw: &str) {
 }
 
 /// Every `PCOB`/`PCO2` chunk of an ANLZ file, raw and in file order.
-fn cue_chunks(bytes: &[u8]) -> Vec<Vec<u8>> {
+/// The ANLZ sections tagged one of `tags`, whole, in file order.
+fn anlz_chunks(bytes: &[u8], tags: &[&[u8; 4]]) -> Vec<Vec<u8>> {
     let be32 = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
     let mut out = Vec::new();
     let mut pos = be32(4);
     while pos + 12 <= bytes.len() {
         let len = be32(pos + 8);
-        if matches!(&bytes[pos..pos + 4], b"PCOB" | b"PCO2") {
+        if tags.iter().any(|tag| &bytes[pos..pos + 4] == *tag) {
             out.push(bytes[pos..pos + len].to_vec());
         }
         pos += len.max(12);
     }
     out
+}
+
+fn cue_chunks(bytes: &[u8]) -> Vec<Vec<u8>> {
+    anlz_chunks(bytes, &[b"PCOB", b"PCO2"])
+}
+
+fn grid_chunks(bytes: &[u8]) -> Vec<Vec<u8>> {
+    anlz_chunks(bytes, &[b"PQTZ", b"PQT2"])
 }
 
 fn edb_cue_rows(usb: &Path, media_raw: &str) -> Vec<Vec<rusqlite::types::Value>> {
@@ -2535,6 +2544,89 @@ fn usb_save_without_cue_edit_leaves_device_cues_untouched() {
     assert_eq!(cue_chunks(&dat_bytes), dat_before);
     assert_eq!(cue_chunks(&ext_bytes), ext_before);
     assert_eq!(edb_cue_rows(&usb, &media_raw), rows_before);
+}
+
+/// A cue-only save (no BPM, first beat or key) must not touch the stick's
+/// beat grid, tempo or key: a rekordbox grid stays byte for byte in both
+/// analysis files, the PDB is not rewritten, and the eDB keeps its tempo and key.
+#[test]
+fn usb_cue_only_save_leaves_device_grid_tempo_and_key_untouched() {
+    let root = tempdir().expect("temp root");
+    let (backend, _data_dir, usb, _track_id, _playlist_id) =
+        export_one_track_with_cues(root.path(), Vec::new());
+    let usb_track = first_usb_playlist_track(&backend, &usb);
+    let media_raw = usb_track.usb_media_path.clone().expect("usb media path");
+
+    let ext = only_exported_ext(&usb);
+    let dat = ext.with_extension("DAT");
+    let grids_before = [
+        grid_chunks(&fs::read(&dat).unwrap()),
+        grid_chunks(&fs::read(&ext).unwrap()),
+    ];
+    assert!(
+        grids_before.iter().all(|g| !g.is_empty()),
+        "the stick has a beat grid"
+    );
+    let pdb_before = fs::read(pdb_path(&usb)).unwrap();
+    let tempo_and_key = || -> (Option<i64>, Option<i64>) {
+        open_usb_edb(&usb)
+            .query_row(
+                "SELECT bpmx100, key_id FROM content WHERE path = ?1",
+                [&media_raw],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("content row")
+    };
+    let edb_before = tempo_and_key();
+
+    let saved = backend.save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+        usb_analysis_path_raw: usb_track
+            .usb_analysis_path_raw
+            .clone()
+            .expect("usb analysis path raw"),
+        usb_media_path_raw: media_raw.clone(),
+        bpm: None,
+        key: None,
+        duration_ms: usb_track.duration_ms,
+        first_beat_ms: None,
+        cues: Some(vec![TrackCueInput {
+            position_ms: 6_000,
+            color_id: None,
+            name: Some("Drop".into()),
+            playback_start: false,
+            memory: true,
+        }]),
+        local_track_id: usb_track.local_track_id.clone(),
+        title: Some(usb_track.title.clone()),
+        artist: Some(usb_track.artist.clone()),
+        album: usb_track.album.clone(),
+    });
+    assert!(saved.ok, "usb save failed: {saved:?}");
+
+    let ext_bytes = fs::read(&ext).unwrap();
+    // The cue landed...
+    assert_eq!(
+        read_cues_from_anlz(&ext_bytes)
+            .iter()
+            .map(|c| c.position_ms)
+            .collect::<Vec<_>>(),
+        vec![6_000]
+    );
+    // ...and the grid, tempo and key did not move.
+    assert_eq!(
+        [
+            grid_chunks(&fs::read(&dat).unwrap()),
+            grid_chunks(&ext_bytes)
+        ],
+        grids_before
+    );
+    assert_eq!(
+        fs::read(pdb_path(&usb)).unwrap(),
+        pdb_before,
+        "PDB not rewritten"
+    );
+    assert_eq!(tempo_and_key(), edb_before);
 }
 
 /// Each cue as (position, 'S' start / 'H' hot / 'M' memory, colour, name).

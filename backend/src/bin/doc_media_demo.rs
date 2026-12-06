@@ -106,10 +106,9 @@ fn main() {
     // where older backups are archived too.
     backend::service::usb::staging::init_cache_root(Path::new(&args[1]));
     let svc = BackendService::new(&args[1]).unwrap_or_else(|e| fail("open backend", e));
-    let ops: Vec<Value> = serde_json::from_str(
-        &fs::read_to_string(&args[2]).unwrap_or_else(|e| fail("read ops", e)),
-    )
-    .unwrap_or_else(|e| fail("parse ops", e));
+    let ops: Vec<Value> =
+        serde_json::from_str(&fs::read_to_string(&args[2]).unwrap_or_else(|e| fail("read ops", e)))
+            .unwrap_or_else(|e| fail("parse ops", e));
     for op in &ops {
         run_op(&svc, op);
     }
@@ -118,8 +117,11 @@ fn main() {
 fn run_op(svc: &BackendService, op: &Value) {
     match str_of(op, "op") {
         "addSources" => {
-            svc.add_source_folders(request("add_source_folders", json!({ "paths": op["paths"] })))
-                .unwrap_or_else(|e| fail("add_source_folders", e));
+            svc.add_source_folders(request(
+                "add_source_folders",
+                json!({ "paths": op["paths"] }),
+            ))
+            .unwrap_or_else(|e| fail("add_source_folders", e));
         }
         "sourceEnabled" => {
             svc.set_source_folder_enabled(request(
@@ -513,7 +515,13 @@ fn write_rekordbox_db(tracks: &[Value], op: &Value) {
             conn.execute(
                 "INSERT INTO djmdCue (ID, ContentID, InMsec, OutMsec, Kind, Color, ColorTableIndex)
                  VALUES (?1, ?2, ?3, -1, ?4, -1, ?5)",
-                rusqlite::params![format!("q{cues}"), id, at.as_i64(), slot as i64 + 1, slot as i64 + 1],
+                rusqlite::params![
+                    format!("q{cues}"),
+                    id,
+                    at.as_i64(),
+                    slot as i64 + 1,
+                    slot as i64 + 1
+                ],
             )
             .unwrap_or_else(|e| fail("rekordbox cue", e));
         }
@@ -540,14 +548,31 @@ fn write_rekordbox_db(tracks: &[Value], op: &Value) {
     };
     let mut seq = 0;
     for list in op["playlists"].as_array().into_iter().flatten() {
-        add_list(str_of(list, "name"), 0, "root", seq, &titles_of(list, "titles"));
+        add_list(
+            str_of(list, "name"),
+            0,
+            "root",
+            seq,
+            &titles_of(list, "titles"),
+        );
         seq += 1;
     }
     for folder in op["folders"].as_array().into_iter().flatten() {
         let folder_id = add_list(str_of(folder, "name"), 1, "root", seq, &[]);
         seq += 1;
-        for (i, list) in folder["playlists"].as_array().into_iter().flatten().enumerate() {
-            add_list(str_of(list, "name"), 0, &folder_id, i, &titles_of(list, "titles"));
+        for (i, list) in folder["playlists"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            add_list(
+                str_of(list, "name"),
+                0,
+                &folder_id,
+                i,
+                &titles_of(list, "titles"),
+            );
         }
     }
     // History: year and month folders, then the sessions.
@@ -566,7 +591,13 @@ fn write_rekordbox_db(tracks: &[Value], op: &Value) {
         conn.execute(
             "INSERT INTO djmdHistory (ID, Seq, Name, Attribute, ParentID, DateCreated)
              VALUES (?1, ?2, ?3, 0, ?4, ?5)",
-            rusqlite::params![id, i as i64 + 1, str_of(session, "name"), month, format!("{date} 22:00:00")],
+            rusqlite::params![
+                id,
+                i as i64 + 1,
+                str_of(session, "name"),
+                month,
+                format!("{date} 22:00:00")
+            ],
         )
         .unwrap_or_else(|e| fail("rekordbox history", e));
         for (n, title) in titles_of(session, "titles").iter().enumerate() {

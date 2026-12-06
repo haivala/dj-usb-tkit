@@ -87,6 +87,8 @@ export function bindTrackDetailEvents(ctx) {
     trackDetailDialog.close({
       ...trackDetailDialog.toSavePayload(),
       cuesEdited: trackDetailDialog.cuesEdited(),
+      keyEdited: trackDetailDialog.keyEdited(),
+      gridEdited: trackDetailDialog.gridEdited(),
       analysisEdited: trackDetailDialog.analysisEdited(),
       metadataEdits: trackDetailDialog.metadataEdits(),
     });

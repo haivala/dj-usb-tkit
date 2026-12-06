@@ -34,7 +34,9 @@ pub fn append_player_history_session(usb_root: &Path, titles: &[String]) -> Back
                 .tracks
                 .iter()
                 .find(|track| &track.title == title)
-                .ok_or_else(|| BackendError::Internal(format!("no track titled {title:?} on the USB")))?;
+                .ok_or_else(|| {
+                    BackendError::Internal(format!("no track titled {title:?} on the USB"))
+                })?;
             Ok((i as u32 + 1, track.id))
         })
         .collect::<BackendResult<Vec<_>>>()?;

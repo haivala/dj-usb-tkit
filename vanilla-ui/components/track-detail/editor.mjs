@@ -94,6 +94,8 @@ export function createTrackDetailController(el, prefs = {}) {
   // The analysis part (beat grid, key, cues) and the genre / rating /
   // release date as opened: each is saved only when it changed (see `analysisEdited`).
   let openedAnalysisJson = "";
+  let openedKey = null;
+  let openedGridJson = "";
   let openedGenre = null;
   let openedRating = 0;
   let openedReleaseDate = null;
@@ -684,6 +686,8 @@ export function createTrackDetailController(el, prefs = {}) {
       openedPayloadJson = JSON.stringify(opened);
       openedCuesJson = JSON.stringify(opened.cues);
       openedAnalysisJson = JSON.stringify(analysisPart(opened));
+      openedKey = opened.key;
+      openedGridJson = JSON.stringify([opened.bpm, opened.firstBeatMs]);
       openedGenre = opened.genre;
       openedRating = opened.rating;
       openedReleaseDate = opened.releaseDate;
@@ -706,6 +710,22 @@ export function createTrackDetailController(el, prefs = {}) {
     /// editor can't represent (e.g. rekordbox memory cues).
     cuesEdited() {
       return JSON.stringify(api.toSavePayload().cues) !== openedCuesJson;
+    },
+
+    /// True once the key differs from what was opened. A save sends no key
+    /// otherwise, so the stored key keeps its notation (a rekordbox stick's
+    /// Camelot `9A` stays as it is).
+    keyEdited() {
+      return api.toSavePayload().key !== openedKey;
+    },
+
+    /// True once the BPM or the first beat differs from what was opened. A
+    /// save sends neither otherwise, so a stick's beat grid and tempo are not
+    /// rebuilt (a rekordbox grid stays byte for byte). A grid edit sends both:
+    /// the device grid is rebuilt from the BPM and the anchor together.
+    gridEdited() {
+      const { bpm, firstBeatMs } = api.toSavePayload();
+      return JSON.stringify([bpm, firstBeatMs]) !== openedGridJson;
     },
 
     /// True once BPM, key, first beat or the cues differ from what was

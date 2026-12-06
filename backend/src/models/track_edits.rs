@@ -200,9 +200,8 @@ pub struct SaveUsbTrackAnalysisEditsRequest {
     pub usb_analysis_path_raw: String,
     /// eDB `content.path` lookup key (the PDB-relative media path).
     pub usb_media_path_raw: String,
-    /// The track's current bpm (edited or not) — always required for the
-    /// on-device beat-grid rewrite, since the ANLZ write is a full rebuild
-    /// rather than an incremental patch.
+    /// `None` ⇒ leave the device's beat grid and tempo unchanged. A grid edit
+    /// sends the bpm with `first_beat_ms`: the ANLZ grid is rebuilt from both.
     #[serde(default)]
     pub bpm: Option<f64>,
     /// `None` ⇒ leave the stored musical key unchanged.
