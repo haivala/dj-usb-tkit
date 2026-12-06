@@ -1,5 +1,4 @@
-import { createTrackListController } from "../shared/track_list_controller.mjs";
-import { narrowTrackSelectionToLoaded } from "../shared/track_selection.mjs";
+import { createAppTrackListController } from "../shared/track_list_controller.mjs";
 import { cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
 import { t, tCount } from "../../ui_texts.mjs";
 import { createDialogLifecycle } from "../shared/dialog_lifecycle.mjs";
@@ -1101,8 +1100,9 @@ export function renderHistoryList(ctx) {
 // searched + sorted + per-page-hydrated by the backend, rendered via the shared
 // controller. Selection/search/sort/scroll all go through it.
 function createUsbTracksController(ctx, { bodyId, selectionView, fetchCommand, secondaryActionType, actionType, getItems, onScopeChange, dragOptions = () => ({}) }) {
-  const ctl = createTrackListController({
+  const ctl = createAppTrackListController(ctx, {
     bodyId,
+    selectionView,
     onScopeChange,
     onResponse: (data) => {
       const item = findByScopeId(getItems(), ctl.scopeId);
@@ -1120,12 +1120,11 @@ function createUsbTracksController(ctx, { bodyId, selectionView, fetchCommand, s
         usbRoot: ctx.state.usbRoot || null,
         id: scopeId,
         query,
-        sortBy: sortBy || null,
-        sortDir: sortDir || null,
+        sortBy,
+        sortDir,
         offset,
         limit,
       }),
-    normalize: (track) => ctx.normalizeTrack(track),
     rowOptions: () => ({
       selectedIds: ctx.state.trackSelections[selectionView].ids,
       actionLabel: "+",
@@ -1134,13 +1133,6 @@ function createUsbTracksController(ctx, { bodyId, selectionView, fetchCommand, s
       secondaryActionType,
       ...dragOptions(),
     }),
-    buildRow: ctx.buildTrackTableRow,
-    renderEmpty: ctx.renderEmptyTrackTable,
-    finishRows: ctx.finishTrackRows,
-    getTableSortState: () => ctx.tableSortState,
-    onPage: (_page, { first }) => {
-      if (first) narrowTrackSelectionToLoaded(ctx, selectionView, ctl.items);
-    },
   });
   return ctl;
 }

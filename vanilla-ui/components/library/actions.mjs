@@ -1,5 +1,4 @@
-import { createTrackListController } from "../shared/track_list_controller.mjs";
-import { narrowTrackSelectionToLoaded } from "../shared/track_selection.mjs";
+import { createAppTrackListController } from "../shared/track_list_controller.mjs";
 import { showTracks } from "../shared/transcodes.mjs";
 import { renderEmptyState } from "../shell/actions.mjs";
 import { cssEscape, cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
@@ -335,8 +334,9 @@ export function renderLibraryChrome(ctx) {
 // analysis patching, and selection) so those stay consistent as pages load.
 // Each page comes with its rows' waveforms, as a USB page does.
 export function createLibraryTracksController(ctx) {
-  return createTrackListController({
+  return createAppTrackListController(ctx, {
     bodyId: "libraryTableBody",
+    selectionView: "library",
     getElements: () => ({
       body: ctx.el.libraryTableBody,
       wrap: ctx.el.libraryTableWrap,
@@ -347,13 +347,12 @@ export function createLibraryTracksController(ctx) {
       ctx.state.libraryQuery = String(query || "").trim();
       return ctx.command("browse_source_files", {
         query: ctx.state.libraryQuery,
-        sortBy: sortBy || null,
-        sortDir: sortDir || null,
+        sortBy,
+        sortDir,
         offset,
         limit,
       });
     },
-    normalize: (track) => normalizeTrack(ctx, track),
     getItems: () => ctx.state.tracks,
     setItems: (value) => { ctx.state.tracks = value; },
     rowOptions: () => ({
@@ -363,11 +362,7 @@ export function createLibraryTracksController(ctx) {
       origin: "local",
       secondaryActionType: "play-library",
     }),
-    buildRow: ctx.buildTrackTableRow,
-    renderEmpty: ctx.renderEmptyTrackTable,
-    finishRows: ctx.finishTrackRows,
     renderDurationSummary: (_target, durationText) => applyLibraryDurationSummary(ctx, durationText),
-    getTableSortState: () => ctx.tableSortState,
     onError: (err) => {
       console.error(err);
       ctx.emitStatus(errorText(err));
@@ -378,10 +373,7 @@ export function createLibraryTracksController(ctx) {
         ctx.el.libraryCountsText.textContent = data.listSummaryText;
       }
     },
-    onPage: (_page, { first }) => {
-      if (first) narrowTrackSelectionToLoaded(ctx, "library", ctx.state.tracks || []);
-      renderLibraryChrome(ctx);
-    },
+    onPage: () => renderLibraryChrome(ctx),
   });
 }
 

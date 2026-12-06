@@ -130,20 +130,31 @@ message-routing contracts.
 
 ## Docs media
 
-The animations (WebP) and screenshots in `docs/assets/` (used by `docs/CUE_EDITOR.md` and
-the top-level README) are recorded from the real frontend build: the three
-`cue-editor-*.webp`, `DJ-USB-Tkit.png` (and its light-theme twin
-`DJ-USB-Tkit-light.png`) and `cue-editor.png`. Re-record them
-after a UI change:
+Every animation (WebP) and screenshot in `docs/assets/` (used by the docs and the
+top-level README) is recorded from the real app. Re-record them after a UI change:
 
 ```bash
 npm run docs:media --prefix vanilla-ui
 ```
 
-It needs `cargo` and `ffmpeg`. The script synthesises a made-up library (10
-tracks on 2 albums in two source folders), scans and analyzes it through the
-real backend (`dump_doc_gif_fixture` bin), and drives the app in headless
-Chromium with Tauri's invoke answered from that data, plus made-up playlists
-and a connected USB named "Chiphead". To record only some, name them:
-`npm run docs:media --prefix vanilla-ui -- cue-editor cue-editor-drag-cues`.
-See `scripts/doc-media/record.mjs`.
+It needs `cargo`, `ffmpeg`, `Xvfb`, `bwrap`, `xdotool` and `libfaketime` (Linux).
+`scripts/doc-media/record.mjs`:
+
+- synthesises a made-up library (15 tracks on 3 albums,
+  `scripts/doc-media/demo_library.mjs`) in a demo home, and builds the demo's data
+  with the real backend (`doc_media_demo` bin): the library analyzed, its
+  playlists, a Mixxx library, and a USB named "Chiphead" used over two weeks
+  (exports, sessions played on a player, a Player Menu edit, a repair), each step
+  at its own fixed time, so backups, history and export dates are the same on
+  every recording;
+- runs the debug app build off-screen on Xvfb for each scene, on a fresh copy of
+  that demo, sandboxed with bubblewrap (it sees the demo home as `/home/dj`, the
+  USB as `/run/media/dj/Chiphead`, and none of your own data) on a fixed clock,
+  and drives it with real input while recording the display.
+
+No version shows anywhere, so the media only need re-recording after a UI change.
+Screenshots come out the same on every recording unless the UI changed (a new
+one only a few pixels of rendering noise apart from the file there keeps that
+file); animations always differ a little (real input timing). To record only some, name
+them: `npm run docs:media --prefix vanilla-ui -- cue-editor cue-editor-drag-cues`.
+`DOC_MEDIA_KEEP=1` keeps the demo and a screenshot of where a failed scene stopped.

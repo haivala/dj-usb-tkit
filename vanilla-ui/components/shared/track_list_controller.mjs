@@ -19,6 +19,7 @@
 // A view supplies a small config; the controller owns all the mechanics.
 
 import { t } from "../../ui_texts.mjs";
+import { narrowTrackSelectionToLoaded } from "./track_selection.mjs";
 
 const DEFAULT_PAGE_SIZE = 150;
 // Rows built beyond each edge of the viewport, so a short scroll shows rows
@@ -503,5 +504,25 @@ export function createTrackListController(config = {}) {
     new ResizeObserver(onViewportChange).observe(wrap);
   };
 
+  return ctl;
+}
+
+/// A track list as the app's views use it: rows, the empty table, sorting
+/// and track normalising from `ctx`, and on each first page the
+/// `selectionView`'s selection trimmed to the loaded tracks (before the
+/// view's own `onPage`).
+export function createAppTrackListController(ctx, { selectionView, onPage = () => {}, ...config }) {
+  const ctl = createTrackListController({
+    normalize: (track) => ctx.normalizeTrack(track),
+    buildRow: ctx.buildTrackTableRow,
+    renderEmpty: ctx.renderEmptyTrackTable,
+    finishRows: ctx.finishTrackRows,
+    getTableSortState: () => ctx.tableSortState,
+    ...config,
+    onPage: (page, info) => {
+      if (info.first) narrowTrackSelectionToLoaded(ctx, selectionView, ctl.items || []);
+      onPage(page, info);
+    },
+  });
   return ctl;
 }

@@ -1,5 +1,4 @@
-import { createTrackListController } from "../shared/track_list_controller.mjs";
-import { narrowTrackSelectionToLoaded } from "../shared/track_selection.mjs";
+import { createAppTrackListController } from "../shared/track_list_controller.mjs";
 import { applyPlaylistReorderLockToGrid } from "../shared/export_reorder_lock.mjs";
 import { clearTrackSort, renderEmptyState } from "../shell/actions.mjs";
 import { cssEscape, cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
@@ -818,8 +817,9 @@ export function isPlaylistSortActive(ctx) {
 // was loaded). Drag-reorder sends a single-move to the backend for the same
 // reason.
 export function createPlaylistTracksController(ctx) {
-  const ctl = createTrackListController({
+  const ctl = createAppTrackListController(ctx, {
     bodyId: "playlistTracksBody",
+    selectionView: "playlist",
     pageSize: PLAYLIST_LOAD_LIMIT_DEFAULT,
     getElements: () => ({
       body: ctx.el.playlistTracksBody,
@@ -830,14 +830,13 @@ export function createPlaylistTracksController(ctx) {
       ctx.command("get_playlist_tracks", {
         playlistId: scopeId,
         query,
-        sortBy: sortBy || null,
-        sortDir: sortDir || null,
+        sortBy,
+        sortDir,
         offset,
         limit,
         // Each track then says what export puts on this USB (FMT column).
         usbRoot: ctx.state.usbRootValid ? ctx.state.usbRoot : null,
       }),
-    normalize: (track) => ctx.normalizeTrack(track),
     getItems: () => getCurrentPlaylist(ctx)?.tracks || [],
     setItems: (value) => {
       const p = getCurrentPlaylist(ctx);
@@ -864,10 +863,6 @@ export function createPlaylistTracksController(ctx) {
         dragDisabledTooltip: lock.dragDisabledTooltip,
       };
     },
-    buildRow: ctx.buildTrackTableRow,
-    renderEmpty: ctx.renderEmptyTrackTable,
-    finishRows: ctx.finishTrackRows,
-    getTableSortState: () => ctx.tableSortState,
     onResponse: (data) => {
       const p = getCurrentPlaylist(ctx);
       if (p) {
@@ -893,7 +888,6 @@ export function createPlaylistTracksController(ctx) {
       ctx.el.playlistTotalDuration.classList.toggle("hidden", !hasTracks);
     },
     onPage: (_page, { first }) => {
-      if (first) narrowTrackSelectionToLoaded(ctx, "playlist", getCurrentPlaylist(ctx)?.tracks || []);
       renderPlaylistPanelChrome(ctx);
       if (first) refreshPlaylistExportSpace(ctx);
     },

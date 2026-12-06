@@ -100,8 +100,8 @@ path = "src/bin/analyze_playlist_tracks.rs"
 required-features = ["dev-tools"]
 
 [[bin]]
-name = "dump_doc_gif_fixture"
-path = "src/bin/dump_doc_gif_fixture.rs"
+name = "doc_media_demo"
+path = "src/bin/doc_media_demo.rs"
 required-features = ["dev-tools"]
 
 [[bin]]

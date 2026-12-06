@@ -1,1158 +1,1015 @@
-// Records the docs media in docs/assets/ -- the cue-editor, playlist-import,
-// export, selection-toolbar, USB playlist order and track column animations (WebP) and the
-// README / cue-editor / Backups / USB / transcode / Export playlists screenshots -- from the real
-// frontend build.
+// Records the docs media in docs/assets/ -- the animations (WebP) and the
+// screenshots (PNG) the docs and the README use -- from the real app.
 //
-//   npm run docs:media           (from vanilla-ui/; needs cargo and ffmpeg)
-//   npm run docs:media -- cue-editor cue-editor-drag-cues   (only those)
+//   npm run docs:media                        (from vanilla-ui/)
+//   npm run docs:media -- cue-editor backup-view   (only those)
 //
-// 1. Synthesises a made-up 15-track library (three albums, all in the checked
-//    source folder; the other, unchecked one only shows the "Filtered" badge)
-//    with ffmpeg: two albums in MP3, one in FLAC.
-// 2. Scans and analyzes it with the real backend (`dump_doc_gif_fixture`
-//    bin), converts two FLACs to MP3, exports the sidebar's playlists to a
-//    scratch USB (and damages a copy of it, for the repair shots), reads an
-//    unexported playlist for that USB with FLAC unticked, and dumps what the
-//    frontend would receive.
-// 3. Serves dist/ with Tauri's invoke stubbed from that dump (page_init.js,
-//    which also stands in for the playlists and a connected USB), drives the
-//    app in headless Chromium, and writes each animated scene (lossless frames
-//    over CDP, encoded with ffmpeg) and each screenshot.
-// 4. Every animation and screenshot gets a footer added below it (so it covers
-//    nothing): the scene's caption and "DJ USB Tkit". No version anywhere,
-//    so the media only needs re-recording after a UI change.
-import { chromium } from "@playwright/test";
-import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// Needs cargo, ffmpeg, Xvfb, bwrap, xdotool and libfaketime (see
+// app_session.mjs).
+//
+// 1. Synthesises the made-up 15-track library (demo_library.mjs) in a demo
+//    home, which the app and the demo-data bin see as /home/dj, beside a demo
+//    USB they see as /run/media/dj/Chiphead.
+// 2. Builds the demo's data with the real backend (`doc_media_demo` bin, in
+//    the sandbox): the library scanned and analyzed, its playlists, a Mixxx
+//    library imported, and the USB used over two weeks -- exports, sessions
+//    played on a player, a Player Menu edit and a repair, each at its own
+//    fixed time (TIMELINE), so the dates the media show (backups, history,
+//    "last exported") are the same on every recording. Then a damaged copy
+//    of the USB, for the repair shots.
+// 3. For each scene: a fresh copy of the demo home and USB, the app started
+//    on Xvfb at a fixed time (app_session.mjs), the scene's own state set up
+//    through the app's commands or the UI, then driven with real input while
+//    the display is recorded, or shot.
+// 4. Crops each recording and encodes it, and each screenshot, with its
+//    footer (media_encode.mjs).
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { EDITOR_TITLE, FOLDERS, SHOWN_ROOT, run, writeDemoLibrary } from "./demo_library.mjs";
+import { encodeAnimation, encodeScreenshot } from "./media_encode.mjs";
+import { SANDBOX_HOME, USB_ROOT, runInSandbox, startAppSession, writeSandboxHome } from "./app_session.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const uiDir = resolve(here, "../..");
 const repoDir = resolve(uiDir, "..");
 const outDir = join(repoDir, "docs/assets");
-const BASE_URL = "http://127.0.0.1:4173/";
-const VIEWPORT = { width: 1280, height: 837 };
+const DEMO_BIN = join(repoDir, "target/release/doc_media_demo");
+const DATA_DIR = `${SANDBOX_HOME}/.local/share/art.chiph.djusbtkit`;
+const VIEWPORT = { width: 1280, height: 840 };
 // For the USB views: their side list, the sidebar and the track table side by
 // side, with no horizontal scrollbar on the table.
 const WIDE_VIEWPORT = { ...VIEWPORT, width: 1500 };
-const ANIM_WIDTH = 960;
+// On screen once the app has loaded the library.
+const READY = "#libraryTableBody .track-grid-row";
 // Margin around a cropped animation, in window pixels.
 const CROP_PAD = 20;
-const EDITOR_TITLE = "Demo Groove";
-// What the source folders look like in the app (long, so the chips truncate).
-const SHOWN_ROOT = "/home/dj/Music/Projects/Chiphead.Music";
-// Where Convert… puts its files, as Settings shows it.
-const SHOWN_TRANSCODES = "/home/dj/Music/Transcodes";
-const FOLDERS = ["Syyskuu", "Heinäkuu"];
-const FOOTER_HEIGHT = 28;
-// ffmpeg filter: grow the image by the footer's height and lay the footer
-// (ffmpeg input `input`) over the new strip.
-const footerFilter = (input) =>
-  `pad=iw:ih+${FOOTER_HEIGHT}[p];[p][${input}:v]overlay=0:H-h`;
+const J = JSON.stringify;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: "inherit", ...opts });
+// --- 1.-2. The demo ---
 
-// --- 1. Demo library ---
-
-const ALBUMS = [
-  {
-    folder: "Syyskuu/Night Shift EP",
-    album: "Night Shift EP",
-    artist: "Kaamos Unit",
-    released: "2025-11-14",
-    cover:
-      "gradients=s=400x400:c0=0x2e1065:c1=0xdb2777:c2=0xf59e0b:n=3:x0=0:y0=0:x1=400:y1=400:seed=7," +
-      "drawgrid=w=40:h=40:t=1:c=white@0.12",
-    tracks: [
-      // The editor track of the GIFs: 150 s, kickless breakdown in bars 25–32.
-      { title: EDITOR_TITLE, bpm: 129, rootHz: 55, seconds: 150, breakdown: 3, minor: true },
-      { title: "Low Orbit", bpm: 124, rootHz: 49, seconds: 170, breakdown: 2, minor: false },
-      { title: "Frost Line", bpm: 126, rootHz: 43.65, seconds: 160, breakdown: 4, minor: true },
-      { title: "Northbound", bpm: 122, rootHz: 41.2, seconds: 185, breakdown: 3, minor: false },
-      { title: "Afterglow", bpm: 128, rootHz: 61.74, seconds: 175, breakdown: 5, minor: true },
-    ],
-  },
-  {
-    folder: "Syyskuu/Lakeside Tapes",
-    album: "Lakeside Tapes",
-    artist: "Midsummer Static",
-    released: "2024-06-21",
-    cover:
-      "mandelbrot=s=400x400:start_x=-0.7453:start_y=0.1127:start_scale=0.012:outer=normalized_iteration_count," +
-      "hue=h=190:s=1.1,gblur=sigma=0.8",
-    tracks: [
-      { title: "Sauna Talk", bpm: 132, rootHz: 36.71, seconds: 165, breakdown: 2, minor: true },
-      { title: "Pier Lights", bpm: 136, rootHz: 58.27, seconds: 155, breakdown: 4, minor: false },
-      { title: "White Nights", bpm: 140, rootHz: 46.25, seconds: 180, breakdown: 3, minor: true },
-      { title: "Driftwood", bpm: 134, rootHz: 65.41, seconds: 150, breakdown: 5, minor: false },
-      { title: "Last Ferry", bpm: 138, rootHz: 51.91, seconds: 190, breakdown: 2, minor: true },
-    ],
-  },
-  {
-    // A third album, so the Library has more rows than fit and scrolls. In
-    // FLAC, so it has lossless tracks to convert (docs/TRANSCODES.md).
-    folder: "Syyskuu/Polar Night",
-    lossless: true,
-    album: "Polar Night",
-    artist: "Revontuli Club",
-    released: "2023-12-08",
-    cover:
-      "gradients=s=400x400:c0=0x064e3b:c1=0x22d3ee:c2=0xa3e635:n=3:x0=0:y0=400:x1=400:y1=0:seed=3," +
-      "drawgrid=w=50:h=50:t=2:c=black@0.15",
-    tracks: [
-      { title: "Aurora Loop", bpm: 120, rootHz: 55, seconds: 160, breakdown: 3, minor: false },
-      { title: "Ice Road", bpm: 123, rootHz: 41.2, seconds: 175, breakdown: 4, minor: true },
-      { title: "Midnight Sun", bpm: 125, rootHz: 49, seconds: 150, breakdown: 2, minor: false },
-      { title: "Snowblind", bpm: 127, rootHz: 61.74, seconds: 185, breakdown: 5, minor: true },
-      { title: "Tundra", bpm: 130, rootHz: 36.71, seconds: 165, breakdown: 3, minor: true },
-    ],
-  },
-];
-
-// Kick + off-beat hats, bass from the third 8-bar section, a kickless
-// breakdown in section `breakdown`, and a snare on 2 and 4 from the fifth, so
-// the waveform and the overview strip have some shape. A sustained triad on
-// the bass root gives the key analysis something to find.
-function synthesizeTrack(path, { title, artist, album, released, cover, bpm, rootHz, minor, seconds, breakdown, lossless }) {
-  const beat = `(60/${bpm})`;
-  const t = "(t-0.05)";
-  const inBeat = `mod(${t},${beat})`;
-  const offBeat = `mod(${t}-${beat}/2,${beat})`;
-  const section = `floor(${t}/(${beat}*32))`;
-  const kick = `if(gte(${t},0),sin(2*PI*(45*${inBeat}+(110/28)*(1-exp(-28*${inBeat}))))*exp(-7*${inBeat}),0)`;
-  const hat = `(random(0)*2-1)*exp(-70*${offBeat})*0.22`;
-  const bass = `0.25*sin(2*PI*${rootHz}*t)*(1-exp(-20*${offBeat}))*exp(-6*${offBeat})`;
-  const snare = `(random(1)*2-1)*exp(-25*mod(${t}-${beat},2*${beat}))*0.3`;
-  const third = minor ? 1.18921 : 1.25992;
-  const pad = [1, third, 1.49831].map((r) => `sin(2*PI*${(rootHz * 4 * r).toFixed(3)}*t)`).join("+");
-  const mix = `0.8*(if(eq(${section},${breakdown}),0,${kick})+${hat}+if(gte(${section},2),${bass},0)+if(gte(${section},4),${snare},0)+0.07*(${pad}))`;
-  run("ffmpeg", [
-    "-v", "error", "-y",
-    "-f", "lavfi", "-i", `aevalsrc=exprs='${mix}|${mix}':s=44100:d=${seconds}`,
-    "-f", "lavfi", "-t", "0.04", "-i", cover,
-    "-map", "0:a", "-map", "1:v", "-c:v", "mjpeg", "-disposition:v", "attached_pic",
-    "-metadata", `title=${title}`, "-metadata", `artist=${artist}`, "-metadata", `album=${album}`,
-    // A release date (TDRL; TDRC is read as the recording date), so the Year
-    // column and the cue editor's date don't fall back to the files' own
-    // (recording-day) dates.
-    "-metadata", `TDRL=${released}`, "-metadata", `date=${released}`,
-    // FLAC at 16-bit (ffmpeg would pick 32), else MP3.
-    ...(lossless ? ["-c:a", "flac", "-sample_fmt", "s16"] : ["-b:a", "192k"]),
-    path,
-  ]);
-}
-
-// Sidebar order top to bottom; `current` is the active playlist. The ones
-// with tracks are exported to the USB, in this order.
-const PLAYLISTS = [
-  // Not exported: read for the USB with FLAC unticked (`AUDIO_FORMATS`), it
-  // shows what export would put on the USB (docs/TRANSCODES.md). First, so
-  // the sidebar (newest first) lists it last.
-  { id: "pl-warmup", name: "Warmup", titles: ["Aurora Loop", "Ice Road", "Midnight Sun", "Snowblind", "Low Orbit"], unexported: true },
-  { id: "pl-event1", name: "Event 1", titles: ["Afterglow", "White Nights", "Last Ferry", "Pier Lights"] },
-  { id: "pl-bass", name: "Bass", current: true, titles: ["Low Orbit", "Northbound", "Sauna Talk", "Driftwood", EDITOR_TITLE] },
-  { id: "pl-house", name: "House", titles: ["Frost Line", "Afterglow", "Pier Lights"] },
-  { id: "pl-1", name: "Playlist 1", titles: [] },
-];
-// Library folders, each with its playlists in its own order. Every view shows
-// them: the sidebar, the Add to… dialog and the Export playlists page, and on
-// the USB the ones exported (Warmup isn't), in the same folder.
-const PLAYLIST_FOLDERS = [
-  { name: "UG", playlists: ["Warmup", "Bass"] },
-];
-const folderOf = (name) => PLAYLIST_FOLDERS.find((folder) => folder.playlists.includes(name))?.name;
-// The USB's Audio formats for the transcode shot: only MP3 and AAC ticked,
-// as for older players. Two of Warmup's FLACs have an MP3 from Convert…
-// already; the other two export would convert.
-const AUDIO_FORMATS = {
-  untick: ["flac", "alac", "aiff", "wav"],
-  transcode: ["Ice Road", "Snowblind"],
-  playlist: "Warmup",
-};
-// The Export playlists shot: after the exports, a track added to House (so
-// the USB's copy is out of date), and Playlist 1 created empty.
-const BATCH_EXPORT = {
-  change: { name: "House", titles: ["Northbound"] },
-  empty: "Playlist 1",
-};
-// USB history sessions (only a player writes these), from the USB's tracks.
-const USB_HISTORY = [
-  { id: "hist-2", name: "HISTORY 002", createdAt: "2026-09-26", titles: ["Northbound", "Low Orbit", "Sauna Talk", "Frost Line", "Afterglow", "Driftwood"] },
-  { id: "hist-1", name: "HISTORY 001", createdAt: "2026-09-19", titles: ["White Nights", "Pier Lights", "Last Ferry"] },
-];
 const USB_NAME = "Chiphead";
-const USB_ROOT = `/run/media/dj/${USB_NAME}`;
+// Where Convert… puts its files.
+const TRANSCODES = `${SANDBOX_HOME}/Music/Transcodes`;
+const MIXXX_DB = `${SANDBOX_HOME}/.mixxx/mixxxdb.sqlite`;
+// The rekordbox library (under Wine), kept aside: only the import scene puts
+// it where the app finds it (`REKORDBOX_PREFIX`), so the other media show no
+// rekordbox library.
+const REKORDBOX_KEPT = `.demo/rekordbox-master.db`;
+const REKORDBOX_PREFIX = ".wine";
+const REKORDBOX_DB = `${REKORDBOX_PREFIX}/drive_c/users/dj/AppData/Roaming/Pioneer/rekordbox/master.db`;
+// The damaged copy of the USB, made in the demo home and moved out of it.
+const BROKEN_USB_KEPT = ".demo/usb-broken";
+// The time the app runs at: the morning after the last change to the USB.
+const APP_CLOCK = "2026-09-27 10:04:00";
 
-// Swaps the scratch paths in the backend's USB responses for the ones shown,
-// and inlines artwork the page can't read from disk.
-function presentUsbResponses(usb, swaps) {
-  let text = JSON.stringify(usb);
-  for (const [from, to] of swaps) text = text.split(from).join(to);
-  const mime = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png" };
-  const inline = (node) => {
-    if (Array.isArray(node)) return node.forEach(inline);
-    if (!node || typeof node !== "object") return;
-    if (typeof node.artworkPath === "string") {
-      const real = swaps.reduce((path, [from, to]) => path.split(to).join(from), node.artworkPath);
-      try {
-        const type = mime[extname(real).toLowerCase()] || "image/jpeg";
-        node.artworkDataUrl = `data:${type};base64,${readFileSync(real).toString("base64")}`;
-      } catch {
-        // Not on disk: no artwork.
-      }
-      node.artworkPath = null;
-    }
-    Object.values(node).forEach(inline);
-  };
-  const out = JSON.parse(text);
-  inline(out);
-  return out;
-}
+// The library's playlists, in the order made: the sidebar lists the newest
+// first. A playlist in `folder` is in that library folder (a folder's
+// playlists go in at its top: the later one first). Warmup is never
+// exported: read for a USB that takes no FLAC, it shows what export would put
+// there (docs/TRANSCODES.md).
+const PLAYLISTS = [
+  { name: "Event 1", titles: ["Afterglow", "White Nights", "Last Ferry", "Pier Lights"] },
+  { name: "Bass", folder: "UG", titles: ["Low Orbit", "Northbound", "Sauna Talk", "Driftwood", EDITOR_TITLE] },
+  { name: "House", titles: ["Frost Line", "Afterglow", "Pier Lights"] },
+  { name: "Warmup", folder: "UG", titles: ["Aurora Loop", "Ice Road", "Midnight Sun", "Snowblind", "Low Orbit"] },
+  { name: "Playlist 1", titles: [] },
+];
+// The playlist the shots have open ("a playlist active").
+const CURRENT_PLAYLIST = "Bass";
+// Two of Warmup's FLACs have an MP3 from Convert… already; the other two
+// export would convert.
+const CONVERTED = ["Ice Road", "Snowblind"];
+// The USB's Audio formats for the transcode shots: only MP3 and AAC, as for
+// older players.
+const UNTICKED_FORMATS = ["flac", "alac", "aiff", "wav"];
+// Sessions played on the USB, on an older player (it writes the PDB only).
+const SESSIONS = [
+  ["White Nights", "Pier Lights", "Last Ferry"],
+  ["Northbound", "Low Orbit", "Sauna Talk", "Frost Line", "Afterglow", "Driftwood"],
+];
 
-function buildFixture(work) {
-  const src = join(work, "Chiphead.Music");
-  for (const { folder, tracks, ...albumTags } of ALBUMS) {
-    mkdirSync(join(src, folder), { recursive: true });
-    tracks.forEach((track, i) => {
-      const file = `${String(i + 1).padStart(2, "0")} ${track.title}.${albumTags.lossless ? "flac" : "mp3"}`;
-      synthesizeTrack(join(src, folder, file), { ...albumTags, ...track });
-    });
-  }
-
-  const json = join(work, "fixture.json");
-  const usbRoot = join(work, "usb");
-  const brokenUsbRoot = join(work, "usb-broken");
-  const usbSpec = join(work, "usb-spec.json");
-  const transcodeFolder = join(work, "transcodes");
-  writeFileSync(usbSpec, JSON.stringify({
-    usbRoot,
-    usbName: USB_NAME,
-    brokenUsbRoot,
-    // A folder's playlists go in at its top: the later one first.
-    playlists: PLAYLISTS.filter((p) => p.titles.length && !p.unexported)
-      .map(({ name, titles }) => ({ name, titles, folder: folderOf(name) })),
-    audioFormats: {
-      transcodeFolder,
-      transcode: AUDIO_FORMATS.transcode,
-      untick: AUDIO_FORMATS.untick,
-      playlist: {
-        name: AUDIO_FORMATS.playlist,
-        titles: PLAYLISTS.find((p) => p.name === AUDIO_FORMATS.playlist).titles,
-        folder: folderOf(AUDIO_FORMATS.playlist),
+const usbOp = (op, more = {}) => ({ op, usbRoot: USB_ROOT, ...more });
+// What happened when (local time), oldest first. Each export, the Player Menu
+// edit and the repair back the USB's databases up first: the Backups panel
+// lists them, the newest on the USB. After a player wrote to it, the USB is
+// connected again first, as the app reads what the player changed then.
+const TIMELINE = [
+  ["2026-09-12 20:15:00", [
+    { op: "addSources", paths: [SHOWN_ROOT, ...FOLDERS.map((f) => `${SHOWN_ROOT}/${f}`)] },
+    { op: "analyze" },
+    // The library's folder is grouped with its subfolders; only Syyskuu is
+    // switched on, so the Library shows the "Filtered" badge.
+    { op: "sourceEnabled", path: SHOWN_ROOT, enabled: false },
+    { op: "sourceEnabled", path: `${SHOWN_ROOT}/${FOLDERS[1]}`, enabled: false },
+    { op: "convert", folder: TRANSCODES, titles: CONVERTED },
+    ...PLAYLISTS.map(({ name, folder, titles }) => ({ op: "playlist", name, folder, titles })),
+    // A Mixxx library, imported and switched off.
+    {
+      op: "mixxxDb",
+      path: MIXXX_DB,
+      playlists: [{ name: "Late Night", titles: ["Afterglow", "Last Ferry"] }],
+      setLogs: [{ name: "2026-09-05", titles: ["Sauna Talk", "Driftwood"] }],
+      crates: [
+        { name: "Peak Time", titles: ["White Nights", "Last Ferry", "Pier Lights"] },
+        { name: "Sunrise", titles: ["Northbound", "Frost Line"] },
+      ],
+    },
+    { op: "scanMixxx", path: MIXXX_DB },
+    { op: "externalEnabled", library: "mixxx", enabled: false },
+    // rekordbox has other cues and BPM for Low Orbit and another key for
+    // Pier Lights: importing them asks which to keep.
+    {
+      op: "rekordboxDb",
+      path: `${SANDBOX_HOME}/${REKORDBOX_KEPT}`,
+      drive: "Z:",
+      playlists: [{ name: "Friday Set", titles: ["Low Orbit", "Sauna Talk", "Pier Lights", "White Nights", "Afterglow"] }],
+      folders: [{
+        name: "Sets",
+        playlists: [
+          { name: "Opening", titles: ["Northbound", "Driftwood", "Frost Line"] },
+          { name: "Closing", titles: ["Last Ferry", "Afterglow"] },
+        ],
+      }],
+      history: [{ name: "HISTORY 2026-09-05", date: "2026-09-05", titles: ["Frost Line", "Last Ferry"] }],
+      differ: {
+        "Low Orbit": { bpm: 125, cues: [7742, 38710] },
+        "Pier Lights": { key: "Fm" },
       },
     },
-    batchExport: BATCH_EXPORT,
-  }));
-  run("cargo", [
-    "run", "-q", "--release", "-p", "backend", "--features", "dev-tools", "--bin", "dump_doc_gif_fixture",
-    "--", join(work, "data"), src, EDITOR_TITLE, json, usbSpec,
-  ], { cwd: repoDir });
+    { op: "setting", key: "ui_help_seen_v1", value: "1" },
+    { op: "setting", key: "ui_theme_v1", value: "dark" },
+    { op: "setting", key: "ui_accent_hue_v1", value: "270" },
+    { op: "setting", key: "ui_cue_start_on_first_beat_v1", value: "0" },
+    { op: "setting", key: "ui_cue_quantize_v1", value: "1" },
+  ]],
+  ["2026-09-19 21:40:12", [usbOp("initUsb", { name: USB_NAME }), usbOp("export", { playlist: "Event 1" })]],
+  ["2026-09-19 23:58:00", [usbOp("playerHistory", { titles: SESSIONS[0] })]],
+  ["2026-09-25 20:47:20", [usbOp("connect")]],
+  ["2026-09-25 20:47:31", [usbOp("export", { playlist: "Bass" })]],
+  ["2026-09-25 21:02:05", [usbOp("export", { playlist: "House" })]],
+  ["2026-09-25 21:13:05", [usbOp("playerMenu", { action: "add", name: "RATING" })]],
+  ["2026-09-26 23:41:00", [usbOp("playerHistory", { titles: SESSIONS[1] })]],
+  ["2026-09-27 09:52:30", [usbOp("connect")]],
+  ["2026-09-27 09:52:40", [
+    usbOp("repair"),
+    usbOp("connect"),
+    { op: "breakCopy", from: USB_ROOT, to: `${SANDBOX_HOME}/${BROKEN_USB_KEPT}` },
+  ]],
+];
 
-  const fixture = JSON.parse(readFileSync(json, "utf8"));
-  // The broken copy's root first: the clean one is a prefix of it. The
-  // backend's playlist ids become the sidebar's, so per-playlist export
-  // status (e.g. the export button's label) finds its playlist.
-  const playlistIds = Object.entries(fixture.usb.exports)
-    .map(([name, { playlistId }]) => [playlistId, PLAYLISTS.find((p) => p.name === name).id]);
-  const warmupId = PLAYLISTS.find((p) => p.name === AUDIO_FORMATS.playlist).id;
-  const swaps = [
-    [brokenUsbRoot, USB_ROOT], [usbRoot, USB_ROOT], [src, SHOWN_ROOT], [transcodeFolder, SHOWN_TRANSCODES],
-    ...playlistIds, [fixture.usb.audioFormats.playlistId, warmupId],
-    [fixture.usb.batchExport.emptyPlaylistId, PLAYLISTS.find((p) => p.name === BATCH_EXPORT.empty).id],
-  ];
-  fixture.usb = presentUsbResponses(fixture.usb, swaps);
-  fixture.usb.batchExport.change = BATCH_EXPORT.change;
-  fixture.transcodes = presentUsbResponses(fixture.transcodes, swaps);
-  fixture.usbHistory = USB_HISTORY;
-  // The page can't read local files: inline artwork, and show made-up paths.
-  const mime = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png" };
-  for (const track of fixture.tracks) {
-    if (track.artworkPath) {
-      const type = mime[extname(track.artworkPath).toLowerCase()] || "image/jpeg";
-      track.artworkDataUrl = `data:${type};base64,${readFileSync(track.artworkPath).toString("base64")}`;
-    }
-    track.artworkPath = null;
-    track.filePath = `${SHOWN_ROOT}/${relative(src, track.filePath)}`;
-    track.waveformPeaksPath = track.waveformPeaksPath && `/analysis/${basename(track.waveformPeaksPath)}`;
-    for (const transcode of track.transcodes || []) {
-      transcode.filePath = transcode.filePath.split(transcodeFolder).join(SHOWN_TRANSCODES);
-    }
-  }
-  // Album order, then track number (the file name), as a tidy library shows.
-  fixture.tracks.sort((a, b) => {
-    const folder = (t) => ALBUMS.findIndex((al) => t.filePath.includes(`/${al.folder}/`));
-    return folder(a) - folder(b) || a.filePath.localeCompare(b.filePath);
+/// The demo, built once: `{ home, usb, brokenUsb }` on the host.
+function buildDemo(work) {
+  const demo = join(work, "demo");
+  const home = join(demo, "home");
+  const usb = join(demo, "usb");
+  mkdirSync(usb, { recursive: true });
+  writeSandboxHome(home);
+  const library = join(home, relative(SANDBOX_HOME, SHOWN_ROOT));
+  writeDemoLibrary(library);
+  for (const folder of FOLDERS) mkdirSync(join(library, folder), { recursive: true });
+  TIMELINE.forEach(([clock, ops], i) => {
+    const opsFile = join(home, `.demo/ops-${i}.json`);
+    mkdirSync(dirname(opsFile), { recursive: true });
+    writeFileSync(opsFile, J(ops));
+    runInSandbox({ home, usb, clock }, DEMO_BIN, [DATA_DIR, `${SANDBOX_HOME}/${relative(home, opsFile)}`]);
   });
-  fixture.detail.track = fixture.tracks.find((t) => t.id === fixture.detail.track.id);
-  // The library's folder with its subfolders added too, grouped under its
-  // chip as the backend sends them (tree order, parent, label). Only Syyskuu
-  // is switched on, filtering the library to it, so the Library shows the
-  // "Filtered" badge.
-  fixture.sourceFolders = [
-    { path: SHOWN_ROOT, label: SHOWN_ROOT, parent: null, enabled: false },
-    ...FOLDERS.map((f, i) => ({ path: `${SHOWN_ROOT}/${f}`, label: `${f}/`, parent: SHOWN_ROOT, enabled: i === 0 })),
-  ];
-  fixture.playlists = PLAYLISTS.map(({ titles, ...playlist }) => ({
-    ...playlist,
-    tracks: fixture.tracks.filter((t) => titles.includes(t.title)),
-  }));
-  // The folders as the backend made them (id, texts), with their playlists'
-  // page ids in the folder's order.
-  const backendFolders = fixture.usb.batchExport.exportStatus.data.folders;
-  fixture.playlistFolders = PLAYLIST_FOLDERS.map(({ name, playlists }) => ({
-    ...backendFolders.find((folder) => folder.name === name),
-    playlistIds: playlists.map((member) => PLAYLISTS.find((p) => p.name === member).id),
-  }));
-  // Warmup as the backend read it for the USB with FLAC unticked: each row
-  // with what export puts there (`exportFile`) and its transcodes then.
-  const forUsb = new Map(fixture.usb.audioFormats.playlistTracks.data.items.map((t) => [t.id, t]));
-  const warmup = fixture.playlists.find((p) => p.id === warmupId);
-  warmup.tracksForUsb = warmup.tracks.map((track) => {
-    const read = forUsb.get(track.id);
-    return { ...track, exportFile: read.exportFile, transcodes: read.transcodes };
-  });
-  return fixture;
+  const brokenUsb = join(demo, "usb-broken");
+  renameSync(join(home, BROKEN_USB_KEPT), brokenUsb);
+  return { home, usb, brokenUsb };
 }
 
-// --- 2. Browser session + capture ---
-
-// `sourcesOpen: false` closes the Sources accordion, as a click on its header
-// does, so the GIFs show more of the Library.
-async function openApp(browser, fixture, opts, { sourcesOpen = true, viewport = VIEWPORT } = {}) {
-  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, colorScheme: opts?.theme || "dark" });
-  await ctx.addInitScript({
-    content: `window.__DOC_GIF_FIXTURE__=${JSON.stringify(fixture)};window.__DOC_GIF_OPTS__=${JSON.stringify(opts)};`,
-  });
-  await ctx.addInitScript({ path: join(here, "page_init.js") });
-  const page = await ctx.newPage();
-  page.on("console", (msg) => {
-    if (msg.type() === "warning" && msg.text().startsWith("doc-media:")) console.warn(msg.text());
-    // The app's own errors: a scene that waits forever usually starts with one.
-    if (msg.type() === "error") console.error(`doc-media: page error: ${msg.text()}`);
-  });
-  page.on("pageerror", (error) => console.error(`doc-media: page error: ${error.message}`));
-  await page.goto(BASE_URL);
-  await page.locator("#libraryTableBody .track-grid-row", { hasText: EDITOR_TITLE }).waitFor();
-  if (!sourcesOpen) {
-    await page.locator("#sourceFilterHeader").click();
-    await page.locator("#sourceBar.collapsed").waitFor({ state: "attached" });
-  }
-  await page.waitForTimeout(300);
-  return { ctx, page };
+/// Starts the app once on the demo, as its user has before: what a first
+/// start does (e.g. upgrading analysis data) is done before any scene.
+async function warmUp(demo, work) {
+  const s = await startAppSession({ home: demo.home, usb: demo.usb, clock: APP_CLOCK, work, ready: READY });
+  await sleep(2000);
+  await s.stop();
 }
 
-async function openEditor(page) {
-  const row = page.locator("#libraryTableBody .track-grid-row", { hasText: EDITOR_TITLE });
-  await row.locator('.waveform-cell [data-action="edit-track-detail"]').click();
-  await page.locator("#trackDetailView").waitFor({ state: "visible" });
-  await page.waitForTimeout(400);
-  return page.locator("#trackDetailWaveform").boundingBox();
+/// A fresh copy of the demo for one scene: `{ home, usb }` (the damaged USB
+/// with `broken`).
+function freshDemo(demo, work, { broken = false } = {}) {
+  const fresh = join(work, "run");
+  rmSync(fresh, { recursive: true, force: true });
+  mkdirSync(fresh);
+  execFileSync("cp", ["-a", demo.home, join(fresh, "home")]);
+  execFileSync("cp", ["-a", broken ? demo.brokenUsb : demo.usb, join(fresh, "usb")]);
+  return { home: join(fresh, "home"), usb: join(fresh, "usb") };
 }
 
-async function openSession(browser, fixture, opts, view) {
-  const { ctx, page } = await openApp(browser, fixture, opts, view);
-  const wf = await openEditor(page);
-  return { ctx, page, wf };
+/// The rekordbox library where the app finds it, its files on Wine's Z:
+/// drive (the Linux root).
+function placeRekordboxLibrary(home) {
+  const db = join(home, REKORDBOX_DB);
+  mkdirSync(dirname(db), { recursive: true });
+  copyFileSync(join(home, REKORDBOX_KEPT), db);
+  mkdirSync(join(home, REKORDBOX_PREFIX, "dosdevices"), { recursive: true });
+  symlinkSync("/", join(home, REKORDBOX_PREFIX, "dosdevices/z:"));
 }
 
-// The app connects a USB only from the picker or a recent-USB button, and has
-// no stored "current playlist": click both, as a user would, then go back to
+// --- Finding and clicking ---
+
+/// The box of the `nth` (negative: from the end) `selector` whose text has
+/// `text`, or of `inner` inside it; waits until there is one.
+function boxOf(s, selector, { text = null, inner = null, nth = 0 } = {}) {
+  return s.waitUntil(`(() => {
+    const hits = [...document.querySelectorAll(${J(selector)})]
+      .filter((el) => ${J(text)} === null || el.textContent.includes(${J(text)}));
+    let el = hits.at(${nth});
+    if (el && ${J(inner)}) el = el.querySelector(${J(inner)});
+    if (!el || !el.getClientRects().length) return null;
+    const r = el.getBoundingClientRect();
+    return r.width || r.height ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+  })()`, `${selector} ${text ?? ""} ${inner ?? ""}`);
+}
+
+/// Clicks what boxOf finds, at once and shown or not (setting a scene up,
+/// not recorded; e.g. a recent-USB button in its closed menu).
+async function clickNow(s, selector, { text = null, inner = null, nth = 0 } = {}) {
+  await s.waitUntil(`(() => {
+    const hits = [...document.querySelectorAll(${J(selector)})]
+      .filter((el) => ${J(text)} === null || el.textContent.includes(${J(text)}));
+    let el = hits.at(${nth});
+    if (el && ${J(inner)}) el = el.querySelector(${J(inner)});
+    el?.click();
+    return !!el;
+  })()`, `${selector} ${text ?? ""} ${inner ?? ""}`);
+  await sleep(300);
+}
+
+const restPointer = (s) => s.moveTo(s.size.width - 1, s.size.height - 1, 1);
+
+async function openNav(s, view) {
+  await clickNow(s, `.nav-item[data-view="${view}"]`);
+}
+
+const playlistNav = (name) => ({ selector: ".nav-playlist-item", text: name });
+
+async function openPlaylist(s, name) {
+  const { selector, text } = playlistNav(name);
+  await clickNow(s, selector, { text });
+  await s.waitFor("#playlistTracksBody .track-grid-row");
+}
+
+// The app connects a USB from the picker or a recent-USB button, and has no
+// stored "current playlist": click both, as a user would, then go back to
 // the Library.
-async function connectUsbAndPickPlaylist(page, fixture) {
-  await page.locator("[data-usb-recent-path]").first().dispatchEvent("click");
-  await page.locator("#usbNameBadgeLabel", { hasText: "Chiphead" }).waitFor();
-  await page.locator("#statusText", { hasText: "Diagnostics complete" }).waitFor();
-  const current = fixture.playlists.find((p) => p.current);
-  await page.locator(`.nav-playlist-item[data-playlist-id="${current.id}"]`).click();
-  await page.locator("#playlistTracksBody .track-grid-row").first().waitFor();
-  await page.locator('.nav-item[data-view="library"]').click();
-  await page.locator("#libraryTableBody .track-grid-row").first().waitFor();
-  await page.mouse.move(VIEWPORT.width - 2, VIEWPORT.height - 2);
-  await page.waitForTimeout(600);
-}
-
-// Scroll-zooms the editor to 0:00–0:15, then drags the view back to 0:00
-// (zooming around the left edge drifts a fraction of a second in).
-async function zoomToIntro(page, wf, { ticks = 14, tickDelay = 20 } = {}) {
-  await page.mouse.move(wf.x + 4, wf.y + wf.height / 2, { steps: tickDelay > 30 ? 25 : 1 });
-  for (let i = 0; i < ticks; i += 1) {
-    await page.mouse.wheel(0, -100);
-    await page.waitForTimeout(tickDelay);
-  }
-}
-async function panToStart(page, wf) {
-  const y = wf.y + wf.height * 0.8;
-  await page.mouse.move(wf.x + wf.width / 2, y);
-  await page.mouse.down();
-  await page.mouse.move(wf.x + wf.width / 2 + 120, y, { steps: 8 });
-  await page.mouse.up();
-}
-
-async function moveTo(page, x, y, steps = 18) {
-  await page.mouse.move(x, y, { steps });
-}
-async function clickOn(page, locator, pause = 250) {
-  const b = await locator.boundingBox();
-  await moveTo(page, b.x + b.width / 2, b.y + b.height / 2);
-  await page.waitForTimeout(120);
-  await page.mouse.down();
-  await page.waitForTimeout(70);
-  await page.mouse.up();
-  await page.waitForTimeout(pause);
-}
-async function typeInto(page, locator, text) {
-  await clickOn(page, locator, 150);
-  await page.keyboard.press("Control+A");
-  await page.keyboard.type(text, { delay: 140 });
-  await page.waitForTimeout(200);
-  await page.keyboard.press("Enter");
-  await locator.blur();
-}
-async function dragMarker(page, marker, dx, { shift = false, steps = 60, stepDelay = 28 } = {}) {
-  const b = await marker.boundingBox();
-  const x0 = b.x + b.width / 2;
-  const y = b.y + b.height / 2;
-  await moveTo(page, x0, y, 20);
-  await page.waitForTimeout(250);
-  if (shift) {
-    const list = await page.locator("#trackDetailCueList").boundingBox();
-    await page.keyboard.down("Shift");
-    await page.evaluate(([x, top]) => window.__docGifKey("⇧ Shift", x, top), [list.x + list.width / 2, list.y - 30]);
-    await page.waitForTimeout(350);
-  }
-  await page.mouse.down();
-  for (let i = 1; i <= steps; i += 1) {
-    await page.mouse.move(x0 + (dx * i) / steps, y);
-    await page.waitForTimeout(stepDelay);
-  }
-  await page.waitForTimeout(250);
-  await page.mouse.up();
-  if (shift) {
-    await page.waitForTimeout(250);
-    await page.keyboard.up("Shift");
-    await page.evaluate(() => window.__docGifKey(null));
-  }
-}
-
-// Drags a row by its `handle` onto `target`'s top, middle or bottom (`at`):
-// before it, inside it (a folder) or after it. Slowly enough for the
-// animation (the rows move as it goes).
-async function dragRow(page, handle, target, at) {
-  const [x0, y0] = await center(handle);
-  await moveTo(page, x0, y0, 20);
-  await page.waitForTimeout(250);
-  await page.mouse.down();
-  await page.mouse.move(x0, y0 + 6, { steps: 4 });
-  const b = await target.boundingBox();
-  const y1 = b.y + b.height * { top: 0.15, middle: 0.5, bottom: 0.85 }[at];
-  const steps = 30;
-  for (let i = 1; i <= steps; i += 1) {
-    await page.mouse.move(x0, y0 + ((y1 - y0) * i) / steps);
-    await page.waitForTimeout(25);
-  }
-  await page.waitForTimeout(300);
-  await page.mouse.up();
-}
-
-// Captures PNG frames over CDP while `scene` runs; returns the frame list and,
-// for cropping, the union of the editor dialog's boxes before and after (it
-// grows with the cue list) -- or the whole window with `fullWindow`.
-async function capture(page, framesDir, scene, { fullWindow = false } = {}) {
-  rmSync(framesDir, { recursive: true, force: true });
-  mkdirSync(framesDir, { recursive: true });
-  const dialog = page.locator("#trackDetailView > *").first();
-  const cropBox = async () => (fullWindow ? { x: 0, y: 0, ...page.viewportSize() } : dialog.boundingBox());
-  const boxes = [await cropBox()];
-  const cdp = await page.context().newCDPSession(page);
-  const frames = [];
-  cdp.on("Page.screencastFrame", async ({ data, metadata, sessionId }) => {
-    const file = join(framesDir, `${String(frames.length).padStart(5, "0")}.png`);
-    frames.push({ file, t: metadata.timestamp });
-    writeFileSync(file, Buffer.from(data, "base64"));
-    await cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-  });
-  await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
-  await page.waitForTimeout(700);
-  await scene();
-  await page.waitForTimeout(300);
-  await cdp.send("Page.stopScreencast");
-  boxes.push(await cropBox());
-  // The editor fills the window edge to edge, so its box has no margin of its
-  // own: pad it (within the window) so the controls don't touch the frame.
-  const pad = fullWindow ? 0 : CROP_PAD;
-  const { width: vw, height: vh } = page.viewportSize();
-  const x = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.x)) - pad));
-  const y = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.y)) - pad));
-  const right = Math.min(vw, Math.ceil(Math.max(...boxes.map((b) => b.x + b.width)) + pad));
-  const bottom = Math.min(vh, Math.ceil(Math.max(...boxes.map((b) => b.y + b.height)) + pad));
-  const crop = { x, y, w: right - x, h: bottom - y };
-  return { frames, crop };
-}
-
-// Renders a footer `width` pixels wide in the app's font and dark colours:
-// the caption on the left, the app name on the right.
-// The footer's colours per theme: the app's --bg, --line, --muted and --ink.
-const FOOTER_COLORS = {
-  dark: { bg: "#0c0a12", line: "#2a2538", caption: "#9b93ad", name: "#e4dff0" },
-  light: { bg: "#f0edf5", line: "#d8d2e4", caption: "#5c5470", name: "#1a1528" },
-};
-
-async function renderFooter(browser, caption, width, out, theme = "dark") {
-  const c = FOOTER_COLORS[theme];
-  const page = await browser.newPage({ viewport: { width, height: FOOTER_HEIGHT }, deviceScaleFactor: 1 });
-  // Same origin as the fonts, which would otherwise be blocked as cross-origin.
-  await page.goto(`${BASE_URL}styles.css`);
-  await page.setContent(`<!doctype html><style>
-    @font-face { font-family: Outfit; src: url(${BASE_URL}assets/fonts/google/Outfit-400.ttf); font-weight: 400; }
-    @font-face { font-family: Outfit; src: url(${BASE_URL}assets/fonts/google/Outfit-500.ttf); font-weight: 500; }
-    html, body { margin: 0; }
-    footer { box-sizing: border-box; display: flex; align-items: center; gap: 16px; height: ${FOOTER_HEIGHT}px;
-      padding: 0 10px; background: ${c.bg}; border-top: 1px solid ${c.line}; font: 400 12px/1 Outfit, sans-serif; }
-    .caption { flex: 1; min-width: 0; color: ${c.caption}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .app-name { color: ${c.name}; font-weight: 500; white-space: nowrap; }
-  </style><footer><span class="caption"></span><span class="app-name">DJ USB Tkit</span></footer>`);
-  await page.locator(".caption").evaluate((el, text) => { el.textContent = text; }, caption);
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: out });
-  await page.close();
-  return out;
-}
-
-function addFooter(raw, footer, out) {
-  run("ffmpeg", ["-v", "error", "-y", "-i", raw, "-i", footer, "-lavfi", `[0:v]${footerFilter(1)}`, out]);
-}
-
-// Animated WebP rather than GIF: no 256-colour palette, and about a third of
-// the size. GitHub shows it like any other image.
-function encodeWebp({ frames, crop }, framesDir, footer, out) {
-  // Frames only arrive when the page changes: hold each until the next one.
-  let list = "";
-  frames.forEach((f, i) => {
-    const next = i + 1 < frames.length ? frames[i + 1].t : f.t + 0.5;
-    list += `file '${f.file}'\nduration ${Math.max(0.01, next - f.t).toFixed(3)}\n`;
-  });
-  list += `file '${frames.at(-1).file}'\n`;
-  const listFile = join(framesDir, "list.txt");
-  writeFileSync(listFile, list);
-  const vf = `fps=12,crop=${crop.w}:${crop.h}:${crop.x}:${crop.y},scale=${ANIM_WIDTH}:-1:flags=lanczos`;
-  run("ffmpeg", [
-    "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", listFile, "-i", footer,
-    "-lavfi", `[0:v]${vf},${footerFilter(1)}`,
-    "-c:v", "libwebp_anim", "-lossless", "0", "-quality", "85", "-compression_level", "6", "-loop", "0",
-    out,
-  ]);
-  console.log(`wrote ${relative(repoDir, out)}`);
-}
-
-// --- 3. Scenes ---
-
-function scenes(fixture) {
-  const bpm = fixture.detail.track.bpm;
-  const firstBeat = fixture.detail.firstBeatMs ?? 0;
-  const beatMs = 60000 / bpm;
-  const onBeat = (n) => Math.round(firstBeat + n * beatMs);
-  // Pixels per beat at the 0:00–0:15 zoom.
-  const beatPx = (wf) => (beatMs / 15000) * wf.width;
-
-  return [
-    {
-      // BPM and first beat off, then fixed by typing: the grid follows.
-      name: "cue-editor-beatgrid",
-      caption: "Typing the BPM and first beat: the beat grid follows",
-      opts: { cues: [], bpm: bpm - 2, firstBeatMs: firstBeat + 215 },
-      async run(page, wf, record) {
-        await page.mouse.move(700, 230);
-        await record(async () => {
-          await zoomToIntro(page, wf, { tickDelay: 45 });
-          await page.waitForTimeout(1300);
-          await typeInto(page, page.locator("#trackDetailBpm"), String(bpm));
-          await page.waitForTimeout(1500);
-          await typeInto(page, page.locator("#trackDetailFirstBeatMs"), String(firstBeat));
-          await page.waitForTimeout(1500);
-          await clickOn(page, page.locator("#trackDetailFirstBeatPlus"), 1100);
-          await clickOn(page, page.locator("#trackDetailFirstBeatMinus"), 900);
-          await moveTo(page, wf.x + wf.width * 0.6, wf.y + wf.height * 0.55, 20);
-          await page.waitForTimeout(1500);
-        });
-      },
-    },
-    {
-      // Cue A dragged with Quantize on (hops beat to beat), cue B with Shift (free).
-      name: "cue-editor-drag-cues",
-      caption: "Dragging cues: A snaps beat to beat with Q on, B moves freely with Shift",
-      opts: {
-        cues: [
-          { positionMs: onBeat(8), colorId: 5, name: "Intro" },
-          { positionMs: onBeat(20), colorId: 1, name: "Build" },
-        ],
-      },
-      async run(page, wf, record) {
-        await zoomToIntro(page, wf);
-        await panToStart(page, wf);
-        await page.mouse.move(700, 230);
-        await page.waitForTimeout(500);
-        const markers = page.locator("#trackDetailCueMarkers .cue-marker:not(.is-playback-start)");
-        await record(async () => {
-          await dragMarker(page, markers.nth(0), beatPx(wf) * 5.6, { steps: 77 });
-          await page.waitForTimeout(900);
-          await dragMarker(page, markers.nth(1), -beatPx(wf) * 3.6, { shift: true, steps: 75 });
-          await page.waitForTimeout(900);
-          await moveTo(page, wf.x + wf.width * 0.85, wf.y + wf.height * 0.3, 20);
-          await page.waitForTimeout(1400);
-        });
-      },
-    },
-    {
-      // "First beat" adds the start marker; dragging it makes it a "Start marker".
-      name: "cue-editor-playback-start",
-      caption: "First beat adds the start marker; dragging it makes it a Start marker",
-      opts: {
-        cues: [
-          { positionMs: onBeat(12), colorId: 5, name: "Drop in" },
-          { positionMs: onBeat(24), colorId: 1, name: "Build" },
-        ],
-      },
-      async run(page, wf, record) {
-        await zoomToIntro(page, wf);
-        await panToStart(page, wf);
-        await page.mouse.move(700, 230);
-        await page.waitForTimeout(500);
-        await record(async () => {
-          await page.waitForTimeout(500);
-          await clickOn(page, page.locator("#trackDetailStartFirstBeat"), 1600);
-          const marker = page.locator("#trackDetailCueMarkers .cue-marker.is-playback-start");
-          await dragMarker(page, marker, beatPx(wf) * 4);
-          await page.waitForTimeout(700);
-          await moveTo(page, wf.x + wf.width * 0.8, wf.y + wf.height * 0.3, 20);
-          await page.waitForTimeout(1500);
-        });
-      },
-    },
-    {
-      // docs/EXTERNAL_LIBRARIES.md: Import under New, tick a rekordbox
-      // playlist and a rekordbox folder with its box (both its playlists),
-      // and every Mixxx crate with its group's box; rekordbox's differing
-      // track data is taken, the folder's playlists land in the same folder
-      // in the sidebar, and the first opens as a new playlist.
-      name: "import-playlist",
-      caption: "Importing a rekordbox playlist, a rekordbox folder and all Mixxx crates, taking rekordbox's track data",
-      editor: false,
-      opts: {
-        importConflicts: {
-          rekordbox: [
-            { title: "Low Orbit", differs: "cues, BPM" },
-            { title: "Pier Lights", differs: "beat grid" },
-          ],
-        },
-        externalLibraries: {
-          rekordbox: [
-            { id: "3924571", name: "Friday Set", kind: "playlist", titles: ["Low Orbit", "Sauna Talk", "Pier Lights", "White Nights", "Afterglow"] },
-            { id: "1180562", name: "Opening", folder: "Sets", kind: "playlist", titles: ["Northbound", "Driftwood", "Frost Line"] },
-            { id: "1180563", name: "Closing", folder: "Sets", kind: "playlist", titles: ["Last Ferry", "Afterglow"] },
-            { id: "8841207", name: "HISTORY 2026-09-19", kind: "history", titles: ["Frost Line", "Last Ferry"] },
-          ],
-          mixxx: [
-            { id: "4", name: "Late Night", kind: "playlist", titles: ["Afterglow", "Last Ferry"] },
-            { id: "2", name: "Peak Time", kind: "crate", titles: ["White Nights", "Last Ferry", "Pier Lights"] },
-            { id: "5", name: "Sunrise", kind: "crate", titles: ["Northbound", "Frost Line"] },
-            { id: "7", name: "2026-09-26", kind: "history", titles: ["Sauna Talk", "Driftwood"] },
-          ],
-        },
-      },
-      async run(page, _wf, record) {
-        await page.mouse.move(820, 420);
-        await page.waitForTimeout(300);
-        await record(async () => {
-          await page.waitForTimeout(600);
-          await clickOn(page, page.locator("#importPlaylistBtn"), 900);
-          // Tick a rekordbox playlist and a rekordbox folder (its box ticks
-          // both its playlists), then every Mixxx crate with its group's
-          // box, and import them together.
-          const pick = (index) => page.locator("#playlistImportList input[data-group]").nth(index);
-          await clickOn(page, pick(0), 700);
-          await clickOn(page, page.locator("#playlistImportList input[data-folder-group]").first(), 700);
-          const mixxxCrates = page.locator("#playlistImportList .playlist-import-column")
-            .filter({ has: page.locator(".playlist-import-column-title", { hasText: "Mixxx" }) })
-            .locator(".check-list-group", { hasText: "Crates" })
-            .locator("input");
-          await clickOn(page, mixxxCrates, 900);
-          await page.waitForTimeout(500);
-          await clickOn(page, page.locator("#playlistImportOkBtn"), 300);
-          await page.locator("#playlistTracksBody .track-grid-row").first().waitFor();
-          // The tracks rekordbox has other values for: take rekordbox's.
-          await page.locator("#importConflictOverlay").waitFor();
-          await page.waitForTimeout(2000);
-          await clickOn(page, page.locator("#importConflictUseBtn"), 300);
-          await moveTo(page, 820, 520, 20);
-          await page.waitForTimeout(2200);
-        }, { fullWindow: true });
-      },
-    },
-    {
-      // docs/PLAYLISTS_PLAYBACK.md: ticking tracks, "+ Add to" the active
-      // playlist, then Add to… another playlist and a new one.
-      name: "selection-toolbar",
-      caption: "Selected tracks: + Add to the active playlist, or Add to… several, a new one too",
-      editor: false,
-      opts: {},
-      async run(page, _wf, record) {
-        const current = fixture.playlists.find((p) => p.current);
-        await page.locator(`.nav-playlist-item[data-playlist-id="${current.id}"]`).click();
-        await page.locator("#playlistTracksBody .track-grid-row").first().waitFor();
-        await page.locator('.nav-item[data-view="library"]').click();
-        await page.locator("#libraryTableBody .track-grid-row").first().waitFor();
-        await page.mouse.move(820, 420);
-        await page.waitForTimeout(300);
-        const tick = (title) => page.locator("#libraryTableBody .track-grid-row", { hasText: title })
-          .locator(".td-select input");
-        const bar = page.locator('[data-selection-bar="library"]');
-        const pick = (name) => page.locator("#addToList li", { hasText: name }).locator("input");
-        await record(async () => {
-          await page.waitForTimeout(600);
-          for (const title of ["Low Orbit", "Frost Line", "Afterglow"]) await clickOn(page, tick(title), 350);
-          await page.waitForTimeout(600);
-          await clickOn(page, bar.locator('[data-selection-action="add"]'), 1400);
-          await clickOn(page, bar.locator('[data-selection-action="add-to"]'), 1800);
-          await clickOn(page, pick("House"), 700);
-          await typeInto(page, page.locator("#addToNewName"), "Friday");
-          await page.waitForTimeout(1100);
-          await clickOn(page, page.locator("#addToApplyBtn"), 300);
-          await page.locator("#statusText", { hasText: "Friday" }).waitFor();
-          await moveTo(page, 820, 520, 20);
-          await page.waitForTimeout(2200);
-        }, { fullWindow: true });
-      },
-    },
-    {
-      // docs/PLAYLISTS_PLAYBACK.md: Edit order on the USB Playlists page -- a
-      // playlist dragged into the UG folder, a track dragged, a column sort
-      // made the order, then Save order. Opens House, Bass and Event 1 in
-      // turn, so each playlist's own tracks show.
-      name: "usb-playlist-order",
-      caption: "Edit order on the USB: drag playlists into folders, drag tracks, or sort by a column, then Save order",
-      editor: false,
-      opts: {},
-      viewport: WIDE_VIEWPORT,
-      async run(page, _wf, record) {
-        await connectUsbAndPickPlaylist(page, fixture);
-        await openNav(page, "usb-playlists");
-        // Start on House, so switching to Bass shows each USB playlist has
-        // its own tracks.
-        await openUsbListItem(page, { list: "#usbPlaylists", name: "House", heading: "#usbPlaylistHeading", body: "#usbPlaylistTracks" });
-        await page.mouse.move(900, 300);
-        await page.waitForTimeout(300);
-        const playlistRow = (name) => page.locator("#usbPlaylists li", { hasText: name });
-        const trackRows = page.locator("#usbPlaylistTracks .track-grid-row[data-track-id]");
-        const openPlaylist = async (name) => {
-          await clickOn(page, playlistRow(name).locator("button"), 300);
-          await page.locator("#usbPlaylistHeading .track-list-heading-name", { hasText: name }).waitFor();
-          await trackRows.first().waitFor();
-          await page.waitForTimeout(1200);
-        };
-        await record(async () => {
-          await page.waitForTimeout(1200);
-          await clickOn(page, page.locator("#usbEditOrderBtn"), 1200);
-          // The last playlist into the UG folder.
-          const lastName = (await page.locator("#usbPlaylists li").last().locator(".playlist-label").textContent()).trim();
-          const folderRow = page.locator('#usbPlaylists li[data-tree-kind="folder"]', { hasText: "UG" });
-          await dragRow(page, playlistRow(lastName).locator("[data-usb-drag-handle]"), folderRow, "middle");
-          await page.waitForTimeout(1200);
-          // Bass's last track to the top.
-          await openPlaylist("Bass");
-          await dragRow(page, trackRows.last().locator("[data-playlist-track-drag-handle]"), trackRows.first(), "top");
-          await page.waitForTimeout(1200);
-          // A column sort is the new order too.
-          await clickOn(page, page.locator('[data-body-id="usbPlaylistTracks"] [role="columnheader"][data-sort-key="bpm"]'), 1600);
-          await clickOn(page, page.locator("#usbSaveOrderBtn"), 300);
-          await page.locator("#statusText", { hasText: "Order saved to the USB" }).waitFor();
-          await waitProgressHidden(page);
-          await page.waitForTimeout(1000);
-          // Another playlist, with tracks of its own.
-          await openPlaylist("Event 1");
-          await moveTo(page, 900, 300, 20);
-          await page.waitForTimeout(2200);
-        }, { fullWindow: true });
-      },
-    },
-    {
-      // docs/PLAYLISTS_PLAYBACK.md: the column editor -- columns hidden and
-      // one moved in the Library, then the same layout on a USB playlist.
-      name: "track-columns",
-      caption: "Hide and reorder the columns: one layout for every track list",
-      editor: false,
-      opts: {},
-      viewport: WIDE_VIEWPORT,
-      async run(page, _wf, record) {
-        await connectUsbAndPickPlaylist(page, fixture);
-        await page.mouse.move(900, 300);
-        await page.waitForTimeout(300);
-        const item = (label) => page.locator("#trackColumnsList .track-columns-item", { hasText: label });
-        await record(async () => {
-          await page.waitForTimeout(700);
-          await clickOn(page, page.locator("#panel-library [data-track-columns-button]"), 1200);
-          await clickOn(page, item("Album").locator("input"), 900);
-          await clickOn(page, item("Fmt").locator("input"), 900);
-          // BPM to the top, before Year.
-          await dragRow(page, item("BPM").locator("[data-track-column-drag-handle]"), item("Year"), "top");
-          await page.waitForTimeout(1200);
-          await clickOn(page, page.locator("#trackColumnsDoneBtn"), 1400);
-          await openNav(page, "usb-playlists");
-          await openUsbListItem(page, { list: "#usbPlaylists", name: "Bass", heading: "#usbPlaylistHeading", body: "#usbPlaylistTracks" });
-          await moveTo(page, 900, 300, 20);
-          await page.waitForTimeout(2400);
-        }, { fullWindow: true });
-      },
-    },
-    {
-      // docs/USB_EXPORT.md: exporting a not-yet-exported playlist, with the
-      // real export's progress messages.
-      name: "export-playlist",
-      caption: "Exporting a playlist to the USB: progress in the footer, then the export status",
-      editor: false,
-      opts: { unexported: ["pl-house"], exportMs: 3500, tauriRuntime: true },
-      async run(page, _wf, record) {
-        await connectUsbAndPickPlaylist(page, fixture);
-        await page.locator('.nav-playlist-item[data-playlist-id="pl-house"]').click();
-        await page.locator("#playlistTracksBody .track-grid-row").first().waitFor();
-        await page.mouse.move(820, 420);
-        await page.waitForTimeout(300);
-        await record(async () => {
-          await page.waitForTimeout(700);
-          await clickOn(page, page.locator("#exportPlaylistBtn"), 300);
-          await page.locator("#statusText", { hasText: "Export complete" }).waitFor({ timeout: 20000 });
-          await moveTo(page, 820, 420, 20);
-          await page.waitForTimeout(2500);
-        }, { fullWindow: true });
-      },
-    },
-  ];
-}
-
-async function openNav(page, view) {
-  await page.locator(`.nav-item[data-view="${view}"]`).click();
-  await page.waitForTimeout(300);
+async function connectUsbAndPickPlaylist(s) {
+  await clickNow(s, "[data-usb-recent-path]");
+  await s.waitForText("#usbNameBadgeLabel", USB_NAME);
+  await s.waitForText("#statusText", "Diagnostics complete", 60000);
+  await openPlaylist(s, CURRENT_PLAYLIST);
+  await openNav(s, "library");
+  await s.waitFor(READY);
+  await sleep(600);
 }
 
 // Opens the USB view's Health & Diagnostics card.
-async function openHealthCard(page) {
-  await openNav(page, "usb");
-  await page.locator("#usbHealthCard").evaluate((card) => { card.open = true; });
-  await page.locator("#diagSections > *").first().waitFor();
+async function openHealthCard(s) {
+  await openNav(s, "usb");
+  await s.evaluate(`(document.querySelector("#usbHealthCard").open = true)`);
+  await s.waitFor("#diagSections > *");
 }
+
+// The progress footer lingers a moment after a job: wait it out.
+const waitProgressHidden = (s) =>
+  s.waitUntil(`!document.querySelector("#progressFooter")?.classList.contains("active")`, "the progress footer", 60000);
 
 // Shows a USB side list's item `name`. The list loads when its page opens, which
 // also opens its first item, so wait for this item's heading and finished rows.
 // Fails if the track table scrolls sideways: the shot needs a wider window.
-async function openUsbListItem(page, { list, name, heading, body }) {
-  await page.locator(`${list} li`, { hasText: name }).locator("button").click();
-  await page.locator(`${heading} .track-list-heading-name`, { hasText: name }).waitFor();
-  await page.locator(`${body}:not([aria-busy="true"]) .track-grid-row`).first().waitFor();
-  await waitProgressHidden(page);
-  const overflow = await page.locator(body).evaluate((el) => {
-    const wrap = el.closest(".table-wrap");
+async function openUsbListItem(s, { list, name, heading, body }) {
+  await clickNow(s, `${list} li`, { text: name, inner: "button" });
+  await s.waitForText(`${heading} .track-list-heading-name`, name);
+  await s.waitFor(`${body}:not([aria-busy="true"]) .track-grid-row`);
+  await waitProgressHidden(s);
+  const overflow = await s.evaluate(`(() => {
+    const wrap = document.querySelector(${J(body)}).closest(".table-wrap");
     return wrap.scrollWidth - wrap.clientWidth;
-  });
+  })()`);
   if (overflow > 0) throw new Error(`${body}: track table overflows by ${overflow}px`);
 }
 
-// The progress footer lingers a moment after a job: wait it out.
-async function waitProgressHidden(page) {
-  await page.waitForFunction(() => !document.querySelector("#progressFooter")?.classList.contains("active"));
+// The USB's Audio formats with only MP3 and AAC ticked (selecting the USB
+// reads them).
+async function untickLosslessFormats(s) {
+  const { audioFormats: { formats } } = await s.invoke("select_usb", { path: USB_ROOT });
+  await s.invoke("set_usb_audio_formats", {
+    usbRoot: USB_ROOT,
+    formats: formats.map(({ format }) => ({ format, allowed: !UNTICKED_FORMATS.includes(format) })),
+  });
 }
 
-async function center(locator) {
-  const b = await locator.boundingBox();
-  return [b.x + b.width / 2, b.y + b.height / 2];
+async function trackId(s, title) {
+  const { items } = await s.invoke("browse_source_files", { query: title, offset: 0, limit: 10 });
+  return items.find((t) => t.title === title).id;
 }
 
-// --- 4. Screenshots ---
+async function playlistId(s, name) {
+  const { playlists } = await s.invoke("list_playlists");
+  return playlists.find((p) => p.name === name).id;
+}
 
-// Made-up backups for the Backups panel, newest first: the latest on the USB,
-// older ones kept on this computer, each PDB + eDB with the reason it was taken.
-const BACKUPS = [
-  ["2026-09-26_18-04-12", "usb", "Before export (additive)", 4],
-  ["2026-09-26_17-52-40", "cache", "Before repair", 4],
-  ["2026-09-25_21-13-05", "cache", "Before menu update", 3],
-  ["2026-09-25_20-47-31", "cache", "Before export (mirror)", 3],
-  ["2026-09-19_22-30-18", "cache", "Before restore", 2],
-  ["2026-09-19_22-02-56", "cache", "Before export (additive)", 2],
-].map(([timestamp, location, reason, playlistCount], i) => {
-  const timeText = `${timestamp.slice(0, 10)} ${timestamp.slice(11).replaceAll("-", ":")}`;
-  const pdb = 1_480_000 + playlistCount * 12_288;
-  const edb = 1_020_000 + playlistCount * 8_192 - i * 4_096;
-  return {
-    timestamp,
-    timeText,
-    reasonText: reason,
-    detailText: `${((pdb + edb) / 1024 ** 2).toFixed(1)} MB · ${location === "usb" ? "On USB" : "On this computer"} · ${playlistCount} playlists`,
-    location,
-    reason,
-    playlistCount,
-    sizeBytes: pdb + edb,
-    files: [
-      { stem: "export", filename: "export.pdb", sizeBytes: pdb },
-      { stem: "exportLibrary", filename: "exportLibrary.db", sizeBytes: edb },
-    ],
-  };
-});
+// --- Real input ---
 
-function shots(fixture) {
-  const bpm = fixture.detail.track.bpm;
-  const firstBeat = fixture.detail.firstBeatMs ?? 0;
-  const onBeat = (n) => Math.round(firstBeat + n * (60000 / bpm));
+async function typeInto(s, selector, text) {
+  await s.clickOn(selector, 150);
+  s.key("ctrl+a");
+  s.type(text);
+  await sleep(200);
+  s.key("Return");
+  await s.evaluate("(document.activeElement?.blur(), true)");
+}
 
+// Drags a row by its `handle` (a box) onto `target`'s (a box) top, middle or
+// bottom (`at`): before it, inside it (a folder) or after it. Slowly enough
+// for the animation (the rows move as it goes).
+async function dragRow(s, handle, target, at) {
+  const [x0, y0] = s.center(handle);
+  s.moveTo(x0, y0, 20);
+  await sleep(250);
+  const y1 = target.y + target.height * { top: 0.15, middle: 0.5, bottom: 0.85 }[at];
+  await s.dragTo(x0, y1, { steps: 34, stepMs: 25, hold: 300 });
+}
+
+// --- The cue editor ---
+
+async function openEditor(s) {
+  await s.clickOn(await boxOf(s, "#libraryTableBody .track-grid-row", {
+    text: EDITOR_TITLE, inner: '.waveform-cell [data-action="edit-track-detail"]',
+  }));
+  await s.waitFor("#trackDetailView");
+  await sleep(400);
+  return s.waitFor("#trackDetailWaveform");
+}
+
+/// The view's span in seconds, from the zoom range ("0:00–0:15").
+async function viewSpanSeconds(s) {
+  const text = await s.evaluate(`document.querySelector("#trackDetailZoomRange")?.textContent || ""`);
+  const [from, to] = text.split("–").map((t) => t.split(":").reduce((m, sec) => m * 60 + Number(sec), 0));
+  return Number.isFinite(from) && Number.isFinite(to) ? to - from : Infinity;
+}
+
+/// Scroll-zooms in at the waveform's left edge until it shows 15 s (0:00–0:15).
+async function zoomToIntro(s, wf, { tickDelay = 20 } = {}) {
+  s.moveTo(wf.x + 4, wf.y + wf.height / 2, tickDelay > 30 ? 25 : 1);
+  for (let i = 0; i < 40 && (await viewSpanSeconds(s)) > 15; i += 1) {
+    await s.wheel(-1, tickDelay);
+  }
+}
+
+/// Drags the view back to 0:00 (zooming around the left edge drifts a
+/// fraction of a second in).
+async function panToStart(s, wf) {
+  const y = wf.y + wf.height * 0.8;
+  s.moveTo(wf.x + wf.width / 2, y);
+  await s.dragTo(wf.x + wf.width / 2 + 120, y, { steps: 8, stepMs: 12, hold: 0 });
+  await sleep(300);
+}
+
+/// Pixels per beat on screen now, from two neighbouring beat-grid lines.
+const beatPx = (s) => s.evaluate(`(() => {
+  const xs = [...document.querySelectorAll("#trackDetailBeatgrid .beatgrid-line")]
+    .map((line) => line.getBoundingClientRect().x).sort((a, b) => a - b);
+  return Math.min(...xs.slice(1).map((x, i) => x - xs[i]).filter((gap) => gap > 1));
+})()`);
+
+/// Drags the `nth` `marker` (a selector) by `dx` pixels; with `shift`, Shift
+/// is held (and shown) through the drag.
+async function dragMarker(s, marker, dx, { nth = 0, shift = false, steps = 60, stepMs = 28 } = {}) {
+  const [x0, y] = s.center(await s.waitFor(marker, nth));
+  s.moveTo(x0, y, 20);
+  await sleep(250);
+  if (shift) {
+    const list = await s.waitFor("#trackDetailCueList");
+    s.keyDown("shift");
+    await s.showKey("⇧ Shift", list.x + list.width / 2, list.y - 30);
+    await sleep(350);
+  }
+  await s.dragTo(x0 + dx, y, { steps, stepMs });
+  if (shift) {
+    await sleep(250);
+    s.keyUp("shift");
+    await s.showKey(null);
+  }
+}
+
+const HOT_MARKER = "#trackDetailCueMarkers .cue-marker:not(.is-playback-start)";
+
+/// The editor track's analysed grid, and the beat `n` on it.
+async function editorGrid(s) {
+  const id = await trackId(s, EDITOR_TITLE);
+  const detail = await s.invoke("get_track_detail", { trackId: id });
+  const grid = { id, bpm: detail.track.bpm, firstBeatMs: detail.firstBeatMs ?? 0 };
+  return { ...grid, onBeat: (n) => Math.round(grid.firstBeatMs + (n * 60000) / grid.bpm) };
+}
+
+/// Saves the editor track's beat grid and cues, as the editor's Save does.
+async function saveEditorTrack(s, grid, edits) {
+  await s.invoke("save_track_analysis_edits", { trackId: grid.id, bpm: grid.bpm, firstBeatMs: grid.firstBeatMs, ...edits });
+  await s.reload();
+}
+
+// --- 3. Scenes ---
+
+// Each animation: `setup` (optional) gets the app ready before recording,
+// `run` records with `record(body)`. `crop: "editor"` crops to the cue
+// editor (at its widest), else the whole window. `size`, `broken` (the
+// damaged USB) and `prepare` (the demo home before the app starts) as for
+// the screenshots.
+const SCENES = [
+  {
+    // docs/CUE_EDITOR.md: BPM and first beat off, then fixed by typing: the
+    // grid follows.
+    name: "cue-editor-beatgrid",
+    caption: "Typing the BPM and first beat: the beat grid follows",
+    crop: "editor",
+    async run(s, record) {
+      const grid = await editorGrid(s);
+      await saveEditorTrack(s, grid, { bpm: grid.bpm - 2, firstBeatMs: grid.firstBeatMs + 215, cues: [] });
+      const wf = await openEditor(s);
+      s.moveTo(wf.x + wf.width * 0.85, wf.y + wf.height * 0.3);
+      await record(async () => {
+        await zoomToIntro(s, wf, { tickDelay: 45 });
+        await sleep(1300);
+        await typeInto(s, "#trackDetailBpm", String(grid.bpm));
+        await sleep(1500);
+        await typeInto(s, "#trackDetailFirstBeatMs", String(grid.firstBeatMs));
+        await sleep(1500);
+        await s.clickOn("#trackDetailFirstBeatPlus", 1100);
+        await s.clickOn("#trackDetailFirstBeatMinus", 900);
+        s.moveTo(wf.x + wf.width * 0.6, wf.y + wf.height * 0.55, 20);
+        await sleep(1500);
+      });
+    },
+  },
+  {
+    // Cue A dragged with Quantize on (hops beat to beat), cue B with Shift (free).
+    name: "cue-editor-drag-cues",
+    caption: "Dragging cues: A snaps beat to beat with Q on, B moves freely with Shift",
+    crop: "editor",
+    async run(s, record) {
+      const grid = await editorGrid(s);
+      await saveEditorTrack(s, grid, {
+        cues: [
+          { positionMs: grid.onBeat(8), colorId: 5, name: "Intro" },
+          { positionMs: grid.onBeat(20), colorId: 1, name: "Build" },
+        ],
+      });
+      const wf = await openEditor(s);
+      await zoomToIntro(s, wf);
+      await panToStart(s, wf);
+      s.moveTo(wf.x + wf.width * 0.85, wf.y + wf.height * 0.3);
+      await sleep(500);
+      const px = await beatPx(s);
+      await record(async () => {
+        await dragMarker(s, HOT_MARKER, px * 5.6, { steps: 77 });
+        await sleep(900);
+        await dragMarker(s, HOT_MARKER, -px * 3.6, { nth: 1, shift: true, steps: 75 });
+        await sleep(900);
+        s.moveTo(wf.x + wf.width * 0.85, wf.y + wf.height * 0.3, 20);
+        await sleep(1400);
+      });
+    },
+  },
+  {
+    // "First beat" adds the start marker; dragging it makes it a "Start marker".
+    name: "cue-editor-playback-start",
+    caption: "First beat adds the start marker; dragging it makes it a Start marker",
+    crop: "editor",
+    async run(s, record) {
+      const grid = await editorGrid(s);
+      await saveEditorTrack(s, grid, {
+        cues: [
+          { positionMs: grid.onBeat(12), colorId: 5, name: "Drop in" },
+          { positionMs: grid.onBeat(24), colorId: 1, name: "Build" },
+        ],
+      });
+      const wf = await openEditor(s);
+      await zoomToIntro(s, wf);
+      await panToStart(s, wf);
+      s.moveTo(wf.x + wf.width * 0.85, wf.y + wf.height * 0.3);
+      await sleep(500);
+      const px = await beatPx(s);
+      await record(async () => {
+        await sleep(500);
+        await s.clickOn("#trackDetailStartFirstBeat", 1600);
+        await dragMarker(s, "#trackDetailCueMarkers .cue-marker.is-playback-start", px * 4);
+        await sleep(700);
+        s.moveTo(wf.x + wf.width * 0.8, wf.y + wf.height * 0.3, 20);
+        await sleep(1500);
+      });
+    },
+  },
+  {
+    // docs/EXTERNAL_LIBRARIES.md: Import under New, tick a rekordbox
+    // playlist and a rekordbox folder with its box (both its playlists),
+    // and every Mixxx crate with its group's box; rekordbox's differing
+    // track data is taken, the folder's playlists land in the same folder
+    // in the sidebar, and the first opens as a new playlist.
+    name: "import-playlist",
+    caption: "Importing a rekordbox playlist, a rekordbox folder and all Mixxx crates, taking rekordbox's track data",
+    prepare: placeRekordboxLibrary,
+    async run(s, record) {
+      s.moveTo(820, 420, 1);
+      await sleep(300);
+      await record(async () => {
+        await sleep(600);
+        await s.clickOn("#importPlaylistBtn", 900);
+        await s.clickOn(await boxOf(s, "#playlistImportList input[data-group]"), 700);
+        await s.clickOn(await boxOf(s, "#playlistImportList input[data-folder-group]"), 700);
+        await s.clickOn(await s.waitUntil(`(() => {
+          const column = [...document.querySelectorAll("#playlistImportList .playlist-import-column")]
+            .find((c) => c.querySelector(".playlist-import-column-title")?.textContent.includes("Mixxx"));
+          const group = [...(column?.querySelectorAll(".check-list-group") || [])]
+            .find((g) => g.textContent.includes("Crates"));
+          const r = group?.querySelector("input")?.getBoundingClientRect();
+          return r?.width ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+        })()`, "Mixxx's Crates box"), 900);
+        await sleep(500);
+        await s.clickOn("#playlistImportOkBtn", 300);
+        await s.waitFor("#playlistTracksBody .track-grid-row", 0, 60000);
+        // The tracks rekordbox has other values for: take rekordbox's.
+        await s.waitFor("#importConflictOverlay");
+        await sleep(2000);
+        await s.clickOn("#importConflictUseBtn", 300);
+        s.moveTo(820, 520, 20);
+        await sleep(2200);
+      });
+    },
+  },
+  {
+    // docs/PLAYLISTS_PLAYBACK.md: ticking tracks, "+ Add to" the active
+    // playlist, then Add to… another playlist and a new one.
+    name: "selection-toolbar",
+    caption: "Selected tracks: + Add to the active playlist, or Add to… several, a new one too",
+    async run(s, record) {
+      await openPlaylist(s, CURRENT_PLAYLIST);
+      await openNav(s, "library");
+      await s.waitFor(READY);
+      s.moveTo(820, 420, 1);
+      await sleep(300);
+      const tick = (title) => boxOf(s, "#libraryTableBody .track-grid-row", { text: title, inner: ".td-select input" });
+      const bar = '[data-selection-bar="library"]';
+      await record(async () => {
+        await sleep(600);
+        for (const title of ["Low Orbit", "Frost Line", "Afterglow"]) await s.clickOn(await tick(title), 350);
+        await sleep(600);
+        await s.clickOn(`${bar} [data-selection-action="add"]`, 1400);
+        await s.clickOn(`${bar} [data-selection-action="add-to"]`, 1800);
+        await s.clickOn(await boxOf(s, "#addToList li", { text: "House", inner: "input" }), 700);
+        await typeInto(s, "#addToNewName", "Friday");
+        await sleep(1100);
+        await s.clickOn("#addToApplyBtn", 300);
+        await s.waitForText("#statusText", "Friday");
+        s.moveTo(820, 520, 20);
+        await sleep(2200);
+      });
+    },
+  },
+  {
+    // docs/PLAYLISTS_PLAYBACK.md: Edit order on the USB Playlists page -- a
+    // playlist dragged into the UG folder, a track dragged, a column sort
+    // made the order, then Save order. Opens House, Bass and Event 1 in
+    // turn, so each playlist's own tracks show.
+    name: "usb-playlist-order",
+    caption: "Edit order on the USB: drag playlists into folders, drag tracks, or sort by a column, then Save order",
+    size: WIDE_VIEWPORT,
+    async run(s, record) {
+      await connectUsbAndPickPlaylist(s);
+      await openNav(s, "usb-playlists");
+      const item = { list: "#usbPlaylists", heading: "#usbPlaylistHeading", body: "#usbPlaylistTracks" };
+      // Start on House, so switching to Bass shows each USB playlist has
+      // its own tracks.
+      await openUsbListItem(s, { ...item, name: "House" });
+      s.moveTo(900, 300, 1);
+      await sleep(300);
+      const tracks = "#usbPlaylistTracks .track-grid-row[data-track-id]";
+      const openUsbPlaylist = async (name) => {
+        await s.clickOn(await boxOf(s, "#usbPlaylists li", { text: name, inner: "button" }), 300);
+        await s.waitForText("#usbPlaylistHeading .track-list-heading-name", name);
+        await s.waitFor(tracks);
+        await sleep(1200);
+      };
+      await record(async () => {
+        await sleep(1200);
+        await s.clickOn("#usbEditOrderBtn", 1200);
+        // The last playlist into the UG folder.
+        await dragRow(s,
+          await boxOf(s, "#usbPlaylists li", { nth: -1, inner: "[data-usb-drag-handle]" }),
+          await boxOf(s, '#usbPlaylists li[data-tree-kind="folder"]', { text: "UG" }),
+          "middle");
+        await sleep(1200);
+        // Bass's last track to the top.
+        await openUsbPlaylist("Bass");
+        await dragRow(s,
+          await boxOf(s, tracks, { nth: -1, inner: "[data-playlist-track-drag-handle]" }),
+          await boxOf(s, tracks),
+          "top");
+        await sleep(1200);
+        // A column sort is the new order too.
+        await s.clickOn('[data-body-id="usbPlaylistTracks"] [role="columnheader"][data-sort-key="bpm"]', 1600);
+        await s.clickOn("#usbSaveOrderBtn", 300);
+        await s.waitForText("#statusText", "Order saved to the USB", 60000);
+        await waitProgressHidden(s);
+        await sleep(1000);
+        // Another playlist, with tracks of its own.
+        await openUsbPlaylist("Event 1");
+        s.moveTo(900, 300, 20);
+        await sleep(2200);
+      });
+    },
+  },
+  {
+    // docs/PLAYLISTS_PLAYBACK.md: the column editor -- columns hidden and
+    // one moved in the Library, then the same layout on a USB playlist.
+    name: "track-columns",
+    caption: "Hide and reorder the columns: one layout for every track list",
+    size: WIDE_VIEWPORT,
+    async run(s, record) {
+      await connectUsbAndPickPlaylist(s);
+      s.moveTo(900, 300, 1);
+      await sleep(300);
+      const item = (label) => boxOf(s, "#trackColumnsList .track-columns-item", { text: label, inner: "input" });
+      const handle = (label) => boxOf(s, "#trackColumnsList .track-columns-item", { text: label, inner: "[data-track-column-drag-handle]" });
+      await record(async () => {
+        await sleep(700);
+        await s.clickOn("#panel-library [data-track-columns-button]", 1200);
+        await s.clickOn(await item("Album"), 900);
+        await s.clickOn(await item("Fmt"), 900);
+        // BPM to the top, before Year.
+        await dragRow(s, await handle("BPM"), await boxOf(s, "#trackColumnsList .track-columns-item", { text: "Year" }), "top");
+        await sleep(1200);
+        await s.clickOn("#trackColumnsDoneBtn", 1400);
+        await s.clickOn('.nav-item[data-view="usb-playlists"]', 300);
+        await openUsbListItem(s, { list: "#usbPlaylists", name: "Bass", heading: "#usbPlaylistHeading", body: "#usbPlaylistTracks" });
+        s.moveTo(900, 300, 20);
+        await sleep(2400);
+      });
+    },
+  },
+  {
+    // docs/USB_EXPORT.md: exporting a not-yet-exported playlist, with the
+    // real export's progress messages.
+    name: "export-playlist",
+    caption: "Exporting a playlist to the USB: progress in the footer, then the export status",
+    async run(s, record) {
+      await connectUsbAndPickPlaylist(s);
+      await openPlaylist(s, "Warmup");
+      s.moveTo(820, 420, 1);
+      await sleep(300);
+      await record(async () => {
+        await sleep(700);
+        await s.clickOn("#exportPlaylistBtn", 300);
+        await s.waitForText("#statusText", "Export complete", 120000);
+        s.moveTo(820, 420, 20);
+        await sleep(2500);
+      });
+    },
+  },
+];
+
+// --- Screenshots ---
+
+// Each: `setup` (optional) runs before the USB is connected and a playlist
+// picked, `run` makes the shot's state (`cursor`: the pointer shows, for a
+// hover). `theme` is the footer's (and the app's, light set here).
+const SHOTS = [
   // README hero: the Library with a USB connected, a playlist active, the
   // source folders grouped under the folder they lie in (one switched on as
   // the filter), an imported Mixxx library, and more tracks than fit (so it
   // scrolls). One row hovered, so its play button shows on the cover art.
   // Shot in both themes; the README picks the one matching the reader's.
-  const hero = (name, theme) => ({
+  ...[["DJ-USB-Tkit", "dark"], ["DJ-USB-Tkit-light", "light"]].map(([name, theme]) => ({
     name,
+    theme,
     caption: "The Library, with a USB connected and a playlist active",
-    opts: { externalLibraries: { mixxx: [] }, theme },
-    async run(page) {
-      const row = page.locator("#libraryTableBody .track-grid-row").nth(1);
-      await row.locator(".track-grid-cell", { hasText: "Low Orbit" }).hover();
-      await page.waitForTimeout(400);
+    cursor: true,
+    async run(s) {
+      const cell = await boxOf(s, "#libraryTableBody .track-grid-row .track-grid-cell", { text: "Low Orbit" });
+      s.moveTo(...s.center(cell), 12);
+      await sleep(600);
     },
-  });
-
-  return [
-    hero("DJ-USB-Tkit", "dark"),
-    hero("DJ-USB-Tkit-light", "light"),
-    {
-      // docs/USB_BACKUPS.md: the Backups panel, opened from the USB page.
-      name: "backup-view",
-      caption: "Backups of the USB's databases, on the USB and on this computer",
-      opts: { backups: BACKUPS },
-      async run(page) {
-        await openNav(page, "usb");
-        await page.locator("#usbBackupsBtn").click();
-        await page.locator("#backupsList .event-log-row").first().waitFor();
-        await page.mouse.move(VIEWPORT.width - 2, VIEWPORT.height - 2);
-        await page.waitForTimeout(500);
-      },
+  })),
+  {
+    // docs/USB_BACKUPS.md: the Backups panel, opened from the USB page.
+    name: "backup-view",
+    caption: "Backups of the USB's databases, on the USB and on this computer",
+    async run(s) {
+      await openNav(s, "usb");
+      await clickNow(s, "#usbBackupsBtn");
+      await s.waitFor("#backupsList .event-log-row");
     },
-    {
-      // docs/USB_IMPORT.md: a USB playlist open, one row hovered.
-      name: "usb-playlists",
-      caption: "USB Playlists: the playlists on the USB, and the open playlist's tracks",
-      opts: {},
-      viewport: WIDE_VIEWPORT,
-      async run(page) {
-        await openNav(page, "usb-playlists");
-        await openUsbListItem(page, { list: "#usbPlaylists", name: "Bass", heading: "#usbPlaylistHeading", body: "#usbPlaylistTracks" });
-        await page.locator("#usbPlaylistTracks .track-grid-row").nth(1).locator(".track-grid-cell").nth(2).hover();
-        await page.waitForTimeout(500);
-      },
+  },
+  {
+    // docs/USB_IMPORT.md: a USB playlist open, one row hovered.
+    name: "usb-playlists",
+    caption: "USB Playlists: the playlists on the USB, and the open playlist's tracks",
+    size: WIDE_VIEWPORT,
+    cursor: true,
+    async run(s) {
+      await openNav(s, "usb-playlists");
+      await openUsbListItem(s, { list: "#usbPlaylists", name: "Bass", heading: "#usbPlaylistHeading", body: "#usbPlaylistTracks" });
+      const cell = await boxOf(s, "#usbPlaylistTracks .track-grid-row", { nth: 1, inner: ".track-grid-cell:nth-child(3)" });
+      s.moveTo(...s.center(cell), 12);
+      await sleep(600);
     },
-    {
-      // docs/USB_IMPORT.md: a history session played on a player.
-      name: "usb-history",
-      caption: "USB History: the sessions played on the USB, and the open session's tracks",
-      opts: {},
-      viewport: WIDE_VIEWPORT,
-      async run(page) {
-        await openNav(page, "usb-history");
-        await openUsbListItem(page, { list: "#historyList", name: "HISTORY 002", heading: "#historyHeading", body: "#historyTracks" });
-        await page.mouse.move(WIDE_VIEWPORT.width - 2, WIDE_VIEWPORT.height - 2);
-        await page.waitForTimeout(500);
-      },
+  },
+  {
+    // docs/USB_IMPORT.md: a history session played on a player.
+    name: "usb-history",
+    caption: "USB History: the sessions played on the USB, and the open session's tracks",
+    size: WIDE_VIEWPORT,
+    async run(s) {
+      await openNav(s, "usb-history");
+      await openUsbListItem(s, { list: "#historyList", name: "HISTORY 002", heading: "#historyHeading", body: "#historyTracks" });
     },
-    {
-      // docs/USB_EXPORT.md: the Player Menu editor.
-      name: "player-menu",
-      caption: "Player Menu: the browse categories the players show for this USB",
-      opts: {},
-      async run(page) {
-        await openNav(page, "usb-player-menu");
-        await page.locator("#usbPlayerMenuCurrent .player-menu-item", { hasText: "KEY" }).click();
-        await page.mouse.move(VIEWPORT.width - 2, VIEWPORT.height - 2);
-        await page.waitForTimeout(500);
-      },
+  },
+  {
+    // docs/USB_EXPORT.md: the Player Menu editor.
+    name: "player-menu",
+    caption: "Player Menu: the browse categories the players show for this USB",
+    async run(s) {
+      await openNav(s, "usb-player-menu");
+      await clickNow(s, "#usbPlayerMenuCurrent .player-menu-item", { text: "KEY" });
     },
-    {
-      // docs/DIAGNOSTICS_REPAIRS.md: the check of the exported USB: ready to
-      // play, and what Check files reads.
-      name: "usb-diagnostics",
-      caption: "Health & Diagnostics: a USB that's ready to play, and what Check files reads",
-      opts: {},
-      async run(page) {
-        await openHealthCard(page);
-        await waitProgressHidden(page);
-        await page.mouse.move(VIEWPORT.width - 2, VIEWPORT.height - 2);
-        await page.waitForTimeout(500);
-      },
+  },
+  {
+    // docs/DIAGNOSTICS_REPAIRS.md: the check of the exported USB: ready to
+    // play, and what Check files reads.
+    name: "usb-diagnostics",
+    caption: "Health & Diagnostics: a USB that's ready to play, and what Check files reads",
+    async run(s) {
+      await openHealthCard(s);
+      await waitProgressHidden(s);
     },
-    {
-      // The check of the damaged copy (see usb-check-files), scrolled to
-      // Technical details, open: the checks grouped by area.
-      name: "usb-diagnostics-details",
-      caption: "Health & Diagnostics: the checks under Technical details, grouped by area",
-      opts: { brokenUsb: true },
-      async run(page) {
-        await openHealthCard(page);
-        await waitProgressHidden(page);
-        await page.locator("#diagSections .diag-technical").evaluate((details) => { details.open = true; });
-        // Scrolled to Technical details, with the end of the card above it.
-        await page.locator("#diagSections .diag-technical").evaluate((details) => {
-          const body = document.getElementById("usbPanelBody");
-          body.scrollTop += details.getBoundingClientRect().top - body.getBoundingClientRect().top - 120;
-        });
-        await page.mouse.move(VIEWPORT.width - 2, VIEWPORT.height - 2);
-        await page.waitForTimeout(500);
-      },
+  },
+  {
+    // The check of the damaged copy (see usb-check-files), scrolled to
+    // Technical details, open: the checks grouped by area.
+    name: "usb-diagnostics-details",
+    caption: "Health & Diagnostics: the checks under Technical details, grouped by area",
+    broken: true,
+    async run(s) {
+      await openHealthCard(s);
+      await waitProgressHidden(s);
+      await s.waitFor("#diagSections .diag-technical");
+      // Open, scrolled to it, with the end of the card above it.
+      await s.evaluate(`(() => {
+        const details = document.querySelector("#diagSections .diag-technical");
+        details.open = true;
+        const body = document.getElementById("usbPanelBody");
+        body.scrollTop += details.getBoundingClientRect().top - body.getBoundingClientRect().top - 120;
+        return true;
+      })()`);
     },
-    {
-      // docs/DIAGNOSTICS_REPAIRS.md: the check of a copy of that USB with
-      // a renamed audio file, an emptied analysis file and a playlist entry
-      // missing from the eDB, before Check files: what players show, Repair
-      // USB, and what Check files reads.
-      name: "usb-check-files",
-      caption: "A damaged USB: what players show, Repair USB, and Check files for the audio and analysis files",
-      opts: { brokenUsb: true },
-      async run(page) {
-        await openHealthCard(page);
-        await waitProgressHidden(page);
-        await page.locator("#diagSections .usb-health-check-files-btn").waitFor();
-        await page.mouse.move(VIEWPORT.width - 2, VIEWPORT.height - 2);
-        await page.waitForTimeout(500);
-      },
+  },
+  {
+    // docs/DIAGNOSTICS_REPAIRS.md: the check of a copy of that USB with
+    // a renamed audio file, an emptied analysis file and a playlist entry
+    // missing from the eDB, before Check files: what players show, Repair
+    // USB, and what Check files reads.
+    name: "usb-check-files",
+    caption: "A damaged USB: what players show, Repair USB, and Check files for the audio and analysis files",
+    broken: true,
+    async run(s) {
+      await openHealthCard(s);
+      await waitProgressHidden(s);
+      await s.waitFor("#diagSections .usb-health-check-files-btn");
     },
-    {
-      // docs/TRANSCODES.md: an app playlist read for a USB whose Audio
-      // formats leave the lossless ones out. The FMT column shows what each
-      // track goes on the USB as (its MP3 transcode, an MP3 export makes
-      // first, or its own MP3), the title row what the export converts, and
-      // a converted track's tooltip its source.
-      name: "transcode-playlist",
-      caption: "An app playlist for a USB that takes only MP3 and AAC: what each track goes on it as",
-      opts: { audioFormats: true },
-      async run(page) {
-        await page.locator('.nav-playlist-item[data-playlist-id="pl-warmup"]').click();
-        await page.locator("#playlistFormatWarning:not(.hidden)").waitFor();
-        const badge = page
-          .locator("#playlistTracksBody .track-grid-row", { hasText: "Aurora Loop" })
-          .locator(".format-badge");
-        await badge.hover();
-        await page.locator(".app-tooltip--visible").waitFor();
-        await page.waitForTimeout(500);
-      },
+  },
+  {
+    // docs/TRANSCODES.md: an app playlist read for a USB whose Audio
+    // formats leave the lossless ones out. The FMT column shows what each
+    // track goes on the USB as (its MP3 transcode, an MP3 export makes
+    // first, or its own MP3), the title row what the export converts, and
+    // a converted track's tooltip its source.
+    name: "transcode-playlist",
+    caption: "An app playlist for a USB that takes only MP3 and AAC: what each track goes on it as",
+    cursor: true,
+    setup: untickLosslessFormats,
+    async run(s) {
+      await openPlaylist(s, "Warmup");
+      await s.waitFor("#playlistFormatWarning:not(.hidden)");
+      const badge = await boxOf(s, "#playlistTracksBody .track-grid-row", { text: "Aurora Loop", inner: ".format-badge" });
+      s.moveTo(...s.center(badge), 12);
+      await s.waitFor(".app-tooltip--visible");
+      await sleep(500);
     },
-    {
-      // docs/USB_EXPORT.md: the Export playlists page, a row per state (on
-      // the USB and up to date, changed since, not on the USB, no tracks),
-      // with "New and changed" chosen.
-      name: "export-playlists",
-      caption: "Export playlists: every playlist, what exporting it would copy, and whether the USB has it",
-      opts: { audioFormats: true, batchExport: true },
-      viewport: WIDE_VIEWPORT,
-      async run(page) {
-        await page.locator("#exportPlaylistsBtn").click();
-        await page.locator("#exportPlaylistsList .export-playlists-row").first().waitFor();
-        await page.locator("#exportPlaylistsSelectChangedBtn").click();
-        await page.locator("#exportPlaylistsSpace:not(.hidden)").waitFor();
-        await page.mouse.move(WIDE_VIEWPORT.width - 2, WIDE_VIEWPORT.height - 2);
-        await page.waitForTimeout(500);
-      },
+  },
+  {
+    // docs/USB_EXPORT.md: the Export playlists page, a row per state (on
+    // the USB and up to date, changed since, not on the USB, no tracks),
+    // with "New and changed" chosen.
+    name: "export-playlists",
+    caption: "Export playlists: every playlist, what exporting it would copy, and whether the USB has it",
+    size: WIDE_VIEWPORT,
+    async setup(s) {
+      await untickLosslessFormats(s);
+      // House changed since its export: the USB's copy is out of date.
+      await s.invoke("add_library_selection_to_playlist", {
+        playlistId: await playlistId(s, "House"),
+        sourceRoots: [SHOWN_ROOT],
+        trackIds: [await trackId(s, "Northbound")],
+      });
     },
-    {
-      // README / docs/USB_EXPORT.md: the Settings drawer, over the Library as
-      // the README hero shows it. The key from Essentia, the BPM from Stratum:
-      // the two engines are chosen apart.
-      name: "settings",
-      caption: "Settings: theme, analysis engines, export sync mode and backups",
-      opts: {
-        tauriRuntime: true,
-        externalLibraries: { mixxx: [] },
-        settings: { ui_key_engine_v1: "essentia" },
-        essentiaInstalled: true,
-      },
-      async run(page) {
-        await page.locator("#settingsBtn").click();
-        await page.mouse.move(VIEWPORT.width / 3, VIEWPORT.height - 2);
-        await page.waitForTimeout(500);
-      },
+    async run(s) {
+      await clickNow(s, "#exportPlaylistsBtn");
+      await s.waitFor("#exportPlaylistsList .export-playlists-row");
+      await clickNow(s, "#exportPlaylistsSelectChangedBtn");
+      await s.waitFor("#exportPlaylistsSpace:not(.hidden)");
     },
-    {
-      // docs/CUE_EDITOR.md: a start marker off the first beat, one hot cue,
-      // paused mid-intro, the hot cue selected.
-      name: "cue-editor",
-      caption: "The cue editor: a start marker, a hot cue and the beat grid",
-      opts: {
+  },
+  {
+    // README / docs/USB_EXPORT.md: the Settings drawer, over the Library as
+    // the README hero shows it. No version anywhere, so the media only
+    // needs re-recording after a UI change, and no update check (offline in
+    // the sandbox, it says it couldn't check). Hidden through the elements'
+    // own style: the app's CSP drops a <style> added to the page.
+    name: "settings",
+    caption: "Settings: theme, analysis engines, export sync mode and backups",
+    async run(s) {
+      await clickNow(s, "#settingsBtn");
+      await s.evaluate(`(() => {
+        document.getElementById("settingsVersionText").style.visibility = "hidden";
+        document.getElementById("settingsUpdateSection").style.display = "none";
+        return true;
+      })()`);
+    },
+  },
+  {
+    // docs/CUE_EDITOR.md: a start marker off the first beat, one hot cue,
+    // the playhead placed in the intro (paused), the hot cue selected.
+    name: "cue-editor",
+    caption: "The cue editor: a start marker, a hot cue and the beat grid",
+    async setup(s) {
+      const grid = await editorGrid(s);
+      await saveEditorTrack(s, grid, {
         cues: [
-          { positionMs: onBeat(3), playbackStart: true },
-          { positionMs: onBeat(16), colorId: 5, name: "Drop" },
+          { positionMs: grid.onBeat(3), playbackStart: true },
+          { positionMs: grid.onBeat(16), colorId: 5, name: "Drop" },
         ],
-      },
-      async run(page) {
-        const wf = await openEditor(page);
-        await zoomToIntro(page, wf, { ticks: 10 });
-        await panToStart(page, wf);
-        const playPause = page.locator("#trackDetailPlayPause");
-        await playPause.click();
-        await page.waitForTimeout(1500);
-        await playPause.click();
-        await page.locator("#statusText", { hasText: "Paused" }).waitFor();
-        await page.locator("#trackDetailCueList .cue-row:not(.is-playback-start) .cue-row-pos").click();
-        await page.mouse.move(VIEWPORT.width - 2, VIEWPORT.height - 2);
-        await page.waitForTimeout(500);
-      },
+      });
     },
-  ];
-}
+    async run(s) {
+      const wf = await openEditor(s);
+      await zoomToIntro(s, wf);
+      await panToStart(s, wf);
+      // A click on the waveform places the playhead there, paused (the
+      // sandbox's sound device has no clock, so nothing plays in time).
+      const at = 2.9 / (await viewSpanSeconds(s));
+      await s.clickOn({ x: wf.x + wf.width * at, y: wf.y + wf.height * 0.6, width: 2, height: 2 }, 300);
+      await s.waitForText("#statusText", "Paused");
+      // The hot cue selected: its row clicked off its controls (its time
+      // plays from it).
+      const row = await s.waitFor("#trackDetailCueList .cue-row:not(.is-playback-start)");
+      await s.clickOn({ x: row.x + 2, y: row.y + 2, width: 2, height: 2 }, 300);
+    },
+  },
+];
 
 // --- main ---
 
+const only = process.argv.slice(2);
+const wanted = (name) => !only.length || only.includes(name);
+const unknown = only.filter((name) => ![...SCENES, ...SHOTS].some((item) => item.name === name));
+if (unknown.length) throw new Error(`no scene or shot named ${unknown.join(", ")}`);
+
+/// The app on a fresh copy of the demo, for `item`: its window size, USB and
+/// demo home; the Sources accordion closed for an animation (so it shows
+/// more of the Library), and in its theme.
+async function startItem(demo, work, item, { animation }) {
+  const { home, usb } = freshDemo(demo, work, { broken: item.broken });
+  item.prepare?.(home);
+  const s = await startAppSession({
+    home, usb, clock: APP_CLOCK, work, ready: READY, size: item.size ?? VIEWPORT,
+  });
+  if (item.theme === "light") {
+    await s.invoke("set_frontend_setting", { key: "ui_theme_v1", value: "light" });
+    await s.reload();
+  }
+  if (animation) {
+    // The app opens it once its start is done.
+    await s.waitUntil(`!document.querySelector("#sourceBar.collapsed")`, "the Sources accordion to open");
+    await clickNow(s, "#sourceFilterHeader");
+    await s.waitUntil(`!!document.querySelector("#sourceBar.collapsed")`, "the Sources accordion to close");
+  }
+  restPointer(s);
+  await sleep(300);
+  return s;
+}
+
+/// Records the animation `scene` in session `s`, cropped and encoded.
+async function recordScene(s, scene, work) {
+  const raw = join(work, `${scene.name}.mkv`);
+  const boxes = [];
+  const cropBox = () => (scene.crop === "editor" ? s.waitFor("#trackDetailView > *") : { x: 0, y: 0, ...s.size });
+  await scene.run(s, async (body) => {
+    boxes.push(await cropBox());
+    await s.record(raw, body);
+    boxes.push(await cropBox());
+  });
+  // 4. The editor fills the window edge to edge, so its box has no margin
+  // of its own: pad it (within the window) so the controls don't touch the
+  // frame.
+  const pad = scene.crop === "editor" ? CROP_PAD : 0;
+  const { width: vw, height: vh } = s.size;
+  const x = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.x)) - pad));
+  const y = Math.max(0, Math.floor(Math.min(...boxes.map((b) => b.y)) - pad));
+  const right = Math.min(vw, Math.ceil(Math.max(...boxes.map((b) => b.x + b.width)) + pad));
+  const bottom = Math.min(vh, Math.ceil(Math.max(...boxes.map((b) => b.y + b.height)) + pad));
+  encodeAnimation({
+    input: ["-i", raw],
+    crop: { x, y, w: right - x, h: bottom - y },
+    caption: scene.caption,
+    out: join(outDir, `${scene.name}.webp`),
+    work,
+  });
+}
+
+/// Takes the screenshot `shot` in session `s`, with its footer.
+/// What varies per run, held still so a screenshot is the same file on every
+/// recording: durations the app measured ("Diagnostics complete (9ms)",
+/// "Completed in 8ms") show one fixed value, and looping animations (the USB
+/// status dot's pulse) stop at their start.
+async function holdStill(s) {
+  await s.evaluate(`(() => {
+    for (const animation of document.getAnimations()) {
+      if (animation.effect?.getTiming().iterations !== Infinity) continue;
+      animation.pause();
+      animation.currentTime = 0;
+    }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const pinned = node.nodeValue.replace(/\\b\\d+ms\\b/g, "8ms");
+      if (pinned !== node.nodeValue) node.nodeValue = pinned;
+    }
+    return true;
+  })()`);
+}
+
+async function takeShot(s, shot, work) {
+  await shot.setup?.(s);
+  await connectUsbAndPickPlaylist(s);
+  await shot.run(s);
+  if (!shot.cursor) restPointer(s);
+  await sleep(500);
+  await holdStill(s);
+  // Grabbed until two grabs in a row match: the page has settled.
+  const raw = join(work, `${shot.name}.png`);
+  const again = join(work, `${shot.name}-again.png`);
+  s.screenshot(raw, { cursor: !!shot.cursor });
+  for (let tries = 0; tries < 20; tries++) {
+    await sleep(300);
+    s.screenshot(again, { cursor: !!shot.cursor });
+    if (readFileSync(again).equals(readFileSync(raw))) break;
+    renameSync(again, raw);
+  }
+  encodeScreenshot({
+    raw, caption: shot.caption, out: join(outDir, `${shot.name}.png`), work, theme: shot.theme,
+  });
+}
+
 const work = mkdtempSync(join(tmpdir(), "doc-media-"));
-let server = null;
-let browser = null;
+const failed = [];
 try {
-  const fixture = buildFixture(work);
+  // The app (it embeds dist/) and the demo-data bin.
   run("node", ["scripts/build.mjs"], { cwd: uiDir });
-  server = spawn("node", ["tests/e2e/static-server.mjs"], { cwd: uiDir, stdio: "ignore" });
-  for (let i = 0; i < 50; i += 1) {
-    if (await fetch(BASE_URL).then(() => true, () => false)) break;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  // Headless Chromium hides scrollbars by default; the shots should show the
-  // app's own (e.g. a Library with more tracks than fit).
-  browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
-  const only = process.argv.slice(2);
-  const wanted = (name) => !only.length || only.includes(name);
-  for (const scene of scenes(fixture)) {
-    if (!wanted(scene.name)) continue;
-    const view = { sourcesOpen: false, viewport: scene.viewport ?? VIEWPORT };
-    const { ctx, page, wf } = scene.editor === false
-      ? await openApp(browser, fixture, scene.opts, view)
-      : await openSession(browser, fixture, scene.opts, view);
-    const framesDir = join(work, `frames-${scene.name}`);
-    let captured = null;
-    await scene.run(page, wf, async (body, captureOpts) => {
-      captured = await capture(page, framesDir, body, captureOpts);
-    });
-    await ctx.close();
-    const footer = await renderFooter(browser, scene.caption, ANIM_WIDTH, join(work, `footer-${scene.name}.png`));
-    encodeWebp(captured, framesDir, footer, join(outDir, `${scene.name}.webp`));
-  }
-  for (const shot of shots(fixture)) {
-    if (!wanted(shot.name)) continue;
-    const viewport = shot.viewport ?? VIEWPORT;
-    const { ctx, page } = await openApp(browser, fixture, shot.opts, { viewport });
-    await connectUsbAndPickPlaylist(page, fixture);
-    await shot.run(page);
-    const raw = join(work, `${shot.name}.png`);
-    await page.screenshot({ path: raw });
-    await ctx.close();
-    const out = join(outDir, `${shot.name}.png`);
-    const footer = await renderFooter(browser, shot.caption, viewport.width, join(work, `footer-${shot.name}.png`), shot.opts?.theme);
-    addFooter(raw, footer, out);
-    console.log(`wrote ${relative(repoDir, out)}`);
+  run("cargo", ["build", "-q", "-p", "dj_usb_tkit_desktop"], { cwd: repoDir });
+  run("cargo", ["build", "-q", "--release", "-p", "backend", "--features", "dev-tools", "--bin", "doc_media_demo"], { cwd: repoDir });
+  const demo = buildDemo(work);
+  await warmUp(demo, work);
+
+  // One app per item, on its own copy of the demo. An item that fails leaves
+  // its file as it was, and a screenshot of where it stopped, beside the
+  // others in the work folder.
+  const items = [
+    ...SCENES.map((item) => ({ item, animation: true, make: recordScene })),
+    ...SHOTS.map((item) => ({ item, animation: false, make: takeShot })),
+  ].filter(({ item }) => wanted(item.name));
+  for (const { item, animation, make } of items) {
+    let s = null;
+    try {
+      s = await startItem(demo, work, item, { animation });
+      await make(s, item, work);
+    } catch (err) {
+      failed.push(item.name);
+      console.error(`${item.name} failed: ${err.stack || err}`);
+      try { s?.screenshot(join(work, `${item.name}-failed.png`), { cursor: true }); } catch { /* none */ }
+    } finally {
+      await s?.stop();
+    }
   }
 } finally {
-  await browser?.close();
-  server?.kill();
-  rmSync(work, { recursive: true, force: true });
+  // DOC_MEDIA_KEEP=1 keeps the demo and recordings, to look into a failure.
+  if (process.env.DOC_MEDIA_KEEP) console.log(`kept ${work}`);
+  else rmSync(work, { recursive: true, force: true });
+}
+if (failed.length) {
+  console.error(`failed: ${failed.join(", ")}`);
+  process.exit(1);
 }
