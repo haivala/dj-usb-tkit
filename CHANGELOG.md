@@ -39,6 +39,10 @@
 
 ## Unreleased
 
+## 0.7.6
+
+**Severity:** feature
+
 - **New feature:** Shift-clicking a track's checkbox ticks, or unticks, every track between it and the checkbox clicked before, in all four track lists.
 - **Improvement:** Initializing a USB gives its rekordbox database version 10000, as rekordbox 7 does, so a CDJ-3000 writes its play history to both of the stick's databases. Sticks initialized before keep their version.
 - **Improvement:** Coming back to the app no longer makes the next scroll, search or sort wait while every source folder is read again. The folders are read in the background, and the library updates when files were added, removed or changed.
