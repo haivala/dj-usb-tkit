@@ -67,7 +67,9 @@ impl<K: Eq + Hash + Clone, V: Clone> SharedBuilds<K, V> {
         });
         state.next = Some(Arc::clone(&flight));
         loop {
-            let state = keys.get_mut(&key).expect("a key stays while a call waits on it");
+            let state = keys
+                .get_mut(&key)
+                .expect("a key stays while a call waits on it");
             if !state.running {
                 state.running = true;
                 state.next = None;
@@ -139,8 +141,11 @@ mod tests {
         let first_started = Arc::new(Barrier::new(2));
 
         let first = {
-            let (builds, count, started) =
-                (Arc::clone(&builds), Arc::clone(&count), Arc::clone(&first_started));
+            let (builds, count, started) = (
+                Arc::clone(&builds),
+                Arc::clone(&count),
+                Arc::clone(&first_started),
+            );
             std::thread::spawn(move || {
                 builds.run("library", || {
                     started.wait();
@@ -172,7 +177,10 @@ mod tests {
     #[test]
     fn a_failed_build_is_not_shared() {
         let builds = SharedBuilds::<&str, usize>::default();
-        assert_eq!(builds.run("library", || Err::<usize, _>("gone")), Err("gone"));
+        assert_eq!(
+            builds.run("library", || Err::<usize, _>("gone")),
+            Err("gone")
+        );
         assert_eq!(builds.run("library", || Ok::<_, &str>(7)), Ok(7));
     }
 
@@ -180,7 +188,9 @@ mod tests {
     fn a_panicking_build_lets_the_next_one_run() {
         let builds = SharedBuilds::<&str, usize>::default();
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            builds.run("library", || -> Result<usize, ()> { panic!("build failed") })
+            builds.run("library", || -> Result<usize, ()> {
+                panic!("build failed")
+            })
         }));
         assert!(panicked.is_err());
         assert_eq!(builds.run("library", || Ok::<_, ()>(3)), Ok(3));

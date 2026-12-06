@@ -901,7 +901,8 @@ impl BackendService {
     /// What a built library list comes from: the `tracks` table's revision
     /// and the folder listings' version.
     fn library_built_from(&self, conn: &rusqlite::Connection) -> BackendResult<(i64, u64)> {
-        let revision = conn.query_row("SELECT revision FROM tracks_revision", [], |row| row.get(0))?;
+        let revision =
+            conn.query_row("SELECT revision FROM tracks_revision", [], |row| row.get(0))?;
         Ok((revision, self.library_scan_cache.listings_version()))
     }
 
@@ -1120,6 +1121,8 @@ impl BackendService {
         }
 
         items.sort_by_cached_key(|track| (browse_path_key(&track.file_path), track.id.clone()));
+        // The next run of the app opens only files new or changed by then.
+        self.library_scan_cache.save_new_reads();
 
         Ok(items)
     }

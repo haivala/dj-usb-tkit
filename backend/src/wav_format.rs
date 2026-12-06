@@ -30,7 +30,7 @@ pub struct WavFmtInfo {
     pub fmt_chunk_size: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WavFormatIssue {
     /// WAVE_FORMAT_EXTENSIBLE wrapping plain PCM or IEEE float data - safe to
     /// losslessly rewrite to a standard `fmt ` chunk.

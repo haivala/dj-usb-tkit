@@ -822,10 +822,12 @@ mod tests {
         .unwrap();
         let inserted = revision();
         assert!(inserted > start);
-        conn.execute("UPDATE tracks SET bpm = 174 WHERE id = 't1'", []).unwrap();
+        conn.execute("UPDATE tracks SET bpm = 174 WHERE id = 't1'", [])
+            .unwrap();
         let updated = revision();
         assert!(updated > inserted);
-        conn.execute("DELETE FROM tracks WHERE id = 't1'", []).unwrap();
+        conn.execute("DELETE FROM tracks WHERE id = 't1'", [])
+            .unwrap();
         assert!(revision() > updated);
         // Migrating again keeps the count.
         drop(conn);

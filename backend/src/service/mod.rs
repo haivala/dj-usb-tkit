@@ -337,6 +337,7 @@ pub(crate) struct KeptLibrary {
 
 impl BackendService {
     pub fn new(data_dir: impl AsRef<std::path::Path>) -> BackendResult<Self> {
+        let data_dir = data_dir.as_ref();
         let svc = Self {
             db: Db::new(data_dir)?,
             analysis_coordinator: Arc::default(),
@@ -354,7 +355,7 @@ impl BackendService {
             usb_playlist_page_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             usb_history_page_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             data_migration_running: Arc::new(AtomicBool::new(false)),
-            library_scan_cache: Arc::new(ScanCache::default()),
+            library_scan_cache: Arc::new(ScanCache::with_saved_reads(data_dir)),
             library_builds: Arc::default(),
             library_built: Arc::default(),
         };

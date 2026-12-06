@@ -43,7 +43,7 @@ struct EmbeddedMetadata {
     genre: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ScannedTrack {
     pub path: String,
     pub title: String,
@@ -242,6 +242,12 @@ pub struct ScanCache {
     /// A background refresh runs, and whether one more was asked meanwhile.
     refresh_running: AtomicBool,
     refresh_again: AtomicBool,
+    /// Tag reads kept between runs of the app (`TagStore`), when the cache
+    /// was given a data folder; loaded into `entries` on first use.
+    tag_store: Option<TagStore>,
+    saved_reads_loaded: OnceLock<()>,
+    /// Files read since the last `save_new_reads`.
+    unsaved_reads: Mutex<Vec<PathBuf>>,
 }
 
 type FileStamp = (u64, Option<SystemTime>);
@@ -267,6 +273,69 @@ impl CachedScan {
 }
 
 impl ScanCache {
+    /// A cache whose tag reads are kept in `data_dir` between runs, so a
+    /// file not in the library is opened once, not at every start. Without
+    /// a usable cache file it keeps them for this run only.
+    pub fn with_saved_reads(data_dir: &Path) -> Self {
+        let tag_store = match TagStore::open(&data_dir.join(TAG_STORE_FILE)) {
+            Ok(store) => Some(store),
+            Err(err) => {
+                logging::debug(
+                    "library-scan",
+                    format!("tag cache unavailable, tags are read at every start: {err}"),
+                );
+                None
+            }
+        };
+        Self {
+            tag_store,
+            ..Self::default()
+        }
+    }
+
+    /// The reads saved by earlier runs, into `entries`, once.
+    fn load_saved_reads(&self) {
+        self.saved_reads_loaded.get_or_init(|| {
+            let Some(store) = &self.tag_store else { return };
+            match store.load() {
+                Ok(saved) => {
+                    let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+                    for (path, scan) in saved {
+                        entries.entry(path).or_insert(scan);
+                    }
+                }
+                Err(err) => logging::debug(
+                    "library-scan",
+                    format!("saved tag reads could not be loaded: {err}"),
+                ),
+            }
+        });
+    }
+
+    /// Saves the tag reads made since the last call, for the next run.
+    pub fn save_new_reads(&self) {
+        let Some(store) = &self.tag_store else { return };
+        let paths =
+            std::mem::take(&mut *self.unsaved_reads.lock().unwrap_or_else(|e| e.into_inner()));
+        if paths.is_empty() {
+            return;
+        }
+        let rows = {
+            let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            paths
+                .iter()
+                .filter_map(|path| Some((path.as_path(), entries.get(path)?)))
+                .filter_map(|(path, scan)| TagStoreRow::new(path, scan))
+                .collect::<Vec<_>>()
+        };
+        if let Err(err) = store.save(&rows) {
+            logging::debug(
+                "library-scan",
+                format!("tag reads could not be saved: {err}"),
+            );
+        }
+    }
+
     /// The next listing walks the folders again. Tag reads are kept: they're
     /// checked against each file's size and modification time.
     pub fn forget_listings(&self) {
@@ -447,13 +516,15 @@ impl ScanCache {
     /// Whether `scan` answers `file` without opening it: a cloud-only file,
     /// or one read before with the same size and modification time.
     pub fn is_scanned(&self, file: &ListedAudioFile) -> bool {
-        file.cloud_only
-            || self
-                .entries
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&file.path)
-                .is_some_and(|hit| hit.is_for(file))
+        if file.cloud_only {
+            return true;
+        }
+        self.load_saved_reads();
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&file.path)
+            .is_some_and(|hit| hit.is_for(file))
     }
 
     /// `scan_audio_file`, but a file whose size and modification time match
@@ -463,6 +534,7 @@ impl ScanCache {
         if file.cloud_only {
             return Ok(track_from_path(&file.path, file.len, file.modified, None));
         }
+        self.load_saved_reads();
         let lock = || self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(hit) = lock().get(&file.path)
             && hit.is_for(file)
@@ -478,6 +550,10 @@ impl ScanCache {
                 track: track.clone(),
             },
         );
+        self.unsaved_reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(file.path.clone());
         Ok(track)
     }
 
@@ -501,6 +577,156 @@ impl ScanCache {
         let same = compare(&a.path, &b.path);
         lock().insert(key, CachedComparison { stamps, same });
         same
+    }
+}
+
+/// The tag reads kept between runs, in the data folder.
+const TAG_STORE_FILE: &str = "library_tag_cache.sqlite";
+
+/// A file of saved tag reads (`ScanCache::with_saved_reads`): each file's
+/// `ScannedTrack` with the size and modification time it was read at. It is
+/// emptied when the app's version changes, as a new version may read tags
+/// differently.
+#[derive(Debug)]
+struct TagStore {
+    conn: Mutex<rusqlite::Connection>,
+}
+
+/// One saved read, as stored.
+struct TagStoreRow {
+    path: String,
+    len: i64,
+    modified_ns: Option<i64>,
+    tags: String,
+}
+
+impl TagStoreRow {
+    fn new(path: &Path, scan: &CachedScan) -> Option<Self> {
+        Some(Self {
+            path: path.to_str()?.to_string(),
+            len: i64::try_from(scan.len).ok()?,
+            modified_ns: scan.modified.and_then(system_time_ns),
+            tags: Self::stored_tags(&scan.track)?,
+        })
+    }
+
+    /// The read as stored: without its path (the row's key) and its empty
+    /// fields, about half the size.
+    fn stored_tags(track: &ScannedTrack) -> Option<String> {
+        let mut value = serde_json::to_value(track).ok()?;
+        let fields = value.as_object_mut()?;
+        fields.remove("path");
+        fields.retain(|_, field| !field.is_null());
+        serde_json::to_string(&value).ok()
+    }
+
+    /// A stored read back, with its path.
+    fn read_tags(path: &str, tags: &str) -> Option<ScannedTrack> {
+        let mut value: serde_json::Value = serde_json::from_str(tags).ok()?;
+        value
+            .as_object_mut()?
+            .insert("path".to_string(), serde_json::Value::from(path));
+        serde_json::from_value(value).ok()
+    }
+}
+
+/// Nanoseconds since 1970, for a time that has them.
+fn system_time_ns(time: SystemTime) -> Option<i64> {
+    i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()
+}
+
+impl TagStore {
+    fn open(path: &Path) -> rusqlite::Result<Self> {
+        use rusqlite::OptionalExtension;
+        let conn = rusqlite::Connection::open(path)?;
+        conn.execute_batch(
+            r#"
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA busy_timeout = 5000;
+            CREATE TABLE IF NOT EXISTS file_tags (
+              path TEXT PRIMARY KEY,
+              len INTEGER NOT NULL,
+              modified_ns INTEGER,
+              tags TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS store_info (
+              key TEXT PRIMARY KEY,
+              value TEXT NOT NULL
+            );
+            "#,
+        )?;
+        let version: Option<String> = conn
+            .query_row(
+                "SELECT value FROM store_info WHERE key = 'app_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if version.as_deref() != Some(env!("CARGO_PKG_VERSION")) {
+            conn.execute("DELETE FROM file_tags", [])?;
+            conn.execute(
+                "INSERT OR REPLACE INTO store_info (key, value) VALUES ('app_version', ?1)",
+                [env!("CARGO_PKG_VERSION")],
+            )?;
+        }
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// Every saved read; one that no longer parses is left out (read again).
+    fn load(&self) -> rusqlite::Result<Vec<(PathBuf, CachedScan)>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare("SELECT path, len, modified_ns, tags FROM file_tags")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut saved = Vec::new();
+        for row in rows {
+            let (path, len, modified_ns, tags) = row?;
+            let (Ok(len), Some(track)) = (u64::try_from(len), TagStoreRow::read_tags(&path, &tags))
+            else {
+                continue;
+            };
+            let modified = modified_ns
+                .and_then(|ns| u64::try_from(ns).ok())
+                .map(|ns| UNIX_EPOCH + Duration::from_nanos(ns));
+            saved.push((
+                PathBuf::from(path),
+                CachedScan {
+                    len,
+                    modified,
+                    track,
+                },
+            ));
+        }
+        Ok(saved)
+    }
+
+    fn save(&self, rows: &[TagStoreRow]) -> rusqlite::Result<()> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO file_tags (path, len, modified_ns, tags) \
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for row in rows {
+                stmt.execute(rusqlite::params![
+                    row.path,
+                    row.len,
+                    row.modified_ns,
+                    row.tags
+                ])?;
+            }
+        }
+        tx.commit()
     }
 }
 
@@ -1562,6 +1788,67 @@ mod tests {
         let changed = scan_audio_files_cached(&roots, &cache).unwrap();
         assert_eq!(kind(&changed), Some(WavFormatIssue::ExtensibleOther));
         assert_eq!(changed.len(), 2);
+    }
+
+    #[test]
+    fn tag_reads_are_kept_for_the_next_run_until_the_file_changes() {
+        let dir = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let roots = [dir.path().to_string_lossy().to_string()];
+        let path = dir.path().join("a.wav");
+        fs::write(&path, make_minimal_wav_extensible(1)).unwrap();
+        let listed = |cache: &ScanCache| {
+            cache
+                .list_audio_files(&roots, &mut ListingProgress::silent())
+                .unwrap()
+        };
+
+        let first_run = ScanCache::with_saved_reads(data.path());
+        let file = listed(&first_run).remove(0);
+        assert!(!first_run.is_scanned(&file));
+        let read = first_run.scan(&file).unwrap();
+        first_run.save_new_reads();
+        drop(first_run);
+
+        // The next run has the read without opening the file.
+        let next_run = ScanCache::with_saved_reads(data.path());
+        let file = listed(&next_run).remove(0);
+        assert!(next_run.is_scanned(&file));
+        let saved = next_run.scan(&file).unwrap();
+        assert_eq!(saved.title, read.title);
+        assert_eq!(
+            saved.wav_extensible_kind,
+            Some(WavFormatIssue::ExtensiblePcm)
+        );
+
+        // A changed file is read again.
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified + Duration::from_secs(5))
+            .unwrap();
+        let changed_run = ScanCache::with_saved_reads(data.path());
+        assert!(!changed_run.is_scanned(&listed(&changed_run)[0]));
+        drop(changed_run);
+
+        // Another app version reads every file again.
+        let conn = rusqlite::Connection::open(data.path().join(TAG_STORE_FILE)).unwrap();
+        conn.execute(
+            "UPDATE store_info SET value = '0.0.0' WHERE key = 'app_version'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let updated_app = ScanCache::with_saved_reads(data.path());
+        assert!(!updated_app.is_scanned(&listed(&updated_app)[0]));
     }
 
     #[test]

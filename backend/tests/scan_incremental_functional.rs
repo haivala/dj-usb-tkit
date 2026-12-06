@@ -110,7 +110,12 @@ fn library_search_sees_track_edits_and_new_files() {
     fs::create_dir_all(&media).expect("create media dir");
     fs::write(media.join("Artist - Song.mp3"), b"audio-a").expect("write indexed");
     let backend = BackendCommands::new(root.path().join("data")).expect("create backend");
-    library_sources::show_only(&backend, vec![media.to_string_lossy().to_string()], false, false);
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
     let search = |query: &str| {
         backend
             .browse_source_files(BrowseSourceFilesRequest {
