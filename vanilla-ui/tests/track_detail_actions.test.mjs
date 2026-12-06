@@ -1,10 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  createTrackDetailController,
-  openTrackDetail,
-} from "../components/track-detail/actions.mjs";
+import { createTrackDetailController } from "../components/track-detail/editor.mjs";
+import { openTrackDetail } from "../components/track-detail/actions.mjs";
 import { base64ToBytes } from "../components/track-detail/waveform_detail.mjs";
 import { makeTestCtx } from "./test_helpers.mjs";
 

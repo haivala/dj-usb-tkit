@@ -31,3 +31,15 @@ export function catchErr(emitStatus, statusText = (error) => error) {
     emitStatus(statusText(errorText(err)));
   };
 }
+
+// Follow a pointer drag on `target` (often the window): `onMove` for each
+// pointermove, `onEnd` on pointerup or pointercancel. Returns the function
+// that stops listening; `onEnd` must call it.
+export function listenPointerDrag(target, { onMove = null, onEnd, capture = false }) {
+  const listeners = new AbortController();
+  const options = { capture, signal: listeners.signal };
+  if (onMove) target.addEventListener("pointermove", onMove, options);
+  target.addEventListener("pointerup", onEnd, options);
+  target.addEventListener("pointercancel", onEnd, options);
+  return () => listeners.abort();
+}

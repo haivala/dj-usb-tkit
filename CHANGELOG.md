@@ -42,6 +42,8 @@
 - **New feature:** Shift-clicking a track's checkbox ticks, or unticks, every track between it and the checkbox clicked before, in all four track lists.
 - **Improvement:** Initializing a USB gives its rekordbox database version 10000, as rekordbox 7 does, so a CDJ-3000 writes its play history to both of the stick's databases. Sticks initialized before keep their version.
 - **Chore:** The PDB, eDB and TODO notes record that a CDJ-2000NXS2 reads and writes only the PDB, with play history never reaching the eDB at any `dbVersion`, and that a CDJ-3000 writes it to both databases only at `dbVersion` 10000.
+- **Chore:** The track editor's code is split into parts for the cue and beat-grid rules, undo, the waveform view and the side panel, with opening and saving kept on their own.
+- **Chore:** Dialogs and pointer drags in the UI drop their event listeners through one shared helper each, instead of removing every listener by hand.
 
 ## 0.7.5
 

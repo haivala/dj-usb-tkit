@@ -385,13 +385,7 @@ async function openDriveNameDialog(ctx, initial) {
   // and an explicit "Not now"/"Cancel" button all close it without a name,
   // in addition to Save. A prompt with no way out would silently freeze the
   // entire app if anything about it ever misbehaves.
-  const dialog = createDialogLifecycle(overlay, {
-    onClose() {
-      el.driveNameOkBtn.removeEventListener("click", onSave);
-      el.driveNameSkipBtn.removeEventListener("click", onSkip);
-      el.driveNameInput.removeEventListener("keydown", onEnter);
-    },
-  });
+  const dialog = createDialogLifecycle(overlay);
   const onSave = async () => {
     try {
       const data = await command("set_usb_device_name", { usbRoot: state.usbRoot, name: el.driveNameInput.value });
@@ -406,16 +400,14 @@ async function openDriveNameDialog(ctx, initial) {
       el.driveNameError.hidden = false;
     }
   };
-  const onSkip = () => dialog.close();
-  const onEnter = (event) => {
-    if (event.key === "Enter") onSave();
-  };
   el.driveNameInput.value = initial ?? "";
   el.driveNameError.hidden = true;
-  el.driveNameOkBtn.addEventListener("click", onSave);
-  el.driveNameSkipBtn.addEventListener("click", onSkip);
-  el.driveNameInput.addEventListener("keydown", onEnter);
   const result = dialog.open(el.driveNameInput);
+  dialog.listen(el.driveNameOkBtn, "click", onSave);
+  dialog.listen(el.driveNameSkipBtn, "click", () => dialog.close());
+  dialog.listen(el.driveNameInput, "keydown", (event) => {
+    if (event.key === "Enter") onSave();
+  });
   el.driveNameInput.select();
   return result;
 }
@@ -717,33 +709,23 @@ export async function repairUsb(ctx) {
 // name, or null when closed without one.
 function openRepairNameDialog(ctx, needed) {
   const { el } = ctx;
-  const dialog = createDialogLifecycle(el.repairNameOverlay, {
-    onClose() {
-      el.repairNameOkBtn.removeEventListener("click", onOk);
-      el.repairNameCancelBtn.removeEventListener("click", onCancel);
-      el.repairNameInput.removeEventListener("input", onInput);
-      el.repairNameInput.removeEventListener("keydown", onEnter);
-    },
-  });
+  const dialog = createDialogLifecycle(el.repairNameOverlay);
   const name = () => el.repairNameInput.value.trim();
   const onOk = () => {
     if (name()) dialog.close(name());
   };
-  const onCancel = () => dialog.close();
-  const onInput = () => {
-    el.repairNameOkBtn.disabled = !name();
-  };
-  const onEnter = (event) => {
-    if (event.key === "Enter") onOk();
-  };
   el.repairNameMessage.textContent = needed.message;
   el.repairNameInput.value = needed.defaultName;
   el.repairNameOkBtn.disabled = false;
-  el.repairNameOkBtn.addEventListener("click", onOk);
-  el.repairNameCancelBtn.addEventListener("click", onCancel);
-  el.repairNameInput.addEventListener("input", onInput);
-  el.repairNameInput.addEventListener("keydown", onEnter);
   const result = dialog.open(el.repairNameInput);
+  dialog.listen(el.repairNameOkBtn, "click", onOk);
+  dialog.listen(el.repairNameCancelBtn, "click", () => dialog.close());
+  dialog.listen(el.repairNameInput, "input", () => {
+    el.repairNameOkBtn.disabled = !name();
+  });
+  dialog.listen(el.repairNameInput, "keydown", (event) => {
+    if (event.key === "Enter") onOk();
+  });
   el.repairNameInput.select();
   return result;
 }

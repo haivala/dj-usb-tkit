@@ -6,7 +6,7 @@ import {
   FRONTEND_DB_KEY_SIDEBAR_WIDTH
 } from "../../settings_keys.mjs";
 import { applySidebarWidth, clampSidebarWidth, SIDEBAR_WIDTH_DEFAULT } from "./actions.mjs";
-import { catchErr } from "../../ui_utils.mjs";
+import { catchErr, listenPointerDrag } from "../../ui_utils.mjs";
 
 export function bindShellEvents(ctx) {
   const {
@@ -52,21 +52,18 @@ export function bindShellEvents(ctx) {
     resizer.setPointerCapture?.(event.pointerId);
     el.navSidebar.classList.add("resizing");
     document.body.classList.add("sidebar-resizing");
-    const onMove = (moveEvent) => {
-      state.sidebarWidth = clampSidebarWidth(moveEvent.clientX - left);
-      applySidebarWidth(document, state.sidebarWidth);
-    };
-    const onUp = () => {
-      resizer.removeEventListener("pointermove", onMove);
-      resizer.removeEventListener("pointerup", onUp);
-      resizer.removeEventListener("pointercancel", onUp);
-      el.navSidebar.classList.remove("resizing");
-      document.body.classList.remove("sidebar-resizing");
-      saveSidebarWidth(state.sidebarWidth);
-    };
-    resizer.addEventListener("pointermove", onMove);
-    resizer.addEventListener("pointerup", onUp);
-    resizer.addEventListener("pointercancel", onUp);
+    const stop = listenPointerDrag(resizer, {
+      onMove: (moveEvent) => {
+        state.sidebarWidth = clampSidebarWidth(moveEvent.clientX - left);
+        applySidebarWidth(document, state.sidebarWidth);
+      },
+      onEnd: () => {
+        stop();
+        el.navSidebar.classList.remove("resizing");
+        document.body.classList.remove("sidebar-resizing");
+        saveSidebarWidth(state.sidebarWidth);
+      },
+    });
   });
   resizer?.addEventListener("dblclick", () => saveSidebarWidth(SIDEBAR_WIDTH_DEFAULT));
 

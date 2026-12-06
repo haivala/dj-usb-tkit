@@ -1,8 +1,8 @@
 // DOM event wiring for the track-detail (cues + beat grid) editor.
 
 import { scrubRatioFromPointer } from "../playback/actions.mjs";
-import { HOTCUE_PALETTE } from "./actions.mjs";
-import { cloneTemplate } from "../../ui_utils.mjs";
+import { HOTCUE_PALETTE } from "./cue_model.mjs";
+import { cloneTemplate, listenPointerDrag } from "../../ui_utils.mjs";
 import { t } from "../../ui_texts.mjs";
 
 export function bindTrackDetailEvents(ctx) {
@@ -97,24 +97,20 @@ export function bindTrackDetailEvents(ctx) {
   // on press, mark the page unselectable, and cancel `selectstart` until the
   // button is released anywhere.
   const doc = view.ownerDocument;
-  let dragNoSelect = false;
+  let stopDragNoSelect = null; // set while a drag is on
   const endDragNoSelect = () => {
-    if (!dragNoSelect) return;
-    dragNoSelect = false;
+    stopDragNoSelect?.();
+    stopDragNoSelect = null;
     doc.documentElement.classList.remove("is-ui-dragging");
-    window.removeEventListener("pointerup", endDragNoSelect, true);
-    window.removeEventListener("pointercancel", endDragNoSelect, true);
   };
   const beginDragNoSelect = () => {
     doc.defaultView.getSelection().removeAllRanges();
-    if (dragNoSelect) return;
-    dragNoSelect = true;
+    if (stopDragNoSelect) return;
     doc.documentElement.classList.add("is-ui-dragging");
-    window.addEventListener("pointerup", endDragNoSelect, true);
-    window.addEventListener("pointercancel", endDragNoSelect, true);
+    stopDragNoSelect = listenPointerDrag(window, { onEnd: endDragNoSelect, capture: true });
   };
   doc.addEventListener("selectstart", (event) => {
-    if (dragNoSelect) event.preventDefault();
+    if (stopDragNoSelect) event.preventDefault();
   });
 
   // --- Waveform: click to move the playhead there (playing on if it was
@@ -126,7 +122,7 @@ export function bindTrackDetailEvents(ctx) {
   const wf = el.trackDetailWaveform;
   const PAN_THRESHOLD_PX = 4;
   let pan = null; // { startX, startViewMs, moved }
-  let cueDrag = null; // { tempId, startX, moved }
+  let cueDrag = null; // { tempId, startX, moved, stop }
   let scrub = null; // the playhead drag in progress (see onScrubMove)
   let suppressMarkerClick = false;
   let pendingPlace = null;
@@ -179,10 +175,8 @@ export function bindTrackDetailEvents(ctx) {
     if (!cueDrag) return;
     const { moved } = cueDrag;
     suppressMarkerClick = moved;
+    cueDrag.stop();
     cueDrag = null;
-    window.removeEventListener("pointermove", onCueDragMove);
-    window.removeEventListener("pointerup", endCueDrag);
-    window.removeEventListener("pointercancel", endCueDrag);
     // A plain press must leave the marker DOM alone: re-rendering here would
     // detach the marker before its `click` fires.
     if (!moved) return;
@@ -231,9 +225,7 @@ export function bindTrackDetailEvents(ctx) {
     const s = scrub;
     scrub = null;
     clearTimeout(s.restTimer);
-    window.removeEventListener("pointermove", onScrubMove);
-    window.removeEventListener("pointerup", endScrub);
-    window.removeEventListener("pointercancel", endScrub);
+    s.stop();
     if (!s.moved) {
       if (event?.type === "pointerup") s.onClick?.(event);
       return;
@@ -261,10 +253,8 @@ export function bindTrackDetailEvents(ctx) {
       inFlight: null,
       restTimer: 0,
       done: false,
+      stop: listenPointerDrag(window, { onMove: onScrubMove, onEnd: endScrub }),
     };
-    window.addEventListener("pointermove", onScrubMove);
-    window.addEventListener("pointerup", endScrub);
-    window.addEventListener("pointercancel", endScrub);
   };
 
   // Defer the move so a following double-click can cancel it and add a cue
@@ -283,10 +273,12 @@ export function bindTrackDetailEvents(ctx) {
     suppressMarkerClick = false;
     const marker = event.target.closest(".cue-marker");
     if (marker) {
-      cueDrag = { tempId: marker.dataset.tempId, startX: event.clientX, moved: false };
-      window.addEventListener("pointermove", onCueDragMove);
-      window.addEventListener("pointerup", endCueDrag);
-      window.addEventListener("pointercancel", endCueDrag);
+      cueDrag = {
+        tempId: marker.dataset.tempId,
+        startX: event.clientX,
+        moved: false,
+        stop: listenPointerDrag(window, { onMove: onCueDragMove, onEnd: endCueDrag }),
+      };
       return;
     }
     if (trackDetailDialog.isPlayheadLocked()) {
