@@ -50,9 +50,9 @@ pub use export_paths::{
 #[cfg(test)]
 pub use export_paths::{canonical_artwork_target_path, export_analysis_bundle_for_track};
 pub use pdb_encoding::{
-    PdbLayoutProfile, encode_album_row, encode_artist_row, encode_artwork_row, encode_key_row,
-    encode_pdb_string, encode_pdb_track_isrc_slot, encode_playlist_entry_row,
-    encode_playlist_tree_row, encode_track_row_with_profile,
+    encode_album_row, encode_artist_row, encode_artwork_row, encode_key_row, encode_pdb_string,
+    encode_pdb_track_isrc_slot, encode_playlist_entry_row, encode_playlist_tree_row,
+    encode_track_row,
 };
 pub use pdb_menu::{
     PdbT16Row, encode_pdb_t16_row, encode_pdb_t17_cat_row, inspect_pdb_columns_playlist_order,

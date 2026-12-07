@@ -807,7 +807,7 @@ pub(super) fn apply_pdb_torn_growth_pages_repair(
 }
 
 /// Round-trip an existing decoded track row into the writer's input struct, unchanged. Used
-/// only to force a re-encode via the current (alignment-fixed) `encode_track_row_with_profile` —
+/// only to force a re-encode via the current (alignment-fixed) `encode_track_row` —
 /// no dictionary lookups needed since nothing semantic changes, unlike `build_merged_pdb_track_row`.
 pub(crate) fn track_row_data_from_reader_row(
     row: &crate::pdb_reader::PdbTrackRow,
@@ -853,7 +853,7 @@ pub(crate) fn track_row_data_from_reader_row(
 
 /// Fix track rows whose title/filename/other UTF-16 string slot isn't 4-byte aligned (see
 /// `detect_pdb_string_misalignment`). Re-encodes each row's content unchanged through the
-/// current (already alignment-fixed) `encode_track_row_with_profile` and relocates it via
+/// current (already alignment-fixed) `encode_track_row` and relocates it via
 /// `mutate_tracks_in_place`, which now refuses to same-size-patch an already-misaligned row (see
 /// `track_row_has_misaligned_utf16_slot` in pdb_writer) and instead always takes the
 /// relocate/append path.
@@ -879,12 +879,7 @@ pub(super) fn apply_pdb_track_string_alignment_repair(
     if mutations.is_empty() {
         return Ok(0);
     }
-    let patched = crate::pdb_writer::mutate_tracks_in_place(
-        bytes,
-        &mutations,
-        PdbLayoutProfile::DEFAULT,
-        page_size,
-    )?;
+    let patched = crate::pdb_writer::mutate_tracks_in_place(bytes, &mutations, page_size)?;
     Ok(patched)
 }
 

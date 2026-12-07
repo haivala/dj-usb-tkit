@@ -23,40 +23,6 @@ const PDB_TRACK_UNKNOWN_SLOT_2_DEFAULT: &str = "2";
 const PDB_TRACK_UNKNOWN_SLOT_3_DEFAULT: &str = "2";
 const PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89: [u8; 4] = [0x29, 0x00, 0x00, 0x00];
 const PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93: [u8; 2] = [0x03, 0x00];
-const PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89_ALT: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
-const PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93_ALT: [u8; 2] = [0x00, 0x00];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PdbLayoutProfile {
-    Current,
-    Rb6Compatible,
-    Rb7Compatible,
-}
-
-impl PdbLayoutProfile {
-    /// Default export profile — conservative compatibility layout.
-    pub const DEFAULT: Self = Self::Rb6Compatible;
-
-    pub fn from_env() -> Self {
-        let raw = std::env::var("PDB_LAYOUT_PROFILE").unwrap_or_default();
-        let norm = raw.trim().to_ascii_lowercase();
-        match norm.as_str() {
-            "" => Self::DEFAULT,
-            "current" => Self::Current,
-            "rb6" | "rb6_compatible" => Self::Rb6Compatible,
-            "rb7" | "rb7_compatible" => Self::Rb7Compatible,
-            _ => Self::DEFAULT,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Current => "current",
-            Self::Rb6Compatible => "rb6_compatible",
-            Self::Rb7Compatible => "rb7_compatible",
-        }
-    }
-}
 
 pub fn encode_playlist_tree_row(
     id: u32,
@@ -200,10 +166,7 @@ pub fn encode_key_row(id: u32, name: &str) -> Vec<u8> {
     row
 }
 
-pub fn encode_track_row_with_profile(
-    track: &PdbTrackRowData,
-    profile: PdbLayoutProfile,
-) -> BackendResult<Vec<u8>> {
+pub fn encode_track_row(track: &PdbTrackRowData) -> BackendResult<Vec<u8>> {
     let string_start = 136usize;
     let empty_inline = encode_pdb_string("");
     let mut slot_bytes = vec![empty_inline; 21];
@@ -211,26 +174,12 @@ pub fn encode_track_row_with_profile(
     // Keep the reference-documented but still-unmapped slots structurally present
     // in every row. Current reference samples do not give confident semantic
     // values for them yet, so export writes conservative placeholder/default bytes.
-    let (slot_2_default, slot_3_default, pre_86_89, pre_92_93) = match profile {
-        PdbLayoutProfile::Current => (
-            PDB_TRACK_UNKNOWN_SLOT_2_DEFAULT,
-            PDB_TRACK_UNKNOWN_SLOT_3_DEFAULT,
-            PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89,
-            PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93,
-        ),
-        PdbLayoutProfile::Rb6Compatible => (
-            PDB_TRACK_UNKNOWN_SLOT_2_DEFAULT,
-            PDB_TRACK_UNKNOWN_SLOT_3_DEFAULT,
-            PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89,
-            PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93,
-        ),
-        PdbLayoutProfile::Rb7Compatible => (
-            "",
-            "",
-            PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89_ALT,
-            PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93_ALT,
-        ),
-    };
+    let (slot_2_default, slot_3_default, pre_86_89, pre_92_93) = (
+        PDB_TRACK_UNKNOWN_SLOT_2_DEFAULT,
+        PDB_TRACK_UNKNOWN_SLOT_3_DEFAULT,
+        PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89,
+        PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93,
+    );
     slot_bytes[2] = encode_pdb_string(slot_2_default);
     slot_bytes[3] = encode_pdb_string(slot_3_default);
     slot_bytes[6] = encode_pdb_string(if track.publish_track_info_on == Some(true) {
@@ -453,13 +402,11 @@ mod tests {
         // A long ASCII (0x40) string has the same 4-byte header as UTF-16. A 255-character
         // comment at row offset % 4 == 3 made CDJ-2000nexus/NXS2 give a communication error as
         // soon as the track list opened. Vary the bytes before it so every residue comes up.
-        use super::PdbLayoutProfile;
         for prefix in 0..4usize {
             let mut track = test_track(&"t".repeat(130 + prefix), None, "/Contents/track.mp3");
             track.dj_comment = Some(format!("{}{}", "c".repeat(200), "d".repeat(prefix)));
             track.release_date = Some("2".repeat(prefix + 1));
-            let row = encode_track_row_with_profile(&track, PdbLayoutProfile::Current)
-                .expect("encode should succeed");
+            let row = encode_track_row(&track).expect("encode should succeed");
             for slot in [16usize, 17] {
                 let pos = 94 + 2 * slot;
                 let off = u16::from_le_bytes([row[pos], row[pos + 1]]) as usize;
@@ -471,8 +418,6 @@ mod tests {
 
     #[test]
     fn track_row_slot_20_is_4byte_aligned() {
-        use super::PdbLayoutProfile;
-
         // Four combinations that vary the cursor position before slot 20:
         // ASCII vs non-ASCII title (slot 17) and with/without release_date (slot 11).
         let cases = [
@@ -486,8 +431,7 @@ mod tests {
 
         for (title, release_date, path) in cases {
             let track = test_track(title, release_date, path);
-            let row = encode_track_row_with_profile(&track, PdbLayoutProfile::Current)
-                .expect("encode should succeed");
+            let row = encode_track_row(&track).expect("encode should succeed");
             let off20 = slot_20_offset(&row);
             assert_eq!(
                 off20 % 4,

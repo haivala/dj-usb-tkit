@@ -701,6 +701,7 @@ pub(super) fn sample_track(id: &str, file_path: &str) -> Track {
         bitrate_kbps: None,
         wav_extensible_kind: None,
         duration_ms: None,
+        duration_text: None,
         artwork_path: None,
         artwork_data_url: None,
         waveform_peaks_path: None,

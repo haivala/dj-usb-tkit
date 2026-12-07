@@ -1604,7 +1604,7 @@ mod tests {
 
     #[test]
     fn encode_track_row_populates_known_observed_string_slots() {
-        let row = crate::service::export_helpers::encode_track_row_with_profile(
+        let row = crate::service::export_helpers::encode_track_row(
             &crate::service::export_helpers::PdbTrackRowData {
                 composer_id: 0,
                 label_id: 0,
@@ -1642,8 +1642,7 @@ mod tests {
                 anlz_path: "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT".to_string(),
                 file_path: "/Contents/Demo Artist/DEMO001 - Sample/Demo Artist - DEMO001 - Sample - 01 Sample Track.mp3"
                     .to_string(),
-            },
-            crate::service::export_helpers::PdbLayoutProfile::Current,
+            }
         )
         .expect("encode track row");
         let track = parse_track_debug_row(&row).expect("parse debug track row");
@@ -1684,7 +1683,7 @@ mod tests {
 
     #[test]
     fn encode_track_row_applies_reference_defaults_for_unresolved_slots_and_bytes() {
-        let row = crate::service::export_helpers::encode_track_row_with_profile(
+        let row = crate::service::export_helpers::encode_track_row(
             &crate::service::export_helpers::PdbTrackRowData {
                 composer_id: 0,
                 label_id: 0,
@@ -1722,7 +1721,6 @@ mod tests {
                 anlz_path: String::new(),
                 file_path: "/Contents/Default/default.mp3".to_string(),
             },
-            crate::service::export_helpers::PdbLayoutProfile::Current,
         )
         .expect("encode track row");
         let track = parse_track_debug_row(&row).expect("parse debug track row");

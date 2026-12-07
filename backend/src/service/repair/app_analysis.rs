@@ -1066,12 +1066,7 @@ impl BackendService {
             && let (Some(path), Some(bytes)) = (&pdb_path, pdb_bytes.as_mut())
         {
             let page_size = pdb_page_size(bytes)?;
-            crate::pdb_writer::mutate_tracks_in_place(
-                bytes,
-                &mutations,
-                PdbLayoutProfile::DEFAULT,
-                page_size,
-            )?;
+            crate::pdb_writer::mutate_tracks_in_place(bytes, &mutations, page_size)?;
             std::fs::write(path, bytes)?;
         }
         // So no machine offers to replace them again.

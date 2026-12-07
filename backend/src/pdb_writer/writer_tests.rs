@@ -169,7 +169,7 @@ fn test_track_page_uses_0x34_flags() {
         color_id: None,
         rating: None,
     };
-    let row = encode_track_row_with_profile(&track, PdbLayoutProfile::Current).unwrap();
+    let row = encode_track_row(&track).unwrap();
     let mut seq = 100u32;
     let (pages, _) = pack_rows_into_pages(0, &[row], &mut seq);
     assert_eq!(pages[0][0x1b], PAGE_FLAGS_DATA_TRACK);
@@ -222,7 +222,7 @@ fn test_non_ascii_title_slot_is_4byte_aligned() {
     // unaligned-read freeze on real CDJ hardware while listing tracks (title is what the
     // browse/list view reads), independent of any load-time slot-20 alignment.
     let track = minimal_track_row("We\u{2019}re Guilty", "track.mp3", "/track.mp3");
-    let row = encode_track_row_with_profile(&track, PdbLayoutProfile::Current).unwrap();
+    let row = encode_track_row(&track).unwrap();
     let title_offset = read_u16_le_at(&row, 94 + 17 * 2).unwrap() as usize;
     assert_eq!(row[title_offset], 0x90, "title must be UTF-16 encoded");
     assert_eq!(
@@ -241,7 +241,7 @@ fn test_non_ascii_filename_slot_is_4byte_aligned() {
         "We\u{2019}re Guilty.mp3",
         "/Contents/Artist/We\u{2019}re Guilty.mp3",
     );
-    let row = encode_track_row_with_profile(&track, PdbLayoutProfile::Current).unwrap();
+    let row = encode_track_row(&track).unwrap();
     let filename_offset = read_u16_le_at(&row, 94 + 19 * 2).unwrap() as usize;
     assert_eq!(
         row[filename_offset], 0x90,

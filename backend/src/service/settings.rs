@@ -372,6 +372,7 @@ impl UsbPathCheck {
 ///   (display only; `key` itself is what gets edited and exported).
 /// - `bpm_source_text` / `key_source_text`: the BPM and key pills' tooltips,
 ///   from `bpm_analyzer` / `key_source`.
+/// - `duration_text`: the Length cell.
 /// - An empty title or artist reads "Unknown Title" / "Unknown Artist".
 pub(crate) fn apply_frontend_track_fields(
     conn: &rusqlite::Connection,
@@ -383,6 +384,7 @@ pub(crate) fn apply_frontend_track_fields(
         track.is_usb_path = usb_paths.is_usb_path(&track.file_path);
         track.bpm_source_text = value_source_text(track.bpm_analyzer.as_deref());
         track.key_source_text = value_source_text(track.key_source.as_deref());
+        track.duration_text = Some(crate::utils::track_length_text(track.duration_ms));
         if track.title.trim().is_empty() {
             track.title = tr::track_row_unknown_title().render();
         }

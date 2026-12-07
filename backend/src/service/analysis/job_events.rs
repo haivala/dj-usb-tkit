@@ -37,6 +37,7 @@ fn job_payload(event: &str, job_id: &str, percent: usize, message: String) -> Jo
         waveform_peaks_path: None,
         waveform_preview: None,
         duration_ms: None,
+        duration_text: None,
         track_ready: None,
         track_started: None,
         reanalysis: None,
@@ -79,6 +80,10 @@ fn track_payload(job_id: &str, progress: &AnalyzeTrackProgress) -> JobEventPaylo
         waveform_peaks_path: progress.waveform_peaks_path.clone(),
         waveform_preview: progress.waveform_preview.clone(),
         duration_ms: progress.duration_ms,
+        duration_text: progress
+            .duration_ms
+            .filter(|&ms| ms > 0)
+            .map(crate::utils::duration_text),
         track_ready: Some(progress.track_ready),
         track_started: Some(progress.track_started),
         reanalysis: Some(progress.reanalysis),

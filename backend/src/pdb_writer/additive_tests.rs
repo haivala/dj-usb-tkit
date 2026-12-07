@@ -750,7 +750,6 @@ fn append_artwork_round_trips_through_parser() {
 #[test]
 fn append_tracks_round_trips_through_parser() {
     use crate::service::export_helpers::PdbTrackRowData;
-    use PdbLayoutProfile;
     let mk = |id: u32, title: &str, path: &str| PdbTrackRowData {
         composer_id: 0,
         label_id: 0,
@@ -823,13 +822,7 @@ fn append_tracks_round_trips_through_parser() {
             )
         })
         .collect();
-    let outcome = append_tracks_in_place(
-        &mut bytes,
-        &new_tracks,
-        PdbLayoutProfile::DEFAULT,
-        PAGE_SIZE,
-    )
-    .unwrap();
+    let outcome = append_tracks_in_place(&mut bytes, &new_tracks, PAGE_SIZE).unwrap();
     assert!(
         outcome.pages_reused > 0 || outcome.pages_appended > 0,
         "expected at least one page to be touched"
@@ -865,8 +858,6 @@ fn append_tracks_round_trips_through_parser() {
 
 #[test]
 fn additive_diff_patches_existing_track_scalars_in_place() {
-    use PdbLayoutProfile;
-
     let mk_track = |key_id: u32, duration_seconds: Option<u32>| PdbTrackRowData {
         composer_id: 0,
         label_id: 0,
@@ -946,8 +937,7 @@ fn additive_diff_patches_existing_track_scalars_in_place() {
             .contains(&"duration_seconds")
     );
 
-    let out = apply_additive_diff(&existing_bytes, &diff, PdbLayoutProfile::DEFAULT, PAGE_SIZE)
-        .expect("apply additive diff");
+    let out = apply_additive_diff(&existing_bytes, &diff, PAGE_SIZE).expect("apply additive diff");
     assert_eq!(table_ptr_fields(&out, 0), Some(t00_ptr_before));
 
     let parsed = crate::pdb_reader::parse_pdb_bytes(&out).expect("parse patched pdb");
@@ -1449,7 +1439,6 @@ fn mutate_tracks_in_place_keeps_header_seqdb_non_decreasing() {
             row,
             changed_fields: vec!["track_number"],
         }],
-        PdbLayoutProfile::DEFAULT,
         PAGE_SIZE,
     )
     .expect("mutate track");
@@ -1507,7 +1496,6 @@ fn mutate_tracks_in_place_zeroes_id_on_relocated_slot() {
             row,
             changed_fields: vec!["file_name"],
         }],
-        PdbLayoutProfile::DEFAULT,
         PAGE_SIZE,
     )
     .expect("mutate track");
@@ -1548,9 +1536,15 @@ fn relocated_track_row_keeps_the_fields_the_change_does_not_touch() {
     let mut bytes = write_pdb(&seed).expect("write seed");
     let (_, row_abs, row_len, _) = track_row_loc_by_id(&bytes, 1).expect("track row");
     bytes[row_abs + 36..row_abs + 40].copy_from_slice(&7u32.to_le_bytes());
+    let slot_at = |row: &[u8], index: usize| read_u16_le_at(row, 94 + 2 * index).unwrap() as usize;
+    // String slots 2 and 3 get values the writer's defaults ("2") don't have.
+    for (index, value) in [(2, b'8'), (3, b'9')] {
+        let at = slot_at(&bytes[row_abs..row_abs + row_len], index);
+        bytes[row_abs + at + 1] = value;
+    }
     let old_row = bytes[row_abs..row_abs + row_len].to_vec();
     let slot = |row: &[u8], index: usize| {
-        let at = read_u16_le_at(row, 94 + 2 * index).unwrap() as usize;
+        let at = slot_at(row, index);
         row[at..at + 2].to_vec()
     };
 
@@ -1563,7 +1557,6 @@ fn relocated_track_row_keeps_the_fields_the_change_does_not_touch() {
             row,
             changed_fields: vec!["title"],
         }],
-        PdbLayoutProfile::Rb7Compatible,
         PAGE_SIZE,
     )
     .expect("mutate track");
@@ -1582,7 +1575,7 @@ fn relocated_track_row_keeps_the_fields_the_change_does_not_touch() {
     assert_ne!(new_abs, row_abs, "the row moved");
     let new_row = &bytes[new_abs..new_abs + new_len];
     assert_eq!(read_u32_le_at(new_row, 36), Some(7));
-    // Rb7Compatible would write "" into slots 2 and 3; the old row's stay.
+    // Encoded from scratch, slots 2 and 3 would hold "2"; the old row's stay.
     assert_eq!(slot(new_row, 2), slot(&old_row, 2));
     assert_eq!(slot(new_row, 3), slot(&old_row, 3));
     assert_eq!(
@@ -1683,7 +1676,6 @@ fn mutate_tracks_in_place_fixes_preexisting_misaligned_title_slot() {
             row: mutation_row,
             changed_fields: vec!["title"],
         }],
-        PdbLayoutProfile::DEFAULT,
         PAGE_SIZE,
     )
     .expect("mutate track");
@@ -1860,8 +1852,7 @@ fn same_size_track_row_patch_sanitizes_metadata_strings() {
         color_id: None,
         rating: None,
     };
-    let encoded =
-        encode_track_row_with_profile(&base, PdbLayoutProfile::DEFAULT).expect("encode base track");
+    let encoded = encode_track_row(&base).expect("encode base track");
 
     let mut desired = base.clone();
     desired.title = "Good\0Title".into();
@@ -1890,7 +1881,6 @@ fn same_size_track_row_patch_sanitizes_metadata_strings() {
 #[test]
 fn apply_additive_diff_grows_file_minimally() {
     use crate::service::export_helpers::PdbTrackRowData;
-    use PdbLayoutProfile;
 
     // Build a PDB with 3 tracks + supporting dictionary rows.
     let mk_track = |id: u32, title: &str| PdbTrackRowData {
@@ -1973,9 +1963,7 @@ fn apply_additive_diff_grows_file_minimally() {
     assert_eq!(diff.new_tracks.len(), 2);
     assert_eq!(diff.new_artists.len(), 1);
 
-    let new_bytes =
-        apply_additive_diff(&existing_bytes, &diff, PdbLayoutProfile::DEFAULT, PAGE_SIZE)
-            .expect("apply ok");
+    let new_bytes = apply_additive_diff(&existing_bytes, &diff, PAGE_SIZE).expect("apply ok");
     let pages_after = new_bytes.len() / PAGE_SIZE;
 
     // 2 new track rows should fit on or near the existing tracks

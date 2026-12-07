@@ -19,9 +19,7 @@ use super::anlz::{
     AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz, atomic_write_bytes,
     read_cues_from_anlz, read_first_beat_from_anlz,
 };
-use super::export_helpers::{
-    PdbLayoutProfile, key_names_match, load_table_columns_tx, write_edb_cues_for_content,
-};
+use super::export_helpers::{key_names_match, load_table_columns_tx, write_edb_cues_for_content};
 use super::key_notation::{self, KeyNotation, key_display_fields, key_notation_setting};
 use super::track_matching::{content_fingerprint_key, pdb_track_fingerprint};
 use super::transcode_export::transcode_offset_for_usb_file;
@@ -392,12 +390,7 @@ pub(crate) fn build_pdb_tracks_patch(
             .collect::<Vec<_>>();
         crate::pdb_writer::append_keys_in_place(&mut bytes, &keys, page_size)?;
     }
-    crate::pdb_writer::mutate_tracks_in_place(
-        &mut bytes,
-        &mutations,
-        PdbLayoutProfile::DEFAULT,
-        page_size,
-    )?;
+    crate::pdb_writer::mutate_tracks_in_place(&mut bytes, &mutations, page_size)?;
     Ok(Some(bytes))
 }
 

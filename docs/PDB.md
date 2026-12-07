@@ -77,10 +77,9 @@ Known PDB rules:
   not by report commands.
 
 Normal export uses the topology-locked additive writer for every existing PDB,
-including the initialized zero-track template. `EXPORTER_PDB_WRITE_MODE=fresh`
-is rejected when a PDB already exists. If the additive writer cannot represent
-the change safely, export fails before commit instead of falling back to a fresh
-PDB rebuild.
+including the initialized zero-track template. If the additive writer cannot
+represent the change safely, export fails before commit instead of falling back
+to a fresh PDB rebuild.
 
 ## File Layout
 

@@ -51,6 +51,10 @@ pub struct Track {
     pub bitrate_kbps: Option<u32>,
     pub wav_extensible_kind: Option<String>,
     pub duration_ms: Option<u64>,
+    /// The Length cell: `duration_ms` as "3:45", "-" without one. Display
+    /// only; set by `service::apply_frontend_track_fields`.
+    #[serde(default)]
+    pub duration_text: Option<String>,
     pub artwork_path: Option<String>,
     pub artwork_data_url: Option<String>,
     pub waveform_peaks_path: Option<String>,

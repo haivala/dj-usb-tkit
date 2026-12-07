@@ -2,7 +2,7 @@ import { createAppTrackListController } from "../shared/track_list_controller.mj
 import { showTracks } from "../shared/transcodes.mjs";
 import { renderEmptyState } from "../shell/actions.mjs";
 import { cssEscape, cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
-import { fillBpmCell, fillFormatCell, fillKeyCell, fillYearCell, coverElement, setCueButtonState, formatTrackDuration, trackHasWaveform } from "../../track_table.mjs";
+import { fillBpmCell, fillFormatCell, fillKeyCell, fillYearCell, coverElement, setCueButtonState, trackHasWaveform } from "../../track_table.mjs";
 import { applyAnalyzeButtonState } from "../../track_utils.mjs";
 import { t } from "../../ui_texts.mjs";
 import { drawWaveformCanvas, invalidateWaveformCache } from "../../waveform.mjs";
@@ -671,6 +671,7 @@ export function patchTrackAnalysisFields(ctx, track, payload) {
   }
   setIfChanged("waveformPeaksPath", payload.waveformPeaksPath);
   setIfChanged("durationMs", payload.durationMs);
+  setIfChanged("durationText", payload.durationText);
   const preview = payload.waveformPreview;
   if (preview?.length && String(track.waveformPreview) !== String(preview)) {
     track.waveformPreview = preview;
@@ -687,7 +688,7 @@ export function patchLibraryRowCells(ctx, row, track) {
 
   const durationTd = row.querySelector(".td-length");
   if (durationTd) {
-    durationTd.textContent = formatTrackDuration(track);
+    durationTd.textContent = track.durationText ?? "";
   }
 
   const yearTd = row.querySelector(".td-year");

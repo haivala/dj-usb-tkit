@@ -452,55 +452,43 @@ fn scan(backend: &BackendCommands, media: &std::path::Path) {
     assert!(res.ok, "scan failed: {res:?}");
 }
 
-/// Local cache bundles are named by a source-path hash, not the track id, so
-/// the stale-PWV6 check must follow `waveform_peaks_path` -- and must never
-/// touch a bundle outside the local cache (e.g. one on a USB stick).
+/// A scan leaves the analysis bundles of the tracks it still finds as they
+/// are, the app's own cached ones and one on a USB stick alike.
 #[test]
-fn scan_clears_stale_local_anlz_cache_but_never_usb_bundles() {
+fn scan_leaves_the_analysis_bundles_of_present_tracks_alone() {
     let root = tempdir().expect("temp root");
     let media = root.path().join("media");
     fs::create_dir_all(&media).expect("create media dir");
-    for name in ["Stale.mp3", "Fresh.mp3", "Usb.mp3"] {
+    for name in ["Cached.mp3", "Usb.mp3"] {
         fs::write(media.join(name), name.as_bytes()).expect("write track");
     }
     let data_dir = root.path().join("data");
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     scan(&backend, &media);
 
-    let cache = data_dir.join("analysis").join("waveforms");
-    let stale = cache.join("0A1B2C3D.DAT");
-    let fresh = cache.join("4E5F6071.DAT");
+    let cached = data_dir
+        .join("analysis")
+        .join("waveforms")
+        .join("0A1B2C3D.DAT");
     let usb = root
         .path()
         .join("usb/PIONEER/USBANLZ/P001/0000ABCD/ANLZ0000.DAT");
-    // The stale one's `PWV7` happens to hold the bytes "PWV6": only a chunk
-    // counts.
-    write_bundle(&stale, &[(b"PPTH", b""), (b"PWV7", b"..PWV6..")]);
-    write_bundle(&fresh, &[(b"PPTH", b""), (b"PWV7", b""), (b"PWV6", b"")]);
+    write_bundle(&cached, &[(b"PPTH", b""), (b"PWV7", b"")]);
     write_bundle(&usb, &[(b"PPTH", b""), (b"PWV7", b"")]);
-    set_waveform_path(&data_dir, "Stale.mp3", &stale);
-    set_waveform_path(&data_dir, "Fresh.mp3", &fresh);
+    set_waveform_path(&data_dir, "Cached.mp3", &cached);
     set_waveform_path(&data_dir, "Usb.mp3", &usb);
 
     scan(&backend, &media);
 
-    assert_eq!(waveform_path(&data_dir, "Stale.mp3"), None);
-    for ext in ["DAT", "EXT", "2EX"] {
-        assert!(
-            !stale.with_extension(ext).exists(),
-            "stale .{ext} not deleted"
+    for (name, dat) in [("Cached.mp3", &cached), ("Usb.mp3", &usb)] {
+        for ext in ["DAT", "EXT", "2EX"] {
+            assert!(dat.with_extension(ext).exists(), "{name} .{ext} deleted");
+        }
+        assert_eq!(
+            waveform_path(&data_dir, name).as_deref(),
+            Some(dat.to_string_lossy().as_ref())
         );
-        assert!(fresh.with_extension(ext).exists(), "fresh .{ext} deleted");
-        assert!(usb.with_extension(ext).exists(), "USB .{ext} deleted");
     }
-    assert_eq!(
-        waveform_path(&data_dir, "Fresh.mp3").as_deref(),
-        Some(fresh.to_string_lossy().as_ref())
-    );
-    assert_eq!(
-        waveform_path(&data_dir, "Usb.mp3").as_deref(),
-        Some(usb.to_string_lossy().as_ref())
-    );
 }
 
 #[test]

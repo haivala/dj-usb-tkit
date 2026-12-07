@@ -249,6 +249,14 @@ pub fn duration_text(ms: u64) -> String {
     }
 }
 
+/// A track's Length cell: `duration_text`, or "-" without a known length.
+pub fn track_length_text(duration_ms: Option<u64>) -> String {
+    match duration_ms {
+        Some(ms) if ms > 0 => duration_text(ms),
+        _ => "-".to_string(),
+    }
+}
+
 /// An elapsed time as `duration_text` plus milliseconds ("0:03.062"), for
 /// job timings in the Event Log.
 pub fn elapsed_text(ms: u64) -> String {

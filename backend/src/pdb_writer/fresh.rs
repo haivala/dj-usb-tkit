@@ -66,7 +66,7 @@ fn encode_all_tables(data: &PdbData) -> BackendResult<[Vec<Vec<u8>>; 20]> {
 
     // t00: tracks
     push_try_rows(&mut tables[0], &data.tracks, |track| {
-        encode_track_row_with_profile(track, data.profile)
+        encode_track_row(track)
     })?;
     // t01: genres
     push_rows(&mut tables[1], &data.genres, |g| {

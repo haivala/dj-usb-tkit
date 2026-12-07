@@ -1871,14 +1871,13 @@ fn patch_changed_track_scalars(
 fn rebuild_track_row_preserving(
     row: &[u8],
     mutation: &PdbTrackRowMutation,
-    profile: PdbLayoutProfile,
 ) -> BackendResult<Vec<u8>> {
     const STRING_START: usize = 136;
-    let fresh = encode_track_row_with_profile(&mutation.row, profile)?;
+    let fresh = encode_track_row(&mutation.row)?;
     let fields: std::collections::HashSet<&'static str> =
         mutation.changed_fields.iter().copied().collect();
     // String slots the writer owns, by the field that fills them (see
-    // `encode_track_row_with_profile`).
+    // `encode_track_row`).
     const OWNED_SLOTS: [(&str, usize); 11] = [
         ("isrc", 0),
         ("publish_track_info_on", 6),
@@ -2216,7 +2215,6 @@ pub(crate) fn patch_playlist_tree_sort_orders_in_place(
 pub(crate) fn mutate_tracks_in_place(
     bytes: &mut Vec<u8>,
     mutations: &[PdbTrackRowMutation],
-    profile: PdbLayoutProfile,
     page_size: usize,
 ) -> BackendResult<usize> {
     if mutations.is_empty() {
@@ -2277,7 +2275,7 @@ pub(crate) fn mutate_tracks_in_place(
                 };
                 row_mut.copy_from_slice(&patched_row);
             } else {
-                let replacement = rebuild_track_row_preserving(row_view, mutation, profile)?;
+                let replacement = rebuild_track_row_preserving(row_view, mutation)?;
                 if replacement.len() > MAX_ROW_LEN {
                     return Err(BackendError::Internal(format!(
                         "PDB additive track mutation blocked: replacement t00 row {} exceeds page capacity ({} bytes; max {MAX_ROW_LEN})",
@@ -2479,7 +2477,6 @@ pub(crate) fn realign_dictionary_rows_in_place(
 pub(crate) fn apply_additive_diff(
     existing_bytes: &[u8],
     diff: &PdbAdditiveDiff,
-    profile: PdbLayoutProfile,
     page_size: usize,
 ) -> BackendResult<Vec<u8>> {
     let mut out = existing_bytes.to_vec();
@@ -2546,8 +2543,8 @@ pub(crate) fn apply_additive_diff(
         .collect();
     let _ = append_artwork_in_place(&mut out, &artwork, page_size)?;
 
-    let _ = append_tracks_in_place(&mut out, &diff.new_tracks, profile, page_size)?;
-    let _ = mutate_tracks_in_place(&mut out, &diff.mutated_tracks, profile, page_size)?;
+    let _ = append_tracks_in_place(&mut out, &diff.new_tracks, page_size)?;
+    let _ = mutate_tracks_in_place(&mut out, &diff.mutated_tracks, page_size)?;
 
     // ── t08 playlist_entries: removal (mirror mode) ─────────────────
     if !diff.removed_t08_entries.is_empty() {
@@ -2640,7 +2637,7 @@ pub(crate) fn try_write_pdb_additive_in_place(
         new_playlist_tree: diff.new_playlist_tree.len(),
     };
 
-    let mut bytes = apply_additive_diff(existing_bytes, &diff, new_data.profile, page_size)?;
+    let mut bytes = apply_additive_diff(existing_bytes, &diff, page_size)?;
     if let (Some(src), Some(dst)) = (existing_bytes.get(0x10..0x14), bytes.get_mut(0x10..0x14)) {
         dst.copy_from_slice(src);
     }
@@ -2825,18 +2822,17 @@ pub(crate) fn append_artwork_in_place(
 /// This is the riskiest in-place wrapper because rows are large
 /// (typically 250-500 bytes; can reach ~3500 bytes when paths/comments
 /// are long) and the encoded `header_flags_u32` must be preserved
-/// across writes — that's handled inside `encode_track_row_with_profile`
+/// across writes — that's handled inside `encode_track_row`
 /// itself, so the wrapper is just a thin row-encoding pass.
 pub(crate) fn append_tracks_in_place(
     bytes: &mut Vec<u8>,
     new: &[crate::service::export_helpers::PdbTrackRowData],
-    profile: PdbLayoutProfile,
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
-    use crate::service::export_helpers::pdb_encoding::encode_track_row_with_profile;
+    use crate::service::export_helpers::pdb_encoding::encode_track_row;
     let mut rows = Vec::<Vec<u8>>::with_capacity(new.len());
     for track in new {
-        rows.push(encode_track_row_with_profile(track, profile)?);
+        rows.push(encode_track_row(track)?);
     }
     append_rows_to_chain_in_place(bytes, 0, &rows, page_size)
 }

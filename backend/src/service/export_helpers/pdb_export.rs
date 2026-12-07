@@ -604,6 +604,790 @@ pub(crate) struct PdbBuild {
     pub duplicate_entries_removed: usize,
 }
 
+/// One PDB dictionary table (artists, albums, keys, genres, labels or
+/// artwork) as a build fills it: its rows, each name's id under a lookup
+/// key, and the next free id. `seeded` holds the existing PDB's names by id.
+struct Dictionary<R> {
+    rows: Vec<R>,
+    id_by_key: HashMap<String, u32>,
+    seeded: HashMap<u32, String>,
+    next_id: u32,
+}
+
+impl<R> Dictionary<R> {
+    /// The existing PDB's rows, in id order, so the lowest id wins a lookup
+    /// key two names share.
+    fn seeded(
+        names: &HashMap<u32, String>,
+        key_of: impl Fn(&str) -> String,
+        make_row: impl Fn(u32, String) -> R,
+    ) -> Self {
+        let mut dictionary = Self {
+            rows: Vec::with_capacity(names.len()),
+            id_by_key: HashMap::new(),
+            seeded: names.clone(),
+            next_id: 1,
+        };
+        for (&id, name) in sorted_by_id(names) {
+            dictionary.id_by_key.entry(key_of(name)).or_insert(id);
+            dictionary.rows.push(make_row(id, name.clone()));
+            dictionary.next_id = dictionary.next_id.max(id + 1);
+        }
+        dictionary
+    }
+
+    /// Keeps new ids above one a track row already points at.
+    fn reserve(&mut self, id: u32) {
+        self.next_id = self.next_id.max(id.saturating_add(1));
+    }
+
+    /// `current`, when the existing PDB's row by that id passes `same`.
+    fn kept(&self, current: u32, same: impl Fn(&str) -> bool) -> Option<u32> {
+        still_named(current, &self.seeded, same)
+    }
+
+    /// A new row under `key`, with the next free id.
+    fn add(&mut self, key: String, make_row: impl FnOnce(u32) -> R) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.id_by_key.insert(key, id);
+        self.rows.push(make_row(id));
+        id
+    }
+
+    /// The id for `name`, matched by `dictionary_name_key`: `current` when
+    /// its existing row already names it, else the id under its key, else a
+    /// new row made by `make_row`.
+    fn name_id(
+        &mut self,
+        current: u32,
+        name: &str,
+        make_row: impl FnOnce(u32, String) -> R,
+    ) -> u32 {
+        let key = dictionary_name_key(name);
+        self.kept(current, |n| dictionary_name_key(n) == key)
+            .unwrap_or_else(|| self.id_for(key, |id| make_row(id, name.to_string())))
+    }
+
+    /// The id under `key`, a new row made by `make_row` when there is none.
+    fn id_for(&mut self, key: String, make_row: impl FnOnce(u32) -> R) -> u32 {
+        match self.id_by_key.get(&key) {
+            Some(&id) => id,
+            None => self.add(key, make_row),
+        }
+    }
+}
+
+/// What the eDB's `content` row for a path says, for a manifest track that
+/// lacks it: names, and the identity fields the PDB row takes from the eDB.
+#[derive(Default)]
+struct EdbContentFacts {
+    key: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    artwork: Option<String>,
+    content_link: Option<u32>,
+    master_content_id: Option<u32>,
+    master_db_id: Option<u32>,
+    bit_depth: Option<u16>,
+}
+
+/// [`EdbContentFacts`] by `canonicalize_track_path_identity` of each
+/// `content` row's path. Empty without a readable eDB. A later row for the
+/// same path takes over its names only where it has one, its identity always.
+fn read_edb_content_facts(
+    databases: Option<&crate::service::usb::staging::UsbDatabases>,
+) -> HashMap<String, EdbContentFacts> {
+    let mut facts = HashMap::<String, EdbContentFacts>::new();
+    let Some(conn) = databases.and_then(|dbs| dbs.open_edb_writable()) else {
+        return facts;
+    };
+    if !table_exists(&conn, "content") {
+        return facts;
+    }
+    let has_key_table = table_exists(&conn, "key");
+    let has_artist_table = table_exists(&conn, "artist");
+    let has_album_table = table_exists(&conn, "album");
+    let has_image_table = table_exists(&conn, "image");
+    let content_has_column = |column: &str| {
+        conn.query_row(
+            "SELECT COUNT(1) FROM pragma_table_info('content') WHERE name = ?1",
+            [column],
+            |row| row.get::<_, i64>(0),
+        )
+        .ok()
+        .unwrap_or(0)
+            > 0
+    };
+    let image_fk_col = if has_image_table && content_has_column("imageFilePath_id") {
+        Some("c.imageFilePath_id")
+    } else if has_image_table && content_has_column("image_id") {
+        Some("c.image_id")
+    } else {
+        None
+    };
+
+    let (key_select, key_join) = if has_key_table {
+        ("k.name", "LEFT JOIN \"key\" k ON k.key_id = c.key_id")
+    } else {
+        ("NULL", "")
+    };
+    let (artist_select, artist_join) = if has_artist_table {
+        (
+            "ar.name",
+            "LEFT JOIN artist ar ON ar.artist_id = c.artist_id_artist",
+        )
+    } else {
+        ("NULL", "")
+    };
+    let (album_select, album_join) = if has_album_table {
+        ("al.name", "LEFT JOIN album al ON al.album_id = c.album_id")
+    } else {
+        ("NULL", "")
+    };
+    let (image_select, image_join) = match image_fk_col {
+        Some(fk_col) => (
+            "img.path",
+            format!("LEFT JOIN image img ON img.image_id = {fk_col}"),
+        ),
+        None => ("NULL", String::new()),
+    };
+    let sql = format!(
+        r#"
+            SELECT
+              c.path,
+              {key_select},
+              {artist_select},
+              {album_select},
+              {image_select},
+              CAST(c.contentLink AS INTEGER),
+              CAST(c.masterContentId AS INTEGER),
+              CAST(c.masterDbId AS INTEGER),
+              CAST(c.bitDepth AS INTEGER)
+            FROM content c
+            {key_join}
+            {artist_join}
+            {album_join}
+            {image_join}
+            WHERE c.path IS NOT NULL AND TRIM(c.path) != ''
+            "#,
+    );
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return facts;
+    };
+    let Ok(rows) = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, Option<i64>>(5)?,
+            row.get::<_, Option<i64>>(6)?,
+            row.get::<_, Option<i64>>(7)?,
+            row.get::<_, Option<i64>>(8)?,
+        ))
+    }) else {
+        return facts;
+    };
+    let name = |value: Option<String>| value.filter(|name| !name.trim().is_empty());
+    for (
+        path,
+        key,
+        artist,
+        album,
+        image,
+        content_link,
+        master_content_id,
+        master_db_id,
+        bit_depth,
+    ) in rows.flatten()
+    {
+        let path_key = canonicalize_track_path_identity(&path);
+        if path_key.is_empty() {
+            continue;
+        }
+        let entry = facts.entry(path_key).or_default();
+        if let Some(key) = name(key) {
+            entry.key = Some(key);
+        }
+        if let Some(artist) = name(artist) {
+            entry.artist = Some(artist);
+        }
+        if let Some(album) = name(album) {
+            entry.album = Some(album);
+        }
+        if let Some(image) = image {
+            let normalized = repair_utf8_mojibake(image.trim()).replace('\\', "/");
+            if !normalized.is_empty() {
+                entry.artwork = Some(normalized);
+            }
+        }
+        entry.content_link = content_link.and_then(|v| u32::try_from(v).ok());
+        entry.master_content_id = master_content_id.and_then(|v| u32::try_from(v).ok());
+        entry.master_db_id = master_db_id.and_then(|v| u32::try_from(v).ok());
+        entry.bit_depth = bit_depth.and_then(|v| u16::try_from(v).ok());
+    }
+    facts
+}
+
+/// The PDB's dictionary tables as a build fills them.
+struct Dictionaries {
+    artists: Dictionary<crate::pdb_writer::PdbArtistRow>,
+    albums: Dictionary<crate::pdb_writer::PdbAlbumRow>,
+    keys: Dictionary<crate::pdb_writer::PdbKeyRow>,
+    genres: Dictionary<crate::pdb_writer::PdbDictRow>,
+    labels: Dictionary<crate::pdb_writer::PdbDictRow>,
+    artwork: Dictionary<crate::pdb_writer::PdbArtworkRow>,
+}
+
+/// The PDB rows a [`build_pdb_for_playlists`] builds: the existing PDB's,
+/// plus what the writes add or change.
+struct PdbRows {
+    dictionaries: Dictionaries,
+    tracks: Vec<PdbTrackRowData>,
+    track_id_by_path: HashMap<String, u32>,
+    track_index_by_id: HashMap<u32, usize>,
+    next_track_id: u32,
+    playlist_tree: Vec<crate::pdb_writer::PdbPlaylistTreeRow>,
+    playlist_entries: Vec<crate::pdb_writer::PdbPlaylistEntryRow>,
+    next_playlist_id: u32,
+    next_sort_order: u32,
+}
+
+/// Where a write's tracks go in the playlist tree.
+struct PlaylistTarget {
+    /// The playlist row; 0 for a write of track rows only.
+    id: u32,
+    /// Whether the row was already in the PDB.
+    existed: bool,
+    /// The tracks it already lists, skipped when entries are appended.
+    track_ids: HashSet<u32>,
+    next_entry_index: u32,
+}
+
+impl PdbRows {
+    /// The existing PDB's rows as they are: legacy playlist rows (duplicate
+    /// names or ids, as some real exports carry) are not normalized.
+    fn seeded(existing: Option<&crate::pdb_reader::ParsedPdb>) -> Self {
+        use crate::pdb_writer::{
+            PdbAlbumRow, PdbArtistRow, PdbArtworkRow, PdbDictRow, PdbKeyRow, PdbPlaylistEntryRow,
+        };
+        let no_names = HashMap::new();
+        let names = |pick: fn(&crate::pdb_reader::ParsedPdb) -> &HashMap<u32, String>| {
+            existing.map(pick).unwrap_or(&no_names)
+        };
+        let dictionaries = Dictionaries {
+            artists: Dictionary::seeded(names(|p| &p.artists), dictionary_name_key, |id, name| {
+                PdbArtistRow { id, name }
+            }),
+            // The parser doesn't keep an album's artist id.
+            albums: Dictionary::seeded(names(|p| &p.albums), dictionary_name_key, |id, name| {
+                PdbAlbumRow {
+                    id,
+                    name,
+                    artist_id: 0,
+                }
+            }),
+            keys: Dictionary::seeded(names(|p| &p.keys), normalize_pdb_key_name, |id, name| {
+                PdbKeyRow { id, name }
+            }),
+            genres: Dictionary::seeded(names(|p| &p.genres), dictionary_name_key, |id, name| {
+                PdbDictRow { id, name }
+            }),
+            labels: Dictionary::seeded(names(|p| &p.labels), dictionary_name_key, |id, name| {
+                PdbDictRow { id, name }
+            }),
+            artwork: Dictionary::seeded(
+                names(|p| &p.artworks),
+                canonicalize_artwork_path_lookup,
+                |id, path| PdbArtworkRow { id, path },
+            ),
+        };
+        let mut rows = Self {
+            dictionaries,
+            tracks: Vec::new(),
+            track_id_by_path: HashMap::new(),
+            track_index_by_id: HashMap::new(),
+            next_track_id: 1,
+            playlist_tree: Vec::new(),
+            playlist_entries: Vec::new(),
+            next_playlist_id: 1,
+            next_sort_order: 1,
+        };
+        let Some(parsed) = existing else {
+            return rows;
+        };
+        // A repeated track id takes its last row's flags.
+        let header_flags_by_track_id = parsed
+            .tracks
+            .iter()
+            .map(|track| (track.id, track.header_flags))
+            .collect::<HashMap<u32, u32>>();
+        for track in &parsed.tracks {
+            let path_key = canonicalize_track_path_identity(&track.track_file_path);
+            if !path_key.is_empty() {
+                rows.track_id_by_path.insert(path_key, track.id);
+            }
+            rows.track_index_by_id.insert(track.id, rows.tracks.len());
+            rows.tracks.push(existing_track_row(
+                track,
+                header_flags_by_track_id.get(&track.id).copied(),
+            ));
+            let dictionaries = &mut rows.dictionaries;
+            dictionaries.artists.reserve(track.artist_id);
+            dictionaries.albums.reserve(track.album_id);
+            dictionaries.keys.reserve(track.key_id);
+            dictionaries.genres.reserve(track.genre_id);
+            dictionaries.artwork.reserve(track.artwork_id);
+            rows.next_track_id = rows.next_track_id.max(track.id + 1);
+        }
+        for row in &parsed.playlist_tree {
+            rows.playlist_tree.push(row.clone());
+            rows.next_playlist_id = rows.next_playlist_id.max(row.id + 1);
+            rows.next_sort_order = rows.next_sort_order.max(row.sort_order + 1);
+        }
+        rows.playlist_entries = parsed
+            .playlist_entries
+            .iter()
+            .map(|entry| PdbPlaylistEntryRow {
+                entry_index: entry.entry_index,
+                track_id: entry.track_id,
+                playlist_id: entry.playlist_id,
+            })
+            .collect();
+        rows
+    }
+
+    /// The playlist row `write` goes into: the one asked for by id, else the
+    /// same-named one (in its folder, for the repair) with the lowest sort
+    /// order, else a new one. Mirrored entries are dropped here, to be
+    /// rebuilt from the manifest.
+    fn playlist_target(&mut self, write: &PdbPlaylistWrite<'_>) -> PlaylistTarget {
+        if write.tracks_only {
+            // A history session's tracks: track rows only, no playlist row
+            // or entries (the history tables hold the session).
+            return PlaylistTarget {
+                id: 0,
+                existed: false,
+                track_ids: HashSet::new(),
+                next_entry_index: 1,
+            };
+        }
+        // The folder the playlist goes in: the eDB's tree for the repair, the
+        // library's folder path for an export. None (a top-level library
+        // playlist): matched by name in any folder, a new one at the top.
+        let parent_id = write.folders.map(|folders| {
+            ensure_pdb_folder_path(
+                &mut self.playlist_tree,
+                folders,
+                &mut self.next_playlist_id,
+                write.placement,
+            )
+        });
+        let by_id = write.row_id.filter(|id| {
+            self.playlist_tree
+                .iter()
+                .any(|row| row.id == *id && !row.is_folder)
+        });
+        let same_name_ids: HashSet<u32> = match by_id {
+            Some(id) => HashSet::from([id]),
+            None => self
+                .playlist_tree
+                .iter()
+                .filter(|row| {
+                    !row.is_folder
+                        && row.name == write.playlist.name
+                        && parent_id.is_none_or(|parent| row.parent_id == parent)
+                })
+                .map(|row| row.id)
+                .collect(),
+        };
+        let existing_id = by_id.or_else(|| {
+            self.playlist_tree
+                .iter()
+                .filter(|row| same_name_ids.contains(&row.id))
+                .min_by_key(|row| row.sort_order)
+                .map(|row| row.id)
+        });
+        let mut next_entry_index = 1u32;
+        if write.mirror_playlist_entries {
+            self.playlist_entries
+                .retain(|e| !same_name_ids.contains(&e.playlist_id));
+        } else if let Some(id) = existing_id {
+            // Appended after the entries the playlist has.
+            next_entry_index = self
+                .playlist_entries
+                .iter()
+                .filter(|e| e.playlist_id == id)
+                .map(|e| e.entry_index + 1)
+                .max()
+                .unwrap_or(1);
+        }
+
+        // An existing row keeps its identity; only its fixed-width sort
+        // order moves for "exported playlist first", without rewriting the
+        // t07 row body.
+        let id = existing_id.unwrap_or_else(|| {
+            let requested_id = write.playlist_id.unwrap_or(self.next_playlist_id);
+            let id = if self.playlist_tree.iter().any(|row| row.id == requested_id) {
+                self.next_playlist_id
+            } else {
+                requested_id
+            };
+            let sort_order = write.sort_order.unwrap_or(self.next_sort_order);
+            self.playlist_tree
+                .push(crate::pdb_writer::PdbPlaylistTreeRow {
+                    id,
+                    parent_id: parent_id.unwrap_or(0),
+                    sort_order,
+                    is_folder: false,
+                    name: write.playlist.name.clone(),
+                });
+            self.next_playlist_id = self.next_playlist_id.max(id + 1);
+            self.next_sort_order = self.next_sort_order.max(sort_order + 1);
+            id
+        });
+        if write.placement.moves_to_front(existing_id.is_some()) {
+            move_playlist_tree_row_to_front(&mut self.playlist_tree, id);
+        }
+        let track_ids = if existing_id.is_some() {
+            self.playlist_entries
+                .iter()
+                .filter(|e| e.playlist_id == id)
+                .map(|e| e.track_id)
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        PlaylistTarget {
+            id,
+            existed: existing_id.is_some(),
+            track_ids,
+            next_entry_index,
+        }
+    }
+}
+
+impl Dictionaries {
+    /// Points `row` at the dictionary rows naming `track`'s artist, album,
+    /// key, genre, artwork, label, remixer and composer (the eDB's artist,
+    /// album, key or artwork where the manifest has none), adding rows for
+    /// new names. A value the track lacks leaves the row's id as it is; an
+    /// id whose existing row already names the value stays (see
+    /// `still_named`), so a new row, with every id 0, only ever looks up.
+    fn assign_ids(
+        &mut self,
+        row: &mut PdbTrackRowData,
+        track: &ExportManifestTrack,
+        edb: Option<&EdbContentFacts>,
+        usb_root: &Path,
+    ) {
+        use crate::pdb_writer::{PdbAlbumRow, PdbArtistRow, PdbArtworkRow, PdbDictRow, PdbKeyRow};
+        fn given(value: Option<&str>) -> Option<&str> {
+            value.filter(|v| !v.trim().is_empty())
+        }
+        let from_edb = |pick: fn(&EdbContentFacts) -> &Option<String>| {
+            edb.and_then(|facts| pick(facts).as_deref())
+        };
+        let artist_row = |id, name| PdbArtistRow { id, name };
+        let dict_row = |id, name| PdbDictRow { id, name };
+        if let Some(name) = given(Some(track.artist.as_str())).or_else(|| from_edb(|f| &f.artist)) {
+            row.artist_id = self.artists.name_id(row.artist_id, name, artist_row);
+        }
+        if let Some(name) = given(track.album.as_deref()).or_else(|| from_edb(|f| &f.album)) {
+            let artist_id = row.artist_id;
+            row.album_id = self
+                .albums
+                .name_id(row.album_id, name, |id, name| PdbAlbumRow {
+                    id,
+                    name,
+                    artist_id,
+                });
+        }
+        if let Some(name) = given(track.key.as_deref()).or_else(|| from_edb(|f| &f.key)) {
+            row.key_id = self
+                .keys
+                .kept(row.key_id, |n| key_names_match(n, name))
+                .or_else(|| resolve_key_id_by_name(&self.keys.id_by_key, name))
+                .unwrap_or_else(|| {
+                    self.keys.add(normalize_pdb_key_name(name), |id| PdbKeyRow {
+                        id,
+                        name: name.to_string(),
+                    })
+                });
+        }
+        if let Some(name) = given(track.genre.as_deref()) {
+            row.genre_id = self.genres.name_id(row.genre_id, name, dict_row);
+        }
+        if let Some(art_path) =
+            given(track.artwork_path.as_deref()).or_else(|| from_edb(|f| &f.artwork))
+        {
+            let relative =
+                to_usb_relative_path(usb_root, art_path).unwrap_or_else(|| art_path.to_string());
+            let key = canonicalize_artwork_path_lookup(&relative);
+            // Parity needs artwork to resolve on both sides, not the same
+            // file: a track not exported from the library keeps the artwork
+            // its row already has.
+            row.artwork_id = self
+                .artwork
+                .kept(row.artwork_id, |p| {
+                    !track.from_library || canonicalize_artwork_path_lookup(p) == key
+                })
+                .unwrap_or_else(|| {
+                    self.artwork
+                        .id_for(key.clone(), |id| PdbArtworkRow { id, path: relative })
+                });
+        }
+        if let Some(name) = given(track.label.as_deref()) {
+            row.label_id = self.labels.name_id(row.label_id, name, dict_row);
+        }
+        if let Some(name) = given(track.remixer.as_deref()) {
+            row.remixer_id = self.artists.name_id(row.remixer_id, name, artist_row);
+        }
+        if let Some(name) = given(track.composer.as_deref()) {
+            row.composer_id = self.artists.name_id(row.composer_id, name, artist_row);
+        }
+    }
+}
+
+/// An existing PDB track row as the writer takes it back.
+fn existing_track_row(
+    track: &crate::pdb_reader::PdbTrackRow,
+    header_flags_u32: Option<u32>,
+) -> PdbTrackRowData {
+    let on = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("on"))
+    };
+    PdbTrackRowData {
+        composer_id: track.composer_id,
+        label_id: track.label_id,
+        remixer_id: track.remixer_id,
+        header_flags_u32,
+        content_link: track.content_link,
+        sample_rate_hz: track.sample_rate_hz,
+        file_size_bytes: track.file_size_bytes,
+        master_content_id: track.master_content_id,
+        master_db_id: track.master_db_id,
+        id: track.id,
+        artist_id: track.artist_id,
+        album_id: track.album_id,
+        artwork_id: track.artwork_id,
+        key_id: track.key_id,
+        genre_id: track.genre_id,
+        bitrate_kbps: track.bitrate_kbps,
+        track_number: Some(track.track_number),
+        bpm: track.tempo_x100.checked_sub(0).map(|t| t as f64 / 100.0),
+        release_year: track.release_year,
+        bit_depth: track.bit_depth,
+        duration_seconds: track.duration_seconds,
+        file_type: track.file_type,
+        isrc: track.isrc.clone(),
+        date_added: track.date_added.clone(),
+        analyze_date: track.analyze_date.clone(),
+        release_date: track.release_date.clone(),
+        dj_comment: track.dj_comment.clone(),
+        file_name: track.file_name.clone(),
+        publish_track_info_on: on(&track.publish_track_info),
+        autoload_hotcues_on: on(&track.autoload_hotcues),
+        color_id: Some(track.color_id),
+        rating: Some(track.rating),
+        title: track.title.clone(),
+        anlz_path: track.anlz_path.clone(),
+        file_path: track.track_file_path.clone(),
+    }
+}
+
+/// A manifest track's release year and date: the export's derived ones for
+/// a track from the library, exactly its own for one the repair carries
+/// over from the USB.
+fn manifest_release(track: &ExportManifestTrack) -> (Option<u16>, Option<String>) {
+    if track.from_library {
+        (
+            resolve_track_release_year_for_export(track),
+            resolve_track_release_date_for_export(track),
+        )
+    } else {
+        (
+            track.release_year.and_then(|y| u16::try_from(y).ok()),
+            normalize_export_date(track.release_date.as_deref()),
+        )
+    }
+}
+
+/// Brings an existing track row up to date with its manifest track (the
+/// dictionary ids aside): identity from the eDB first, then the manifest,
+/// else as it was; the manifest's scalar values where it has them.
+fn update_track_row(
+    row: &mut PdbTrackRowData,
+    track: &ExportManifestTrack,
+    edb: Option<&EdbContentFacts>,
+    usb_root: &Path,
+) {
+    let (release_year, release_date) = manifest_release(track);
+    let date_added = normalize_export_date(track.date_added.as_deref());
+    let from_manifest = |value: Option<i64>| value.and_then(|v| u32::try_from(v).ok());
+    row.master_db_id = edb
+        .and_then(|f| f.master_db_id)
+        .or_else(|| from_manifest(track.master_db_id))
+        .or(row.master_db_id);
+    row.master_content_id = edb
+        .and_then(|f| f.master_content_id)
+        .or_else(|| from_manifest(track.master_content_id))
+        .or(row.master_content_id);
+    row.content_link = edb
+        .and_then(|f| f.content_link)
+        .or_else(|| from_manifest(track.content_link))
+        .or(row.content_link);
+    if let Some(ms) = track.duration_ms {
+        row.duration_seconds = Some(duration_ms_to_seconds(ms) as u32);
+    }
+    row.bit_depth = edb
+        .and_then(|f| f.bit_depth)
+        .or_else(|| track.bit_depth.map(u16::from))
+        .or(row.bit_depth);
+    if let Some(bpm) = track.bpm {
+        row.bpm = Some(bpm);
+    }
+    if let Some(number) = track.track_number {
+        row.track_number = Some(number);
+    }
+    // Same rule as the eDB row (`update_existing_content_row`).
+    if let Some(color_id) = track.color_id.and_then(|v| u8::try_from(v).ok()) {
+        row.color_id = Some(color_id);
+    }
+    if let Some(rating) = track.rating.and_then(|v| u8::try_from(v).ok()) {
+        row.rating = Some(rating);
+    }
+    // A file re-encoded or replaced at the same path has a new size,
+    // bitrate and sample rate.
+    if let Some(size) = track.file_size_bytes.and_then(|v| u32::try_from(v).ok()) {
+        row.file_size_bytes = Some(size);
+    }
+    if let Some(rate) = track.sample_rate_hz {
+        row.sample_rate_hz = Some(rate);
+    }
+    if let Some(bitrate) = track.bitrate_kbps {
+        row.bitrate_kbps = Some(bitrate);
+    }
+    if let Some(file_type) = track.file_type.and_then(|v| u16::try_from(v).ok()) {
+        row.file_type = Some(file_type);
+    }
+    if let Some(year) = release_year {
+        row.release_year = Some(year);
+    }
+    if let Some(date) = release_date {
+        row.release_date = Some(date);
+    }
+    if let Some(isrc) = &track.isrc {
+        row.isrc = Some(isrc.clone());
+    }
+    if let Some(comment) = track.comment.clone().filter(|v| !v.trim().is_empty()) {
+        row.dj_comment = Some(comment);
+    }
+    if let Some(date) = date_added {
+        if track.from_library {
+            row.date_added = Some(date.clone());
+            row.analyze_date = Some(date);
+        } else {
+            // A track carried over from the USB. rekordbox writes the USB
+            // date to slot 15 and the collection date to slot 10, the app
+            // the USB date to both: a row already holding the date in either
+            // slot keeps both, and slot 10 follows only on a row in the
+            // app's shape.
+            let holds = |d: &Option<String>| d.as_deref() == Some(date.as_str());
+            if !holds(&row.date_added) && !holds(&row.analyze_date) {
+                let app_shape = row.analyze_date.is_none() || row.analyze_date == row.date_added;
+                if app_shape || row.date_added.as_deref().is_none_or(is_placeholder_date) {
+                    row.date_added = Some(date.clone());
+                }
+                row.analyze_date = Some(date);
+            }
+        }
+    }
+    if let Some(waveform_path) = &track.waveform_path {
+        row.anlz_path =
+            to_usb_relative_path(usb_root, waveform_path).unwrap_or_else(|| waveform_path.clone());
+    }
+    row.title = track.title.clone();
+    row.file_name = Some(content_file_name(&track.exported_path));
+    row.file_path = track.exported_path.clone();
+}
+
+/// A new track row for a manifest track, its dictionary ids still 0.
+/// `export_date` stands in for a date the track lacks; `collection_dates`
+/// says the stick is in rekordbox's shape (see `build_pdb_for_playlists`).
+fn new_track_row(
+    id: u32,
+    track: &ExportManifestTrack,
+    edb: Option<&EdbContentFacts>,
+    export_date: &str,
+    collection_dates: bool,
+) -> PdbTrackRowData {
+    let (release_year, release_date) = manifest_release(track);
+    let date_added = normalize_export_date(track.date_added.as_deref());
+    let from_manifest = |value: Option<i64>| value.and_then(|v| u32::try_from(v).ok());
+    PdbTrackRowData {
+        composer_id: 0,
+        label_id: 0,
+        remixer_id: 0,
+        // Bytes 2..4 are the page-local index_shift and are assigned when
+        // the row is placed into its final PDB page.
+        header_flags_u32: Some(0x0000_0024),
+        content_link: edb
+            .and_then(|f| f.content_link)
+            .or_else(|| from_manifest(track.content_link)),
+        sample_rate_hz: track.sample_rate_hz,
+        file_size_bytes: track.file_size_bytes.and_then(|v| u32::try_from(v).ok()),
+        master_content_id: edb
+            .and_then(|f| f.master_content_id)
+            .or_else(|| from_manifest(track.master_content_id)),
+        master_db_id: edb
+            .and_then(|f| f.master_db_id)
+            .or_else(|| from_manifest(track.master_db_id)),
+        id,
+        artist_id: 0,
+        album_id: 0,
+        artwork_id: 0,
+        key_id: 0,
+        genre_id: 0,
+        bitrate_kbps: track.bitrate_kbps,
+        track_number: track.track_number,
+        bpm: track.bpm,
+        release_year,
+        bit_depth: edb
+            .and_then(|f| f.bit_depth)
+            .or_else(|| track.bit_depth.map(u16::from)),
+        duration_seconds: track
+            .duration_ms
+            .map(|ms| duration_ms_to_seconds(ms) as u32),
+        file_type: track.file_type.and_then(|v| u16::try_from(v).ok()),
+        isrc: track.isrc.clone(),
+        // A track carried over from the USB onto a stick in rekordbox's
+        // shape gets its collection date in slot 10; otherwise both slots
+        // hold the date it reached the USB.
+        date_added: (!track.from_library && collection_dates)
+            .then(|| normalize_export_date(track.date_created.as_deref()))
+            .flatten()
+            .or_else(|| date_added.clone())
+            .or_else(|| Some(export_date.to_string())),
+        analyze_date: date_added.or_else(|| Some(export_date.to_string())),
+        release_date,
+        dj_comment: track.comment.clone(),
+        file_name: Some(content_file_name(&track.exported_path)),
+        publish_track_info_on: Some(true),
+        autoload_hotcues_on: Some(true),
+        color_id: track.color_id.and_then(|v| u8::try_from(v).ok()),
+        rating: track.rating.and_then(|v| u8::try_from(v).ok()),
+        title: track.title.clone(),
+        // Already USB-relative (set by the export's manifest builder).
+        anlz_path: track.waveform_path.clone().unwrap_or_default(),
+        file_path: track.exported_path.clone(),
+    }
+}
+
 /// Build the PDB that results from writing every one of `writes` into the
 /// staged PDB, in memory, through the topology-locked additive writer: one
 /// seed, one diff, one set of in-place patches. Nothing is written; the
@@ -621,23 +1405,19 @@ pub(crate) fn build_pdb_for_playlists(
     remove_duplicate_entries: bool,
     folder_paths: &[Vec<crate::pdb_reader::PdbPlaylistTreeRow>],
 ) -> BackendResult<PdbBuild> {
-    use crate::pdb_writer::{
-        PdbAlbumRow, PdbArtistRow, PdbArtworkRow, PdbData, PdbKeyRow, PdbPlaylistEntryRow,
-        PdbPlaylistTreeRow,
-    };
+    use crate::pdb_writer::{PdbData, PdbPlaylistEntryRow};
 
     let databases = crate::service::usb::staging::UsbDatabases::present(usb_root)?;
     let pdb_path = databases.as_ref().and_then(|dbs| dbs.pdb());
-    let profile = PdbLayoutProfile::from_env();
-
-    // ── Load existing PDB data (for additive mode) ──────────────────────
     let existing = pdb_path.map(parse_pdb).transpose()?;
-    // A repeated track id takes its last row's flags.
-    let existing_header_flags_by_track_id = existing
-        .iter()
-        .flat_map(|parsed| &parsed.tracks)
-        .map(|track| (track.id, track.header_flags))
-        .collect::<HashMap<u32, u32>>();
+    // No existing PDB: initialize_usb was skipped. The topology-locked
+    // additive writer is the only supported path.
+    let Some(before) = pdb_path.and_then(|path| std::fs::read(path).ok()) else {
+        return Err(BackendError::Internal(
+            "PDB export requires an initialized USB: call initialize_usb before export_to_usb"
+                .into(),
+        ));
+    };
     // rekordbox keeps two dates on a track row: the day the track joined its
     // collection (slot 10, the eDB's dateCreated) and the day it reached the
     // USB (slot 15, the eDB's dateAdded). The app writes the USB date to
@@ -655,1094 +1435,115 @@ pub(crate) fn build_pdb_for_playlists(
                 }
                 _ => false,
             });
-    let existing_pdb_bytes_before = if let Some(pdb_path) = pdb_path {
-        std::fs::read(pdb_path).ok()
-    } else {
-        None
-    };
 
-    // ── Dictionary dedup maps ───────────────────────────────────────────
-    let mut artist_id_by_name = HashMap::<String, u32>::new();
-    let mut album_id_by_name = HashMap::<String, u32>::new();
-    let mut key_id_by_name = HashMap::<String, u32>::new();
-    let mut genre_id_by_name = HashMap::<String, u32>::new();
-    let mut label_id_by_name = HashMap::<String, u32>::new();
-    let mut artwork_id_by_path = HashMap::<String, u32>::new();
-    let mut track_id_by_path = HashMap::<String, u32>::new();
-    let mut track_index_by_id = HashMap::<u32, usize>::new();
-
-    let mut all_artists = Vec::<PdbArtistRow>::new();
-    let mut all_albums = Vec::<PdbAlbumRow>::new();
-    let mut all_keys = Vec::<PdbKeyRow>::new();
-    let mut all_genres = Vec::<crate::pdb_writer::PdbDictRow>::new();
-    let mut all_labels = Vec::<crate::pdb_writer::PdbDictRow>::new();
-    let mut all_artwork = Vec::<PdbArtworkRow>::new();
-    let mut all_tracks = Vec::<PdbTrackRowData>::new();
-    let mut all_playlist_tree = Vec::<PdbPlaylistTreeRow>::new();
-    let mut all_playlist_entries = Vec::<PdbPlaylistEntryRow>::new();
-
-    let mut next_artist_id = 1u32;
-    let mut next_album_id = 1u32;
-    let mut next_key_id = 1u32;
-    let mut next_genre_id = 1u32;
-    let mut next_label_id = 1u32;
-    let mut next_artwork_id = 1u32;
-    let mut next_track_id = 1u32;
-    let mut next_playlist_id = 1u32;
-    let mut next_sort_order = 1u32;
-    let mut desired_manifest_track_rows = HashMap::<u32, PdbTrackRowData>::new();
-
-    // ── Seed from existing PDB ──────────────────────────────────────────
-    if let Some(ref parsed) = existing {
-        for (id, name) in sorted_by_id(&parsed.artists) {
-            let key = dictionary_name_key(name);
-            artist_id_by_name.entry(key).or_insert(*id);
-            all_artists.push(PdbArtistRow {
-                id: *id,
-                name: name.clone(),
-            });
-            next_artist_id = next_artist_id.max(id + 1);
-        }
-        for (id, name) in sorted_by_id(&parsed.albums) {
-            let key = dictionary_name_key(name);
-            album_id_by_name.entry(key).or_insert(*id);
-            all_albums.push(PdbAlbumRow {
-                id: *id,
-                name: name.clone(),
-                artist_id: 0, // parser doesn't store album artist_id
-            });
-            next_album_id = next_album_id.max(id + 1);
-        }
-        for (id, name) in sorted_by_id(&parsed.keys) {
-            let key = normalize_pdb_key_name(name);
-            key_id_by_name.entry(key).or_insert(*id);
-            all_keys.push(PdbKeyRow {
-                id: *id,
-                name: name.clone(),
-            });
-            next_key_id = next_key_id.max(id + 1);
-        }
-        for (id, name) in sorted_by_id(&parsed.genres) {
-            let key = dictionary_name_key(name);
-            genre_id_by_name.entry(key).or_insert(*id);
-            all_genres.push(crate::pdb_writer::PdbDictRow {
-                id: *id,
-                name: name.clone(),
-            });
-            next_genre_id = next_genre_id.max(id + 1);
-        }
-        for (id, name) in sorted_by_id(&parsed.labels) {
-            label_id_by_name
-                .entry(dictionary_name_key(name))
-                .or_insert(*id);
-            all_labels.push(crate::pdb_writer::PdbDictRow {
-                id: *id,
-                name: name.clone(),
-            });
-            next_label_id = next_label_id.max(id + 1);
-        }
-        for (id, path) in sorted_by_id(&parsed.artworks) {
-            let key = canonicalize_artwork_path_lookup(path);
-            artwork_id_by_path.entry(key).or_insert(*id);
-            all_artwork.push(PdbArtworkRow {
-                id: *id,
-                path: path.clone(),
-            });
-            next_artwork_id = next_artwork_id.max(id + 1);
-        }
-        for track in &parsed.tracks {
-            let path_key = canonicalize_track_path_identity(&track.track_file_path);
-            if !path_key.is_empty() {
-                track_id_by_path.insert(path_key, track.id);
-            }
-            track_index_by_id.insert(track.id, all_tracks.len());
-            all_tracks.push(PdbTrackRowData {
-                composer_id: track.composer_id,
-                label_id: track.label_id,
-                remixer_id: track.remixer_id,
-                header_flags_u32: existing_header_flags_by_track_id.get(&track.id).copied(),
-                content_link: track.content_link,
-                sample_rate_hz: track.sample_rate_hz,
-                file_size_bytes: track.file_size_bytes,
-                master_content_id: track.master_content_id,
-                master_db_id: track.master_db_id,
-                id: track.id,
-                artist_id: track.artist_id,
-                album_id: track.album_id,
-                artwork_id: track.artwork_id,
-                key_id: track.key_id,
-                genre_id: track.genre_id,
-                bitrate_kbps: track.bitrate_kbps,
-                track_number: Some(track.track_number),
-                bpm: track.tempo_x100.checked_sub(0).map(|t| t as f64 / 100.0),
-                release_year: track.release_year,
-                bit_depth: track.bit_depth,
-                duration_seconds: track.duration_seconds,
-                file_type: track.file_type,
-                isrc: track.isrc.clone(),
-                date_added: track.date_added.clone(),
-                analyze_date: track.analyze_date.clone(),
-                release_date: track.release_date.clone(),
-                dj_comment: track.dj_comment.clone(),
-                file_name: track.file_name.clone(),
-                publish_track_info_on: track
-                    .publish_track_info
-                    .as_deref()
-                    .map(|v| v == "1" || v.eq_ignore_ascii_case("on")),
-                autoload_hotcues_on: track
-                    .autoload_hotcues
-                    .as_deref()
-                    .map(|v| v == "1" || v.eq_ignore_ascii_case("on")),
-                color_id: Some(track.color_id),
-                rating: Some(track.rating),
-                title: track.title.clone(),
-                anlz_path: track.anlz_path.clone(),
-                file_path: track.track_file_path.clone(),
-            });
-            next_artist_id = next_artist_id.max(track.artist_id.saturating_add(1));
-            next_album_id = next_album_id.max(track.album_id.saturating_add(1));
-            next_key_id = next_key_id.max(track.key_id.saturating_add(1));
-            next_genre_id = next_genre_id.max(track.genre_id.saturating_add(1));
-            next_artwork_id = next_artwork_id.max(track.artwork_id.saturating_add(1));
-            next_track_id = next_track_id.max(track.id + 1);
-        }
-
-        // Seed playlist tree and entries preserving legacy rows as-is. Some
-        // real exports carry duplicate names/IDs in ways that should not be
-        // normalized during additive export writes.
-        for row in &parsed.playlist_tree {
-            all_playlist_tree.push(row.clone());
-            next_playlist_id = next_playlist_id.max(row.id + 1);
-            next_sort_order = next_sort_order.max(row.sort_order + 1);
-        }
-        for entry in &parsed.playlist_entries {
-            all_playlist_entries.push(PdbPlaylistEntryRow {
-                entry_index: entry.entry_index,
-                track_id: entry.track_id,
-                playlist_id: entry.playlist_id,
-            });
-        }
-    }
-
-    let mut edb_key_by_path = HashMap::<String, String>::new();
-    let mut edb_artist_by_path = HashMap::<String, String>::new();
-    let mut edb_album_by_path = HashMap::<String, String>::new();
-    let mut edb_artwork_by_path = HashMap::<String, String>::new();
-    let mut edb_identity_by_path =
-        HashMap::<String, (Option<u32>, Option<u32>, Option<u32>, Option<u16>)>::new();
-    {
-        if let Some(conn) = databases.as_ref().and_then(|dbs| dbs.open_edb_writable())
-            && table_exists(&conn, "content")
-        {
-            let has_key_table = table_exists(&conn, "key");
-            let has_artist_table = table_exists(&conn, "artist");
-            let has_album_table = table_exists(&conn, "album");
-            let has_image_table = table_exists(&conn, "image");
-
-            let image_fk_col = if has_image_table
-                    && conn
-                        .query_row(
-                            "SELECT COUNT(1) FROM pragma_table_info('content') WHERE name = 'imageFilePath_id'",
-                            [],
-                            |row| row.get::<_, i64>(0),
-                        )
-                        .ok()
-                        .unwrap_or(0)
-                        > 0
-                {
-                    Some("c.imageFilePath_id")
-                } else if has_image_table
-                    && conn
-                        .query_row(
-                            "SELECT COUNT(1) FROM pragma_table_info('content') WHERE name = 'image_id'",
-                            [],
-                            |row| row.get::<_, i64>(0),
-                        )
-                        .ok()
-                        .unwrap_or(0)
-                        > 0
-                {
-                    Some("c.image_id")
-                } else {
-                    None
-                };
-
-            let key_select = if has_key_table { "k.name" } else { "NULL" };
-            let key_join = if has_key_table {
-                "LEFT JOIN \"key\" k ON k.key_id = c.key_id"
-            } else {
-                ""
-            };
-            let artist_select = if has_artist_table { "ar.name" } else { "NULL" };
-            let artist_join = if has_artist_table {
-                "LEFT JOIN artist ar ON ar.artist_id = c.artist_id_artist"
-            } else {
-                ""
-            };
-            let album_select = if has_album_table { "al.name" } else { "NULL" };
-            let album_join = if has_album_table {
-                "LEFT JOIN album al ON al.album_id = c.album_id"
-            } else {
-                ""
-            };
-            let image_select = if image_fk_col.is_some() {
-                "img.path"
-            } else {
-                "NULL"
-            };
-            let image_join = if let Some(fk_col) = image_fk_col {
-                format!("LEFT JOIN image img ON img.image_id = {fk_col}")
-            } else {
-                String::new()
-            };
-
-            let sql = format!(
-                r#"
-                    SELECT
-                      c.path,
-                      {key_select},
-                      {artist_select},
-                      {album_select},
-                      {image_select},
-                      CAST(c.contentLink AS INTEGER),
-                      CAST(c.masterContentId AS INTEGER),
-                      CAST(c.masterDbId AS INTEGER),
-                      CAST(c.bitDepth AS INTEGER)
-                    FROM content c
-                    {key_join}
-                    {artist_join}
-                    {album_join}
-                    {image_join}
-                    WHERE c.path IS NOT NULL AND TRIM(c.path) != ''
-                    "#,
-            );
-
-            if let Ok(mut stmt) = conn.prepare(&sql)
-                && let Ok(rows) = stmt.query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, Option<i64>>(5)?,
-                        row.get::<_, Option<i64>>(6)?,
-                        row.get::<_, Option<i64>>(7)?,
-                        row.get::<_, Option<i64>>(8)?,
-                    ))
-                })
-            {
-                for row in rows.flatten() {
-                    let key = canonicalize_track_path_identity(&row.0);
-                    if key.is_empty() {
-                        continue;
-                    }
-                    if let Some(name) = row.1
-                        && !name.trim().is_empty()
-                    {
-                        edb_key_by_path.insert(key.clone(), name);
-                    }
-                    if let Some(name) = row.2
-                        && !name.trim().is_empty()
-                    {
-                        edb_artist_by_path.insert(key.clone(), name);
-                    }
-                    if let Some(name) = row.3
-                        && !name.trim().is_empty()
-                    {
-                        edb_album_by_path.insert(key.clone(), name);
-                    }
-                    if let Some(path) = row.4 {
-                        let normalized = repair_utf8_mojibake(path.trim()).replace('\\', "/");
-                        if !normalized.is_empty() {
-                            edb_artwork_by_path.insert(key.clone(), normalized);
-                        }
-                    }
-                    edb_identity_by_path.insert(
-                        key,
-                        (
-                            row.5.and_then(|v| u32::try_from(v).ok()),
-                            row.6.and_then(|v| u32::try_from(v).ok()),
-                            row.7.and_then(|v| u32::try_from(v).ok()),
-                            row.8.and_then(|v| u16::try_from(v).ok()),
-                        ),
-                    );
-                }
-            }
-        }
-    }
-
-    // Each dictionary's names by id, as the existing PDB has them.
-    let names_of = |pick: fn(&crate::pdb_reader::ParsedPdb) -> &HashMap<u32, String>| {
-        existing.as_ref().map(pick).cloned().unwrap_or_default()
-    };
-    let artist_names = names_of(|p| &p.artists);
-    let album_names = names_of(|p| &p.albums);
-    let key_names = names_of(|p| &p.keys);
-    let genre_names = names_of(|p| &p.genres);
-    let label_names = names_of(|p| &p.labels);
-    let artwork_paths = names_of(|p| &p.artworks);
-
-    // Dictionary id for a name, adding a row for a new one.
-    fn dict_id_for<R>(
-        name: &str,
-        id_by_name: &mut HashMap<String, u32>,
-        rows: &mut Vec<R>,
-        next_id: &mut u32,
-        make_row: impl FnOnce(u32, String) -> R,
-    ) -> u32 {
-        *id_by_name
-            .entry(dictionary_name_key(name))
-            .or_insert_with(|| {
-                let id = *next_id;
-                *next_id += 1;
-                rows.push(make_row(id, name.to_string()));
-                id
-            })
-    }
-    let artist_row = |id, name| PdbArtistRow { id, name };
-    let label_row = |id, name| crate::pdb_writer::PdbDictRow { id, name };
-    let named = |value: &Option<String>| -> Option<String> {
-        value.clone().filter(|v| !v.trim().is_empty())
-    };
-
-    // Folders the PDB must have, empty ones too (the repair passes the
-    // eDB's, outermost first).
+    let mut rows = PdbRows::seeded(existing.as_ref());
+    let edb_facts = read_edb_content_facts(databases.as_ref());
     for path in folder_paths {
         ensure_pdb_folder_path(
-            &mut all_playlist_tree,
+            &mut rows.playlist_tree,
             path,
-            &mut next_playlist_id,
+            &mut rows.next_playlist_id,
             PlaylistPlacement::AsGiven,
         );
     }
+    let mut desired_manifest_track_rows = HashMap::<u32, PdbTrackRowData>::new();
     let mut written_playlist_ids = HashSet::<u32>::new();
     for write in writes {
-        let PdbPlaylistWrite {
-            playlist,
-            manifest,
-            mirror_playlist_entries,
-            row_id,
-            playlist_id: override_playlist_id,
-            sort_order: override_sort_order,
-            placement,
-            folders,
-            tracks_only,
-        } = *write;
-        let export_date_added = normalize_export_date(Some(&manifest.generated_at))
+        let export_date = normalize_export_date(Some(&write.manifest.generated_at))
             .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+        let mut target = rows.playlist_target(write);
+        if !write.tracks_only {
+            written_playlist_ids.insert(target.id);
+        }
 
-        // A history session's tracks: track rows only, no playlist row or
-        // entries (the history tables hold the session).
-        let (
-            playlist_pdb_id,
-            existing_playlist_pdb_id,
-            existing_playlist_track_ids,
-            mut next_entry_index,
-        ) = if tracks_only {
-            (0, None, HashSet::new(), 1u32)
-        } else {
-            // The folder the playlist goes in: the eDB's tree for the repair, the
-            // library's folder path for an export. None (a top-level library
-            // playlist): matched by name in any folder, a new one at the top.
-            let parent_id = folders.map(|folders| {
-                ensure_pdb_folder_path(
-                    &mut all_playlist_tree,
-                    folders,
-                    &mut next_playlist_id,
-                    placement,
-                )
-            });
-            // The playlist's existing row: the one asked for by id, else the
-            // same-named one (in its folder, for the repair) with the lowest
-            // sort order.
-            let by_id = row_id.filter(|id| {
-                all_playlist_tree
-                    .iter()
-                    .any(|row| row.id == *id && !row.is_folder)
-            });
-            let same_name_ids: HashSet<u32> = match by_id {
-                Some(id) => HashSet::from([id]),
-                None => all_playlist_tree
-                    .iter()
-                    .filter(|row| {
-                        !row.is_folder
-                            && row.name == playlist.name
-                            && parent_id.is_none_or(|parent| row.parent_id == parent)
-                    })
-                    .map(|row| row.id)
-                    .collect(),
-            };
-            let existing_playlist_pdb_id = by_id.or_else(|| {
-                all_playlist_tree
-                    .iter()
-                    .filter(|row| same_name_ids.contains(&row.id))
-                    .min_by_key(|row| row.sort_order)
-                    .map(|row| row.id)
-            });
-            let mut next_entry_index = 1u32;
-            if mirror_playlist_entries {
-                // Rebuilt from the manifest below.
-                all_playlist_entries.retain(|e| !same_name_ids.contains(&e.playlist_id));
-            } else if let Some(id) = existing_playlist_pdb_id {
-                // Keep existing entries for this playlist (additive)
-                next_entry_index = all_playlist_entries
-                    .iter()
-                    .filter(|e| e.playlist_id == id)
-                    .map(|e| e.entry_index + 1)
-                    .max()
-                    .unwrap_or(1);
-            }
-
-            // ── Ensure playlist exists in tree ──────────────────────────────────
-            let playlist_pdb_id = if let Some(existing_id) = existing_playlist_pdb_id {
-                // Preserve the existing row identity. Its fixed-width sort_order is
-                // adjusted after this block for "exported playlist first"
-                // behavior without rewriting the t07 row body.
-                existing_id
+        for (idx, track) in write.manifest.tracks.iter().enumerate() {
+            // Already USB-relative (set by the export's manifest builder).
+            let path_key = canonicalize_track_path_identity(&track.exported_path);
+            let edb = edb_facts.get(&path_key);
+            let known_id = track
+                .pdb_track_id
+                .filter(|id| rows.track_index_by_id.contains_key(id))
+                .or_else(|| rows.track_id_by_path.get(&path_key).copied());
+            let pdb_track_id = if let Some(id) = known_id {
+                // Every exported member's existing row is brought up to date.
+                if let Some(&index) = rows.track_index_by_id.get(&id) {
+                    let row = &mut rows.tracks[index];
+                    rows.dictionaries.assign_ids(row, track, edb, usb_root);
+                    update_track_row(row, track, edb, usb_root);
+                }
+                id
             } else {
-                let requested_id = override_playlist_id.unwrap_or(next_playlist_id);
-                let id = if all_playlist_tree.iter().any(|row| row.id == requested_id) {
-                    next_playlist_id
-                } else {
-                    requested_id
-                };
-                let so = override_sort_order.unwrap_or(next_sort_order);
-                all_playlist_tree.push(PdbPlaylistTreeRow {
-                    id,
-                    parent_id: parent_id.unwrap_or(0),
-                    sort_order: so,
-                    is_folder: false,
-                    name: playlist.name.clone(),
-                });
-                next_playlist_id = next_playlist_id.max(id + 1);
-                next_sort_order = next_sort_order.max(so + 1);
+                let id = rows.next_track_id;
+                rows.next_track_id += 1;
+                let mut row =
+                    new_track_row(id, track, edb, &export_date, pdb_keeps_collection_dates);
+                rows.dictionaries.assign_ids(&mut row, track, edb, usb_root);
+                rows.track_index_by_id.insert(id, rows.tracks.len());
+                rows.tracks.push(row);
+                rows.track_id_by_path.insert(path_key, id);
                 id
             };
-            if placement.moves_to_front(existing_playlist_pdb_id.is_some()) {
-                move_playlist_tree_row_to_front(&mut all_playlist_tree, playlist_pdb_id);
-            }
-            written_playlist_ids.insert(playlist_pdb_id);
-
-            // ── Existing playlist track IDs for dedup ───────────────────────────
-            let existing_playlist_track_ids: HashSet<u32> = if existing_playlist_pdb_id.is_some() {
-                all_playlist_entries
-                    .iter()
-                    .filter(|e| e.playlist_id == playlist_pdb_id)
-                    .map(|e| e.track_id)
-                    .collect()
-            } else {
-                HashSet::new()
-            };
-            (
-                playlist_pdb_id,
-                existing_playlist_pdb_id,
-                existing_playlist_track_ids,
-                next_entry_index,
-            )
-        };
-
-        // ── Process manifest tracks ─────────────────────────────────────────
-        for (idx, track) in manifest.tracks.iter().enumerate() {
-            // A track from the library gets the export's derived dates; one the
-            // repair carries over from the USB keeps exactly the dates it has.
-            let (release_year, release_date) = if track.from_library {
-                (
-                    resolve_track_release_year_for_export(track),
-                    resolve_track_release_date_for_export(track),
-                )
-            } else {
-                (
-                    track.release_year.and_then(|y| u16::try_from(y).ok()),
-                    normalize_export_date(track.release_date.as_deref()),
-                )
-            };
-            let date_added = normalize_export_date(track.date_added.as_deref());
-            // exported_path is already USB-relative (set by export.rs manifest builder)
-            let file_path = track.exported_path.clone();
-            let path_key = canonicalize_track_path_identity(&file_path);
-
-            let hinted_track_id = track
-                .pdb_track_id
-                .filter(|id| track_index_by_id.contains_key(id));
-            let pdb_track_id = if let Some(existing) =
-                hinted_track_id.or_else(|| track_id_by_path.get(&path_key).copied())
-            {
-                // Update existing track metadata for exported members in all modes.
-                if let Some(existing_track) = track_index_by_id
-                    .get(&existing)
-                    .copied()
-                    .and_then(|idx| all_tracks.get_mut(idx))
-                {
-                    let edb_identity = edb_identity_by_path.get(&path_key).copied();
-                    // Update dictionary references — resolve fresh IDs from manifest data
-                    let resolved_artist_name = if !track.artist.trim().is_empty() {
-                        Some(track.artist.as_str())
-                    } else {
-                        edb_artist_by_path.get(&path_key).map(String::as_str)
-                    };
-                    if let Some(artist_name) = resolved_artist_name {
-                        let artist_key = dictionary_name_key(artist_name);
-                        let aid = if let Some(id) =
-                            still_named(existing_track.artist_id, &artist_names, |n| {
-                                dictionary_name_key(n) == artist_key
-                            }) {
-                            id
-                        } else if let Some(id) = artist_id_by_name.get(&artist_key).copied() {
-                            id
-                        } else {
-                            let new_id = next_artist_id;
-                            next_artist_id += 1;
-                            artist_id_by_name.insert(artist_key, new_id);
-                            all_artists.push(PdbArtistRow {
-                                id: new_id,
-                                name: artist_name.to_string(),
-                            });
-                            new_id
-                        };
-                        existing_track.artist_id = aid;
-                    }
-                    if let Some(album) = track
-                        .album
-                        .as_deref()
-                        .filter(|v| !v.trim().is_empty())
-                        .or_else(|| edb_album_by_path.get(&path_key).map(String::as_str))
-                    {
-                        let album_key = dictionary_name_key(album);
-                        let aid = if let Some(id) =
-                            still_named(existing_track.album_id, &album_names, |n| {
-                                dictionary_name_key(n) == album_key
-                            }) {
-                            id
-                        } else if let Some(id) = album_id_by_name.get(&album_key).copied() {
-                            id
-                        } else {
-                            let new_id = next_album_id;
-                            next_album_id += 1;
-                            album_id_by_name.insert(album_key, new_id);
-                            all_albums.push(PdbAlbumRow {
-                                id: new_id,
-                                name: album.to_string(),
-                                artist_id: existing_track.artist_id,
-                            });
-                            new_id
-                        };
-                        existing_track.album_id = aid;
-                    }
-                    let resolved_key_name = track
-                        .key
-                        .as_deref()
-                        .filter(|v| !v.trim().is_empty())
-                        .map(|v| v.to_string())
-                        .or_else(|| edb_key_by_path.get(&path_key).cloned());
-                    if let Some(key_name) = resolved_key_name.as_deref() {
-                        let key_lookup = normalize_pdb_key_name(key_name);
-                        let kid = if let Some(id) =
-                            still_named(existing_track.key_id, &key_names, |n| {
-                                key_names_match(n, key_name)
-                            }) {
-                            id
-                        } else if let Some(id) = resolve_key_id_by_name(&key_id_by_name, key_name) {
-                            id
-                        } else {
-                            let new_id = next_key_id;
-                            next_key_id += 1;
-                            key_id_by_name.insert(key_lookup, new_id);
-                            all_keys.push(PdbKeyRow {
-                                id: new_id,
-                                name: key_name.to_string(),
-                            });
-                            new_id
-                        };
-                        existing_track.key_id = kid;
-                    }
-                    if let Some(genre_name) =
-                        track.genre.as_deref().filter(|v| !v.trim().is_empty())
-                    {
-                        let genre_key = dictionary_name_key(genre_name);
-                        let gid = if let Some(id) =
-                            still_named(existing_track.genre_id, &genre_names, |n| {
-                                dictionary_name_key(n) == genre_key
-                            }) {
-                            id
-                        } else if let Some(id) = genre_id_by_name.get(&genre_key).copied() {
-                            id
-                        } else {
-                            let new_id = next_genre_id;
-                            next_genre_id += 1;
-                            genre_id_by_name.insert(genre_key, new_id);
-                            all_genres.push(crate::pdb_writer::PdbDictRow {
-                                id: new_id,
-                                name: genre_name.to_string(),
-                            });
-                            new_id
-                        };
-                        existing_track.genre_id = gid;
-                    }
-                    if let Some(art_path) = track
-                        .artwork_path
-                        .as_deref()
-                        .filter(|v| !v.trim().is_empty())
-                        .map(|p| p.to_string())
-                        .or_else(|| edb_artwork_by_path.get(&path_key).cloned())
-                    {
-                        let relative = to_usb_relative_path(usb_root, &art_path)
-                            .unwrap_or_else(|| art_path.to_string());
-                        let artwork_key = canonicalize_artwork_path_lookup(&relative);
-                        // Parity needs artwork to resolve on both sides, not the
-                        // same file: a track not exported from the library
-                        // keeps the artwork its row already has.
-                        let aid = if let Some(id) =
-                            still_named(existing_track.artwork_id, &artwork_paths, |p| {
-                                !track.from_library
-                                    || canonicalize_artwork_path_lookup(p) == artwork_key
-                            }) {
-                            id
-                        } else if let Some(id) = artwork_id_by_path.get(&artwork_key).copied() {
-                            id
-                        } else {
-                            let new_id = next_artwork_id;
-                            next_artwork_id += 1;
-                            artwork_id_by_path.insert(artwork_key, new_id);
-                            all_artwork.push(PdbArtworkRow {
-                                id: new_id,
-                                path: relative,
-                            });
-                            new_id
-                        };
-                        existing_track.artwork_id = aid;
-                    }
-                    // Update identity fields from manifest (only set for our library tracks)
-                    existing_track.master_db_id = edb_identity
-                        .and_then(|(_, _, mdb, _)| mdb)
-                        .or_else(|| track.master_db_id.and_then(|v| u32::try_from(v).ok()))
-                        .or(existing_track.master_db_id);
-                    existing_track.master_content_id = edb_identity
-                        .and_then(|(_, mci, _, _)| mci)
-                        .or_else(|| track.master_content_id.and_then(|v| u32::try_from(v).ok()))
-                        .or(existing_track.master_content_id);
-                    existing_track.content_link = edb_identity
-                        .and_then(|(cl, _, _, _)| cl)
-                        .or_else(|| track.content_link.and_then(|v| u32::try_from(v).ok()))
-                        .or(existing_track.content_link);
-                    // Update scalar metadata from manifest
-                    if let Some(ms) = track.duration_ms {
-                        existing_track.duration_seconds = Some(duration_ms_to_seconds(ms) as u32);
-                    }
-                    existing_track.bit_depth = edb_identity
-                        .and_then(|(_, _, _, bd)| bd)
-                        .or_else(|| track.bit_depth.map(u16::from))
-                        .or(existing_track.bit_depth);
-                    if let Some(bpm) = track.bpm {
-                        existing_track.bpm = Some(bpm);
-                    }
-                    if let Some(tn) = track.track_number {
-                        existing_track.track_number = Some(tn);
-                    }
-                    // Same rule as the eDB row (`update_existing_content_row`).
-                    if let Some(color_id) = track.color_id.and_then(|v| u8::try_from(v).ok()) {
-                        existing_track.color_id = Some(color_id);
-                    }
-                    if let Some(rating) = track.rating.and_then(|v| u8::try_from(v).ok()) {
-                        existing_track.rating = Some(rating);
-                    }
-                    // These were previously never refreshed on an update, so a
-                    // re-exported track that got re-encoded/replaced (different
-                    // size, bitrate, sample rate) at the same path kept the
-                    // *original* insert's stale values forever, even though
-                    // duration/title/anlz_path above were refreshing correctly
-                    // -- a real PDB-vs-actual-file mismatch, not just a
-                    // collision-specific symptom.
-                    if let Some(size) = track.file_size_bytes.and_then(|v| u32::try_from(v).ok()) {
-                        existing_track.file_size_bytes = Some(size);
-                    }
-                    if let Some(sr) = track.sample_rate_hz {
-                        existing_track.sample_rate_hz = Some(sr);
-                    }
-                    if let Some(br) = track.bitrate_kbps {
-                        existing_track.bitrate_kbps = Some(br);
-                    }
-                    if let Some(ft) = track.file_type.and_then(|v| u16::try_from(v).ok()) {
-                        existing_track.file_type = Some(ft);
-                    }
-                    if let Some(ry) = release_year {
-                        existing_track.release_year = Some(ry);
-                    }
-                    if let Some(ref rd) = release_date {
-                        existing_track.release_date = Some(rd.clone());
-                    }
-                    if let Some(ref isrc) = track.isrc {
-                        existing_track.isrc = Some(isrc.clone());
-                    }
-                    if let Some(comment) = named(&track.comment) {
-                        existing_track.dj_comment = Some(comment);
-                    }
-                    if let Some(ref date) = date_added {
-                        if track.from_library {
-                            existing_track.date_added = Some(date.clone());
-                            existing_track.analyze_date = Some(date.clone());
-                        } else {
-                            // A track carried over from the USB. rekordbox writes the
-                            // USB date to slot 15 and the collection date to slot
-                            // 10, the app the USB date to both: a row already
-                            // holding the date in either slot keeps both, and
-                            // slot 10 follows only on a row in the app's shape.
-                            let holds = |d: &Option<String>| d.as_deref() == Some(date.as_str());
-                            if !holds(&existing_track.date_added)
-                                && !holds(&existing_track.analyze_date)
-                            {
-                                let app_shape = existing_track.analyze_date.is_none()
-                                    || existing_track.analyze_date == existing_track.date_added;
-                                if app_shape
-                                    || existing_track
-                                        .date_added
-                                        .as_deref()
-                                        .is_none_or(is_placeholder_date)
-                                {
-                                    existing_track.date_added = Some(date.clone());
-                                }
-                                existing_track.analyze_date = Some(date.clone());
-                            }
-                        }
-                    }
-                    if let Some(name) = named(&track.label) {
-                        let key = dictionary_name_key(&name);
-                        existing_track.label_id =
-                            still_named(existing_track.label_id, &label_names, |n| {
-                                dictionary_name_key(n) == key
-                            })
-                            .unwrap_or_else(|| {
-                                dict_id_for(
-                                    &name,
-                                    &mut label_id_by_name,
-                                    &mut all_labels,
-                                    &mut next_label_id,
-                                    label_row,
-                                )
-                            });
-                    }
-                    if let Some(name) = named(&track.remixer) {
-                        let key = dictionary_name_key(&name);
-                        existing_track.remixer_id =
-                            still_named(existing_track.remixer_id, &artist_names, |n| {
-                                dictionary_name_key(n) == key
-                            })
-                            .unwrap_or_else(|| {
-                                dict_id_for(
-                                    &name,
-                                    &mut artist_id_by_name,
-                                    &mut all_artists,
-                                    &mut next_artist_id,
-                                    artist_row,
-                                )
-                            });
-                    }
-                    if let Some(name) = named(&track.composer) {
-                        let key = dictionary_name_key(&name);
-                        existing_track.composer_id =
-                            still_named(existing_track.composer_id, &artist_names, |n| {
-                                dictionary_name_key(n) == key
-                            })
-                            .unwrap_or_else(|| {
-                                dict_id_for(
-                                    &name,
-                                    &mut artist_id_by_name,
-                                    &mut all_artists,
-                                    &mut next_artist_id,
-                                    artist_row,
-                                )
-                            });
-                    }
-                    if let Some(ref wp) = track.waveform_path {
-                        existing_track.anlz_path =
-                            to_usb_relative_path(usb_root, wp).unwrap_or_else(|| wp.clone());
-                    }
-                    existing_track.title = track.title.clone();
-                    existing_track.file_name = Some(content_file_name(&file_path));
-                    existing_track.file_path = file_path.clone();
-                }
-                existing
-            } else {
-                // Resolve dictionary IDs
-                let resolved_artist_name = if !track.artist.trim().is_empty() {
-                    Some(track.artist.as_str())
-                } else {
-                    edb_artist_by_path.get(&path_key).map(String::as_str)
-                };
-                let artist_id = if let Some(artist_name) = resolved_artist_name {
-                    let artist_key = dictionary_name_key(artist_name);
-                    if let Some(existing) = artist_id_by_name.get(&artist_key).copied() {
-                        existing
-                    } else {
-                        let new_id = next_artist_id;
-                        next_artist_id += 1;
-                        artist_id_by_name.insert(artist_key, new_id);
-                        all_artists.push(PdbArtistRow {
-                            id: new_id,
-                            name: artist_name.to_string(),
-                        });
-                        new_id
-                    }
-                } else {
-                    0
-                };
-                let album_id = track
-                    .album
-                    .as_deref()
-                    .filter(|v| !v.trim().is_empty())
-                    .or_else(|| edb_album_by_path.get(&path_key).map(String::as_str))
-                    .map(|album| {
-                        let album_key = dictionary_name_key(album);
-                        if let Some(existing) = album_id_by_name.get(&album_key).copied() {
-                            existing
-                        } else {
-                            let new_id = next_album_id;
-                            next_album_id += 1;
-                            album_id_by_name.insert(album_key, new_id);
-                            all_albums.push(PdbAlbumRow {
-                                id: new_id,
-                                name: album.to_string(),
-                                artist_id,
-                            });
-                            new_id
-                        }
-                    })
-                    .unwrap_or(0);
-                let key_id = track
-                    .key
-                    .as_deref()
-                    .filter(|v| !v.trim().is_empty())
-                    .map(|v| v.to_string())
-                    .or_else(|| edb_key_by_path.get(&path_key).cloned())
-                    .map(|key_name| {
-                        let key_lookup = normalize_pdb_key_name(&key_name);
-                        if let Some(existing) = resolve_key_id_by_name(&key_id_by_name, &key_name) {
-                            existing
-                        } else {
-                            let new_id = next_key_id;
-                            next_key_id += 1;
-                            key_id_by_name.insert(key_lookup, new_id);
-                            all_keys.push(PdbKeyRow {
-                                id: new_id,
-                                name: key_name.to_string(),
-                            });
-                            new_id
-                        }
-                    })
-                    .unwrap_or(0);
-                let genre_id = track
-                    .genre
-                    .as_deref()
-                    .filter(|v| !v.trim().is_empty())
-                    .map(|genre_name| {
-                        let genre_key = dictionary_name_key(genre_name);
-                        if let Some(existing) = genre_id_by_name.get(&genre_key).copied() {
-                            existing
-                        } else {
-                            let new_id = next_genre_id;
-                            next_genre_id += 1;
-                            genre_id_by_name.insert(genre_key, new_id);
-                            all_genres.push(crate::pdb_writer::PdbDictRow {
-                                id: new_id,
-                                name: genre_name.to_string(),
-                            });
-                            new_id
-                        }
-                    })
-                    .unwrap_or(0);
-                let artwork_id = track
-                    .artwork_path
-                    .as_deref()
-                    .filter(|v| !v.trim().is_empty())
-                    .map(|art_path| art_path.to_string())
-                    .or_else(|| edb_artwork_by_path.get(&path_key).cloned())
-                    .map(|art_path| {
-                        let relative = to_usb_relative_path(usb_root, &art_path)
-                            .unwrap_or_else(|| art_path.to_string());
-                        let artwork_key = canonicalize_artwork_path_lookup(&relative);
-                        if let Some(existing) = artwork_id_by_path.get(&artwork_key).copied() {
-                            existing
-                        } else {
-                            let new_id = next_artwork_id;
-                            next_artwork_id += 1;
-                            artwork_id_by_path.insert(artwork_key, new_id);
-                            all_artwork.push(PdbArtworkRow {
-                                id: new_id,
-                                path: relative,
-                            });
-                            new_id
-                        }
-                    })
-                    .unwrap_or(0);
-
-                let mut dict_id = |name: Option<String>, labels: bool| -> u32 {
-                    match (name, labels) {
-                        (None, _) => 0,
-                        (Some(name), true) => dict_id_for(
-                            &name,
-                            &mut label_id_by_name,
-                            &mut all_labels,
-                            &mut next_label_id,
-                            label_row,
-                        ),
-                        (Some(name), false) => dict_id_for(
-                            &name,
-                            &mut artist_id_by_name,
-                            &mut all_artists,
-                            &mut next_artist_id,
-                            artist_row,
-                        ),
-                    }
-                };
-                let label_id = dict_id(named(&track.label), true);
-                let remixer_id = dict_id(named(&track.remixer), false);
-                let composer_id = dict_id(named(&track.composer), false);
-                let track_id = next_track_id;
-                next_track_id += 1;
-                // waveform_path is already USB-relative (set by export.rs manifest builder)
-                let anlz_path = track.waveform_path.clone().unwrap_or_default();
-                let edb_identity = edb_identity_by_path.get(&path_key).copied();
-                all_tracks.push(PdbTrackRowData {
-                    composer_id,
-                    label_id,
-                    remixer_id,
-                    // Bytes 2..4 are the page-local index_shift and are assigned
-                    // when the row is placed into its final PDB page.
-                    header_flags_u32: Some(0x0000_0024),
-                    content_link: edb_identity
-                        .and_then(|(cl, _, _, _)| cl)
-                        .or_else(|| track.content_link.and_then(|v| u32::try_from(v).ok())),
-                    sample_rate_hz: track.sample_rate_hz,
-                    file_size_bytes: track.file_size_bytes.and_then(|v| u32::try_from(v).ok()),
-                    master_content_id: edb_identity
-                        .and_then(|(_, mci, _, _)| mci)
-                        .or_else(|| track.master_content_id.and_then(|v| u32::try_from(v).ok())),
-                    master_db_id: edb_identity
-                        .and_then(|(_, _, mdb, _)| mdb)
-                        .or_else(|| track.master_db_id.and_then(|v| u32::try_from(v).ok())),
-                    id: track_id,
-                    artist_id,
-                    album_id,
-                    artwork_id,
-                    key_id,
-                    genre_id,
-                    bitrate_kbps: track.bitrate_kbps,
-                    track_number: track.track_number,
-                    bpm: track.bpm,
-                    release_year,
-                    bit_depth: edb_identity
-                        .and_then(|(_, _, _, bd)| bd)
-                        .or_else(|| track.bit_depth.map(u16::from)),
-                    duration_seconds: track
-                        .duration_ms
-                        .map(|ms| duration_ms_to_seconds(ms) as u32),
-                    file_type: track.file_type.and_then(|v| u16::try_from(v).ok()),
-                    isrc: track.isrc.clone(),
-                    // A track carried over from the USB onto a stick in
-                    // rekordbox's shape gets its collection date in slot 10;
-                    // otherwise both slots hold the date it reached the USB.
-                    date_added: (!track.from_library && pdb_keeps_collection_dates)
-                        .then(|| normalize_export_date(track.date_created.as_deref()))
-                        .flatten()
-                        .or_else(|| date_added.clone())
-                        .or_else(|| Some(export_date_added.clone())),
-                    analyze_date: date_added
-                        .clone()
-                        .or_else(|| Some(export_date_added.clone())),
-                    release_date: release_date.clone(),
-                    dj_comment: track.comment.clone(),
-                    file_name: Some(content_file_name(&track.exported_path)),
-                    publish_track_info_on: Some(true),
-                    autoload_hotcues_on: Some(true),
-                    color_id: track.color_id.and_then(|v| u8::try_from(v).ok()),
-                    rating: track.rating.and_then(|v| u8::try_from(v).ok()),
-                    title: track.title.clone(),
-                    anlz_path,
-                    file_path: file_path.clone(),
-                });
-                track_index_by_id.insert(track_id, all_tracks.len() - 1);
-                track_id_by_path.insert(path_key, track_id);
-                track_id
-            };
-
-            if let Some(track_row) = track_index_by_id
+            if let Some(row) = rows
+                .track_index_by_id
                 .get(&pdb_track_id)
-                .and_then(|&idx| all_tracks.get(idx))
+                .and_then(|&index| rows.tracks.get(index))
             {
-                desired_manifest_track_rows.insert(pdb_track_id, track_row.clone());
+                desired_manifest_track_rows.insert(pdb_track_id, row.clone());
             }
 
-            // Add playlist entry
-            if tracks_only {
-                continue;
-            }
-            if !mirror_playlist_entries
-                && existing_playlist_pdb_id.is_some()
-                && existing_playlist_track_ids.contains(&pdb_track_id)
+            if write.tracks_only
+                || (!write.mirror_playlist_entries
+                    && target.existed
+                    && target.track_ids.contains(&pdb_track_id))
             {
                 continue;
             }
-            let entry_index = if mirror_playlist_entries {
+            let entry_index = if write.mirror_playlist_entries {
                 (idx as u32) + 1
             } else {
-                let current = next_entry_index;
-                next_entry_index += 1;
-                current
+                target.next_entry_index += 1;
+                target.next_entry_index - 1
             };
-            all_playlist_entries.push(PdbPlaylistEntryRow {
+            rows.playlist_entries.push(PdbPlaylistEntryRow {
                 entry_index,
                 track_id: pdb_track_id,
-                playlist_id: playlist_pdb_id,
+                playlist_id: target.id,
             });
         }
     }
 
-    // ── Build PdbData and write ─────────────────────────────────────────
     let pdb_data = PdbData {
-        tracks: all_tracks,
-        artists: all_artists,
-        albums: all_albums,
-        genres: all_genres,
-        labels: all_labels,
-        keys: all_keys,
+        tracks: rows.tracks,
+        artists: rows.dictionaries.artists.rows,
+        albums: rows.dictionaries.albums.rows,
+        genres: rows.dictionaries.genres.rows,
+        labels: rows.dictionaries.labels.rows,
+        keys: rows.dictionaries.keys.rows,
         colors: crate::pdb_writer::standard_colors(),
-        artwork: all_artwork,
-        playlist_tree: all_playlist_tree,
-        playlist_entries: all_playlist_entries,
-        // PDB t16 (the player menu definition) is preserved byte-stable from the
-        // source stick when one exists. Earlier we overwrote it with our
-        // 10-row default which broke newer-player acceptance for sticks that
-        // started with the standard 27-row t16. Only on a true
-        // fresh init (no existing PDB on disk) do we fall back to the
-        // default. User-driven menu edits go through the Menu Editor
-        // which patches t16 in place — those edits also survive here.
-        columns_raw_rows: existing_pdb_bytes_before
-            .as_deref()
-            .and_then(preserve_existing_t16_rows)
+        artwork: rows.dictionaries.artwork.rows,
+        playlist_tree: rows.playlist_tree,
+        playlist_entries: rows.playlist_entries,
+        // PDB t16 (the player menu definition) stays byte-stable from the
+        // stick: overwriting it with our 10-row default broke newer players
+        // on sticks that started with the standard 27-row t16. Menu Editor
+        // edits patch t16 in place, so they survive here too.
+        columns_raw_rows: preserve_existing_t16_rows(&before)
             .unwrap_or_else(crate::pdb_writer::standard_columns_raw),
-        history_playlists: if let Some(ref parsed) = existing {
-            parsed
-                .history_playlists
-                .iter()
-                .filter(|h| h.source_table == 17)
-                .map(|h| crate::pdb_writer::PdbDictRow {
-                    id: h.id,
-                    name: h.name.clone(),
-                })
-                .collect()
-        } else {
-            Vec::new()
-        },
-        history_entries: if let Some(ref parsed) = existing {
-            parsed
-                .history_entries
-                .iter()
-                .filter(|h| h.source_table == 18)
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        },
+        history_playlists: existing
+            .iter()
+            .flat_map(|parsed| &parsed.history_playlists)
+            .filter(|h| h.source_table == 17)
+            .map(|h| crate::pdb_writer::PdbDictRow {
+                id: h.id,
+                name: h.name.clone(),
+            })
+            .collect(),
+        history_entries: existing
+            .iter()
+            .flat_map(|parsed| &parsed.history_entries)
+            .filter(|h| h.source_table == 18)
+            .cloned()
+            .collect(),
         // The PDB writers derive t19's runtime rows from these; see
         // `t19_ring_rows`.
         history_raw_rows: existing
@@ -1750,77 +1551,44 @@ pub(crate) fn build_pdb_for_playlists(
             .map(|parsed| parsed.history_raw_rows_bytes.clone())
             .unwrap_or_default(),
         t19_property,
-        profile,
     };
 
-    // Topology-locked additive dispatch.
-    //
-    // Any existing PDB, including the initialize_usb template, must be patched
-    // in place. Rebuilding and reshaping populated PDBs has produced player hardware
-    // freezes and player "database corrupted" failures on real hardware.
-    let pdb_write_mode = std::env::var("EXPORTER_PDB_WRITE_MODE")
-        .ok()
-        .map(|v| v.to_ascii_lowercase())
-        .unwrap_or_else(|| "auto".to_string());
-    if let Some(before) = existing_pdb_bytes_before.as_deref() {
-        if pdb_write_mode == "fresh" {
-            return Err(BackendError::Internal(
-                "PDB export blocked: EXPORTER_PDB_WRITE_MODE=fresh is unsafe for existing PDBs"
-                    .into(),
-            ));
-        }
-        let desired_t08: Vec<PdbPlaylistEntryRow> = pdb_data
-            .playlist_entries
-            .iter()
-            .filter(|e| written_playlist_ids.contains(&e.playlist_id))
-            .map(|e| PdbPlaylistEntryRow {
-                entry_index: e.entry_index,
-                track_id: e.track_id,
-                playlist_id: e.playlist_id,
-            })
-            .collect();
-        match crate::pdb_writer::try_write_pdb_additive_in_place(
-            before,
-            &pdb_data,
-            desired_t08,
-            4096,
-        )? {
-            Some((mut additive_bytes, summary)) => {
-                let duplicate_entries_removed = if remove_duplicate_entries {
-                    crate::pdb_writer::remove_duplicate_playlist_entries_inplace(
-                        &mut additive_bytes,
-                    )
-                } else {
-                    0
-                };
-                validate_topology_locked_export_bytes(before, &additive_bytes)?;
-                return Ok(PdbBuild {
-                    before: before.to_vec(),
-                    bytes: additive_bytes,
-                    inserted_tracks: summary.new_tracks,
-                    changed_tracks: summary.changed_tracks,
-                    inserted_playlists: summary.new_playlist_tree,
-                    duplicate_entries_removed,
-                });
-            }
-            None => {
-                return Err(BackendError::Internal(
-                    "PDB export blocked: topology-locked additive writer declined this change; \
-                     refusing unsafe fresh rebuild"
-                        .into(),
-                ));
-            }
-        }
-    }
-
-    // No existing PDB on disk. initialize_usb must be called before export_to_usb.
-    // The topology-locked additive writer is the only supported export path.
-    //
-    // This line is only reached if a caller skips initialize_usb entirely; all
-    // production and test paths call initialize_usb first.
-    Err(BackendError::Internal(
-        "PDB export requires an initialized USB: call initialize_usb before export_to_usb".into(),
-    ))
+    // Any existing PDB, including the initialize_usb template, is patched in
+    // place: rebuilding and reshaping populated PDBs has frozen players and
+    // made them report a corrupted database on real hardware.
+    let desired_t08: Vec<PdbPlaylistEntryRow> = pdb_data
+        .playlist_entries
+        .iter()
+        .filter(|e| written_playlist_ids.contains(&e.playlist_id))
+        .map(|e| PdbPlaylistEntryRow {
+            entry_index: e.entry_index,
+            track_id: e.track_id,
+            playlist_id: e.playlist_id,
+        })
+        .collect();
+    let Some((mut bytes, summary)) =
+        crate::pdb_writer::try_write_pdb_additive_in_place(&before, &pdb_data, desired_t08, 4096)?
+    else {
+        return Err(BackendError::Internal(
+            "PDB export blocked: topology-locked additive writer declined this change; \
+             refusing unsafe fresh rebuild"
+                .into(),
+        ));
+    };
+    let duplicate_entries_removed = if remove_duplicate_entries {
+        crate::pdb_writer::remove_duplicate_playlist_entries_inplace(&mut bytes)
+    } else {
+        0
+    };
+    validate_topology_locked_export_bytes(&before, &bytes)?;
+    Ok(PdbBuild {
+        before,
+        bytes,
+        inserted_tracks: summary.new_tracks,
+        changed_tracks: summary.changed_tracks,
+        inserted_playlists: summary.new_playlist_tree,
+        duplicate_entries_removed,
+    })
 }
 
 /// Rewrite a single playlist in the PDB using the ground-up writer.

@@ -115,6 +115,9 @@ pub struct JobEventPayload {
     pub waveform_preview: Option<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
+    /// `duration_ms` as the Length cell shows it (`Track::duration_text`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub track_ready: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

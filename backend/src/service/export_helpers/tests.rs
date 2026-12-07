@@ -5147,26 +5147,6 @@ fn genre_and_label_tables_preserved_through_export_roundtrip() {
 }
 
 #[test]
-fn default_export_profile_is_rb6_compatible() {
-    assert_eq!(PdbLayoutProfile::DEFAULT, PdbLayoutProfile::Rb6Compatible);
-    // from_env with no env var should return the default
-    unsafe {
-        std::env::remove_var("PDB_LAYOUT_PROFILE");
-    }
-    assert_eq!(
-        PdbLayoutProfile::from_env(),
-        PdbLayoutProfile::Rb6Compatible
-    );
-}
-
-#[test]
-fn export_profile_as_str_roundtrips() {
-    assert_eq!(PdbLayoutProfile::Current.as_str(), "current");
-    assert_eq!(PdbLayoutProfile::Rb6Compatible.as_str(), "rb6_compatible");
-    assert_eq!(PdbLayoutProfile::Rb7Compatible.as_str(), "rb7_compatible");
-}
-
-#[test]
 fn export_writes_edb_property_into_t19() {
     // t19 carries the eDB's `property` row: name, color, date, version.
     let dir = tempdir().unwrap();

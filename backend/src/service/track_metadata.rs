@@ -6,7 +6,7 @@ use super::cues::{
     UsbLocalTrackHint, mark_track_edited_tx, pdb_track_by_media_path, read_usb_pdb,
     report_usb_database_gaps, track_not_in_usb_database,
 };
-use super::export_helpers::{PdbLayoutProfile, load_table_columns_tx};
+use super::export_helpers::load_table_columns_tx;
 use super::usb::staging::{SessionBackup, UsbDatabases};
 use super::{BackendService, now};
 use crate::edb::{
@@ -530,12 +530,7 @@ fn build_pdb_metadata_patch(
             release_dates,
         });
     }
-    crate::pdb_writer::mutate_tracks_in_place(
-        &mut bytes,
-        &mutations,
-        PdbLayoutProfile::DEFAULT,
-        page_size,
-    )?;
+    crate::pdb_writer::mutate_tracks_in_place(&mut bytes, &mutations, page_size)?;
     Ok(PdbMetadataPatch {
         write: Some(bytes),
         release_dates,

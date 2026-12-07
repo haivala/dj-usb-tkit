@@ -860,12 +860,7 @@ pub(super) fn apply_pdb_track_rebuilds(
             })
         })
         .collect();
-    crate::pdb_writer::mutate_tracks_in_place(
-        bytes,
-        &mutations,
-        PdbLayoutProfile::DEFAULT,
-        page_size,
-    )
+    crate::pdb_writer::mutate_tracks_in_place(bytes, &mutations, page_size)
 }
 
 /// Rewrites the eDB `content` rows of `rebuilds` with their new strings.

@@ -26,9 +26,9 @@ use crate::pdb_page::{self, HEAP_START, footer_size};
 use crate::pdb_row;
 use crate::service::export_helpers::pdb_encoding::apply_page_local_index_shift;
 use crate::service::export_helpers::{
-    PdbLayoutProfile, PdbTrackRowData, encode_album_row, encode_artist_row, encode_artwork_row,
-    encode_key_row, encode_pdb_string, encode_playlist_entry_row, encode_playlist_tree_row,
-    encode_track_row_with_profile, sanitize_metadata,
+    PdbTrackRowData, encode_album_row, encode_artist_row, encode_artwork_row, encode_key_row,
+    encode_pdb_string, encode_playlist_entry_row, encode_playlist_tree_row, encode_track_row,
+    sanitize_metadata,
 };
 use crate::utils::{
     collect_chain as collect_chain_pages, page_offset, read_u16_le_at, read_u32_le_at,

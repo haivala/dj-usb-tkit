@@ -790,12 +790,8 @@ impl BackendService {
                 bundles.push((row.anlz_path.clone(), rel));
             }
         }
-        let relinked = crate::pdb_writer::mutate_tracks_in_place(
-            &mut bytes,
-            &mutations,
-            PdbLayoutProfile::DEFAULT,
-            page_size,
-        )?;
+        let relinked =
+            crate::pdb_writer::mutate_tracks_in_place(&mut bytes, &mutations, page_size)?;
         std::fs::write(&pdb_path, &bytes)?;
 
         // ── ANLZ: the bundle names the file it belongs to ─────────────

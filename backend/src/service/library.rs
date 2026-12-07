@@ -615,6 +615,7 @@ fn listed_file_track(scanned: ScannedTrack) -> Track {
         bitrate_kbps: scanned.bitrate_kbps,
         wav_extensible_kind,
         duration_ms: None,
+        duration_text: None,
         artwork_path: None,
         artwork_data_url: None,
         waveform_peaks_path: None,
@@ -989,7 +990,6 @@ impl BackendService {
 
         let scanned_paths = unique_paths(&scanned);
         let mut removed_tracks = Vec::<(String, Option<String>)>::new();
-        let waveform_dir = self.db.data_dir().join("analysis").join("waveforms");
         let configured_roots = LibrarySources::load(&tx)?.roots;
         for root in &existing_roots {
             // Copies whose file the folder no longer has are forgotten.
@@ -1042,37 +1042,6 @@ impl BackendService {
         );
         let removed = removed_tracks.len();
         forget_removed_tracks(&tx, &self.db.data_dir(), &removed_tracks)?;
-
-        // Detect stale local ANLZ cache (missing PWV6 in .2EX) and mark for
-        // re-analysis. Only the app's own cache is checked: a bundle on a USB
-        // stick is never cleared or deleted here.
-        {
-            let mut stmt = tx.prepare(
-                "SELECT id, waveform_peaks_path FROM tracks WHERE waveform_peaks_path IS NOT NULL",
-            )?;
-            let rows: Vec<(String, String)> = stmt
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .filter_map(|r| r.ok())
-                .collect();
-            for (id, waveform_peaks_path) in &rows {
-                let Some(dat) =
-                    local_cache_bundle_dat(&waveform_dir, Path::new(waveform_peaks_path.trim()))
-                else {
-                    continue;
-                };
-                if let Ok(bytes) = std::fs::read(dat.with_extension("2EX"))
-                    && bytes.starts_with(b"PMAI")
-                    && !crate::service::anlz_read::anlz_chunks(&bytes)
-                        .any(|chunk| &chunk.tag == b"PWV6")
-                {
-                    tx.execute(
-                        "UPDATE tracks SET waveform_peaks_path = NULL WHERE id = ?1",
-                        params![id],
-                    )?;
-                    remove_bundle_files(&dat);
-                }
-            }
-        }
 
         tx.commit()?;
         // The files are in the library now: their rows hold the tags, and
@@ -1997,6 +1966,7 @@ pub(crate) fn row_to_track(
         bitrate_kbps,
         wav_extensible_kind,
         duration_ms,
+        duration_text: None,
         artwork_path,
         artwork_data_url,
         waveform_peaks_path,

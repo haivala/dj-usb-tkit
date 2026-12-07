@@ -97,6 +97,7 @@ pub(super) fn build_usb_track_index(
                     usb_analysis_path_raw: Some(t.anlz_path.clone()),
                     waveform_preview: None,
                     duration_ms: t.duration_seconds.map(|s| u64::from(s) * 1000),
+                    duration_text: None,
                     file_size_bytes: t.file_size_bytes.map(i64::from),
                 },
             )
@@ -169,6 +170,7 @@ pub(super) fn hydrate_usb_track_in_place(
     track.needs_hydration = !(has_waveform && has_artwork && has_bpm && has_key);
     (track.key_display, track.key_color) =
         crate::service::key_notation::key_display_fields(track.key.as_deref(), notation);
+    track.duration_text = Some(crate::utils::track_length_text(track.duration_ms));
     if track.title.trim().is_empty() {
         track.title = tr::track_row_unknown_title().render();
     }
@@ -484,6 +486,7 @@ pub(super) fn resolve_usb_track_from_sources(
                         usb_analysis_path_raw: Some(t.anlz_path.clone()),
                         waveform_preview,
                         duration_ms: t.duration_seconds.map(|seconds| u64::from(seconds) * 1000),
+                        duration_text: None,
                         file_size_bytes: t.file_size_bytes.map(i64::from),
                     },
                 ));
@@ -646,6 +649,7 @@ impl BackendService {
             usb_analysis_path_raw: None,
             waveform_preview: None,
             duration_ms: usb_row.and_then(|row| row.duration_ms),
+            duration_text: None,
             file_size_bytes: candidate.file_size_bytes,
             format_compat: Default::default(),
             needs_hydration: false,

@@ -410,6 +410,7 @@ pub(super) fn unknown_history_track(track_id: u32) -> UsbTrack {
         usb_analysis_path_raw: None,
         waveform_preview: None,
         duration_ms: None,
+        duration_text: None,
         file_size_bytes: None,
     }
 }

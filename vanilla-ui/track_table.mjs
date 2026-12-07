@@ -1,4 +1,4 @@
-import { formatDurationMs, formatBpm, applyAnalyzeButtonState } from "./track_utils.mjs";
+import { formatBpm, applyAnalyzeButtonState } from "./track_utils.mjs";
 import { cloneTemplate } from "./ui_utils.mjs";
 import { coverUrl, attachCoverFallbackHandlers } from "./components/library/actions.mjs";
 import { isTrackCurrentlyPlaying, moveActiveWaveform, updateTransportButtonsInDom } from "./components/playback/actions.mjs";
@@ -172,7 +172,7 @@ export function createTrackRow(ctx, track, options) {
   fillYearCell(cell("year"), track);
 
   fillFormatCell(row.querySelector(".td-format"), track);
-  cell("length").textContent = formatTrackDuration(track);
+  cell("length").textContent = track.durationText ?? "";
   fillBpmCell(cell("bpm"), track);
   fillKeyCell(cell("key"), track);
 
@@ -290,10 +290,6 @@ export async function finishTrackRows(ctx, rows) {
     }
   }
   await renderWaveforms(waveforms);
-}
-
-export function formatTrackDuration(track) {
-  return track?.durationMs ? formatDurationMs(track.durationMs) : "-";
 }
 
 // The FMT cell: the format badge, then the track's transcodes. Also redraws a

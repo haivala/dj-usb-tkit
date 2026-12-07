@@ -50,6 +50,7 @@ function installScanAnalysisMock(page, opts = {}) {
         filePath,
         fileSizeBytes: 1000 + index,
         durationMs: opts.seedDuration ? 180000 : null,
+        durationText: opts.seedDuration ? "3:00" : "-",
         artworkPath: opts.seedArtwork ? `/tmp/${id}.jpg` : null,
         waveformPeaksPath: opts.seedExistingWaveform ? `/tmp/${id}.DAT` : null,
         waveformPreview: [],
@@ -139,8 +140,9 @@ function installScanAnalysisMock(page, opts = {}) {
 
         await sleep(pieceDelayMs);
         track.durationMs = 180000;
+        track.durationText = "3:00";
         pieceEventsByPiece.duration += 1;
-        emitPartial({ durationMs: track.durationMs });
+        emitPartial({ durationMs: track.durationMs, durationText: track.durationText });
 
         if (opts.pauseBeforeBpmKey) {
           // Held until the test has asserted the track is still not ready
@@ -175,6 +177,7 @@ function installScanAnalysisMock(page, opts = {}) {
           bpmSourceText: "Analyzed with: mock-analyzer",
           key: track.key,
           durationMs: track.durationMs,
+          durationText: track.durationText,
           artworkPath: track.artworkPath,
           waveformPeaksPath: track.waveformPeaksPath,
           waveformPreview: track.waveformPreview,

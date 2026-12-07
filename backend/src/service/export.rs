@@ -2772,14 +2772,6 @@ impl BackendService {
                 );
             }
             warnings.extend(self.refresh_engine_library(&usb_root));
-            {
-                let profile = crate::service::export_helpers::PdbLayoutProfile::from_env();
-                let profile_key = format!("pdb_profile:{}", usb_root.to_string_lossy());
-                local_conn.execute(
-                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                    params![profile_key, profile.as_str(), now()],
-                )?;
-            }
             for run in &runs {
                 self.record_playlist_export(&local_conn, &usb_root, run)?;
             }

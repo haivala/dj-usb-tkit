@@ -165,6 +165,7 @@ pub(super) fn emit_job_event<R: tauri::Runtime>(
         waveform_peaks_path: None,
         waveform_preview: None,
         duration_ms: None,
+        duration_text: None,
         track_ready: None,
         track_started: None,
         reanalysis: None,

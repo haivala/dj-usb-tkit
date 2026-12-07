@@ -827,6 +827,7 @@ fn read_edb_content(conn: &rusqlite::Connection) -> Option<Vec<(u32, UsbTrack, O
             duration_ms: length_seconds
                 .filter(|v| *v > 0)
                 .map(|v| (v as u64).saturating_mul(1000)),
+            duration_text: None,
             file_size_bytes: file_size.filter(|size| *size > 0),
         };
         let date_created = date_created
