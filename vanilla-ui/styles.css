@@ -1996,6 +1996,16 @@ button.primary-action:hover {
   box-shadow: 0 0 16px var(--accent-glow);
 }
 
+/* A primary action that deletes from the USB (Export with Purge ticked). */
+button.primary-action[data-danger] {
+  background: var(--danger);
+}
+
+button.primary-action[data-danger]:hover {
+  background: color-mix(in srgb, var(--danger) 85%, #000);
+  box-shadow: 0 0 16px var(--danger-glow);
+}
+
 .panel-actions {
   align-items: center;
   gap: 10px;
@@ -3331,20 +3341,40 @@ ul[data-loaded]:empty::before {
   font-size: 13px;
 }
 
-/* Under the box, like a playlist's footer line. */
-.export-playlists-options {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* Under the box, like a playlist's footer line. Order options on the left,
+   Purge on the right: it deletes from the USB, so it stands apart, its label
+   in the danger colour. Narrow, they stack. */
+.export-playlists-options-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 10px 24px;
   margin: 10px 2px 0;
   flex-shrink: 0;
 }
 
-.export-playlists-warning {
-  margin: 6px 2px 0;
-  font-size: 13px;
-  color: var(--diag-warn);
-  flex-shrink: 0;
+.export-playlists-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.export-playlists-purge {
+  justify-self: end;
+  max-width: 460px;
+}
+
+.export-playlists-purge .usb-cfg-toggle-row > span:not(.usb-cfg-toggle-hint) {
+  color: var(--danger);
+}
+
+@media (max-width: 900px) {
+  .export-playlists-options-row {
+    grid-template-columns: 1fr;
+  }
+  .export-playlists-purge {
+    justify-self: start;
+  }
 }
 
 #panel-export-playlists .panel-actions {

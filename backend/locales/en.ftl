@@ -2502,9 +2502,8 @@ ui-export-playlists-force-order = Use the app's playlist order
 ui-export-playlists-force-order-needs-all = Select all playlists to use it
 ui-export-playlists-force-order-hint = The playlists go on top of the USB's list in this order. Without it, playlists already on the USB keep their place and new ones go on top.
 ui-export-playlists-force-track-order = Use the app's track order in playlists already on the USB
-ui-export-playlists-all-warning = Exporting every playlist can take a long time.
 ui-export-playlists-purge = Purge: leave only these playlists on the USB
-ui-export-playlists-purge-hint = Other playlists, play history and tracks nothing chosen uses are deleted. Tracks already on the USB aren't copied again.
+ui-export-playlists-purge-hint = Everything that isn't in these playlists is deleted, play history included, and the USB is rebuilt with just them. Its settings are kept.
 # The confirmation dialog before a purge export (its text: export-purge-confirm).
 ui-export-playlists-purge-confirm-title = Purge the USB?
 ui-export-playlists-purge-confirm = Purge and export
@@ -2517,6 +2516,16 @@ ui-export-playlists-run = { $count ->
 ui-export-playlists-run-usb = { $count ->
     [one] Export { $count } playlist to { $name }
    *[other] Export { $count } playlists to { $name }
+}
+# The export button with Purge ticked. $count: the chosen playlists.
+ui-export-playlists-run-purge = { $count ->
+    [one] Purge and export { $count } playlist
+   *[other] Purge and export { $count } playlists
+}
+# The same with the USB's name. $count: the chosen playlists. $name: the USB's name.
+ui-export-playlists-run-purge-usb = { $count ->
+    [one] Purge and export { $count } playlist to { $name }
+   *[other] Purge and export { $count } playlists to { $name }
 }
 # The status line when the page can't be loaded. $error: why.
 ui-export-playlists-load-failed = Could not load the playlists to export: { $error }

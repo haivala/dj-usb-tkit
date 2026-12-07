@@ -707,7 +707,7 @@ export function updatePlaylistPanelTitle(ctx, playlist) {
   const { el } = ctx;
   if (!playlist) return;
   const parts = [playlist.name];
-  if (playlist.listSummaryText && playlist.listTrackCount > 0) parts.push(`(${playlist.listSummaryText})`);
+  if (playlist.listSummaryText && playlist.listTrackCount > 0) parts.push(`· ${playlist.listSummaryText}`);
   // Backend-derived from where the playlist was imported (see list_playlists).
   if (playlist.importedFrom) parts.push(t("ui-playlist-imported-from", { library: playlist.importedFrom }));
   el.playlistPanelTitle.textContent = parts.join(" ");

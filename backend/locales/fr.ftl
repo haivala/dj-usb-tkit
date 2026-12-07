@@ -1865,9 +1865,8 @@ ui-export-playlists-force-order = Utiliser l'ordre des playlists de l'applicatio
 ui-export-playlists-force-order-needs-all = Sélectionnez toutes les playlists pour l'utiliser
 ui-export-playlists-force-order-hint = Les playlists vont en tête de la liste de la clé USB, dans cet ordre. Sans cette option, les playlists déjà sur la clé gardent leur place et les nouvelles vont en tête.
 ui-export-playlists-force-track-order = Utiliser l'ordre des morceaux de l'application dans les playlists déjà sur la clé
-ui-export-playlists-all-warning = Exporter toutes les playlists peut prendre longtemps.
 ui-export-playlists-purge = Purger : ne garder que ces playlists sur la clé
-ui-export-playlists-purge-hint = Les autres playlists, l'historique et les morceaux qu'aucune playlist choisie n'utilise sont supprimés. Les morceaux déjà sur la clé ne sont pas recopiés.
+ui-export-playlists-purge-hint = Tout ce qui n'est pas dans ces playlists est supprimé, historique compris, et la clé est reconstruite avec elles seules. Ses réglages sont conservés.
 ui-export-playlists-purge-confirm-title = Purger la clé USB ?
 ui-export-playlists-purge-confirm = Purger et exporter
 ui-export-playlists-run = { $count ->
@@ -1877,6 +1876,14 @@ ui-export-playlists-run = { $count ->
 ui-export-playlists-run-usb = { $count ->
     [one] Exporter { $count } playlist vers { $name }
    *[other] Exporter { $count } playlists vers { $name }
+}
+ui-export-playlists-run-purge = { $count ->
+    [one] Purger et exporter { $count } playlist
+   *[other] Purger et exporter { $count } playlists
+}
+ui-export-playlists-run-purge-usb = { $count ->
+    [one] Purger et exporter { $count } playlist vers { $name }
+   *[other] Purger et exporter { $count } playlists vers { $name }
 }
 ui-export-playlists-load-failed = Impossible de charger les playlists à exporter : { $error }
 

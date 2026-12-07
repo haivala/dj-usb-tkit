@@ -152,8 +152,8 @@ export function renderExportPlaylistsPage(ctx) {
   renderExportPlaylistsControls(ctx);
 }
 
-// Everything the selection drives: the count, the ticks, the warning, the
-// size line and the export button.
+// Everything the selection drives: the count, the ticks, the size line and
+// the export button.
 export function renderExportPlaylistsControls(ctx) {
   const { el, state } = ctx;
   const { overview, selected, space } = page(ctx);
@@ -196,15 +196,17 @@ export function renderExportPlaylistsControls(ctx) {
     delete el.exportPlaylistsForceTrackOrderRow.dataset.tooltip;
   }
 
-  el.exportPlaylistsWarning.classList.toggle("hidden", !everything || total < 2);
-
   el.exportPlaylistsSpace.classList.toggle("hidden", !space);
   el.exportPlaylistsSpace.textContent = space?.summaryText || "";
   el.exportPlaylistsSpace.classList.toggle("is-warning", !!space && !space.fits);
 
+  // A purge deletes from the USB: the button says so, in the danger colour.
+  const purge = el.exportPlaylistsPurge.checked;
+  const runKey = purge ? "ui-export-playlists-run-purge" : "ui-export-playlists-run";
   el.exportPlaylistsRunBtn.textContent = overview?.usbName
-    ? tCount("ui-export-playlists-run-usb", count, { name: overview.usbName })
-    : tCount("ui-export-playlists-run", count);
+    ? tCount(`${runKey}-usb`, count, { name: overview.usbName })
+    : tCount(runKey, count);
+  el.exportPlaylistsRunBtn.toggleAttribute("data-danger", purge);
   el.exportPlaylistsRunBtn.disabled = count === 0 || !hasUsb(state) || (!!space && !space.fits);
 }
 

@@ -651,7 +651,7 @@ test("select all loads and adds every matching track across multiple pages, not 
   await page.locator("#navPlaylistList .nav-playlist-item").first().click();
   // The table only renders the rows around the viewport; the title carries
   // the whole playlist's count.
-  await expect(page.locator("#playlistPanelTitle")).toContainText(`(${trackCount} tracks)`, { timeout: 15000 });
+  await expect(page.locator("#playlistPanelTitle")).toContainText(`· ${trackCount} tracks`, { timeout: 15000 });
 });
 
 test("shift-click ticks or unticks every row between it and the last box clicked", async ({ page }) => {

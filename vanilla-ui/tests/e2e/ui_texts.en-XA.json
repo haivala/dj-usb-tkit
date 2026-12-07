@@ -98,7 +98,6 @@
       "other": "[{count} ééṽééñţš ({occurrences} ööççûûŕŕééñçééš)]"
     },
     "ui-event-log-unknown-code": "[ûûñķñööŵñ]",
-    "ui-export-playlists-all-warning": "[ÉÉẋþööŕţîîñĝ ééṽééŕý þļááýļîîšţ çááñ ţááķéé áá ļööñĝ ţîîɱéé.]",
     "ui-export-playlists-col-copy": "[Ţöö çööþý]",
     "ui-export-playlists-col-last-exported": "[Ļáášţ ééẋþööŕţééð]",
     "ui-export-playlists-col-size": "[Šîîžéé]",
@@ -114,10 +113,18 @@
     "ui-export-playlists-purge": "[Þûûŕĝéé: ļééááṽéé ööñļý ţĥééšéé þļááýļîîšţš ööñ ţĥéé ÛÛŠƁ]",
     "ui-export-playlists-purge-confirm": "[Þûûŕĝéé ááñð ééẋþööŕţ]",
     "ui-export-playlists-purge-confirm-title": "[Þûûŕĝéé ţĥéé ÛÛŠƁ?]",
-    "ui-export-playlists-purge-hint": "[ÖÖţĥééŕ þļááýļîîšţš, þļááý ĥîîšţööŕý ááñð ţŕááçķš ñööţĥîîñĝ çĥööšééñ ûûšééš ááŕéé ðééļééţééð. Ţŕááçķš ááļŕééááðý ööñ ţĥéé ÛÛŠƁ ááŕééñ'ţ çööþîîééð ááĝááîîñ.]",
+    "ui-export-playlists-purge-hint": "[ÉÉṽééŕýţĥîîñĝ ţĥááţ îîšñ'ţ îîñ ţĥééšéé þļááýļîîšţš îîš ðééļééţééð, þļááý ĥîîšţööŕý îîñçļûûðééð, ááñð ţĥéé ÛÛŠƁ îîš ŕééƀûûîîļţ ŵîîţĥ ĵûûšţ ţĥééɱ. ÎÎţš šééţţîîñĝš ááŕéé ķééþţ.]",
     "ui-export-playlists-run": {
       "one": "[ÉÉẋþööŕţ {count} þļááýļîîšţ]",
       "other": "[ÉÉẋþööŕţ {count} þļááýļîîšţš]"
+    },
+    "ui-export-playlists-run-purge": {
+      "one": "[Þûûŕĝéé ááñð ééẋþööŕţ {count} þļááýļîîšţ]",
+      "other": "[Þûûŕĝéé ááñð ééẋþööŕţ {count} þļááýļîîšţš]"
+    },
+    "ui-export-playlists-run-purge-usb": {
+      "one": "[Þûûŕĝéé ááñð ééẋþööŕţ {count} þļááýļîîšţ ţöö {name}]",
+      "other": "[Þûûŕĝéé ááñð ééẋþööŕţ {count} þļááýļîîšţš ţöö {name}]"
     },
     "ui-export-playlists-run-usb": {
       "one": "[ÉÉẋþööŕţ {count} þļááýļîîšţ ţöö {name}]",

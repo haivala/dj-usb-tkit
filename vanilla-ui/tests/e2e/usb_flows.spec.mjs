@@ -2596,11 +2596,9 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
 
   const run = page.locator("#exportPlaylistsRunBtn");
   const forceOrder = page.locator("#exportPlaylistsForceOrder");
-  const warning = page.locator("#exportPlaylistsWarning");
   const selectAll = page.locator("#exportPlaylistsSelectAll");
   await expect(selectAll).toBeChecked();
   await expect(page.locator("#exportPlaylistsCount")).toHaveText("3 of 3 selected");
-  await expect(warning).toBeVisible();
   await expect(forceOrder).toBeEnabled();
   await expect(page.locator("#exportPlaylistsForceTrackOrder")).toBeDisabled();
   await expect(page.locator("#exportPlaylistsForceTrackOrderRow")).toHaveAttribute("data-tooltip", "Mirror export always writes the app's track order.");
@@ -2630,13 +2628,12 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   await expect(check("Delta")).not.toBeChecked();
   await expect(page.locator("#exportPlaylistsCount")).toHaveText("3 of 3 selected");
 
-  // Not everything chosen: no long-time warning, no forced playlist order.
+  // Not everything chosen: no forced playlist order.
   await forceOrder.check();
   // A click on the row ticks and unticks it, like its box.
   await rows.filter({ hasText: "Bravo" }).locator(".export-playlists-name").click();
   await expect(check("Bravo")).not.toBeChecked();
   await expect(selectAll).toHaveJSProperty("indeterminate", true);
-  await expect(warning).toBeHidden();
   await expect(forceOrder).toBeDisabled();
   await expect(forceOrder).not.toBeChecked();
   await expect(page.locator("#exportPlaylistsForceOrderHint")).toHaveText("Select all playlists to use it");
@@ -2675,6 +2672,8 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   const purge = page.locator("#exportPlaylistsPurge");
   await expect(purge).not.toBeChecked();
   await purge.check();
+  await expect(run).toHaveText("Purge and export 3 playlists to TEST STICK");
+  await expect(run).toHaveAttribute("data-danger");
   await run.click();
   await expect(page.locator("#confirmTitle")).toHaveText("Purge the USB?");
   await expect(page.locator("#confirmMessage")).toHaveText("mock purge keeps 3");
@@ -2689,4 +2688,6 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
     purge: true,
   });
   await expect(purge).not.toBeChecked();
+  await expect(run).toHaveText("Export 3 playlists to TEST STICK");
+  await expect(run).not.toHaveAttribute("data-danger");
 });
