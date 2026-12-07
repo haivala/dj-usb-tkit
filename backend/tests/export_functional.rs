@@ -9071,7 +9071,7 @@ fn playlist_tree_shape(usb: &Path) -> (Vec<String>, Vec<String>) {
     let mut stmt = conn
         .prepare("SELECT * FROM playlist")
         .expect("prepare rows");
-    let columns: Vec<String> = stmt.column_names().iter().map(|c| c.to_string()).collect();
+    let columns: Vec<String> = stmt.column_names().map(|c| c.to_string()).collect();
     let mut edb: Vec<String> = stmt
         .query_map([], |row| {
             let fields: Vec<String> = columns

@@ -32,8 +32,8 @@ rodio = { version = "0.20", default-features = false }
 # decoded samples depend on the CPU's SIMD path.
 symphonia = { version = "0.6", default-features = false, features = ["all-formats", "all-codecs", "all-meta"] }
 r2d2 = "0.8"
-r2d2_sqlite = "0.25"
-rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+r2d2_sqlite = "0.38"
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl", "fallible_uint"] }
 # The OpenSSL rusqlite's SQLCipher already links: derives the eDB key once per file (src/edb.rs).
 openssl-sys = "0.9"
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
