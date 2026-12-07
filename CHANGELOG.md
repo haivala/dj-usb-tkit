@@ -39,6 +39,10 @@
 
 ## Unreleased
 
+## 0.7.7
+
+**Severity:** feature
+
 - **New feature:** Next to the library's track count, the identical copies of library files in the shown folders are counted with their size ("149 copies (5.2 GB)"). Clicking it lists each copy in the Event Log with the file the library uses, without reading any file again. ([#15](https://github.com/haivala/dj-usb-tkit/issues/15))
 - **Improvement:** The same file in two places is one track that can be found in both. Removing the source folder of a track's file, or deleting or moving the file, keeps the track with its cues, analysis, edits and playlist places when an identical copy is still in the library: the track moves to the copy. A copy changed since it was found is not used.
 - **Improvement:** Removing a source folder, or a scan no longer finding a file, keeps the tracks your rekordbox or Mixxx library holds, with their cues, analysis, edits and playlist places, as an import already did for a file it can't find. The next import updates the same track when the library points at the file again. The question before removing a folder says so.
