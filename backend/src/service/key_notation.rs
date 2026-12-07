@@ -5,9 +5,6 @@
 //! understands; newer players convert it on-device). This module only derives
 //! the label, colour group and sort rank the frontend shows.
 
-use rusqlite::OptionalExtension;
-use rusqlite::params;
-
 use super::SETTING_UI_KEY_NOTATION;
 use crate::error::BackendResult;
 
@@ -155,13 +152,7 @@ pub(crate) fn compare_keys(a: Option<&str>, b: Option<&str>) -> std::cmp::Orderi
 
 /// The user's key notation, read from `app_settings`. Missing → Classic.
 pub(crate) fn key_notation_setting(conn: &rusqlite::Connection) -> BackendResult<KeyNotation> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_settings WHERE key = ?1",
-            params![SETTING_UI_KEY_NOTATION],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let raw: Option<String> = crate::service::app_setting(conn, SETTING_UI_KEY_NOTATION)?;
     Ok(raw
         .map(|value| KeyNotation::from_setting(&value))
         .unwrap_or_default())

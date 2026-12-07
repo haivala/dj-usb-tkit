@@ -3,15 +3,16 @@
 use super::export_helpers::{
     AnalysisBundlePlan, EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData,
     ExportTrackData, FileCloser, PdbPlaylistWrite, PlaylistPlacement, WriteExportPdbResult,
-    analysis_bundle_claimable, canonicalize_track_path_identity, collect_manifest_owned_paths,
-    collect_manifest_referenced_paths, copy_if_different, copy_wav_normalized_if_needed,
-    ensure_analysis_bundle_ppth, export_artwork_for_player, export_owned_files_setting_key,
-    exported_media_target_path, exported_media_target_path_with_ordinal,
-    filter_prunable_stale_paths_for_playlist, is_safe_export_owned_path,
-    normalize_owned_export_path, plan_analysis_bundle_for_track, plan_artwork_for_player,
-    prune_stale_export_owned_files, remove_orphaned_dropped_tracks_from_dbs, stable_u32_hash,
-    to_usb_relative_path, usb_relative_path, verify_edb_content, verify_edb_content_with_conn,
-    verify_pdb_content, write_analysis_bundle, write_edb_playlists_in, write_pdb_playlists_in,
+    analysis_bundle_claimable, analysis_bundle_path_variants, canonicalize_track_path_identity,
+    collect_manifest_owned_paths, collect_manifest_referenced_paths, copy_if_different,
+    copy_wav_normalized_if_needed, ensure_analysis_bundle_ppth, export_artwork_for_player,
+    export_owned_files_setting_key, exported_media_target_path,
+    exported_media_target_path_with_ordinal, filter_prunable_stale_paths_for_playlist,
+    is_safe_export_owned_path, normalize_owned_export_path, plan_analysis_bundle_for_track,
+    plan_artwork_for_player, prune_stale_export_owned_files,
+    remove_orphaned_dropped_tracks_from_dbs, stable_u32_hash, to_usb_relative_path,
+    usb_relative_path, verify_edb_content, verify_edb_content_with_conn, verify_pdb_content,
+    write_analysis_bundle, write_edb_playlists_in, write_pdb_playlists_in,
 };
 use super::export_log::{append_export_log_record, build_export_log_record};
 use super::track_matching::{ContentFingerprint, content_fingerprint_key};
@@ -457,12 +458,7 @@ fn estimate_export_new_bytes(
         if options.include_analysis
             && let Some(bundle) = track.waveform_peaks_path.as_deref()
         {
-            let bundle = Path::new(bundle);
-            for variant in [
-                bundle.with_extension("DAT"),
-                bundle.with_extension("EXT"),
-                bundle.with_extension("2EX"),
-            ] {
+            for variant in analysis_bundle_path_variants(bundle) {
                 if let Ok(m) = std::fs::metadata(&variant) {
                     total = total.saturating_add(m.len());
                 }
@@ -677,12 +673,6 @@ fn format_notice(convert: &[String], refused: &[String]) -> (Option<String>, boo
     )
 }
 
-/// Best-effort free-space preflight. The copy loop writes each track's audio
-/// (and optional artwork/analysis) straight onto the USB filesystem before any
-/// database is written, so a drive that fills mid-loop leaves orphaned partial
-/// media and no updated library. Estimate the new bytes up front and refuse
-/// the export when the drive can't hold them plus headroom. Silently skipped
-/// when the mount's free space can't be read.
 /// How an export places its playlists on the stick.
 #[derive(Debug, Clone, Copy)]
 struct ExportLayout {
@@ -741,6 +731,39 @@ struct TrackPlan {
     new_artwork: bool,
     /// Analysis files among `writes`.
     analysis_files: usize,
+}
+
+/// One of a track's assets (artwork, analysis) as an export plans it.
+#[derive(Default)]
+struct AssetPlan {
+    /// Its USB path, for the databases; `None` when the track goes without.
+    relative: Option<String>,
+    /// "This playlist keeps this asset alive on the USB": true for a freshly
+    /// generated asset AND for one this app placed on a prior export and is
+    /// now reusing. Without it, a reused asset is absent from
+    /// `current_owned` and prune_stale reaps it on the next mirror export
+    /// even though the track is still exported.
+    retain: bool,
+    /// Made by this export. For analysis this drives app-owned identity
+    /// assignment in `resolve_manifest_identity`, so it stays apart from
+    /// `retain`.
+    generated: bool,
+    /// Analysis files among `write`.
+    files: usize,
+    write: Option<StickWrite>,
+}
+
+impl AssetPlan {
+    /// An asset already on the stick, with the write that brings it up to date.
+    fn reused(relative: String, write: Option<StickWrite>) -> Self {
+        Self {
+            relative: Some(relative),
+            retain: true,
+            generated: false,
+            files: 0,
+            write,
+        }
+    }
 }
 
 /// What planning the tracks' writes reads once per export: the stick's
@@ -960,100 +983,25 @@ impl TrackPlanner<'_> {
             }
             other => other,
         };
-        let mut artwork_relative = None;
-        let mut new_artwork = false;
-        // "This playlist keeps this asset alive on the USB" -- true for a
-        // freshly generated asset AND for one this app placed on a prior
-        // export and is now reusing. For analysis this is kept distinct
-        // from `owns_waveform`, which stays "generated on *this* run"
-        // because it drives app-owned identity assignment in
-        // `resolve_manifest_identity` and must not change here. Without
-        // `retain_*`, a reused asset is absent from `current_owned` and
-        // prune_stale reaps it on the next mirror export even though the
-        // track is still exported.
-        let mut retain_artwork = false;
-        if self.options.include_artwork {
-            if let Some(existing_artwork) =
-                existing_usb_relative_if_file(self.usb_root, track.artwork_path.as_deref())
-            {
-                artwork_relative = Some(existing_artwork);
-                retain_artwork = true;
-            } else if let Some((_, _, _, Some(art_path))) = &existing_identity {
-                // Fallback: pick up artwork already indexed on the USB PDB for this
-                // track's row (e.g. a fingerprint-matched track already on this
-                // USB under a foreign naming scheme) before minting a new asset.
-                artwork_relative = Some(art_path.clone());
-                retain_artwork = true;
-            } else if let Some(path) = track.artwork_path.as_deref()
-                && let Some(asset_path) =
-                    plan_artwork_for_player(path, self.usb_root, &track.id, warnings)
-            {
-                writes.push(StickWrite::Artwork {
-                    source: path.to_string(),
-                });
-                new_artwork = true;
-                artwork_relative =
-                    to_usb_relative_path(self.usb_root, &asset_path).or(Some(asset_path));
-                retain_artwork = true;
-            }
-        }
-
-        let mut analysis_relative = None;
-        let mut analysis_files = 0usize;
-        let mut owns_waveform = false;
-        // See `retain_artwork` above: a reused bundle for a still-exported
-        // track must not be pruned even though it wasn't generated now.
-        let mut retain_waveform = false;
-        if self.options.include_analysis {
-            // Reuse an existing USB-side analysis bundle when the source track
-            // already lives on this stick. Otherwise generate a fresh bundle
-            // from local analysis inputs so waveform/beatgrid fixes apply.
-            // A bundle whose PPTH names another track is that track's
-            // (hash-folder collision): not reused, a fresh one is written.
-            let claimable = |p: &String| {
-                analysis_bundle_usable(self.usb_root, p)
-                    && resolve_usb_side_path(self.usb_root, p)
-                        .is_some_and(|dat| analysis_bundle_claimable(&dat, &exported_path))
+        let artwork = if self.options.include_artwork {
+            let indexed = match &existing_identity {
+                Some((_, _, _, art_path)) => art_path.as_deref(),
+                None => None,
             };
-            if let Some(existing_analysis) =
-                existing_usb_relative_if_file(self.usb_root, track.waveform_peaks_path.as_deref())
-                    .filter(claimable)
-            {
-                writes.push(StickWrite::AnalysisPpth {
-                    analysis: existing_analysis.clone(),
-                });
-                analysis_relative = Some(existing_analysis);
-                retain_waveform = true;
-            } else {
-                let exported_key = canonicalize_track_path_identity(&exported_path);
-                if let Some(existing_analysis) = self
-                    .existing_analysis_by_path
-                    .get(&exported_key)
-                    .cloned()
-                    .filter(claimable)
-                {
-                    writes.push(StickWrite::AnalysisPpth {
-                        analysis: existing_analysis.clone(),
-                    });
-                    analysis_relative = Some(existing_analysis);
-                    retain_waveform = true;
-                } else if track.waveform_peaks_path.is_some()
-                    && let Some(plan) = plan_analysis_bundle_for_track(
-                        track,
-                        self.usb_root,
-                        &exported_path,
-                        &mut self.planned_bundles,
-                        warnings,
-                    )
-                {
-                    analysis_relative = Some(plan.relative(self.usb_root));
-                    analysis_files += plan.files();
-                    writes.push(StickWrite::AnalysisBundle(plan));
-                    owns_waveform = true;
-                    retain_waveform = true;
-                }
-            }
-        }
+            self.plan_artwork(track, indexed, warnings)
+        } else {
+            AssetPlan::default()
+        };
+        let analysis = if self.options.include_analysis {
+            self.plan_analysis(track, &exported_path, warnings)
+        } else {
+            AssetPlan::default()
+        };
+        let new_artwork = artwork.write.is_some();
+        let analysis_files = analysis.files;
+        let owns_waveform = analysis.generated;
+        writes.extend(artwork.write);
+        writes.extend(analysis.write);
 
         // Preserve the track's prior USB identity to keep eDB/PDB track
         // identity stable across additive exports.
@@ -1113,10 +1061,10 @@ impl TrackPlanner<'_> {
             recorded_date: track.recorded_date.clone(),
             file_type: track.file_type,
             owns_exported_media,
-            owns_artwork: retain_artwork,
-            owns_waveform: owns_waveform || retain_waveform,
-            artwork_path: artwork_relative,
-            waveform_path: analysis_relative,
+            owns_artwork: artwork.retain,
+            owns_waveform: analysis.retain,
+            artwork_path: artwork.relative,
+            waveform_path: analysis.relative,
             duration_ms: track.duration_ms,
             first_beat_ms: track.first_beat_ms,
             cues: track.cues.clone(),
@@ -1127,6 +1075,93 @@ impl TrackPlanner<'_> {
             new_artwork,
             analysis_files,
         }))
+    }
+
+    /// Where `track`'s artwork comes from: the stick's copy of its own
+    /// artwork, else the artwork the stick's row for it already names
+    /// (`indexed`, e.g. a fingerprint-matched track under a foreign naming
+    /// scheme), else a new file made from its artwork.
+    fn plan_artwork(
+        &self,
+        track: &ExportTrackData,
+        indexed: Option<&str>,
+        warnings: &mut Vec<WarningEntry>,
+    ) -> AssetPlan {
+        if let Some(existing) =
+            existing_usb_relative_if_file(self.usb_root, track.artwork_path.as_deref())
+        {
+            return AssetPlan::reused(existing, None);
+        }
+        if let Some(art_path) = indexed {
+            return AssetPlan::reused(art_path.to_string(), None);
+        }
+        if let Some(path) = track.artwork_path.as_deref()
+            && let Some(asset_path) =
+                plan_artwork_for_player(path, self.usb_root, &track.id, warnings)
+        {
+            return AssetPlan {
+                relative: to_usb_relative_path(self.usb_root, &asset_path).or(Some(asset_path)),
+                retain: true,
+                generated: true,
+                files: 0,
+                write: Some(StickWrite::Artwork {
+                    source: path.to_string(),
+                }),
+            };
+        }
+        AssetPlan::default()
+    }
+
+    /// Where `track`'s analysis bundle comes from: a bundle already on the
+    /// stick (its own, or the one the stick's databases name for
+    /// `exported_path`), else a fresh one from the library's analysis so
+    /// waveform and beat-grid fixes apply. A bundle whose PPTH names another
+    /// track is that track's (hash-folder collision): not reused, a fresh one
+    /// is written.
+    fn plan_analysis(
+        &mut self,
+        track: &ExportTrackData,
+        exported_path: &str,
+        warnings: &mut Vec<WarningEntry>,
+    ) -> AssetPlan {
+        let usb_root = self.usb_root;
+        let claimable = |p: &String| {
+            analysis_bundle_usable(usb_root, p)
+                && resolve_usb_side_path(usb_root, p)
+                    .is_some_and(|dat| analysis_bundle_claimable(&dat, exported_path))
+        };
+        let reused = existing_usb_relative_if_file(usb_root, track.waveform_peaks_path.as_deref())
+            .filter(claimable)
+            .or_else(|| {
+                self.existing_analysis_by_path
+                    .get(&canonicalize_track_path_identity(exported_path))
+                    .cloned()
+                    .filter(claimable)
+            });
+        if let Some(existing) = reused {
+            let write = StickWrite::AnalysisPpth {
+                analysis: existing.clone(),
+            };
+            return AssetPlan::reused(existing, Some(write));
+        }
+        if track.waveform_peaks_path.is_some()
+            && let Some(plan) = plan_analysis_bundle_for_track(
+                track,
+                usb_root,
+                exported_path,
+                &mut self.planned_bundles,
+                warnings,
+            )
+        {
+            return AssetPlan {
+                relative: Some(plan.relative(usb_root)),
+                retain: true,
+                generated: true,
+                files: plan.files(),
+                write: Some(StickWrite::AnalysisBundle(plan)),
+            };
+        }
+        AssetPlan::default()
     }
 }
 
@@ -1410,6 +1445,12 @@ fn merged_export_playlist<'a>(
     })
 }
 
+/// Best-effort free-space preflight. The copy loop writes each track's audio
+/// (and optional artwork/analysis) straight onto the USB filesystem before any
+/// database is written, so a drive that fills mid-loop leaves orphaned partial
+/// media and no updated library. Estimate the new bytes up front and refuse
+/// the export when the drive can't hold them plus headroom. Silently skipped
+/// when the mount's free space can't be read.
 fn ensure_usb_has_space_for_export(
     usb_root: &Path,
     media_root: &Path,
@@ -1483,8 +1524,7 @@ fn has_analysis_bundle(usb_root: &Path, track: &ExportTrackData) -> bool {
     track
         .waveform_peaks_path
         .as_deref()
-        .map(|path| analysis_bundle_usable(usb_root, path))
-        .unwrap_or(false)
+        .is_some_and(|path| analysis_bundle_usable(usb_root, path))
 }
 
 fn has_required_analysis(usb_root: &Path, track: &ExportTrackData) -> bool {
@@ -1533,17 +1573,17 @@ fn ensure_playlist_tracks_analysis_ready(
     ))
 }
 
-/// Same normalization the frontend used to do client-side (trim + lowercase)
-/// before this comparison moved to the backend -- kept distinct from
-/// `crate::service::usb::text::canonicalize_playlist_name` (alnum-only, used for matching a
-/// local playlist to its possibly-mangled eDB row), since that's a stricter
-/// match than "is this the playlist a user would call the same name".
 /// contentLink low 16 bits encode a format/version identifier that the DJ software
 /// checks when deciding whether analysis is "new generation".
 /// Reference fixtures use 0x000C0700 as baseline for newly exported
 /// content, then bump by +0x10000 on re-export (handled elsewhere).
 pub(crate) const APP_CONTENT_LINK_ID: i64 = 0x000C_0700;
 
+/// A playlist name as the export status compares it (trim + lowercase): kept
+/// distinct from `crate::service::usb::text::canonicalize_playlist_name`
+/// (alnum-only, used for matching a local playlist to its possibly-mangled eDB
+/// row), since that's a stricter match than "is this the playlist a user would
+/// call the same name".
 pub(crate) fn normalize_playlist_name_for_compare(value: &str) -> String {
     value.trim().to_lowercase()
 }
@@ -1554,15 +1594,8 @@ pub(crate) fn normalize_playlist_name_for_compare(value: &str) -> String {
 /// same flag) *and* a same-named playlist already exists on the USB, since an
 /// additive export never rewrites the order of entries already on the
 /// device. Kept as one function -- alongside `mirror_playlist_entries` --
-/// so the two can't silently drift apart.
-///
-/// The frontend mirrors this expression in
-/// `vanilla-ui/components/shared/export_reorder_lock.mjs`
-/// (`playlistLocksReorderOnExport`) so it can re-derive the lock immediately
-/// when the user toggles the export mode, without a USB rescan. That copy is
-/// optimistic between scans; this backend result is authoritative -- recomputed
-/// on every `fetch_usb_playlists` / `run_usb_diagnostics`, and the export itself
-/// enforces the same `prune_stale` flag via `mirror_playlist_entries` below.
+/// so the two can't silently drift apart. The frontend only renders the
+/// result (`PlaylistUsbExportStatus::locks_reorder`).
 pub(crate) fn playlist_locks_reorder_on_export(
     prune_stale: bool,
     same_name_exists_on_usb: bool,
@@ -1760,6 +1793,15 @@ pub(crate) fn compute_playlist_usb_export_status(
         .collect()
 }
 
+/// The Export playlists page's word for a playlist's status.
+fn batch_export_status_text(status: BatchExportStatus) -> Text {
+    match status {
+        BatchExportStatus::New => tr::batch_export_status_new(),
+        BatchExportStatus::OnStick => tr::batch_export_status_on_stick(),
+        BatchExportStatus::OnStickChanged => tr::batch_export_status_changed(),
+    }
+}
+
 /// A folder's status from its playlists' (at any depth): none on the stick,
 /// all of them (up to date or some changed), or some.
 fn batch_export_folder_status(
@@ -1781,6 +1823,36 @@ fn batch_export_folder_status(
     }
 }
 
+/// The Export playlists page's line about a playlist's last export: when,
+/// and to which drive (its name then, else its folder's).
+fn batch_export_last_exported_text(playlist: &Playlist) -> String {
+    match playlist
+        .last_exported_at
+        .as_deref()
+        .filter(|at| !at.trim().is_empty())
+    {
+        None => tr::batch_export_never(),
+        Some(at) => {
+            let date = crate::utils::local_date_time(at);
+            let drive = playlist
+                .last_exported_usb_name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .or_else(|| {
+                    playlist
+                        .last_exported_usb_root
+                        .as_deref()
+                        .and_then(usb_drive_label)
+                });
+            match drive {
+                Some(drive) => tr::batch_export_last_exported(date, drive),
+                None => tr::batch_export_last_exported_no_drive(date),
+            }
+        }
+    }
+    .render()
+}
+
 /// The status of each folder row of the Export playlists page's `tree`.
 fn batch_export_folder_rows(
     tree: &[crate::models::PlaylistListRow],
@@ -1800,9 +1872,13 @@ fn batch_export_folder_rows(
                 .collect();
             let status = batch_export_folder_status(statuses.iter().copied());
             let status_text = match status {
-                BatchExportFolderStatus::New => tr::batch_export_status_new(),
-                BatchExportFolderStatus::OnStick => tr::batch_export_status_on_stick(),
-                BatchExportFolderStatus::OnStickChanged => tr::batch_export_status_changed(),
+                BatchExportFolderStatus::New => batch_export_status_text(BatchExportStatus::New),
+                BatchExportFolderStatus::OnStick => {
+                    batch_export_status_text(BatchExportStatus::OnStick)
+                }
+                BatchExportFolderStatus::OnStickChanged => {
+                    batch_export_status_text(BatchExportStatus::OnStickChanged)
+                }
                 BatchExportFolderStatus::Partly => tr::batch_export_folder_status_partly(
                     statuses
                         .iter()
@@ -1913,32 +1989,7 @@ impl BackendService {
                 .filter_map(|t| t.file_size_bytes)
                 .map(|bytes| u64::try_from(bytes).unwrap_or(0))
                 .sum::<u64>();
-            // When, and to which drive: its name then, else its folder's.
-            let last_exported_text = match playlist
-                .last_exported_at
-                .as_deref()
-                .filter(|at| !at.trim().is_empty())
-            {
-                None => tr::batch_export_never(),
-                Some(at) => {
-                    let date = crate::utils::local_date_time(at);
-                    let drive = playlist
-                        .last_exported_usb_name
-                        .clone()
-                        .filter(|name| !name.trim().is_empty())
-                        .or_else(|| {
-                            playlist
-                                .last_exported_usb_root
-                                .as_deref()
-                                .and_then(usb_drive_label)
-                        });
-                    match drive {
-                        Some(drive) => tr::batch_export_last_exported(date, drive),
-                        None => tr::batch_export_last_exported_no_drive(date),
-                    }
-                }
-            }
-            .render();
+            let last_exported_text = batch_export_last_exported_text(playlist);
             let on_stick =
                 usb_playlist_names.contains(&playlist.name, playlist.folder_path.as_deref());
             let status = if !on_stick {
@@ -1950,39 +2001,9 @@ impl BackendService {
             } else {
                 BatchExportStatus::OnStickChanged
             };
-            let status_text = match status {
-                BatchExportStatus::New => tr::batch_export_status_new(),
-                BatchExportStatus::OnStick => tr::batch_export_status_on_stick(),
-                BatchExportStatus::OnStickChanged => tr::batch_export_status_changed(),
-            }
-            .render();
-            let mut needs_analysis = false;
-            let disabled_reason = if data.tracks.is_empty() {
-                Some(tr::batch_export_reason_empty())
-            } else {
-                split_off_unplayable_tracks(&mut data, &formats);
-                if data.tracks.is_empty() {
-                    Some(tr::batch_export_reason_none_playable())
-                } else if !super::export_blocking_missing_source_roots(
-                    &conn,
-                    data.tracks.iter().map(|track| track.file_path.as_str()),
-                )?
-                .is_empty()
-                {
-                    Some(tr::batch_export_reason_source_missing())
-                } else if ensure_playlist_tracks_analysis_ready(usb_root, &data).is_err() {
-                    needs_analysis = true;
-                    Some(tr::batch_export_reason_not_analyzed())
-                } else if plan_export_files(&conn, &data.tracks, &formats, SourceFacts::Recorded)?
-                    .iter()
-                    .any(|file| matches!(file, ExportFile::Refused(_)))
-                {
-                    Some(tr::batch_export_reason_formats())
-                } else {
-                    None
-                }
-            }
-            .map(|text| text.render());
+            let status_text = batch_export_status_text(status).render();
+            let (disabled_reason, needs_analysis) =
+                Self::batch_export_disabled_reason(&conn, usb_root, &mut data, &formats)?;
             // What exporting it alone would copy: its playable tracks the
             // stick lacks.
             let copy = estimate_playlist_copy(usb_root, &data, &on_usb);
@@ -2011,6 +2032,39 @@ impl BackendService {
             });
         }
         Ok(rows)
+    }
+
+    /// Why the Export playlists page can't export `data` (`None` when it
+    /// can), and whether the reason is missing analysis. Takes the tracks
+    /// players don't play out of `data`, as the export would.
+    fn batch_export_disabled_reason(
+        conn: &rusqlite::Connection,
+        usb_root: &Path,
+        data: &mut ExportPlaylistData,
+        formats: &super::usb::identity::UsbAudioFormats,
+    ) -> BackendResult<(Option<String>, bool)> {
+        let reason = |text: Text, needs_analysis| Ok((Some(text.render()), needs_analysis));
+        if data.tracks.is_empty() {
+            return reason(tr::batch_export_reason_empty(), false);
+        }
+        split_off_unplayable_tracks(data, formats);
+        if data.tracks.is_empty() {
+            return reason(tr::batch_export_reason_none_playable(), false);
+        }
+        let paths = data.tracks.iter().map(|track| track.file_path.as_str());
+        if !super::export_blocking_missing_source_roots(conn, paths)?.is_empty() {
+            return reason(tr::batch_export_reason_source_missing(), false);
+        }
+        if ensure_playlist_tracks_analysis_ready(usb_root, data).is_err() {
+            return reason(tr::batch_export_reason_not_analyzed(), true);
+        }
+        if plan_export_files(conn, &data.tracks, formats, SourceFacts::Recorded)?
+            .iter()
+            .any(|file| matches!(file, ExportFile::Refused(_)))
+        {
+            return reason(tr::batch_export_reason_formats(), false);
+        }
+        Ok((None, false))
     }
 
     /// The playlist heading's export estimate (see `estimate_playlist_copy`)
@@ -2188,7 +2242,6 @@ impl BackendService {
         )
         .render();
         Ok(ExportToUsbData {
-            job_id: String::new(),
             playlist_id: exported.playlist_id,
             playlist_name: exported.playlist_name,
             usb_root: usb_root.to_string_lossy().to_string(),
@@ -3219,13 +3272,7 @@ impl BackendService {
         key: &str,
         seed_suffix: &str,
     ) -> BackendResult<i64> {
-        let existing = conn
-            .query_row(
-                "SELECT value FROM app_settings WHERE key = ?1",
-                params![key],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
+        let existing = crate::service::app_setting(conn, key)?;
         if let Some(existing) = existing
             && let Ok(parsed) = existing.parse::<i64>()
             && parsed > 0
@@ -3243,17 +3290,7 @@ impl BackendService {
         if value <= 0 {
             value = 1;
         }
-        let now_ts = now();
-        conn.execute(
-            r#"
-        INSERT INTO app_settings (key, value, updated_at)
-        VALUES (?1, ?2, ?3)
-        ON CONFLICT(key) DO UPDATE SET
-            value = excluded.value,
-            updated_at = excluded.updated_at
-        "#,
-            params![key, value.to_string(), now_ts],
-        )?;
+        crate::service::save_app_setting(conn, key, value.to_string())?;
         Ok(value)
     }
 
@@ -3308,13 +3345,7 @@ impl BackendService {
 
     fn load_export_owned_files(&self, key: &str) -> BackendResult<HashSet<String>> {
         let conn = self.db.connect()?;
-        let raw = conn
-            .query_row(
-                "SELECT value FROM app_settings WHERE key = ?1",
-                params![key],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
+        let raw = crate::service::app_setting(&conn, key)?;
         let Some(raw) = raw else {
             return Ok(HashSet::new());
         };
@@ -3332,17 +3363,7 @@ impl BackendService {
         let encoded = serde_json::to_string(&ordered).map_err(|err| {
             BackendError::Internal(format!("serialize export-owned files: {err}"))
         })?;
-        let now = now();
-        conn.execute(
-            r#"
-            INSERT INTO app_settings (key, value, updated_at)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(key) DO UPDATE SET
-                value = excluded.value,
-                updated_at = excluded.updated_at
-            "#,
-            params![key, encoded, now],
-        )?;
+        crate::service::save_app_setting(&conn, key, encoded)?;
         Ok(())
     }
 }

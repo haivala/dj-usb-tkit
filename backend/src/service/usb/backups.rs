@@ -25,7 +25,7 @@ use crate::models::{
 use crate::service::{
     BackendService, DEFAULT_BACKUP_RETENTION_COUNT, SETTING_UI_BACKUP_RETENTION_COUNT,
 };
-use rusqlite::{OptionalExtension, params};
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -245,17 +245,12 @@ fn reconcile_backups(usb_root: &Path, retention_count: u32, protect_timestamp: O
 }
 
 fn read_backup_retention_count(conn: &rusqlite::Connection) -> u32 {
-    conn.query_row(
-        "SELECT value FROM app_settings WHERE key = ?1",
-        params![SETTING_UI_BACKUP_RETENTION_COUNT],
-        |row| row.get::<_, String>(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
-    .and_then(|v| v.trim().parse::<u32>().ok())
-    .filter(|n| *n >= 1)
-    .unwrap_or(DEFAULT_BACKUP_RETENTION_COUNT)
+    crate::service::app_setting(conn, SETTING_UI_BACKUP_RETENTION_COUNT)
+        .ok()
+        .flatten()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(DEFAULT_BACKUP_RETENTION_COUNT)
 }
 
 /// PDB and eDB are always backed up together under one shared timestamp (see

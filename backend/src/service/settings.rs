@@ -13,14 +13,7 @@ impl BackendService {
         let mut values = std::collections::HashMap::<String, String>::new();
         let keys = frontend_ui_setting_keys();
         for key in keys {
-            if let Some(value) = conn
-                .query_row(
-                    "SELECT value FROM app_settings WHERE key = ?1",
-                    params![key],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-            {
+            if let Some(value) = crate::service::app_setting(&conn, key)? {
                 values.insert(key.to_string(), value);
             }
         }
@@ -73,14 +66,7 @@ impl BackendService {
                     "frontend setting value too large".to_string(),
                 ));
             }
-            conn.execute(
-                r#"
-                INSERT INTO app_settings (key, value, updated_at)
-                VALUES (?1, ?2, ?3)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-                "#,
-                params![key, value, now()],
-            )?;
+            crate::service::save_app_setting(&conn, key, value)?;
         } else {
             conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
         }
@@ -92,14 +78,7 @@ impl BackendService {
     /// copies the saved settings at startup, and a missing one would leave its old copy.
     pub(super) fn save_usb_root_setting(&self, root: Option<&str>) -> BackendResult<()> {
         let conn = self.db.connect()?;
-        conn.execute(
-            r#"
-            INSERT INTO app_settings (key, value, updated_at)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-            "#,
-            params![SETTING_UI_USB_ROOT, root.unwrap_or_default(), now()],
-        )?;
+        crate::service::save_app_setting(&conn, SETTING_UI_USB_ROOT, root.unwrap_or_default())?;
         Ok(())
     }
 
@@ -144,17 +123,10 @@ impl BackendService {
         }
 
         let conn = self.db.connect()?;
-        conn.execute(
-            r#"
-            INSERT INTO app_settings (key, value, updated_at)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-            "#,
-            params![
-                SETTING_UI_EXPORT_PRUNE_STALE,
-                if req.prune_stale { "1" } else { "0" },
-                now()
-            ],
+        crate::service::save_app_setting(
+            &conn,
+            SETTING_UI_EXPORT_PRUNE_STALE,
+            if req.prune_stale { "1" } else { "0" },
         )?;
 
         let status_text = match open.filter(|_| locked) {
@@ -194,14 +166,7 @@ impl BackendService {
             ));
         }
         let conn = self.db.connect()?;
-        conn.execute(
-            r#"
-            INSERT INTO app_settings (key, value, updated_at)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-            "#,
-            params![SETTING_UI_LANGUAGE, language, now()],
-        )?;
+        crate::service::save_app_setting(&conn, SETTING_UI_LANGUAGE, language)?;
         crate::i18n::set_language(language).map_err(BackendError::Internal)?;
         // The USB caches hold warnings rendered in the old language.
         self.invalidate_usb_parse_cache();
@@ -218,13 +183,7 @@ impl BackendService {
     /// English, with a warning.
     pub fn apply_saved_language(&self) -> BackendResult<()> {
         let conn = self.db.connect()?;
-        let saved: Option<String> = conn
-            .query_row(
-                "SELECT value FROM app_settings WHERE key = ?1",
-                params![SETTING_UI_LANGUAGE],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let saved: Option<String> = crate::service::app_setting(&conn, SETTING_UI_LANGUAGE)?;
         let Some(language) = saved.filter(|value| !value.trim().is_empty()) else {
             if let Some(language) = crate::i18n::system_language() {
                 crate::i18n::set_language(language).map_err(BackendError::Internal)?;
@@ -272,6 +231,31 @@ pub(super) fn frontend_ui_setting_keys() -> &'static [&'static str] {
 /// explicit "this is my library folder" assertion from the user outranks
 /// stale USB-device history for that same path (see
 /// `crate::service::usb::identity::all_usb_device_root_paths`).
+/// The value saved under `key` in `app_settings`, if any.
+pub(crate) fn app_setting(conn: &rusqlite::Connection, key: &str) -> BackendResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Saves `value` under `key` in `app_settings`.
+pub(crate) fn save_app_setting(
+    conn: &rusqlite::Connection,
+    key: &str,
+    value: impl rusqlite::ToSql,
+) -> BackendResult<()> {
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        params![key, value, now()],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn configured_source_roots(conn: &rusqlite::Connection) -> BackendResult<Vec<String>> {
     Ok(LibrarySources::load(conn)?.roots)
 }
@@ -281,13 +265,7 @@ pub(crate) fn configured_source_roots(conn: &rusqlite::Connection) -> BackendRes
 /// `localStorage` under `SETTING_UI_EXPORT_PRUNE_STALE`). Defaults to `true`
 /// (mirror/prune-stale) when unset, matching the frontend's own default.
 pub(crate) fn export_prune_stale_setting(conn: &rusqlite::Connection) -> BackendResult<bool> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_settings WHERE key = ?1",
-            params![SETTING_UI_EXPORT_PRUNE_STALE],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let raw: Option<String> = crate::service::app_setting(conn, SETTING_UI_EXPORT_PRUNE_STALE)?;
     Ok(raw.map(|value| value == "1").unwrap_or(true))
 }
 

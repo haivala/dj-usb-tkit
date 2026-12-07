@@ -2,9 +2,7 @@
 //! layout. One layout covers every track list (library, playlist, USB playlist, USB
 //! history). The frontend draws the columns; what a layout may hold is decided here.
 
-use rusqlite::{OptionalExtension, params};
-
-use super::{BackendService, SETTING_UI_TRACK_COLUMNS, now};
+use super::{BackendService, SETTING_UI_TRACK_COLUMNS};
 use crate::error::BackendResult;
 use crate::models::{
     GetTrackColumnsData, SetTrackColumnsData, SetTrackColumnsRequest, TrackColumnInfo,
@@ -176,13 +174,7 @@ pub(crate) fn normalize(layout: &TrackColumnLayout) -> TrackColumnLayout {
 pub(crate) fn track_columns_setting(
     conn: &rusqlite::Connection,
 ) -> BackendResult<TrackColumnLayout> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_settings WHERE key = ?1",
-            params![SETTING_UI_TRACK_COLUMNS],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let raw: Option<String> = crate::service::app_setting(conn, SETTING_UI_TRACK_COLUMNS)?;
     let saved = raw.and_then(
         |raw| match serde_json::from_str::<TrackColumnLayout>(&raw) {
             Ok(layout) => Some(layout),
@@ -221,14 +213,8 @@ impl BackendService {
         let layout = normalize(&req.layout);
         let value = serde_json::to_string(&layout)
             .map_err(|err| crate::error::BackendError::Internal(err.to_string()))?;
-        self.db.connect()?.execute(
-            r#"
-            INSERT INTO app_settings (key, value, updated_at)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-            "#,
-            params![SETTING_UI_TRACK_COLUMNS, value, now()],
-        )?;
+        let conn = self.db.connect()?;
+        crate::service::save_app_setting(&conn, SETTING_UI_TRACK_COLUMNS, value)?;
         Ok(SetTrackColumnsData { layout })
     }
 }

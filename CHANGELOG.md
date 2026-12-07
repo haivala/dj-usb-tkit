@@ -42,9 +42,10 @@
 - **Improvement:** On the Export playlists page, Purge stands apart from the other options with its label in red, and while it's ticked the export button reads "Purge and export" in red. The note that exporting every playlist takes long is gone.
 - **Improvement:** With the Event Log open, its header button takes you back to the page you opened the log from.
 - **Improvement:** Settings is easier to scan: each section is its own card, language and key notation come first under General, the colour settings are part of Theme, the controls line up in one column, and corners, key notation and the BPM and key engines are buttons like the theme instead of dropdowns. Dropdowns everywhere look like the buttons next to them.
+- **Improvement:** Every setting the app keeps (language, key notation, track columns, source folders, transcode folder, export mode, backup count and the rest) is read and saved the same way.
 - **Fix:** When saving a USB track's cues or beat grid fails, the message starts with "Could not save cues:" as it does for a library track, instead of showing only the bare error.
 - **Fix:** When removing a USB playlist fails, the message starts with "Remove USB playlist failed:" instead of showing only the bare error.
-- **Chore:** Code cleanup before 1.0.0: functions, texts, exports and developer switches (an export dry run, two debug environment variables) nothing used are removed, and tests go through the same export, USB save, check, repair, history, playlist-removal and playlist-order calls the app makes.
+- **Chore:** Code cleanup before 1.0.0: functions, texts, exports and developer switches (an export dry run, two debug environment variables) nothing used are removed, tests go through the same export, USB save, check, repair, history, playlist-removal and playlist-order calls the app makes, and the export reads as its three steps (plan, copy and write, mirror removal).
 
 ## 0.7.7
 

@@ -899,15 +899,7 @@ pub(crate) struct LibrarySources {
 impl LibrarySources {
     /// Tolerates missing keys (fresh install) and malformed values.
     pub(crate) fn load(conn: &rusqlite::Connection) -> BackendResult<Self> {
-        let read = |key: &str| -> BackendResult<Option<String>> {
-            Ok(conn
-                .query_row(
-                    "SELECT value FROM app_settings WHERE key = ?1",
-                    params![key],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?)
-        };
+        let read = |key: &str| crate::service::app_setting(conn, key);
         let roots = read(SETTING_UI_SOURCE_ROOTS)?
             .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
             .map(sanitize_source_roots)
@@ -956,14 +948,7 @@ impl LibrarySources {
                 flag(self.ever_configured()),
             ),
         ] {
-            conn.execute(
-                r#"
-                INSERT INTO app_settings (key, value, updated_at)
-                VALUES (?1, ?2, ?3)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-                "#,
-                params![key, value, now()],
-            )?;
+            crate::service::save_app_setting(conn, key, value)?;
         }
         Ok(())
     }

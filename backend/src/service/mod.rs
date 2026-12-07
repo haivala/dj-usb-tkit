@@ -31,13 +31,13 @@ pub mod update_check;
 pub mod usb;
 mod wine_paths;
 
+#[cfg(test)]
+mod anomaly_stick_tests;
 mod library;
 mod playback;
 mod playlist_tree;
 mod playlists;
 mod rekordbox_resources;
-#[cfg(test)]
-mod anomaly_stick_tests;
 mod settings;
 mod shared_builds;
 mod source_roots;
@@ -423,14 +423,7 @@ impl BackendService {
                 }
             };
 
-        if let Some(root_value) = conn
-            .query_row(
-                "SELECT value FROM app_settings WHERE key = ?1",
-                params![SETTING_UI_USB_ROOT],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        {
+        if let Some(root_value) = crate::service::app_setting(&conn, SETTING_UI_USB_ROOT)? {
             push_root(&root_value, &mut roots, &mut seen);
         }
 
@@ -439,14 +432,7 @@ impl BackendService {
         // migration is now the only remaining reader anywhere in the
         // codebase -- the setting is no longer part of
         // frontend_ui_setting_keys(), so nothing else needs its name.
-        if let Some(recent_value) = conn
-            .query_row(
-                "SELECT value FROM app_settings WHERE key = ?1",
-                params!["ui_usb_recent_roots_v1"],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        {
+        if let Some(recent_value) = crate::service::app_setting(&conn, "ui_usb_recent_roots_v1")? {
             // Malformed JSON is tolerated -- skip this contribution, don't fail startup.
             if let Ok(entries) = serde_json::from_str::<Vec<String>>(&recent_value) {
                 for entry in entries {

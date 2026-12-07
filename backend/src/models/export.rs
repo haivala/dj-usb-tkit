@@ -73,7 +73,6 @@ pub struct PlaylistTrackSort {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportToUsbData {
-    pub job_id: String,
     pub playlist_id: String,
     pub playlist_name: String,
     pub usb_root: String,

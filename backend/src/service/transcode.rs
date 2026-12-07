@@ -164,13 +164,7 @@ impl BackendService {
     /// Where new transcodes go: the chosen folder, or `transcodes` inside
     /// the app data.
     fn transcode_dir(&self, conn: &rusqlite::Connection) -> BackendResult<(PathBuf, bool)> {
-        let chosen: Option<String> = conn
-            .query_row(
-                "SELECT value FROM app_settings WHERE key = ?1",
-                params![SETTING_TRANSCODE_DIR],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let chosen: Option<String> = crate::service::app_setting(conn, SETTING_TRANSCODE_DIR)?;
         Ok(
             match chosen
                 .map(|v| v.trim().to_string())
@@ -235,12 +229,7 @@ impl BackendService {
                         tr::transcode_error_folder_in_source(),
                     ));
                 }
-                conn.execute(
-                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, ?3)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-                       updated_at = excluded.updated_at",
-                    params![SETTING_TRANSCODE_DIR, path, now()],
-                )?;
+                crate::service::save_app_setting(&conn, SETTING_TRANSCODE_DIR, path)?;
             }
             None => {
                 conn.execute(
