@@ -512,13 +512,9 @@ export async function resolveImportConflicts(ctx, conflictsList) {
 // (job_manager.mjs) drive the rows, the progress bar and the final message.
 export async function analyzeTrackIds(ctx, trackIds, options = {}) {
   const { state, emitStatus } = ctx;
-  if (state.analysisEnginePersistPromise) {
-    try {
-      await state.analysisEnginePersistPromise;
-    } catch {
-      // If persistence fails, proceed with current backend setting.
-    }
-  }
+  // The backend analyzes with the saved settings: let a change being saved
+  // land first. A failed save leaves the previous setting in use.
+  await state.analysisSettingsPersistPromise;
   const ids = Array.isArray(trackIds) ? trackIds.filter(Boolean) : [];
   // With `playlistIds` / `scopeToLibraryFilter` the backend picks the tracks that
   // still need analysis (over the whole playlists / library filter, not just the
@@ -530,10 +526,6 @@ export async function analyzeTrackIds(ctx, trackIds, options = {}) {
     trackIds: ids,
     playlistIds,
     scopeToLibraryFilter: !!options.scopeToLibraryFilter,
-    // Backend parses + validates the range string (service::analysis).
-    bpmRange: String(state.analysisBpmRange || ""),
-    bpmEngine: state.bpmEngine,
-    keyEngine: state.keyEngine,
     query: state.libraryQuery,
     reanalyze: !!options.reanalyze
   });
@@ -766,8 +758,8 @@ export function patchLibraryRowCells(ctx, row, track) {
 export const DEFAULT_ANALYSIS_BPM_RANGE = "70-180";
 
 // Format guard for the persisted analysis-BPM-range setting (a corrupt
-// localStorage value shouldn't reach the dropdown). The range string is sent
-// as-is to `analyze_new_tracks`, which parses and validates it backend-side
+// localStorage value shouldn't reach the dropdown). Analysis reads the saved
+// setting and validates it backend-side
 // (service::analysis::resolve_analysis_bpm_range); the dropdown's `<option>`
 // list in index.html is the source of truth for the offered presets.
 export function normalizeAnalysisBpmRange(range) {

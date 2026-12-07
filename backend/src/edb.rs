@@ -1573,167 +1573,118 @@ pub(crate) fn nonzero_id(id: Option<u32>) -> Option<i64> {
     id.filter(|&id| id != 0).map(i64::from)
 }
 
+/// Sets `column` of a `content` row being written, when the eDB's table has
+/// it: `value` runs only then, so a lookup that inserts (an artist, a genre)
+/// happens only for a column that is there.
+fn set_column(
+    values: &mut HashMap<String, Value>,
+    column: &str,
+    value: impl FnOnce() -> BackendResult<Value>,
+) -> BackendResult<()> {
+    if let Some(slot) = values.get_mut(column) {
+        *slot = value()?;
+    }
+    Ok(())
+}
+
+fn integer_or_null(value: Option<i64>) -> Value {
+    value.map_or(Value::Null, Value::Integer)
+}
+
+fn text_or_null(value: Option<String>) -> Value {
+    value.map_or(Value::Null, Value::Text)
+}
+
 pub fn populate_content_values_map(
     conn: &rusqlite::Connection,
     values: &mut HashMap<String, Value>,
     track: &ExportManifestTrack,
     export_date_added: Option<&str>,
 ) -> BackendResult<()> {
-    if values.contains_key("title") {
-        values.insert(
-            "title".to_string(),
-            Value::Text(sanitized_metadata_text(&track.title)),
-        );
-    }
-    if values.contains_key("path") {
-        values.insert("path".to_string(), Value::Text(track.exported_path.clone()));
-    }
-    if values.contains_key("analysisDataFilePath") {
-        if let Some(path) = track.waveform_path.as_ref() {
-            values.insert(
-                "analysisDataFilePath".to_string(),
-                Value::Text(path.clone()),
-            );
-        } else {
-            values.insert("analysisDataFilePath".to_string(), Value::Null);
-        }
-    }
-    if values.contains_key("bpmx100") {
-        let bpmx100 = track.bpm.map(|v| (v * 100.0).round() as i64).unwrap_or(0);
-        values.insert("bpmx100".to_string(), Value::Integer(bpmx100));
-    }
-    if values.contains_key("length") {
-        let length = track.duration_ms.map(duration_ms_to_seconds).unwrap_or(0);
-        values.insert("length".to_string(), Value::Integer(length));
-    }
-    if values.contains_key("artist_id_artist") {
-        let artist_id = find_or_insert_artist(conn, &track.artist)?;
-        values.insert(
-            "artist_id_artist".to_string(),
-            artist_id.map(Value::Integer).unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("album_id") {
-        let album_id = find_or_insert_album(conn, track.album.as_deref(), Some(&track.artist))?;
-        values.insert(
-            "album_id".to_string(),
-            album_id.map(Value::Integer).unwrap_or(Value::Null),
-        );
-    }
+    let text = |value: Option<&str>| {
+        Ok(Value::Text(
+            sanitized_optional_metadata_text(value).unwrap_or_default(),
+        ))
+    };
+    set_column(values, "title", || {
+        Ok(Value::Text(sanitized_metadata_text(&track.title)))
+    })?;
+    set_column(values, "path", || {
+        Ok(Value::Text(track.exported_path.clone()))
+    })?;
+    set_column(values, "analysisDataFilePath", || {
+        Ok(text_or_null(track.waveform_path.clone()))
+    })?;
+    set_column(values, "bpmx100", || {
+        Ok(Value::Integer(
+            track.bpm.map(|v| (v * 100.0).round() as i64).unwrap_or(0),
+        ))
+    })?;
+    set_column(values, "length", || {
+        Ok(Value::Integer(
+            track.duration_ms.map(duration_ms_to_seconds).unwrap_or(0),
+        ))
+    })?;
+    set_column(values, "artist_id_artist", || {
+        Ok(integer_or_null(find_or_insert_artist(conn, &track.artist)?))
+    })?;
+    set_column(values, "album_id", || {
+        Ok(integer_or_null(find_or_insert_album(
+            conn,
+            track.album.as_deref(),
+            Some(&track.artist),
+        )?))
+    })?;
     if values.contains_key("image_id") || values.contains_key("imageFilePath_id") {
+        // One lookup for both columns.
         let image_value = match track.artwork_path.as_deref() {
             Some(artwork_path) if !artwork_path.trim().is_empty() => {
-                find_or_insert_image(conn, artwork_path)?
-                    .map(Value::Integer)
-                    .unwrap_or(Value::Null)
+                integer_or_null(find_or_insert_image(conn, artwork_path)?)
             }
             _ => Value::Null,
         };
-        if values.contains_key("image_id") {
-            values.insert("image_id".to_string(), image_value.clone());
-        }
-        if values.contains_key("imageFilePath_id") {
-            values.insert("imageFilePath_id".to_string(), image_value);
-        }
+        set_column(values, "image_id", || Ok(image_value.clone()))?;
+        set_column(values, "imageFilePath_id", || Ok(image_value))?;
     }
-    if values.contains_key("key_id") {
-        if let Some(key_id) = find_key_id_by_name(conn, track.key.as_deref())? {
-            values.insert("key_id".to_string(), Value::Integer(key_id));
-        } else {
-            values.insert("key_id".to_string(), Value::Null);
-        }
-    }
-    if values.contains_key("fileName") {
-        values.insert(
-            "fileName".to_string(),
-            Value::Text(content_file_name(&track.exported_path)),
-        );
-    }
-    if values.contains_key("fileSize") {
-        values.insert(
-            "fileSize".to_string(),
-            track
-                .file_size_bytes
-                .map(Value::Integer)
-                .unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("fileType") {
-        values.insert(
-            "fileType".to_string(),
-            track.file_type.map(Value::Integer).unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("trackNo") {
-        values.insert(
-            "trackNo".to_string(),
-            track
-                .track_number
-                .map(|v| Value::Integer(v as i64))
-                .unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("discNo") {
-        values.insert(
-            "discNo".to_string(),
-            Value::Integer(track.disc_number.unwrap_or(0) as i64),
-        );
-    }
-    if values.contains_key("bitrate") {
-        values.insert(
-            "bitrate".to_string(),
-            track
-                .bitrate_kbps
-                .map(|v| Value::Integer(v as i64))
-                .unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("samplingRate") {
-        values.insert(
-            "samplingRate".to_string(),
-            track
-                .sample_rate_hz
-                .map(|v| Value::Integer(v as i64))
-                .unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("bitDepth") {
-        values.insert(
-            "bitDepth".to_string(),
-            Value::Integer(i64::from(track.bit_depth.unwrap_or(16))),
-        );
-    }
-    if values.contains_key("subtitle") {
-        values.insert(
-            "subtitle".to_string(),
-            Value::Text(
-                sanitized_optional_metadata_text(track.subtitle.as_deref()).unwrap_or_default(),
-            ),
-        );
-    }
-    if values.contains_key("titleForSearch") {
-        // rekordbox (6.8.6 and 7) leaves it NULL when there is none.
-        let title_for_search =
-            sanitized_optional_nonempty_metadata_text(track.title_for_search.as_deref());
-        values.insert(
-            "titleForSearch".to_string(),
-            title_for_search.map(Value::Text).unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("isrc") {
-        values.insert(
-            "isrc".to_string(),
-            Value::Text(track.isrc.clone().unwrap_or_default()),
-        );
-    }
-    if values.contains_key("djComment") {
-        values.insert(
-            "djComment".to_string(),
-            Value::Text(
-                sanitized_optional_metadata_text(track.comment.as_deref()).unwrap_or_default(),
-            ),
-        );
-    }
+    set_column(values, "key_id", || {
+        Ok(integer_or_null(find_key_id_by_name(
+            conn,
+            track.key.as_deref(),
+        )?))
+    })?;
+    set_column(values, "fileName", || {
+        Ok(Value::Text(content_file_name(&track.exported_path)))
+    })?;
+    set_column(values, "fileSize", || {
+        Ok(integer_or_null(track.file_size_bytes))
+    })?;
+    set_column(values, "fileType", || Ok(integer_or_null(track.file_type)))?;
+    set_column(values, "trackNo", || {
+        Ok(integer_or_null(track.track_number.map(i64::from)))
+    })?;
+    set_column(values, "discNo", || {
+        Ok(Value::Integer(i64::from(track.disc_number.unwrap_or(0))))
+    })?;
+    set_column(values, "bitrate", || {
+        Ok(integer_or_null(track.bitrate_kbps.map(i64::from)))
+    })?;
+    set_column(values, "samplingRate", || {
+        Ok(integer_or_null(track.sample_rate_hz.map(i64::from)))
+    })?;
+    set_column(values, "bitDepth", || {
+        Ok(Value::Integer(i64::from(track.bit_depth.unwrap_or(16))))
+    })?;
+    set_column(values, "subtitle", || text(track.subtitle.as_deref()))?;
+    // rekordbox (6.8.6 and 7) leaves it NULL when there is none.
+    set_column(values, "titleForSearch", || {
+        Ok(text_or_null(sanitized_optional_nonempty_metadata_text(
+            track.title_for_search.as_deref(),
+        )))
+    })?;
+    set_column(values, "isrc", || {
+        Ok(Value::Text(track.isrc.clone().unwrap_or_default()))
+    })?;
+    set_column(values, "djComment", || text(track.comment.as_deref()))?;
     // A track from the library gets the export's derived dates; one the
     // repair carries over from the USB keeps exactly the dates it has.
     let (release_year, release_date, date_created) = if track.from_library {
@@ -1752,148 +1703,99 @@ pub fn populate_content_values_map(
             track.date_created.clone(),
         )
     };
-    if values.contains_key("releaseYear") {
-        values.insert(
-            "releaseYear".to_string(),
-            Value::Integer(release_year.unwrap_or(0)),
-        );
-    }
-    if values.contains_key("releaseDate") {
-        values.insert(
-            "releaseDate".to_string(),
-            Value::Text(release_date.unwrap_or_default()),
-        );
-    }
-    if values.contains_key("dateAdded") {
-        values.insert(
-            "dateAdded".to_string(),
+    set_column(values, "releaseYear", || {
+        Ok(Value::Integer(release_year.unwrap_or(0)))
+    })?;
+    set_column(values, "releaseDate", || {
+        Ok(Value::Text(release_date.unwrap_or_default()))
+    })?;
+    set_column(values, "dateAdded", || {
+        Ok(text_or_null(
             normalize_export_date(track.date_added.as_deref())
-                .or_else(|| normalize_export_date(export_date_added))
-                .map(Value::Text)
-                .unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("dateCreated") {
-        values.insert(
-            "dateCreated".to_string(),
-            date_created.map(Value::Text).unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("artist_id_lyricist") {
-        values.insert(
-            "artist_id_lyricist".to_string(),
-            Value::Integer(i64::from(track.artist_id_lyricist.unwrap_or(0))),
-        );
-    }
+                .or_else(|| normalize_export_date(export_date_added)),
+        ))
+    })?;
+    set_column(values, "dateCreated", || Ok(text_or_null(date_created)))?;
+    set_column(values, "artist_id_lyricist", || {
+        Ok(Value::Integer(i64::from(
+            track.artist_id_lyricist.unwrap_or(0),
+        )))
+    })?;
     // rekordbox leaves a reference the track doesn't have NULL, never 0; only
     // `artist_id_lyricist` is 0 (above).
-    let id_or_null = |id: Option<i64>| id.map(Value::Integer).unwrap_or(Value::Null);
-    if values.contains_key("artist_id_originalArtist") {
-        values.insert(
-            "artist_id_originalArtist".to_string(),
-            id_or_null(nonzero_id(track.artist_id_original_artist)),
-        );
-    }
+    set_column(values, "artist_id_originalArtist", || {
+        Ok(integer_or_null(nonzero_id(track.artist_id_original_artist)))
+    })?;
     let named_artist = |name: Option<&str>| -> BackendResult<Option<i64>> {
         match name.map(str::trim).filter(|v| !v.is_empty()) {
             Some(name) => find_or_insert_artist(conn, name),
             None => Ok(None),
         }
     };
-    if values.contains_key("artist_id_remixer") {
-        let id = named_artist(track.remixer.as_deref())?.or(nonzero_id(track.artist_id_remixer));
-        values.insert("artist_id_remixer".to_string(), id_or_null(id));
-    }
-    if values.contains_key("artist_id_composer") {
-        let id = named_artist(track.composer.as_deref())?.or(nonzero_id(track.artist_id_composer));
-        values.insert("artist_id_composer".to_string(), id_or_null(id));
-    }
-    if values.contains_key("genre_id") {
-        let resolved_genre_id = if let Some(ref genre_name) = track.genre {
-            find_or_insert_genre(conn, genre_name)?
-        } else {
-            track.genre_id.map(i64::from)
-        };
-        values.insert(
-            "genre_id".to_string(),
-            resolved_genre_id.map(Value::Integer).unwrap_or(Value::Null),
-        );
-    }
-    if values.contains_key("label_id") {
-        let id = match track.label.as_deref().filter(|v| !v.trim().is_empty()) {
+    set_column(values, "artist_id_remixer", || {
+        Ok(integer_or_null(
+            named_artist(track.remixer.as_deref())?.or(nonzero_id(track.artist_id_remixer)),
+        ))
+    })?;
+    set_column(values, "artist_id_composer", || {
+        Ok(integer_or_null(
+            named_artist(track.composer.as_deref())?.or(nonzero_id(track.artist_id_composer)),
+        ))
+    })?;
+    // By name only, as the PDB row is: the library never sets `genre_id`, and
+    // an id would be the PDB's, not this eDB's.
+    set_column(values, "genre_id", || {
+        Ok(integer_or_null(match track.genre.as_deref() {
+            Some(genre_name) => find_or_insert_genre(conn, genre_name)?,
+            None => None,
+        }))
+    })?;
+    set_column(values, "label_id", || {
+        let named = match track.label.as_deref().filter(|v| !v.trim().is_empty()) {
             Some(label) => find_or_insert_label(conn, label)?,
             None => None,
+        };
+        Ok(integer_or_null(named.or(nonzero_id(track.label_id))))
+    })?;
+    set_column(values, "analysedBits", || {
+        Ok(Value::Integer(if track.waveform_path.is_some() {
+            41
+        } else {
+            0
+        }))
+    })?;
+    // Only a value the track has replaces the column's.
+    for (column, value) in [
+        ("contentLink", track.content_link),
+        ("masterContentId", track.master_content_id),
+        ("masterDbId", track.master_db_id),
+    ] {
+        if let Some(value) = value {
+            set_column(values, column, || Ok(Value::Integer(value)))?;
         }
-        .or(nonzero_id(track.label_id));
-        values.insert("label_id".to_string(), id_or_null(id));
     }
-    if values.contains_key("analysedBits") {
-        values.insert(
-            "analysedBits".to_string(),
-            Value::Integer(if track.waveform_path.is_some() { 41 } else { 0 }),
-        );
+    set_column(values, "isHotCueAutoLoadOn", || Ok(Value::Integer(1)))?;
+    set_column(values, "isKuvoDeliverStatusOn", || Ok(Value::Integer(0)))?;
+    set_column(values, "hasModified", || Ok(Value::Integer(0)))?;
+    for column in [
+        "cueUpdateCount",
+        "analysisDataUpdateCount",
+        "informationUpdateCount",
+    ] {
+        set_column(values, column, || Ok(Value::Null))?;
     }
-    if values.contains_key("contentLink")
-        && let Some(cl) = track.content_link
-    {
-        values.insert("contentLink".to_string(), Value::Integer(cl));
-    }
-    if values.contains_key("masterContentId")
-        && let Some(mci) = track.master_content_id
-    {
-        values.insert("masterContentId".to_string(), Value::Integer(mci));
-    }
-    if values.contains_key("masterDbId")
-        && let Some(mdb) = track.master_db_id
-    {
-        values.insert("masterDbId".to_string(), Value::Integer(mdb));
-    }
-    if values.contains_key("isHotCueAutoLoadOn") {
-        values.insert("isHotCueAutoLoadOn".to_string(), Value::Integer(1));
-    }
-    if values.contains_key("isKuvoDeliverStatusOn") {
-        values.insert("isKuvoDeliverStatusOn".to_string(), Value::Integer(0));
-    }
-    if values.contains_key("hasModified") {
-        values.insert("hasModified".to_string(), Value::Integer(0));
-    }
-    if values.contains_key("cueUpdateCount") {
-        values.insert("cueUpdateCount".to_string(), Value::Null);
-    }
-    if values.contains_key("analysisDataUpdateCount") {
-        values.insert("analysisDataUpdateCount".to_string(), Value::Null);
-    }
-    if values.contains_key("informationUpdateCount") {
-        values.insert("informationUpdateCount".to_string(), Value::Null);
-    }
-    if values.contains_key("rating") {
-        values.insert(
-            "rating".to_string(),
-            Value::Integer(i64::from(track.rating.unwrap_or(0))),
-        );
-    }
-    if values.contains_key("djPlayCount") {
-        values.insert(
-            "djPlayCount".to_string(),
-            Value::Integer(i64::from(track.dj_play_count.unwrap_or(0))),
-        );
-    }
-    if values.contains_key("color_id") {
-        values.insert(
-            "color_id".to_string(),
-            Value::Integer(i64::from(track.color_id.unwrap_or(0))),
-        );
-    }
-    if values.contains_key("kuvoDeliveryComment") {
-        values.insert(
-            "kuvoDeliveryComment".to_string(),
-            Value::Text(
-                sanitized_optional_metadata_text(track.kuvo_delivery_comment.as_deref())
-                    .unwrap_or_default(),
-            ),
-        );
-    }
-
+    set_column(values, "rating", || {
+        Ok(Value::Integer(i64::from(track.rating.unwrap_or(0))))
+    })?;
+    set_column(values, "djPlayCount", || {
+        Ok(Value::Integer(i64::from(track.dj_play_count.unwrap_or(0))))
+    })?;
+    set_column(values, "color_id", || {
+        Ok(Value::Integer(i64::from(track.color_id.unwrap_or(0))))
+    })?;
+    set_column(values, "kuvoDeliveryComment", || {
+        text(track.kuvo_delivery_comment.as_deref())
+    })?;
     Ok(())
 }
 

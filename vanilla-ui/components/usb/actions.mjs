@@ -1202,7 +1202,6 @@ export async function hydrateUsbTrackMetadata(ctx, track) {
   // says whether an inspect could still fill anything in.
   if (!track?.needsHydration) return;
   const trackId = track.id;
-  if (!/^\d+$/.test(trackId)) return;
   // Asked once: the inspected row comes back with the flag cleared, and a
   // failed inspect isn't retried.
   track.needsHydration = false;

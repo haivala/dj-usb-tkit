@@ -104,19 +104,3 @@ and its PDB import counter (`lastRekordBoxLibraryImportReadCounter` /
 player has read such a library yet. Next time an eDB-only stick is near the
 Mixstream Pro, check that it opens the library without importing anything
 and shows the tracks, playlists and cues.
-
-## After 1.0.0: review the parts the 1.0.0 review left out
-
-The pre-1.0.0 review restructured `build_pdb_for_playlists` but left these
-alone on purpose:
-
-- The byte-level PDB/eDB writers: `append_rows_to_chain` and the rest of
-  `backend/src/pdb_writer/additive.rs`, and `populate_content_values_map` /
-  `edb_as_parsed_pdb` in `backend/src/edb.rs`. Their size comes from the file
-  formats and they are hardware-verified, so a refactor needs byte-identical
-  output checked across the whole test suite (old and new side by side, as
-  for `build_pdb_for_playlists`) before it replaces the old code.
-- `backend/src/service/analysis.rs` (`analyze_local_track_with_updates` and
-  the worker pool) and `vanilla-ui/components/usb/actions.mjs` had only a
-  quick look: check them for long functions, duplicated logic and frontend
-  work the backend should own.

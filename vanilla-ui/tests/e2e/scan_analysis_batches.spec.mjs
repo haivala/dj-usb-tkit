@@ -23,12 +23,10 @@ function installScanAnalysisMock(page, opts = {}) {
     const trackCount = Math.max(1, Number(opts.trackCount || 40));
     const pieceDelayMs = Number(opts.pieceDelayMs ?? 60);
     window.__e2eSourceFolders = ["/music"];
-    window.localStorage.setItem("djusbtkit.analysisBpmRange", String(opts.analysisBpmRange || "70-180"));
 
     let analyzeNewTracksCalls = 0;
     const claimedTrackIds = new Set();
     const pieceEventsByPiece = { duration: 0, artwork: 0, waveform: 0, bpm_key: 0 };
-    let bpmRangeSeen = null;
     let analysisPaused = false;
     let analysisCancelled = false;
     const logFileLines = [];
@@ -224,9 +222,6 @@ function installScanAnalysisMock(page, opts = {}) {
           if (!ids.length && (r.scopeToLibraryFilter || r.playlistIds?.length)) {
             ids = tracks.filter((t) => !isCountable(t)).map((t) => String(t.localTrackId || t.id));
           }
-          // The backend parses the `bpmRange` string (service::analysis).
-          const [min, max] = String(r.bpmRange || "").split("-").map((n) => Number(n.trim()));
-          bpmRangeSeen = { min, max };
           // A track already in the job is skipped, as the backend's coordinator does.
           const alreadyAnalyzing = ids.filter((id) => claimedTrackIds.has(id));
           ids = ids.filter((id) => !claimedTrackIds.has(id));
@@ -258,7 +253,6 @@ function installScanAnalysisMock(page, opts = {}) {
       get browseCalls() { return callCount("browse_source_files"); },
       get materializeCalls() { return callCount("resolve_track_identity"); },
       get pieceEventsByPiece() { return pieceEventsByPiece; },
-      get bpmRangeSeen() { return bpmRangeSeen; },
       get analysisPaused() { return analysisPaused; },
       get analysisCancelled() { return analysisCancelled; },
       get logFileLines() { return logFileLines; },
@@ -306,7 +300,6 @@ test("scan applies per-piece row updates before track-ready status", async ({ pa
   await expect(page.locator("#statusText")).toContainText("analyzed 1, failed 0");
   await expect(page.locator("#libraryTableBody .bpm-pill")).toHaveCount(1);
   await expect(page.locator("#libraryTableBody .key-pill")).toHaveCount(1);
-  await expect.poll(async () => page.evaluate(() => window.__scanTestStats?.bpmRangeSeen)).toEqual({ min: 70, max: 180 });
   await expect(page.locator("#libraryTotalDuration")).toHaveText("Total time: 3:00");
   await expect(page.locator("#libraryTableBody .track-grid-row").first()).not.toHaveClass(/is-analyzing/);
 });
@@ -613,14 +606,6 @@ test("scan progressively changes action buttons to Reanalyze", async ({ page }, 
     page.locator('#libraryTableBody button[data-action="analyze-track"]', { hasText: /^Analyze$/ })
   ).toHaveCount(0);
   await expect.poll(async () => page.evaluate(() => window.__scanTestStats?.analyzeNewTracksCalls || 0)).toBeGreaterThan(0);
-});
-
-test("scan forwards selected BPM range to analyze_new_tracks", async ({ page }) => {
-  await installScanAnalysisMock(page, { trackCount: 1, pieceDelayMs: 20, analysisBpmRange: "88-175" });
-  await page.goto("/");
-  await page.locator("#analyzeLibraryBtn").click();
-  await expect(page.locator("#statusText")).toContainText("analyzed 1, failed 0");
-  await expect.poll(async () => page.evaluate(() => window.__scanTestStats?.bpmRangeSeen)).toEqual({ min: 88, max: 175 });
 });
 
 test("a scan's own warnings (a file found in two folders) reach the event log", async ({ page }) => {

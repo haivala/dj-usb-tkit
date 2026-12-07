@@ -574,19 +574,24 @@ fn parse_bpm_range_str(range: &str) -> Option<(u32, u32)> {
     Some((lo.trim().parse().ok()?, hi.trim().parse().ok()?))
 }
 
-fn resolve_analysis_bpm_range(
-    bpm_range: Option<&str>,
-    bpm_min: Option<u32>,
-    bpm_max: Option<u32>,
-) -> (u32, u32) {
-    let (min, max) = bpm_range
-        .and_then(parse_bpm_range_str)
-        .or_else(|| Some((bpm_min?, bpm_max?)))
-        .unwrap_or((DEFAULT_ANALYSIS_BPM_MIN, DEFAULT_ANALYSIS_BPM_MAX));
-    if min == 0 || max == 0 || min >= max {
-        return (DEFAULT_ANALYSIS_BPM_MIN, DEFAULT_ANALYSIS_BPM_MAX);
+/// The settings' BPM range, else 70-180.
+fn resolve_analysis_bpm_range(bpm_range: Option<&str>) -> (u32, u32) {
+    match bpm_range.and_then(parse_bpm_range_str) {
+        Some((min, max)) if min != 0 && min < max => (min, max),
+        _ => (DEFAULT_ANALYSIS_BPM_MIN, DEFAULT_ANALYSIS_BPM_MAX),
     }
-    (min, max)
+}
+
+/// The BPM range analysis detects in, from the settings.
+pub(super) fn analysis_bpm_range(conn: &rusqlite::Connection) -> (u32, u32) {
+    let range: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![crate::service::SETTING_UI_ANALYSIS_BPM_RANGE],
+            |row| row.get(0),
+        )
+        .ok();
+    resolve_analysis_bpm_range(range.as_deref())
 }
 
 fn elapsed_ms_since(started: Instant) -> u64 {
@@ -1348,16 +1353,8 @@ pub(crate) fn write_track_bundle(
 /// The engines and BPM range library analysis uses, from the settings: what
 /// analysis outside a library job (the USB repairs) detects with.
 pub(crate) fn analysis_settings(conn: &rusqlite::Connection) -> (AnalysisEngines, u32, u32) {
-    let engine = resolve_analysis_engines(conn, None, None);
-    let range: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_settings WHERE key = ?1",
-            params![crate::service::SETTING_UI_ANALYSIS_BPM_RANGE],
-            |row| row.get(0),
-        )
-        .ok();
-    let (bpm_min, bpm_max) = resolve_analysis_bpm_range(range.as_deref(), None, None);
-    (engine, bpm_min, bpm_max)
+    let (bpm_min, bpm_max) = analysis_bpm_range(conn);
+    (resolve_analysis_engines(conn, None, None), bpm_min, bpm_max)
 }
 
 fn duration_ms_from_decoded(sample_count: usize, sample_rate: u32) -> Option<u64> {
@@ -3111,50 +3108,21 @@ mod tests {
 
     #[test]
     fn resolve_analysis_bpm_range_defaults_to_70_180() {
-        assert_eq!(resolve_analysis_bpm_range(None, None, None), (70, 180));
-        assert_eq!(
-            resolve_analysis_bpm_range(Some("nonsense"), None, None),
-            (70, 180)
-        );
+        assert_eq!(resolve_analysis_bpm_range(None), (70, 180));
+        assert_eq!(resolve_analysis_bpm_range(Some("nonsense")), (70, 180));
     }
 
     #[test]
     fn resolve_analysis_bpm_range_parses_the_range_string() {
-        assert_eq!(
-            resolve_analysis_bpm_range(Some("88-175"), None, None),
-            (88, 175)
-        );
-        assert_eq!(
-            resolve_analysis_bpm_range(Some(" 48 - 95 "), None, None),
-            (48, 95)
-        );
-        // range string wins over the pre-parsed fields
-        assert_eq!(
-            resolve_analysis_bpm_range(Some("100-200"), Some(1), Some(2)),
-            (100, 200)
-        );
-        // unparseable range string falls back to the pre-parsed fields
-        assert_eq!(
-            resolve_analysis_bpm_range(Some("bad"), Some(60), Some(140)),
-            (60, 140)
-        );
-        // parseable-but-invalid range (min >= max) -> default
-        assert_eq!(
-            resolve_analysis_bpm_range(Some("9-9"), Some(60), Some(140)),
-            (70, 180)
-        );
+        assert_eq!(resolve_analysis_bpm_range(Some("88-175")), (88, 175));
+        assert_eq!(resolve_analysis_bpm_range(Some(" 48 - 95 ")), (48, 95));
     }
 
     #[test]
     fn resolve_analysis_bpm_range_rejects_invalid_values() {
-        assert_eq!(
-            resolve_analysis_bpm_range(None, Some(180), Some(70)),
-            (70, 180)
-        );
-        assert_eq!(
-            resolve_analysis_bpm_range(None, Some(0), Some(180)),
-            (70, 180)
-        );
+        assert_eq!(resolve_analysis_bpm_range(Some("9-9")), (70, 180));
+        assert_eq!(resolve_analysis_bpm_range(Some("180-70")), (70, 180));
+        assert_eq!(resolve_analysis_bpm_range(Some("0-180")), (70, 180));
     }
 
     #[test]

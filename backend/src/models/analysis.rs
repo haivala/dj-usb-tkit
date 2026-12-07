@@ -18,18 +18,10 @@ pub struct AnalyzeNewTracksRequest {
     /// libraries, plus `query`) instead of the whole DB.
     #[serde(default)]
     pub scope_to_library_filter: bool,
-    /// Preferred: the raw range string from the settings dropdown, e.g.
-    /// `"70-180"`. The backend parses and validates it (see
-    /// `resolve_analysis_bpm_range`). `bpm_min`/`bpm_max` are the older
-    /// pre-parsed form, still accepted as a fallback.
-    #[serde(default)]
-    pub bpm_range: Option<String>,
-    #[serde(default)]
-    pub bpm_min: Option<u32>,
-    #[serde(default)]
-    pub bpm_max: Option<u32>,
     /// The engines that detect the BPM and the key (`stratum`, `essentia`);
-    /// the settings when not given.
+    /// the settings when not given. The app sends none: only the
+    /// command-line tools pick an engine. The BPM range always comes from the
+    /// settings (`analysis_settings`).
     #[serde(default)]
     pub bpm_engine: Option<String>,
     #[serde(default)]

@@ -91,6 +91,20 @@ export function bindSettingsEvents(ctx) {
     renderCurrentPlaylistTracksFromState,
     reloadTrackListsForKeyNotation
   } = ctx;
+
+  // Analysis reads its engines and BPM range from the saved settings, so an
+  // analysis started right after a change waits for the change to be saved
+  // (`analyzeTrackIds`).
+  function persistAnalysisSetting(storageKey, dbKey, value) {
+    const saved = Promise.resolve(persistSetting(storageKey, dbKey, value)).catch(() => {});
+    const pending = Promise.all([state.analysisSettingsPersistPromise, saved]);
+    state.analysisSettingsPersistPromise = pending;
+    pending.finally(() => {
+      if (state.analysisSettingsPersistPromise === pending) {
+        state.analysisSettingsPersistPromise = null;
+      }
+    });
+  }
   el.settingsBtn.addEventListener("click", () => {
     el.settingsDrawer.classList.remove("hidden");
     el.settingsBackdrop.classList.remove("hidden");
@@ -214,7 +228,7 @@ export function bindSettingsEvents(ctx) {
     if (el.analysisBpmRangeSelect.value !== selected) {
       el.analysisBpmRangeSelect.value = selected;
     }
-    persistSetting(STORAGE_KEY_ANALYSIS_BPM_RANGE, FRONTEND_DB_KEY_ANALYSIS_BPM_RANGE, selected);
+    persistAnalysisSetting(STORAGE_KEY_ANALYSIS_BPM_RANGE, FRONTEND_DB_KEY_ANALYSIS_BPM_RANGE, selected);
     emitStatus(t("ui-settings-bpm-range-saved", { range: selected }));
   });
 
@@ -280,15 +294,7 @@ export function bindSettingsEvents(ctx) {
         state.essentiaDownloading = false;
         setProgress(false, 0, t("ui-common-idle"));
       }
-      const persistPromise = Promise.resolve(
-        persistSetting(setting.storageKey, setting.dbKey, engine)
-      ).catch(() => {});
-      state.analysisEnginePersistPromise = persistPromise;
-      persistPromise.finally(() => {
-        if (state.analysisEnginePersistPromise === persistPromise) {
-          state.analysisEnginePersistPromise = null;
-        }
-      });
+      persistAnalysisSetting(setting.storageKey, setting.dbKey, engine);
       renderEssentiaInstallRow(ctx);
       const engineLabel = engine === "stratum" ? t("ui-settings-analysis-engine-stratum") : "Essentia";
       emitStatus(t(setting.saved, { engine: engineLabel }));
@@ -325,7 +331,7 @@ export function bindSettingsEvents(ctx) {
       for (const setting of ENGINE_SETTINGS) {
         state[setting.stateKey] = "stratum";
         setChoiceValue(el[setting.group], "stratum");
-        persistSetting(setting.storageKey, setting.dbKey, "stratum");
+        persistAnalysisSetting(setting.storageKey, setting.dbKey, "stratum");
       }
       renderEssentiaInstallRow(ctx);
       emitStatus(t("ui-settings-essentia-removed"));

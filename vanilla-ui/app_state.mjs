@@ -40,7 +40,7 @@ export function createInitialState() {
     analysisBpmRange: DEFAULT_ANALYSIS_BPM_RANGE,
     bpmEngine: "stratum",
     keyEngine: "stratum",
-    analysisEnginePersistPromise: null,
+    analysisSettingsPersistPromise: null,
     nodeAvailable: false,
     essentiaInstalled: false,
     essentiaDownloading: false,

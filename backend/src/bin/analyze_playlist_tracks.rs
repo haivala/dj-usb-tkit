@@ -48,10 +48,6 @@ fn main() {
 
     let analyze_resp = backend.analyze_new_tracks(AnalyzeNewTracksRequest {
         track_ids,
-        bpm_min: None,
-        bpm_max: None,
-        bpm_engine: None,
-        key_engine: None,
         ..Default::default()
     });
     if !analyze_resp.ok {

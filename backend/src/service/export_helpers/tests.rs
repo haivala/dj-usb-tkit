@@ -178,7 +178,8 @@ fn insert_content_from_template_maps_parity_critical_columns() {
             assert_eq!(r.get::<_, Option<i64>>(13)?, Some(12));
             assert_eq!(r.get::<_, Option<i64>>(14)?, Some(13));
             assert_eq!(r.get::<_, Option<i64>>(15)?, Some(14));
-            assert_eq!(r.get::<_, Option<i64>>(16)?, Some(15));
+            // The genre goes by name only: with none, `genre_id` 15 isn't used.
+            assert_eq!(r.get::<_, Option<i64>>(16)?, None);
             assert_eq!(r.get::<_, Option<i64>>(17)?, Some(16));
             assert_eq!(r.get::<_, Option<i64>>(18)?, track.content_link);
             assert_eq!(r.get::<_, Option<i64>>(19)?, track.master_content_id);

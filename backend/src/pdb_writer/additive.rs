@@ -21,9 +21,6 @@ pub(crate) struct AppendOutcome {
     /// `last_page` after the operation (== before, when no fresh pages
     /// were appended; advances by `pages_appended` otherwise).
     pub new_last_page: u32,
-    /// `empty_candidate` after the operation. Preserved when rows fit into
-    /// existing pages; advanced only when the table chain grows.
-    pub new_empty_candidate: u32,
 }
 
 pub(super) fn page_has_transaction_tombstones(page: &[u8], page_size: usize) -> bool {
@@ -239,42 +236,51 @@ fn append_rows_to_t07_tombstone_pages_in_place(
             "t07 tombstone append: chain unreachable from first={first} last={last}"
         ))
     })?;
+    append_rows_to_existing_pages(bytes, 7, &chain, rows, page_size, true)
+}
 
-    let mut cursor = 0usize;
+/// Appends rows from the front of `rows` to the chain's data pages (after
+/// its sentinel at `chain[0]`), in chain order, as far as they have room:
+/// to the pages with transaction tombstones when `tombstone_pages`, else to
+/// the pages without. Returns how many pages took rows, and how many rows
+/// they took.
+fn append_rows_to_existing_pages(
+    bytes: &mut [u8],
+    table_type: u32,
+    chain: &[u32],
+    rows: &[Vec<u8>],
+    page_size: usize,
+    tombstone_pages: bool,
+) -> BackendResult<(usize, usize)> {
     let mut pages_reused = 0usize;
+    let mut cursor = 0usize;
     for &page_idx in chain.iter().skip(1) {
         if cursor >= rows.len() {
             break;
         }
-        let off = match page_offset(page_idx, page_size) {
-            Some(off) => off,
-            None => continue,
+        let Some(off) = page_offset(page_idx, page_size) else {
+            continue;
         };
-        let page_snapshot = bytes
-            .get(off..off + page_size)
-            .ok_or_else(|| {
-                BackendError::Internal(format!(
-                    "t07 tombstone append: page {page_idx} out of bounds"
-                ))
-            })?
-            .to_vec();
-        if !page_has_transaction_tombstones(&page_snapshot, page_size) {
+        let page = bytes.get(off..off + page_size).ok_or_else(|| {
+            BackendError::Internal(format!(
+                "additive append: page {page_idx} for table {table_type} out of bounds"
+            ))
+        })?;
+        if page_has_transaction_tombstones(page, page_size) != tombstone_pages {
             continue;
         }
         let absorbed = append_rows_to_existing_page_preserving_footer_state(
             bytes,
-            7,
+            table_type,
             page_idx,
             &rows[cursor..],
             page_size,
         )?;
-        if absorbed == 0 {
-            continue;
+        if absorbed > 0 {
+            pages_reused += 1;
+            cursor += absorbed;
         }
-        pages_reused += 1;
-        cursor += absorbed;
     }
-
     Ok((pages_reused, cursor))
 }
 
@@ -316,20 +322,6 @@ fn append_rows_to_chain(
             "additive append requires page_size {PAGE_SIZE}, got {page_size}"
         )));
     }
-    if new_rows.is_empty() {
-        let (ec, _first, last) = table_ptr_fields(bytes, table_type).ok_or_else(|| {
-            BackendError::Internal(format!(
-                "additive append: table {table_type} pointer missing from header"
-            ))
-        })?;
-        return Ok(AppendOutcome {
-            pages_reused: 0,
-            pages_appended: 0,
-            new_last_page: last,
-            new_empty_candidate: ec,
-        });
-    }
-
     // Up-front capacity gate: a single row > MAX_ROW_LEN cannot go on
     // any page, fresh or existing. Rejecting here keeps the in-place
     // path total — once we start writing, we never have to abort.
@@ -342,67 +334,87 @@ fn append_rows_to_chain(
             )));
         }
     }
-
     let (old_ec, first, last) = table_ptr_fields(bytes, table_type).ok_or_else(|| {
         BackendError::Internal(format!(
             "additive append: table {table_type} pointer missing from header"
         ))
     })?;
+    if new_rows.is_empty() {
+        return Ok(AppendOutcome {
+            pages_reused: 0,
+            pages_appended: 0,
+            new_last_page: last,
+        });
+    }
     let chain = collect_chain_pages(bytes, page_size, first, last).ok_or_else(|| {
         BackendError::Internal(format!(
             "additive append: table {table_type} chain unreachable from first={first} last={last}"
         ))
     })?;
 
-    let mut outcome = AppendOutcome {
-        pages_reused: 0,
-        pages_appended: 0,
-        new_last_page: last,
-        new_empty_candidate: 0, // set at the end
+    let (pages_reused, placed) = if fill_existing_pages {
+        append_rows_to_existing_pages(bytes, table_type, &chain, new_rows, page_size, false)?
+    } else {
+        (0, 0)
     };
-
-    let mut cursor = 0usize; // index into new_rows
-
-    // Phase 1: walk existing data pages (skip the sentinel at chain[0])
-    // and absorb rows where heap capacity allows.
-    for &page_idx in chain.iter().skip(1) {
-        if cursor >= new_rows.len() || !fill_existing_pages {
-            break;
-        }
-        let off = match page_offset(page_idx, page_size) {
-            Some(o) => o,
-            None => continue,
-        };
-        let page_view: Vec<u8> = bytes
-            .get(off..off + page_size)
-            .map(|s| s.to_vec())
-            .ok_or_else(|| {
-                BackendError::Internal(format!(
-                    "additive append: page {page_idx} for table {table_type} \
-                     out of bounds"
-                ))
-            })?;
-        if page_has_transaction_tombstones(&page_view, page_size) {
-            continue;
-        }
-        let absorbed = append_rows_to_existing_page_preserving_footer_state(
-            bytes,
+    let fresh = append_rows_to_fresh_pages(
+        bytes,
+        &ChainEnd {
             table_type,
-            page_idx,
-            &new_rows[cursor..],
-            page_size,
-        )?;
-        if absorbed > 0 {
-            outcome.pages_reused += 1;
-            cursor += absorbed;
-        }
+            chain: &chain,
+            empty_candidate: old_ec,
+            last,
+        },
+        new_rows,
+        placed,
+        page_size,
+    )?;
+    if fresh.pages_appended > 0 {
+        seal_old_tail_page(bytes, &chain, last, page_size);
     }
+    finish_chain_growth(bytes, table_type, (old_ec, first, last), &fresh, page_size)?;
+    Ok(AppendOutcome {
+        pages_reused: pages_reused + usize::from(fresh.reused_empty_candidate.is_some()),
+        pages_appended: fresh.pages_appended,
+        new_last_page: fresh.last_page,
+    })
+}
 
-    // Phase 2: when existing capacity is exhausted, append fresh pages
-    // at the file tail. Each fresh page absorbs as many remaining rows
-    // as fit. We link them on the fly: the previous tail's `next_page`
-    // is patched to point at the first fresh page; subsequent fresh
-    // pages link forward to the next fresh page.
+/// A table's chain as [`append_rows_to_chain`] found it.
+struct ChainEnd<'a> {
+    table_type: u32,
+    /// From the sentinel to `last`.
+    chain: &'a [u32],
+    empty_candidate: u32,
+    last: u32,
+}
+
+/// What [`append_rows_to_fresh_pages`] added to a chain.
+struct FreshPages {
+    /// The table's blank empty-candidate page, when it took the first rows.
+    reused_empty_candidate: Option<u32>,
+    pages_appended: usize,
+    /// The chain's last page now.
+    last_page: u32,
+}
+
+/// Puts `rows[placed..]` on new pages linked after the chain's last page:
+/// first the table's blank empty-candidate page, when the chain is only its
+/// sentinel, then pages at the end of the file.
+fn append_rows_to_fresh_pages(
+    bytes: &mut Vec<u8>,
+    end: &ChainEnd<'_>,
+    rows: &[Vec<u8>],
+    placed: usize,
+    page_size: usize,
+) -> BackendResult<FreshPages> {
+    let ChainEnd {
+        table_type,
+        chain,
+        empty_candidate: old_ec,
+        last,
+    } = *end;
+    let first = chain[0];
     let total_pages_before = bytes.len() / page_size;
     let mut reusable_empty_candidate = if chain.len() == 1
         && old_ec != first
@@ -416,14 +428,15 @@ fn append_rows_to_chain(
     } else {
         None
     };
-    let mut reused_physical_empty_candidate = false;
-    let mut reused_baseline_idx: Option<u32> = None;
-    let mut prev_tail = outcome.new_last_page;
-    let mut pages_created_this_append = std::collections::HashSet::<u32>::new();
-    while cursor < new_rows.len() {
+    let mut fresh = FreshPages {
+        reused_empty_candidate: None,
+        pages_appended: 0,
+        last_page: last,
+    };
+    let mut cursor = placed;
+    while cursor < rows.len() {
         let (new_idx, appended_physical_page) = if let Some(idx) = reusable_empty_candidate.take() {
-            reused_physical_empty_candidate = true;
-            reused_baseline_idx = Some(idx);
+            fresh.reused_empty_candidate = Some(idx);
             (idx, false)
         } else {
             // Allocate at max(physical_end, next_unused) so we don't overwrite
@@ -444,8 +457,8 @@ fn append_rows_to_chain(
         // Fit as many rows on this fresh page as possible.
         let mut fitted: Vec<Vec<u8>> = Vec::new();
         let mut local_used = 0usize;
-        while cursor < new_rows.len() {
-            let candidate = &new_rows[cursor];
+        while cursor < rows.len() {
+            let candidate = &rows[cursor];
             let aligned = align4(candidate.len());
             let new_count = fitted.len() + 1;
             let new_used = local_used + aligned;
@@ -474,20 +487,9 @@ fn append_rows_to_chain(
 
         // Initialize the fresh page header BEFORE writing rows so that
         // rewrite_variable_page_rows_in_place sees a recognizable page.
-        //
-        // Reference exporter convention for multi-page chains:
-        //   - ALL pages must be SEAL (0x24), including the baseline page.
-        //   - Only a single-page chain keeps ACTV (0x34) for tt=0/tt=19.
-        // When adding to a chain that already has data pages, use SEAL so
-        // the new page is consistent with the multi-page convention.
-        let pf = if appended_physical_page || !chain.is_empty() {
-            // Multi-page chain (reuse into populated chain, or true append):
-            // all pages must be SEAL (0x24).
-            PAGE_FLAGS_DATA
-        } else {
-            // Transitioning from empty → first data page: ACTV for tt=0/19.
-            page_flags_for_table(table_type)
-        };
+        // The chain always holds its sentinel, so a fresh page is never the
+        // only one: it is sealed (0x24), as reference exporters write every
+        // page of a multi-page chain.
         let new_off = (new_idx as usize) * page_size;
         bytes[new_off + 0x04..new_off + 0x08].copy_from_slice(&new_idx.to_le_bytes());
         bytes[new_off + 0x08..new_off + 0x0c].copy_from_slice(&table_type.to_le_bytes());
@@ -498,7 +500,7 @@ fn append_rows_to_chain(
             .saturating_add(1)
             .max(2);
         bytes[new_off + 0x10..new_off + 0x14].copy_from_slice(&seq.to_le_bytes());
-        bytes[new_off + 0x1b] = pf;
+        bytes[new_off + 0x1b] = PAGE_FLAGS_DATA;
 
         let ok = rewrite_variable_page_rows_in_place(bytes, new_idx, &fitted, page_size);
         if !ok {
@@ -521,6 +523,7 @@ fn append_rows_to_chain(
         }
 
         // Link the previous tail to this fresh page.
+        let prev_tail = fresh.last_page;
         if let Some(prev_off) = page_offset(prev_tail, page_size) {
             let _ = write_u32_le_at(bytes, prev_off + 0x0c, new_idx);
             // When the previous tail is the sentinel (first page), also
@@ -534,68 +537,51 @@ fn append_rows_to_chain(
         }
 
         if appended_physical_page {
-            outcome.pages_appended += 1;
-        } else {
-            outcome.pages_reused += 1;
+            fresh.pages_appended += 1;
         }
-        outcome.new_last_page = new_idx;
-        pages_created_this_append.insert(new_idx);
-        prev_tail = new_idx;
+        fresh.last_page = new_idx;
     }
+    Ok(fresh)
+}
 
-    // When this append grew the chain (pages_appended > 0), every data page that
-    // preceded the new overflow page must be sealed (flags=0x24). Reference exports
-    // confirm flags=0x24 on every page in multi-page tt=0 chains.
-    //
-    // Three cases:
-    //   Case 1 — reused blank baseline AND overflow in same call: the reused page
-    //            was written with ACTV (0x34) earlier in this loop; seal it now.
-    //   Case 2 — overflow appended to a previously-single-page chain in a second
-    //            additive call: chain[1] (the existing first data page) has ACTV
-    //            (0x34) from when the chain was single-page; it must be sealed.
-    //   Case 3 — overflow appended to a multi-page chain: the old tail page had
-    //            ACTV (0x34) as the last page; it must be sealed now that it is
-    //            no longer the tail.
-    if outcome.pages_appended > 0 {
-        // Case 1: reused blank baseline page in this same call.
-        if let Some(base_idx) = reused_baseline_idx
-            && let Some(base_off) = page_offset(base_idx, page_size)
-            && bytes.get(base_off + 0x1b).copied() == Some(PAGE_FLAGS_DATA_TRACK)
-        {
-            bytes[base_off + 0x1b] = PAGE_FLAGS_DATA;
-        }
-        // Case 2: existing first data page that was single-page (ACTV) before this
-        // call extended the chain with physical overflow pages.
-        if chain.len() == 2
-            && let Some(&first_data_idx) = chain.get(1)
-            && let Some(fd_off) = page_offset(first_data_idx, page_size)
-            && bytes.get(fd_off + 0x1b).copied() == Some(PAGE_FLAGS_DATA_TRACK)
-        {
-            bytes[fd_off + 0x1b] = PAGE_FLAGS_DATA;
-        }
-        // Case 3: the previous tail of a multi-page chain is now an overflow page.
-        if chain.len() > 2
-            && let Some(old_tail_off) = page_offset(last, page_size)
-            && bytes.get(old_tail_off + 0x1b).copied() == Some(PAGE_FLAGS_DATA_TRACK)
-        {
-            bytes[old_tail_off + 0x1b] = PAGE_FLAGS_DATA;
-        }
+/// When an append added pages at the end of the file, the chain's old tail
+/// data page `last` is sealed (flags=0x24) if it was still active (0x34):
+/// reference exports have 0x24 on every page of a multi-page tt=0 chain.
+/// Fresh pages are written sealed; a chain that was only its sentinel has no
+/// data page to seal.
+fn seal_old_tail_page(bytes: &mut [u8], chain: &[u32], last: u32, page_size: usize) {
+    if chain.len() < 2 {
+        return;
     }
+    if let Some(off) = page_offset(last, page_size)
+        && bytes.get(off + 0x1b).copied() == Some(PAGE_FLAGS_DATA_TRACK)
+    {
+        bytes[off + 0x1b] = PAGE_FLAGS_DATA;
+    }
+}
 
-    // Finalize the table pointer at the file header. `first` is unchanged
-    // (topology-lock invariant). If the chain did not grow, keep the old
-    // empty-candidate and tail next_page rather than normalizing them.
-    let new_last = outcome.new_last_page;
+/// Finishes an append in the file header and the sentinel: the table
+/// pointer, the sentinel's B-tree, `next_unused_page` and `seqdb`.
+fn finish_chain_growth(
+    bytes: &mut [u8],
+    table_type: u32,
+    (old_ec, first, last): (u32, u32, u32),
+    fresh: &FreshPages,
+    page_size: usize,
+) -> BackendResult<()> {
+    // `first` is unchanged (topology-lock invariant). If the chain did not
+    // grow, keep the old empty-candidate and tail next_page rather than
+    // normalizing them.
+    let new_last = fresh.last_page;
     let total_pages = (bytes.len() / page_size) as u32;
     let chain_grew = new_last != last;
     let new_ec = if !chain_grew {
         old_ec
-    } else if reused_physical_empty_candidate {
+    } else if fresh.reused_empty_candidate.is_some() {
         read_u32_le_at(bytes, 0x0c).unwrap_or(0).max(total_pages)
     } else {
         new_last.saturating_add(1)
     };
-    outcome.new_empty_candidate = new_ec;
 
     if chain_grew && let Some(last_off) = page_offset(new_last, page_size) {
         let _ = write_u32_le_at(bytes, last_off + 0x0c, new_ec);
@@ -615,15 +601,13 @@ fn append_rows_to_chain(
     // Scan all pages by table type rather than following next_page chain pointers.
     // Chain pointers in old pages may be stale (pointing to pages repurposed for a
     // different table), so scanning by tt gives the definitive set of live pages.
-    {
-        if let Some(sent_off) = page_offset(first, page_size) {
-            // B-tree contains ONLY active (flags=0x34) pages. Settled/sealed pages
-            // (0x24) are navigated via next_page chain pointers. Reference format:
-            // one B-tree entry per table, pointing to the current write head.
-            let sentinel_tt = read_u32_le_at(bytes, sent_off + 8).unwrap_or(9999);
-            let data_pages = pdb_page::active_data_pages(bytes, sentinel_tt);
-            write_sentinel_btree(bytes, sent_off, page_size, &data_pages);
-        }
+    if let Some(sent_off) = page_offset(first, page_size) {
+        // B-tree contains ONLY active (flags=0x34) pages. Settled/sealed pages
+        // (0x24) are navigated via next_page chain pointers. Reference format:
+        // one B-tree entry per table, pointing to the current write head.
+        let sentinel_tt = read_u32_le_at(bytes, sent_off + 8).unwrap_or(9999);
+        let data_pages = pdb_page::active_data_pages(bytes, sentinel_tt);
+        write_sentinel_btree(bytes, sent_off, page_size, &data_pages);
     }
 
     // Bump the global next_unused_page (file header offset 0x0c) so it
@@ -641,8 +625,7 @@ fn append_rows_to_chain(
         .unwrap_or(0)
         .max(max_seq.saturating_add(1));
     let _ = write_u32_le_at(bytes, 0x14, seqdb);
-
-    Ok(outcome)
+    Ok(())
 }
 
 // ── Diff classifier ─────────────────────────────────────────────────────────
@@ -1015,50 +998,19 @@ pub(crate) fn compute_additive_diff(
         new_data.artwork.iter().map(|r| (r.id, r.path.clone())),
     )?;
 
-    // ── Albums (id -> (name, artist_id)) ────────────────────────────
-    let mut existing_album_artist: std::collections::HashMap<u32, u32> =
-        std::collections::HashMap::new();
-    // The reader's `albums` map only carries id -> name. Re-derive the
-    // artist linkage by walking the PdbData's tracks (which carry the
-    // resolved ids) is wrong here because we need the *existing* album
-    // -> artist mapping. The existing PDB's albums always have an
-    // associated artist_id baked into the album row; the reader does
-    // not currently surface it. For the strict-additive check we treat
-    // the absence of the linkage as "unknown" and only validate name
-    // immutability + id presence. If the linkage ever needs strict
-    // validation, the reader needs to expose album.artist_id.
-    let _ = &mut existing_album_artist;
-    let new_album_pairs: Vec<(u32, String, u32)> = new_data
+    // ── Albums ───────────────────────────────────────────────────────
+    // Checked by name only: the reader doesn't keep an existing album's
+    // artist id. A new album takes its artist id from `new_data`.
+    check_dict_map(
+        "albums",
+        &parsed.albums,
+        new_data.albums.iter().map(|r| (r.id, r.name.clone())),
+    )?;
+    let new_albums: Vec<(u32, String, u32)> = new_data
         .albums
         .iter()
+        .filter(|r| !parsed.albums.contains_key(&r.id))
         .map(|r| (r.id, r.name.clone(), r.artist_id))
-        .collect();
-    let new_album_map: std::collections::HashMap<u32, (&str, u32)> = new_album_pairs
-        .iter()
-        .map(|(id, n, a)| (*id, (n.as_str(), *a)))
-        .collect();
-    for (id, existing_name) in &parsed.albums {
-        match new_album_map.get(id) {
-            None => {
-                return Err(NonAdditiveReason::DictionaryIdRemoved {
-                    table: "albums",
-                    id: *id,
-                });
-            }
-            Some((new_name, _)) if *new_name != existing_name.as_str() => {
-                return Err(NonAdditiveReason::DictionaryStringMutated {
-                    table: "albums",
-                    id: *id,
-                    old: existing_name.clone(),
-                    new: new_name.to_string(),
-                });
-            }
-            _ => {}
-        }
-    }
-    let new_albums: Vec<(u32, String, u32)> = new_album_pairs
-        .into_iter()
-        .filter(|(id, _, _)| !parsed.albums.contains_key(id))
         .collect();
 
     // ── Playlist tree ────────────────────────────────────────────────
@@ -1124,7 +1076,7 @@ pub(crate) fn compute_additive_diff(
             .iter()
             .map(|k| ((k.playlist_id, k.track_id), k.entry_index))
             .collect();
-        let existing_t08 = collect_t08_entry_keys(existing_bytes, 4096);
+        let existing_t08 = collect_t08_entry_keys(existing_bytes, PAGE_SIZE);
         let mut removed = Vec::new();
         let mut repositioned = Vec::new();
         for k in existing_t08 {
@@ -2854,7 +2806,7 @@ pub(crate) fn append_playlist_tree_in_place(
     let (tombstone_pages_reused, consumed) =
         append_rows_to_t07_tombstone_pages_in_place(bytes, &rows, page_size)?;
     if consumed >= rows.len() {
-        let (ec, _first, last) = table_ptr_fields(bytes, 7).ok_or_else(|| {
+        let (_ec, _first, last) = table_ptr_fields(bytes, 7).ok_or_else(|| {
             BackendError::Internal(
                 "t07 append: table pointer missing after tombstone append".into(),
             )
@@ -2863,7 +2815,6 @@ pub(crate) fn append_playlist_tree_in_place(
             pages_reused: tombstone_pages_reused,
             pages_appended: 0,
             new_last_page: last,
-            new_empty_candidate: ec,
         });
     }
 

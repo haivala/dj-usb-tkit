@@ -19,11 +19,11 @@ use uuid::Uuid;
 
 use super::{
     AnalyzeTrackProgress, BpmDetectionParams, CoreAnalysis, CoreRequest, LibraryDurationContext,
-    TRACK_ANALYSIS_UPDATE_SQL, analysis_capacity, analyze_audio_core,
+    TRACK_ANALYSIS_UPDATE_SQL, analysis_bpm_range, analysis_capacity, analyze_audio_core,
     analyze_track_with_usb_fallback_with_updates, build_done_progress_error,
     build_done_progress_success, build_partial_progress, build_started_progress,
     collect_tracks_for_analysis, elapsed_ms_since, has_memory_headroom_for_engine,
-    incomplete_analysis_reason, resolve_analysis_bpm_range, resolve_analysis_engines,
+    incomplete_analysis_reason, resolve_analysis_engines,
 };
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
@@ -287,15 +287,8 @@ fn run_worker_task(context: &WorkerContext, task: WorkerTask) {
             request,
             reply,
         }) => {
-            let result = panic::catch_unwind(AssertUnwindSafe(|| {
-                analyze_audio_core(&audio, &request, &mut |_, _| {})
-            }))
-            .unwrap_or_else(|payload| {
-                Err(BackendError::Internal(format!(
-                    "analysis worker panicked: {}",
-                    panic_text(payload.as_ref())
-                )))
-            });
+            let result =
+                catch_worker_panic(|| analyze_audio_core(&audio, &request, &mut |_, _| {}));
             let result = match result {
                 Ok(core) => FileAnalysis::Done(Box::new(core)),
                 Err(err) => FileAnalysis::Failed(err),
@@ -304,7 +297,7 @@ fn run_worker_task(context: &WorkerContext, task: WorkerTask) {
             return;
         }
     };
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+    let result = catch_worker_panic(|| {
         #[cfg(test)]
         assert!(
             !item.track.title.contains("worker panics"),
@@ -336,14 +329,19 @@ fn run_worker_task(context: &WorkerContext, task: WorkerTask) {
                 );
             },
         )
-    }))
-    .unwrap_or_else(|payload| {
+    });
+    let _ = context.tx.send(Message::WorkerDone { item, result });
+}
+
+/// `run`'s result, or a panic in it as an error: a panic fails only the
+/// worker's own track or file.
+fn catch_worker_panic<T>(run: impl FnOnce() -> BackendResult<T>) -> BackendResult<T> {
+    panic::catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|payload| {
         Err(BackendError::Internal(format!(
             "analysis worker panicked: {}",
             panic_text(payload.as_ref())
         )))
-    });
-    let _ = context.tx.send(Message::WorkerDone { item, result });
+    })
 }
 
 struct Coordinator {
@@ -492,11 +490,7 @@ impl Coordinator {
             request.bpm_engine.as_deref(),
             request.key_engine.as_deref(),
         );
-        let (bpm_min, bpm_max) = resolve_analysis_bpm_range(
-            request.bpm_range.as_deref(),
-            request.bpm_min,
-            request.bpm_max,
-        );
+        let (bpm_min, bpm_max) = analysis_bpm_range(&self.conn);
         let context = Arc::new(RequestContext {
             engines,
             bpm_min,

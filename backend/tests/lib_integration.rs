@@ -775,11 +775,7 @@ fn analyzer_fixtures_validate_artwork_and_waveform_behavior() {
     );
 
     let analyze = backend.analyze_new_tracks(AnalyzeNewTracksRequest {
-        bpm_min: None,
-        bpm_max: None,
         track_ids: indexed_items.iter().map(|t| t.id.clone()).collect(),
-        bpm_engine: None,
-        key_engine: None,
         ..Default::default()
     });
     assert!(analyze.ok, "analyze failed: {analyze:?}");
@@ -2245,11 +2241,7 @@ fn analyze_new_tracks_emits_per_file_progress() {
         let progress_ref = Arc::clone(&progress);
         let response = backend.analyze_new_tracks_with_progress(
             AnalyzeNewTracksRequest {
-                bpm_min: None,
-                bpm_max: None,
                 track_ids,
-                bpm_engine: None,
-                key_engine: None,
                 ..Default::default()
             },
             move |progress| {
@@ -2424,15 +2416,11 @@ fn analyze_new_tracks_progress_reports_library_duration_total_scoped_to_visible_
     );
     let analyzed_response = backend.analyze_new_tracks_with_progress(
         AnalyzeNewTracksRequest {
-            bpm_min: None,
-            bpm_max: None,
             // Analyze both tracks, but only RootA is "currently visible"
             // under the frontend's filter -- RootB's track should never
             // contribute to the reported library duration total, even
             // though it's part of this same analysis batch.
             track_ids: vec![visible_track.id.clone(), hidden_track.id.clone()],
-            bpm_engine: None,
-            key_engine: None,
             ..Default::default()
         },
         move |progress| {
@@ -2567,11 +2555,7 @@ fn analyze_new_tracks_uses_audio_content_for_bpm_key_not_filename_tokens() {
     assert!(track.key.is_none(), "scan should not prefill key");
 
     let analyze = backend.analyze_new_tracks(AnalyzeNewTracksRequest {
-        bpm_min: None,
-        bpm_max: None,
         track_ids: vec![track.id.clone()],
-        bpm_engine: None,
-        key_engine: None,
         ..Default::default()
     });
     assert!(analyze.ok, "analyze failed: {analyze:?}");
@@ -2647,11 +2631,7 @@ fn analyze_new_tracks_does_not_guess_bpm_key_from_filename_on_silence() {
         .clone();
 
     let analyze = backend.analyze_new_tracks(AnalyzeNewTracksRequest {
-        bpm_min: None,
-        bpm_max: None,
         track_ids: vec![track.id.clone()],
-        bpm_engine: None,
-        key_engine: None,
         ..Default::default()
     });
     assert!(analyze.ok, "analyze failed: {analyze:?}");
@@ -2689,7 +2669,7 @@ fn analyze_new_tracks_does_not_guess_bpm_key_from_filename_on_silence() {
 }
 
 #[test]
-fn analyze_new_tracks_respects_requested_bpm_range() {
+fn analyze_new_tracks_uses_the_bpm_range_setting() {
     // The batch endpoint used to hardcode resolve_analysis_bpm_range(None, None)
     // (default 70-180) regardless of the request's bpm_min/bpm_max. This proves
     // a caller-supplied range is actually threaded through: analyzing a 120bpm
@@ -2737,12 +2717,14 @@ fn analyze_new_tracks_respects_requested_bpm_range() {
         .expect("scanned track")
         .clone();
 
+    // The range comes from the settings, as the settings page saves it.
+    let set_range = backend.set_frontend_setting(SetFrontendSettingRequest {
+        key: "ui_analysis_bpm_range_v1".to_string(),
+        value: Some("200-220".to_string()),
+    });
+    assert!(set_range.ok, "{set_range:?}");
     let analyze = backend.analyze_new_tracks(AnalyzeNewTracksRequest {
-        bpm_min: Some(200),
-        bpm_max: Some(220),
         track_ids: vec![track.id.clone()],
-        bpm_engine: None,
-        key_engine: None,
         ..Default::default()
     });
     assert!(analyze.ok, "analyze failed: {analyze:?}");
@@ -2769,7 +2751,7 @@ fn analyze_new_tracks_respects_requested_bpm_range() {
     if let Some(bpm) = analyzed.bpm {
         assert!(
             (bpm - 120.0).abs() > 5.0,
-            "expected the requested 200-220 bpm range to steer detection away from the \
+            "expected the 200-220 bpm range setting to steer detection away from the \
              fixture's true 120bpm, got {bpm}"
         );
     }
@@ -2870,10 +2852,6 @@ fn analyze_new_tracks_commits_periodically_not_only_at_the_end() {
     let result = service.analyze_new_tracks_with_progress(
         AnalyzeNewTracksRequest {
             track_ids,
-            bpm_min: None,
-            bpm_max: None,
-            bpm_engine: None,
-            key_engine: None,
             ..Default::default()
         },
         |progress| {
@@ -3004,10 +2982,6 @@ fn analyze_new_tracks_pauses_and_resumes_between_tracks() {
     let result = service.analyze_new_tracks_with_progress(
         AnalyzeNewTracksRequest {
             track_ids,
-            bpm_min: None,
-            bpm_max: None,
-            bpm_engine: None,
-            key_engine: None,
             ..Default::default()
         },
         |progress| {
@@ -3658,10 +3632,6 @@ fn analyze_new_tracks_cancel_stops_early_without_hanging() {
     let result = service.analyze_new_tracks_with_progress(
         AnalyzeNewTracksRequest {
             track_ids,
-            bpm_min: None,
-            bpm_max: None,
-            bpm_engine: None,
-            key_engine: None,
             ..Default::default()
         },
         |progress| {
@@ -4233,11 +4203,7 @@ fn analyze_new_tracks_extracts_bpm_key_from_aiff() {
         .clone();
 
     let analyze = backend.analyze_new_tracks(AnalyzeNewTracksRequest {
-        bpm_min: None,
-        bpm_max: None,
         track_ids: vec![track.id.clone()],
-        bpm_engine: None,
-        key_engine: None,
         ..Default::default()
     });
     assert!(analyze.ok, "analyze failed: {analyze:?}");
@@ -5922,11 +5888,7 @@ fn analyze_new_tracks_essentia_without_node_returns_error_not_panic() {
 
     // analyze_new_tracks for this track should return an error, not panic.
     let resp = backend.analyze_new_tracks(AnalyzeNewTracksRequest {
-        bpm_min: None,
-        bpm_max: None,
         track_ids: vec![track.id.clone()],
-        bpm_engine: None,
-        key_engine: None,
         ..Default::default()
     });
     // We expect either a graceful per-track failure (counted in `failed`, with a

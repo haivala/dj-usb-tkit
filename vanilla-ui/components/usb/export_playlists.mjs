@@ -202,10 +202,9 @@ export function renderExportPlaylistsControls(ctx) {
 
   // A purge deletes from the USB: the button says so, in the danger colour.
   const purge = el.exportPlaylistsPurge.checked;
-  const runKey = purge ? "ui-export-playlists-run-purge" : "ui-export-playlists-run";
   el.exportPlaylistsRunBtn.textContent = overview?.usbName
-    ? tCount(`${runKey}-usb`, count, { name: overview.usbName })
-    : tCount(runKey, count);
+    ? tCount(purge ? "ui-export-playlists-run-purge-usb" : "ui-export-playlists-run-usb", count, { name: overview.usbName })
+    : tCount(purge ? "ui-export-playlists-run-purge" : "ui-export-playlists-run", count);
   el.exportPlaylistsRunBtn.toggleAttribute("data-danger", purge);
   el.exportPlaylistsRunBtn.disabled = count === 0 || !hasUsb(state) || (!!space && !space.fits);
 }
