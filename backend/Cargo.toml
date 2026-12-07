@@ -14,7 +14,7 @@ dev-tools = []
 base64 = "0.23"
 chrono = { version = "0.4", features = ["clock", "serde"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-lofty = "0.25"
+lofty = "0.26"
 # MP3 320 CBR transcodes (src/audio_encode). Builds libmp3lame (LGPL) from source.
 mp3lame-encoder = "0.3"
 # Opus decoding (src/opus_decoder.rs): symphonia reads Ogg Opus but has no Opus decoder.
