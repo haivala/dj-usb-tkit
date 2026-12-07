@@ -885,11 +885,7 @@ fn insert_field(map: &mut HashMap<String, String>, key: &str, value: Option<impl
 }
 
 fn hex_slice(row: &[u8], start: usize, end: usize) -> String {
-    row.get(start..end)
-        .unwrap_or(&[])
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>()
+    crate::utils::hex(row.get(start..end).unwrap_or(&[]))
 }
 
 fn get_string_range(row: &[u8], start: usize, end: usize) -> Option<String> {

@@ -9,6 +9,16 @@ use std::collections::HashSet;
 // Byte reads
 // ---------------------------------------------------------------------------
 
+/// `bytes` as lowercase hex, two digits per byte.
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
 pub fn read_u8_at(bytes: &[u8], offset: usize) -> Option<u8> {
     bytes.get(offset).copied()
 }

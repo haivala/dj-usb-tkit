@@ -2,7 +2,7 @@
 
 use super::anlz::{
     AnlzBundlePaths, WaveformData, atomic_write_bytes, fill_seek_index, pwv4_payload,
-    write_generated_anlz_bundle_with_first_beat,
+    write_generated_anlz_bundle,
 };
 use super::anlz_read::row_waveform_from_pwv4;
 use super::bpm_key::{
@@ -1332,7 +1332,7 @@ pub(crate) fn write_track_bundle(
     paths: &AnlzBundlePaths,
     audio: &Path,
 ) -> BackendResult<()> {
-    write_generated_anlz_bundle_with_first_beat(
+    write_generated_anlz_bundle(
         bundle.waveform,
         paths,
         bundle.track_path,

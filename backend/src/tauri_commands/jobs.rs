@@ -11,7 +11,7 @@ use chrono::Utc;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
@@ -24,6 +24,9 @@ pub(super) const JOB_EVENT_CHANNEL: &str = "job:event";
 /// blocks there until the app has restarted instead of being cut short. What
 /// the running jobs block comes from `job_conflicts`.
 pub(super) static RUNNING_JOBS: Mutex<BTreeMap<String, JobType>> = Mutex::new(BTreeMap::new());
+
+/// Signalled whenever a job leaves `RUNNING_JOBS`, for `wait_until_jobs_idle`.
+static JOB_ENDED: Condvar = Condvar::new();
 
 /// The event that carries the blocked action groups (`job_conflicts::blocked_actions`)
 /// whenever a blocker comes or goes: a job starts or ends, the USB order edit opens or
@@ -191,8 +194,8 @@ pub(super) fn emit_job_payload<R: tauri::Runtime>(
             let mut jobs = running_jobs();
             if event_name == "job.started" {
                 jobs.insert(payload.job_id.clone(), payload.job_type);
-            } else {
-                jobs.remove(&payload.job_id);
+            } else if jobs.remove(&payload.job_id).is_some() {
+                JOB_ENDED.notify_all();
             }
             blocked_actions(blockers(&jobs, edit_open))
         };
@@ -399,4 +402,13 @@ pub(super) fn lock_jobs_when_idle(
 ) -> Option<MutexGuard<'static, BTreeMap<String, JobType>>> {
     let jobs = running_jobs();
     jobs.keys().all(|id| id == own_job_id).then_some(jobs)
+}
+
+/// Blocks until no job but `own_job_id` is running. A job can start again before the
+/// caller takes the registry, so it follows up with `lock_jobs_when_idle`.
+pub(super) fn wait_until_jobs_idle(own_job_id: &str) {
+    let jobs = running_jobs();
+    let _idle = JOB_ENDED
+        .wait_while(jobs, |jobs| jobs.keys().any(|id| id != own_job_id))
+        .unwrap_or_else(PoisonError::into_inner);
 }

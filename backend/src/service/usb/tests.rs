@@ -2161,12 +2161,9 @@ fn adding_a_usb_track_keeps_what_the_stick_knows_about_it() {
             .expect("local id")
     };
     let assert_complete = |local_id: String| {
-        let local = service
-            .get_tracks_by_ids_with_previews(crate::models::GetTracksByIdsRequest {
-                track_ids: vec![local_id],
-            })
+        let conn = service.db.connect().expect("connect");
+        let local = crate::service::library::track_rows(&conn, &[local_id])
             .expect("local row")
-            .items
             .remove(0);
         assert_eq!(local.duration_ms, row.duration_ms);
         assert_eq!(local.year, row.year);

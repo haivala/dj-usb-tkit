@@ -263,7 +263,7 @@ fn open_edb_with_flags(path: &Path, flags: rusqlite::OpenFlags) -> Option<rusqli
 
     let salt = edb_salt(path)?;
     if let Some(key) = edb_key_for_salt(&salt) {
-        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        let hex = crate::utils::hex(&key);
         if let Some(conn) = open()
             && conn
                 .execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))

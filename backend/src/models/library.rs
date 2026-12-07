@@ -302,15 +302,3 @@ pub struct RelocateSourceRootData {
     /// The relocation's line, with the files the scan indexed or why it failed.
     pub status_text: String,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetTracksByIdsRequest {
-    pub track_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetTracksByIdsData {
-    pub items: Vec<Track>,
-}

@@ -344,7 +344,16 @@ fn anlz_bundle_write_roundtrip() {
     };
 
     let waveform = flat_waveform(500, 80);
-    write_generated_anlz_bundle(&waveform, &paths, TRACK_PATH, Some(120.0), 30_000).unwrap();
+    write_generated_anlz_bundle(
+        &waveform,
+        &paths,
+        TRACK_PATH,
+        Some(120.0),
+        30_000,
+        None,
+        &[],
+    )
+    .unwrap();
 
     // All files exist and are valid ANLZ
     for (path, label) in [

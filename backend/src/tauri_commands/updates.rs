@@ -1,11 +1,12 @@
 //! Checking for and installing app updates.
 
-use super::jobs::{JobIdentity, emit_job_event, emit_job_failed, lock_jobs_when_idle};
+use super::jobs::{
+    JobIdentity, emit_job_event, emit_job_failed, lock_jobs_when_idle, wait_until_jobs_idle,
+};
 use crate::error::{ErrorCode, ErrorPayload};
 use crate::i18n::tr;
 use crate::job_conflicts::JobType;
 use crate::models::ApiResponse;
-use std::thread;
 use tauri::AppHandle;
 use uuid::Uuid;
 
@@ -196,10 +197,9 @@ pub async fn install_update(app: AppHandle) -> ApiResponse<()> {
                     tr::job_install_update_waiting(&version).render(),
                 );
             }
-            let _ = tauri::async_runtime::spawn_blocking(|| {
-                thread::sleep(std::time::Duration::from_millis(500))
-            })
-            .await;
+            let own_job_id = job_id.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || wait_until_jobs_idle(&own_job_id))
+                .await;
         };
 
         // Progress events don't touch `RUNNING_JOBS`, so this can't deadlock

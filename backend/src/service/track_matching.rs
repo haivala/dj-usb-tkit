@@ -167,7 +167,8 @@ pub(crate) fn same_file_bytes(a: &Path, b: &Path) -> bool {
 /// identical, taken in the same read.
 pub(crate) fn same_file_bytes_hash(a: &Path, b: &Path) -> Option<String> {
     let mut hasher = Sha256::new();
-    compare_file_bytes(a, b, |chunk| hasher.update(chunk)).then(|| hex_digest(hasher))
+    compare_file_bytes(a, b, |chunk| hasher.update(chunk))
+        .then(|| crate::utils::hex(&hasher.finalize()))
 }
 
 /// A hash of a file's whole content, `None` when it can't be read. Kept with
@@ -179,20 +180,12 @@ pub(crate) fn file_content_hash(path: &Path) -> Option<String> {
     let mut buf = [0u8; 64 * 1024];
     loop {
         match reader.read(&mut buf) {
-            Ok(0) => return Some(hex_digest(hasher)),
+            Ok(0) => return Some(crate::utils::hex(&hasher.finalize())),
             Ok(len) => hasher.update(&buf[..len]),
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return None,
         }
     }
-}
-
-fn hex_digest(hasher: Sha256) -> String {
-    hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// Whether `a` and `b` hold the same bytes; each of `a`'s chunks goes to

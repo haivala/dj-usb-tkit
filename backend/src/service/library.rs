@@ -1831,28 +1831,6 @@ impl BackendService {
         }
         Ok(out)
     }
-
-    pub fn get_tracks_by_ids_with_previews(
-        &self,
-        req: GetTracksByIdsRequest,
-    ) -> BackendResult<GetTracksByIdsData> {
-        let mut ids = req
-            .track_ids
-            .into_iter()
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty())
-            .collect::<Vec<_>>();
-        ids.sort();
-        ids.dedup();
-        if ids.is_empty() {
-            return Ok(GetTracksByIdsData { items: Vec::new() });
-        }
-
-        let conn = self.db.connect()?;
-        Ok(GetTracksByIdsData {
-            items: track_rows(&conn, &ids)?,
-        })
-    }
 }
 
 /// The library rows of `ids` (unknown ids are left out), sorted by id, whole

@@ -669,6 +669,7 @@ fn insert_playlists(conn: &Connection, library: &EngineLibrary) -> BackendResult
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::hex;
     use std::io::Read;
 
     fn q_uncompress(blob: &[u8]) -> Vec<u8> {
@@ -679,10 +680,6 @@ mod tests {
             .unwrap();
         assert_eq!(out.len(), len);
         out
-    }
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     // An unset pad as a Mixstream Pro writes it: no label, offset -1.0, no colour.

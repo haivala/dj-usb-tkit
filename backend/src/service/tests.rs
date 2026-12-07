@@ -935,58 +935,6 @@ fn export_blocking_missing_source_roots_flags_only_roots_that_hold_a_track() {
 }
 
 #[test]
-fn get_tracks_by_ids_with_previews_dedupes_and_sorts() {
-    let (_dir, service) = test_service();
-    let conn = service.db.connect().expect("connect");
-    insert_full_track(
-        &conn,
-        "t2",
-        "B",
-        "Artist",
-        "/music/b.mp3",
-        None,
-        None,
-        false,
-    );
-    insert_full_track(
-        &conn,
-        "t1",
-        "A",
-        "Artist",
-        "/music/a.mp3",
-        None,
-        None,
-        false,
-    );
-    drop(conn);
-
-    let result = service
-        .get_tracks_by_ids_with_previews(GetTracksByIdsRequest {
-            track_ids: vec!["t2".to_string(), "t1".to_string(), "t1".to_string()],
-        })
-        .expect("get tracks by ids");
-    assert_eq!(
-        result
-            .items
-            .iter()
-            .map(|t| t.id.clone())
-            .collect::<Vec<_>>(),
-        vec!["t1".to_string(), "t2".to_string()]
-    );
-}
-
-#[test]
-fn get_tracks_by_ids_with_previews_empty_ids_returns_empty() {
-    let (_dir, service) = test_service();
-    let result = service
-        .get_tracks_by_ids_with_previews(GetTracksByIdsRequest {
-            track_ids: Vec::new(),
-        })
-        .expect("get tracks by ids");
-    assert!(result.items.is_empty());
-}
-
-#[test]
 fn playback_source_label_states_only_where_playback_comes_from() {
     assert_eq!(playback_source_label(true), "Library");
     assert_eq!(playback_source_label(false), "USB");
@@ -1040,12 +988,9 @@ fn unregistered_export_stick_counts_as_usb() {
         .expect("resolve playback source");
     assert_eq!(result.matched_by, crate::models::TrackMatch::NoMatch);
 
-    let tracks = service
-        .get_tracks_by_ids_with_previews(GetTracksByIdsRequest {
-            track_ids: vec!["stick".to_string()],
-        })
-        .expect("get tracks by ids");
-    assert!(tracks.items[0].is_usb_path);
+    let conn = service.db.connect().expect("connect");
+    let tracks = super::library::track_rows(&conn, &["stick".to_string()]).expect("track rows");
+    assert!(tracks[0].is_usb_path);
 }
 
 // The track tables show these as sent: the BPM and key pills' tooltips, and a

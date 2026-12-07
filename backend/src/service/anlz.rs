@@ -221,24 +221,6 @@ pub fn write_generated_anlz_bundle(
     track_path: &str,
     bpm: Option<f64>,
     duration_ms: u64,
-) -> BackendResult<()> {
-    write_generated_anlz_bundle_with_first_beat(
-        waveform,
-        paths,
-        track_path,
-        bpm,
-        duration_ms,
-        None,
-        &[],
-    )
-}
-
-pub fn write_generated_anlz_bundle_with_first_beat(
-    waveform: &WaveformData,
-    paths: &AnlzBundlePaths,
-    track_path: &str,
-    bpm: Option<f64>,
-    duration_ms: u64,
     first_beat_ms_override: Option<u32>,
     cues: &[AnlzCue],
 ) -> BackendResult<()> {
@@ -2520,10 +2502,7 @@ mod tests {
             &[],
         );
         let pos = dat.windows(4).position(|w| w == b"PQTZ").unwrap();
-        let header: String = dat[pos + 12..pos + 24]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let header = crate::utils::hex(&dat[pos + 12..pos + 24]);
         assert_eq!(&header[..16], &rekordbox[..16]);
         assert!(!has_misplaced_pqtz_header(&dat));
     }
@@ -3305,6 +3284,8 @@ mod tests {
             "",
             None,
             30_000,
+            None,
+            &[],
         )
         .unwrap();
 
