@@ -14,6 +14,16 @@ export function cssEscape(value) {
 
 // A fresh copy of the (single) element inside `<template id="…">` in index.html,
 // owned by `doc` (a plain clone would belong to the template's inert document).
+// A segmented choice: radio inputs in one group element, which hears their
+// "change" events. Its checked value, and checking the one with `value`.
+export function choiceValue(group) {
+  return group.querySelector("input:checked")?.value ?? "";
+}
+
+export function setChoiceValue(group, value) {
+  for (const input of group.querySelectorAll("input[type=radio]")) input.checked = input.value === value;
+}
+
 export function cloneTemplate(doc, id) {
   return doc.importNode(doc.getElementById(id).content.firstElementChild, true);
 }

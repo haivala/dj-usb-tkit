@@ -40,6 +40,7 @@
 ## Unreleased
 
 - **Improvement:** With the Event Log open, its header button takes you back to the page you opened the log from.
+- **Improvement:** Settings is easier to scan: each section is its own card, language and key notation come first under General, the colour settings are part of Theme, the controls line up in one column, and corners, key notation and the BPM and key engines are buttons like the theme instead of dropdowns. Dropdowns everywhere look like the buttons next to them.
 
 ## 0.7.7
 

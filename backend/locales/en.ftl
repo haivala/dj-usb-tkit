@@ -2835,7 +2835,6 @@ ui-settings-backups-to-keep-hint = The newest backup always stays on the USB; ol
 ui-settings-bpm-engine = BPM engine
 ui-settings-bpm-range = BPM range
 ui-settings-close-aria-label = Close settings
-ui-settings-color = Color
 ui-settings-corners = Corners
 ui-settings-corners-rounded = Rounded
 ui-settings-corners-square = Square
@@ -2871,6 +2870,7 @@ ui-settings-version = Version { $version }
 # Stands in for $version above outside the desktop app.
 ui-settings-version-not-set = Not set
 ui-settings-export = Export
+ui-settings-general = General
 ui-settings-get-node-js = Get Node.js
 ui-settings-key-engine = Key engine
 ui-settings-key-notation = Key notation

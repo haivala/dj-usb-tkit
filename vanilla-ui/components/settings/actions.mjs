@@ -9,6 +9,7 @@ import {
   STORAGE_KEY_CORNERS, FRONTEND_DB_KEY_CORNERS
 } from "../../settings_keys.mjs";
 import { WAVEFORM_COLORS, deriveWaveformColors } from "../../waveform.mjs";
+import { choiceValue, setChoiceValue } from "../../ui_utils.mjs";
 
 // `value` is the setting's text; every setting has one.
 export function persistSetting(ctx, storageKey, dbKey, value) {
@@ -109,12 +110,7 @@ export function createThemeManager(ctx) {
       // A monochrome accent turns black or white with the theme.
       accentManager?.syncPicker();
 
-      const selector = document.getElementById("themeSelector");
-      if (selector) {
-        selector.querySelectorAll(".theme-option").forEach((opt) => {
-          opt.classList.toggle("active", opt.dataset.themeChoice === pref);
-        });
-      }
+      setChoiceValue(ctx.el.themeChoice, pref);
 
       mgr.syncWindowBackground();
     },
@@ -131,18 +127,10 @@ export function createThemeManager(ctx) {
       mgr._mediaQuery.addEventListener("change", () => {
         if (mgr.preference() === "auto") mgr.apply();
       });
-      const selector = document.getElementById("themeSelector");
-      if (selector) {
-        selector.addEventListener("click", (event) => {
-          const opt = event.target.closest(".theme-option");
-          if (!opt) return;
-          const choice = opt.dataset.themeChoice;
-          if (choice) {
-            persistSetting(ctx, STORAGE_KEY_THEME, FRONTEND_DB_KEY_THEME, choice);
-            mgr.apply();
-          }
-        });
-      }
+      ctx.el.themeChoice.addEventListener("change", () => {
+        persistSetting(ctx, STORAGE_KEY_THEME, FRONTEND_DB_KEY_THEME, choiceValue(ctx.el.themeChoice));
+        mgr.apply();
+      });
     }
   };
 
@@ -260,14 +248,14 @@ export function createAppearanceManager(ctx, themeManager) {
     root.style.setProperty("--tint", String(tint / 100));
     root.style.setProperty("--corner", CORNERS[corners]);
     el.backgroundTintSlider.value = String(tint);
-    el.cornersSelect.value = corners;
+    setChoiceValue(el.cornersChoice, corners);
     themeManager.syncWindowBackground();
   }
 
   return {
     init() {
       apply();
-      // The Color section's Reset (wired to the accent hue in createAccentManager) resets these too.
+      // The Theme section's Reset (wired to the accent hue in createAccentManager) resets these too.
       el.accentResetBtn.addEventListener("click", () => {
         persistSetting(ctx, STORAGE_KEY_BACKGROUND_TINT, FRONTEND_DB_KEY_BACKGROUND_TINT, String(DEFAULT_TINT_PERCENT));
         persistSetting(ctx, STORAGE_KEY_CORNERS, FRONTEND_DB_KEY_CORNERS, "rounded");
@@ -277,8 +265,8 @@ export function createAppearanceManager(ctx, themeManager) {
         persistSetting(ctx, STORAGE_KEY_BACKGROUND_TINT, FRONTEND_DB_KEY_BACKGROUND_TINT, el.backgroundTintSlider.value);
         apply();
       });
-      el.cornersSelect.addEventListener("change", () => {
-        persistSetting(ctx, STORAGE_KEY_CORNERS, FRONTEND_DB_KEY_CORNERS, el.cornersSelect.value);
+      el.cornersChoice.addEventListener("change", () => {
+        persistSetting(ctx, STORAGE_KEY_CORNERS, FRONTEND_DB_KEY_CORNERS, choiceValue(el.cornersChoice));
         apply();
       });
     }

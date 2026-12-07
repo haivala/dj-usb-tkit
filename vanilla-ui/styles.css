@@ -1867,30 +1867,39 @@ input[type="password"] {
   font-family: 'JetBrains Mono', monospace;
 }
 
+/* Same surface and hover as a button, so a dropdown reads as one. */
 select {
   font-family: 'Outfit', sans-serif;
   height: 36px;
   border: 1px solid var(--line);
   border-radius: calc(8px * var(--corner));
-  padding: 0 24px 0 8px;
+  padding: 0 30px 0 10px;
   font-size: 13px;
-  background-color: var(--bg);
+  font-weight: 500;
+  background-color: var(--card);
   color: var(--ink);
+  cursor: pointer;
   transition: all 150ms ease;
   /* The native widget chrome (notably WebKitGTK on Linux) ignores
      background-color unless the OS-drawn control is stripped -- which also
-     removes its arrow, so redraw one with gradients instead of an image. */
+     removes its arrow, so redraw one with gradients instead of an image:
+     two thin diagonal strokes meeting in a chevron. */
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
   background-image:
-    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    linear-gradient(45deg, transparent 40%, var(--muted) 42%, var(--muted) 58%, transparent 60%),
+    linear-gradient(135deg, transparent 40%, var(--muted) 42%, var(--muted) 58%, transparent 60%);
   background-position:
-    calc(100% - 16px) calc(50% - 2px),
-    calc(100% - 11px) calc(50% - 2px);
-  background-size: 5px 5px, 5px 5px;
+    calc(100% - 18px) 50%,
+    calc(100% - 13px) 50%;
+  background-size: 6px 6px, 6px 6px;
   background-repeat: no-repeat;
+}
+
+select:hover {
+  background-color: var(--card-hover);
+  border-color: var(--accent);
 }
 
 select:focus {
@@ -4035,9 +4044,32 @@ td button[data-action]:disabled,
   font-weight: 500;
 }
 
-/* Settings rows put their dropdown at the right edge. */
-.settings-body .usb-cfg-toggle-row > select {
+/* Settings rows: the label on the left, the control in one right-hand
+   column of the same width on every row, so the controls line up. */
+.settings-body {
+  --settings-control-w: 256px;
+}
+
+.settings-body .usb-cfg-toggle-row:has(> select, > .segmented, > .tint-slider) {
+  min-height: 32px;
+}
+
+.settings-body .usb-cfg-toggle-row > select,
+.settings-body .usb-cfg-toggle-row > .segmented,
+.settings-body .usb-cfg-toggle-row > .tint-slider {
   margin-left: auto;
+  width: var(--settings-control-w);
+  flex: 0 1 var(--settings-control-w);
+}
+
+.settings-body .usb-cfg-toggle-row > select {
+  height: 32px;
+}
+
+/* Buttons that don't fit the column (a long translation) widen it on that
+   row, wrapping below the label if need be, rather than spill out of the card. */
+.settings-body .usb-cfg-toggle-row > .segmented {
+  min-width: max-content;
 }
 
 .usb-cfg-toggle-row[hidden] {
@@ -4408,8 +4440,20 @@ td button[data-action]:disabled,
   flex: 1;
 }
 
+/* Sections are set apart by a line between them, not boxed. */
 .settings-section {
-  margin-bottom: 24px;
+  display: grid;
+  gap: 10px;
+  padding: 18px 0;
+}
+
+/* The first section (the update card may come before it) starts at the top. */
+.settings-section:not(.settings-section ~ .settings-section) {
+  padding-top: 0;
+}
+
+.settings-section + .settings-section {
+  border-top: 1px solid var(--line);
 }
 
 /* A section heading with a small action at its right end (Theme's Reset). */
@@ -4418,11 +4462,6 @@ td button[data-action]:disabled,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 12px;
-}
-
-.settings-section-head .settings-section-label {
-  margin-bottom: 0;
 }
 
 .settings-section-label {
@@ -4432,7 +4471,6 @@ td button[data-action]:disabled,
   text-transform: uppercase;
   letter-spacing: 1.2px;
   color: var(--muted);
-  margin-bottom: 12px;
 }
 
 /* Settings header: version + re-check button, left of the close button. */
@@ -4824,29 +4862,62 @@ td button[data-action]:disabled,
   cursor: grab;
 }
 
-.theme-selector {
+/* A choice of a few options shown side by side (Theme, Corners, ...): radio
+   inputs, hidden, each with its span drawn as a button; the checked one in
+   the accent. Equal widths unless a longer label needs more. */
+.segmented {
   display: flex;
   gap: 6px;
 }
 
-.theme-option {
+.segmented > label {
+  flex: 1 1 0;
+  min-width: max-content;
+  display: flex;
+  position: relative;
+}
+
+.segmented input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+}
+
+.segmented > label > span {
   flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   height: 32px;
+  padding: 0 8px;
   font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
   border: 1px solid var(--line);
   border-radius: calc(8px * var(--corner));
-  background: var(--bg-raised);
-  color: var(--fg);
+  background: var(--card);
+  color: var(--ink);
   cursor: pointer;
   transition: all 150ms ease;
 }
 
-.theme-option:hover {
+.segmented > label:hover > span {
+  background: var(--card-hover);
   border-color: var(--accent);
-  background: var(--accent-glow);
 }
 
-.theme-option.active {
+.segmented input:focus-visible + span {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.segmented input:checked + span {
   background: var(--accent);
   color: var(--ink-on-accent);
   border-color: var(--accent);

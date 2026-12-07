@@ -1602,8 +1602,8 @@ test("adding, editing and saving cues", async ({ page }) => {
     await expect(keyPill).toHaveText("Am");
 
     await page.locator("#settingsBtn").click();
-    await expect(page.locator("#keyNotationSelect")).toHaveValue("classic");
-    await page.locator("#keyNotationSelect").selectOption("camelot");
+    await expect(page.locator('#keyNotationChoice input[value="classic"]')).toBeChecked();
+    await page.locator('#keyNotationChoice input[value="camelot"] + span').click();
     await page.locator("#settingsCloseBtn").click();
 
     await expect(keyPill).toHaveText("8A");
@@ -1614,7 +1614,7 @@ test("adding, editing and saving cues", async ({ page }) => {
     expect(await page.evaluate(() => localStorage.getItem("djusbtkit.keyNotation"))).toBe("camelot");
 
     await page.locator("#settingsBtn").click();
-    await page.locator("#keyNotationSelect").selectOption("classic");
+    await page.locator('#keyNotationChoice input[value="classic"] + span').click();
     await page.locator("#settingsCloseBtn").click();
     await expect(keyPill).toHaveText("Am");
   }

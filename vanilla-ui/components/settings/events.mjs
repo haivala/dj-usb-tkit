@@ -1,4 +1,4 @@
-import { openExternalUrl, cloneTemplate, errorText } from "../../ui_utils.mjs";
+import { openExternalUrl, cloneTemplate, errorText, setChoiceValue } from "../../ui_utils.mjs";
 import { normalizeAnalysisBpmRange } from "../library/actions.mjs";
 import { refreshUpdateCheck } from "../../update_check.mjs";
 import { t, uiLanguage, uiLanguageChoice, uiLanguages } from "../../ui_texts.mjs";
@@ -24,11 +24,11 @@ const NODE_JS_URL = "https://nodejs.org/";
 const WEBSITE_URL = "https://chiph.art/en/projects/dj-usb-tkit?utm_source=djtkit&utm_medium=app&utm_campaign=sidebar";
 const SUPPORT_URL = "https://chiph.art/en/dj-usb-tkit/support?utm_source=djtkit&utm_medium=app&utm_campaign=support";
 
-// The BPM and key engine selects: which state key each sets, where it's saved
+// The BPM and key engine choices: which state key each sets, where it's saved
 // and what it says when changed.
 const ENGINE_SETTINGS = [
-  { select: "bpmEngineSelect", stateKey: "bpmEngine", storageKey: STORAGE_KEY_BPM_ENGINE, dbKey: FRONTEND_DB_KEY_BPM_ENGINE, saved: "ui-settings-bpm-engine-saved", changed: "ui-settings-bpm-engine-changed" },
-  { select: "keyEngineSelect", stateKey: "keyEngine", storageKey: STORAGE_KEY_KEY_ENGINE, dbKey: FRONTEND_DB_KEY_KEY_ENGINE, saved: "ui-settings-key-engine-saved", changed: "ui-settings-key-engine-changed" }
+  { group: "bpmEngineChoice", stateKey: "bpmEngine", storageKey: STORAGE_KEY_BPM_ENGINE, dbKey: FRONTEND_DB_KEY_BPM_ENGINE, saved: "ui-settings-bpm-engine-saved", changed: "ui-settings-bpm-engine-changed" },
+  { group: "keyEngineChoice", stateKey: "keyEngine", storageKey: STORAGE_KEY_KEY_ENGINE, dbKey: FRONTEND_DB_KEY_KEY_ENGINE, saved: "ui-settings-key-engine-saved", changed: "ui-settings-key-engine-changed" }
 ];
 
 /// Whether either the BPM or the key is detected with Essentia.
@@ -251,7 +251,7 @@ export function bindSettingsEvents(ctx) {
 
   // Display only -- the backend renders every key label in this notation, so
   // save it first, then re-fetch the loaded track lists.
-  el.keyNotationSelect.addEventListener("change", async (event) => {
+  el.keyNotationChoice.addEventListener("change", async (event) => {
     const notation = event?.target?.value === "camelot" ? "camelot" : "classic";
     state.keyNotation = notation;
     try {
@@ -269,14 +269,12 @@ export function bindSettingsEvents(ctx) {
   });
 
   for (const setting of ENGINE_SETTINGS) {
-    const select = el[setting.select];
-    select.addEventListener("change", (event) => {
+    const group = el[setting.group];
+    group.addEventListener("change", (event) => {
       const selected = String(event?.target?.value || "stratum").toLowerCase();
       const engine = selected === "essentia" ? "essentia" : "stratum";
       state[setting.stateKey] = engine;
-      if (select.value !== engine) {
-        select.value = engine;
-      }
+      setChoiceValue(group, engine);
       if (!usesEssentia(state) && state.essentiaDownloading) {
         command("cancel_essentia_download").catch(() => {});
         state.essentiaDownloading = false;
@@ -326,7 +324,7 @@ export function bindSettingsEvents(ctx) {
       state.essentiaInstalled = false;
       for (const setting of ENGINE_SETTINGS) {
         state[setting.stateKey] = "stratum";
-        el[setting.select].value = "stratum";
+        setChoiceValue(el[setting.group], "stratum");
         persistSetting(setting.storageKey, setting.dbKey, "stratum");
       }
       renderEssentiaInstallRow(ctx);

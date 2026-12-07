@@ -324,7 +324,7 @@ test("the background tint slider, corner setting and Reset restyle the app and s
   await installBasicTauriMock(page);
   await page.goto("/");
   const bodyRgb = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number));
-  const themeOptionRadius = () => page.locator(".theme-option").first().evaluate((node) => getComputedStyle(node).borderTopLeftRadius);
+  const themeOptionRadius = () => page.locator("#themeChoice span").first().evaluate((node) => getComputedStyle(node).borderTopLeftRadius);
   const lastWindowBackground = () => page.evaluate(() =>
     window.__calls.filter((c) => c.command === "set_theme_background").at(-1)?.payload.rgb
   );
@@ -335,7 +335,7 @@ test("the background tint slider, corner setting and Reset restyle the app and s
   await page.locator("#settingsBtn").click();
   // Defaults: full tint, rounded corners.
   await expect(page.locator("#backgroundTintSlider")).toHaveValue("100");
-  await expect(page.locator("#cornersSelect")).toHaveValue("rounded");
+  await expect(page.locator('#cornersChoice input[value="rounded"]')).toBeChecked();
   const [r, g, b] = await bodyRgb();
   expect(b).toBeGreaterThan(g);
   expect(r).not.toBe(b);
@@ -353,16 +353,16 @@ test("the background tint slider, corner setting and Reset restyle the app and s
   expect(await lastWindowBackground()).toEqual(grey);
   expect((await saved("ui_background_tint_v1")).at(-1)).toBe("0");
 
-  await page.locator("#cornersSelect").selectOption("subtle");
+  await page.locator('#cornersChoice input[value="subtle"] + span').click();
   await expect.poll(themeOptionRadius).toBe("4px");
-  await page.locator("#cornersSelect").selectOption("square");
+  await page.locator('#cornersChoice input[value="square"] + span').click();
   await expect.poll(themeOptionRadius).toBe("0px");
   expect(await saved("ui_corners_v1")).toEqual(["subtle", "square"]);
 
   await page.reload();
   await page.locator("#settingsBtn").click();
   await expect(page.locator("#backgroundTintSlider")).toHaveValue("0");
-  await expect(page.locator("#cornersSelect")).toHaveValue("square");
+  await expect(page.locator('#cornersChoice input[value="square"]')).toBeChecked();
   expect(new Set(await bodyRgb()).size).toBe(1);
   await expect.poll(themeOptionRadius).toBe("0px");
 
@@ -382,10 +382,10 @@ test("the background tint slider, corner setting and Reset restyle the app and s
   await expect(page.locator("#accentHueSlider")).toHaveValue("120");
   await expect(page.locator("#accentColorInput")).toHaveValue("#2e2e2e");
   expect((await saved("ui_accent_mono_v1")).at(-1)).toBe("1");
-  await page.locator('.theme-option[data-theme-choice="dark"]').click();
+  await page.locator('#themeChoice input[value="dark"] + span').click();
   await expect(page.locator("#accentColorInput")).toHaveValue("#e0e0e0");
-  await expect(page.locator(".theme-option.active")).toHaveCSS("color", "rgb(17, 17, 17)");
-  await page.locator('.theme-option[data-theme-choice="auto"]').click();
+  await expect(page.locator("#themeChoice input:checked + span")).toHaveCSS("color", "rgb(17, 17, 17)");
+  await page.locator('#themeChoice input[value="auto"] + span').click();
   await expect(page.locator("#accentColorInput")).toHaveValue("#2e2e2e");
   await page.locator("#accentHueSlider").fill("200");
   await expect(html).not.toHaveAttribute("data-accent", "mono");
@@ -398,7 +398,7 @@ test("the background tint slider, corner setting and Reset restyle the app and s
   await expect(html).not.toHaveAttribute("data-accent", "mono");
   expect((await saved("ui_accent_mono_v1")).at(-1)).toBe("0");
   await expect(page.locator("#backgroundTintSlider")).toHaveValue("100");
-  await expect(page.locator("#cornersSelect")).toHaveValue("rounded");
+  await expect(page.locator('#cornersChoice input[value="rounded"]')).toBeChecked();
   expect(await bodyRgb()).toEqual([r, g, b]);
   await expect.poll(themeOptionRadius).toBe("8px");
   expect((await saved("ui_background_tint_v1")).at(-1)).toBe("100");
@@ -1145,8 +1145,9 @@ test("analysis engine", async ({ page }) => {
     });
   });
   await page.goto("/");
-  const bpmEngine = page.locator("#bpmEngineSelect");
-  const keyEngine = page.locator("#keyEngineSelect");
+  const bpmEngine = page.locator("#bpmEngineChoice");
+  const keyEngine = page.locator("#keyEngineChoice");
+  const pick = (group, value) => group.locator(`input[value="${value}"] + span`).click();
   const row = page.locator("#essentiaInstallRow");
   const status = page.locator("#essentiaNodeStatus");
   const download = page.locator("#essentiaDownloadBtn");
@@ -1157,16 +1158,17 @@ test("analysis engine", async ({ page }) => {
     .map((c) => `${c.request.key}=${c.request.value}`));
 
   await page.locator("#settingsBtn").click();
-  for (const select of [bpmEngine, keyEngine]) {
-    expect(await select.locator("option").evaluateAll((options) => options.map((o) => o.value))).toEqual(["stratum", "essentia"]);
+  for (const group of [bpmEngine, keyEngine]) {
+    expect(await group.locator("input").evaluateAll((inputs) => inputs.map((o) => o.value))).toEqual(["stratum", "essentia"]);
+    await expect(group.locator('input[value="stratum"]')).toBeChecked();
   }
   await expect(row).toBeHidden();
-  await keyEngine.selectOption("essentia");
+  await pick(keyEngine, "essentia");
   await expect(row).toBeVisible();
   await expect(status).toHaveText("Essentia files not installed");
   await expect(page.locator("#statusText")).toHaveText("Key engine: Essentia");
-  await bpmEngine.selectOption("essentia");
-  await keyEngine.selectOption("stratum");
+  await pick(bpmEngine, "essentia");
+  await pick(keyEngine, "stratum");
   await expect(row).toBeVisible();
   await expect(page.locator("#statusText")).toHaveText("Key engine: Stratum (built-in)");
   expect(await savedEngines()).toEqual(["ui_key_engine_v1=essentia", "ui_bpm_engine_v1=essentia", "ui_key_engine_v1=stratum"]);
@@ -1196,8 +1198,8 @@ test("analysis engine", async ({ page }) => {
   await expect(status).toHaveClass(/essentia-ready/);
   await expect(download).toBeHidden();
   await remove.click();
-  await expect(bpmEngine).toHaveValue("stratum");
-  await expect(keyEngine).toHaveValue("stratum");
+  await expect(bpmEngine.locator('input[value="stratum"]')).toBeChecked();
+  await expect(keyEngine.locator('input[value="stratum"]')).toBeChecked();
   await expect(row).toBeHidden();
   expect(await page.evaluate(() => window.__calls.some((c) => c.command === "remove_essentia"))).toBe(true);
   expect(await savedEngines()).toEqual(["ui_bpm_engine_v1=stratum", "ui_key_engine_v1=stratum"]);

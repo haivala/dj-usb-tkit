@@ -23,7 +23,7 @@ import {
   STORAGE_KEY_CUE_FOLLOW_GRID,
   STORAGE_KEY_CUE_METRONOME_MIX,
 } from "./settings_keys.mjs";
-import { errorText } from "./ui_utils.mjs";
+import { errorText, setChoiceValue } from "./ui_utils.mjs";
 
 export async function hydrateAppVersionLabel(ctx) {
   const { el, tauriIsTauri, tauriGetVersion } = ctx;
@@ -84,16 +84,16 @@ export function restoreStoredUiPrefs(ctx) {
   }
   el.analysisBpmRangeSelect.value = state.analysisBpmRange;
 
-  for (const [stateKey, storageKey, select] of [
-    ["bpmEngine", STORAGE_KEY_BPM_ENGINE, el.bpmEngineSelect],
-    ["keyEngine", STORAGE_KEY_KEY_ENGINE, el.keyEngineSelect]
+  for (const [stateKey, storageKey, group] of [
+    ["bpmEngine", STORAGE_KEY_BPM_ENGINE, el.bpmEngineChoice],
+    ["keyEngine", STORAGE_KEY_KEY_ENGINE, el.keyEngineChoice]
   ]) {
     try {
       state[stateKey] = localStorage.getItem(storageKey) === "essentia" ? "essentia" : "stratum";
     } catch {
       state[stateKey] = "stratum";
     }
-    select.value = state[stateKey];
+    setChoiceValue(group, state[stateKey]);
   }
 
   // Display only: the backend renders key labels in this notation.
@@ -103,7 +103,7 @@ export function restoreStoredUiPrefs(ctx) {
   } catch {
     state.keyNotation = "classic";
   }
-  el.keyNotationSelect.value = state.keyNotation;
+  setChoiceValue(el.keyNotationChoice, state.keyNotation);
   el.essentiaInstallRow.classList.toggle("hidden", !usesEssentia(state));
 
   try {
