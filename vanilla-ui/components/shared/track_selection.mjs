@@ -15,7 +15,7 @@
 import { t, tCount } from "../../ui_texts.mjs";
 import { catchErr } from "../../ui_utils.mjs";
 
-export function trackSelection(ctx, view) {
+function trackSelection(ctx, view) {
   return ctx.state.trackSelections[view];
 }
 

@@ -50,7 +50,7 @@ export function normalizeEventLogEntry(input = {}) {
   };
 }
 
-export function buildEventLogCoalesceKey(entry) {
+function buildEventLogCoalesceKey(entry) {
   if (entry?.coalesceKey) {
     return String(entry.coalesceKey);
   }

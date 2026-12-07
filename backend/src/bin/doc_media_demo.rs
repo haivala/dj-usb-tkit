@@ -195,10 +195,13 @@ fn run_op(svc: &BackendService, op: &Value) {
         "playerMenu" => player_menu(svc, op),
         "repair" => {
             let done = svc
-                .repair_usb_diagnostics(request(
-                    "repair_usb_diagnostics",
-                    json!({ "usbRoot": op["usbRoot"] }),
-                ))
+                .repair_usb_diagnostics_with_progress(
+                    request(
+                        "repair_usb_diagnostics",
+                        json!({ "usbRoot": op["usbRoot"] }),
+                    ),
+                    |_, _, _| {},
+                )
                 .unwrap_or_else(|e| fail("repair_usb_diagnostics", e));
             let done = serde_json::to_value(done).expect("serialize");
             if done["nameNeeded"] == true {

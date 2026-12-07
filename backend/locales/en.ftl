@@ -974,9 +974,7 @@ repair-fix-duplicate-copies-description = Audio files on the USB in no playlist,
 repair-fix-unindexed = Add Unindexed Audio to a Playlist
 # $count: the files.
 repair-fix-unindexed-description = Audio files on the USB in no playlist (e.g. after restoring the databases from a backup): { $count }. Adds each to the USB playlist named below, reusing its analysis files; nothing is copied or deleted. See Event Log for the file list.
-# Label of the text field under the fix.
-repair-fix-unindexed-name-label = Playlist name
-# The field's starting value: the playlist's name on the USB. Re-running the fix with the same name adds to that playlist.
+# The name dialog's starting value: the playlist's name on the USB. Re-running the fix with the same name adds to that playlist.
 repair-fix-unindexed-default-name = Unindexed
 repair-fix-relink = Relink Moved Audio Files
 # $count: the tracks.
@@ -1180,7 +1178,6 @@ repair-warning-save-failed = Saving the repaired databases to the USB failed: { 
 
 # Event Log notes while the fixes run.
 repair-warning-duplicate-audio-removed = removed duplicate audio file: { $path }
-repair-warning-beat-grid-length-unknown = beat grid not rebuilt: track length unknown for { $path }
 # $track: the track's file. $path: its new analysis file.
 repair-warning-analysis-separated = own analysis file for { $track }: { $path }
 # $track: the track's USB path. $reasons: the repair-app-analysis-reason-* texts that apply, joined with ", ".
@@ -1212,7 +1209,6 @@ repair-warning-relink-edb-unavailable = relink moved audio: eDB unavailable, onl
 # The unindexed audio fix. $error: why the file couldn't be read.
 repair-warning-unindexed-unreadable = unindexed audio skipped, unreadable: { $path }: { $error }
 repair-warning-unindexed-no-analysis = unindexed audio has no analysis files on the USB: { $path }
-repair-warning-unindexed-edb-unavailable = unindexed audio: eDB unavailable, only the PDB was updated
 repair-warning-missing-audio-edb-unavailable = repair skipped (missing audio): unable to open eDB read-write
 
 # What each fix did, one Event Log line per fix after an apply. $outcome: one of the repair-outcome-* lines

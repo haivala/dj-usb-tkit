@@ -236,7 +236,7 @@ pub(super) struct ImportedFileCopies {
 }
 
 impl ImportedFileCopies {
-    pub fn new(source: &'static str, source_flag_column: &'static str) -> Self {
+    pub(super) fn new(source: &'static str, source_flag_column: &'static str) -> Self {
         debug_assert!(matches!(
             source_flag_column,
             "rekordbox_db_source" | "mixxx_db_source"
@@ -252,7 +252,7 @@ impl ImportedFileCopies {
     }
 
     /// A file already in the library that the import updated.
-    pub fn met(&mut self, path: &str) {
+    pub(super) fn met(&mut self, path: &str) {
         self.imported.insert(path.to_string());
     }
 
@@ -261,7 +261,7 @@ impl ImportedFileCopies {
     /// this library; the path is recorded as the track's copy, listed by this
     /// library), with the warning logged. `None`: add it as a track, then call
     /// [`Self::added`].
-    pub fn kept_track_for(
+    pub(super) fn kept_track_for(
         &mut self,
         tx: &rusqlite::Connection,
         path: &str,
@@ -314,7 +314,7 @@ impl ImportedFileCopies {
     }
 
     /// A new file added as its own track.
-    pub fn added(&mut self, path: &str) {
+    pub(super) fn added(&mut self, path: &str) {
         self.imported.insert(path.to_string());
         if let Some(files) = &mut self.files {
             files.add(path, file_size(path));
@@ -324,7 +324,7 @@ impl ImportedFileCopies {
     /// Merge the library tracks whose files are byte-identical copies of a
     /// file this import met, as the folder scan does, logging each extra copy.
     /// Returns the merged tracks' ids mapped to the kept tracks'.
-    pub fn merge(
+    pub(super) fn merge(
         &mut self,
         tx: &rusqlite::Transaction<'_>,
         data_dir: &Path,

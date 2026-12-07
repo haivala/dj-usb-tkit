@@ -324,9 +324,12 @@ fn user_like_flow_imports_sources_analyzes_and_adds_from_library_usb_and_history
         .expect("expected local_track_id from usb playlist page materialization");
     let usb_local_track_id = usb_row.local_track_id.clone().expect("usb local id");
 
-    let usb_histories = backend.fetch_usb_histories(FetchUsbHistoriesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let usb_histories = backend.fetch_usb_histories_with_progress(
+        FetchUsbHistoriesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(
         usb_histories.ok,
         "fetch usb histories failed: {usb_histories:?}"
@@ -1460,26 +1463,29 @@ fn save_usb_track_analysis_edits_writes_device_and_local_master() {
 
     // Now edit the cue list from the USB view: one cue, moved.
     let saved = backend
-        .save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-            usb_root: usb.to_string_lossy().to_string(),
-            usb_analysis_path_raw: analysis_raw.clone(),
-            usb_media_path_raw: media_raw.clone(),
-            bpm: usb_track.bpm,
-            key: None,
-            duration_ms: usb_track.duration_ms,
-            first_beat_ms: None,
-            cues: Some(vec![TrackCueInput {
-                position_ms: 3_500,
-                color_id: Some(5),
-                name: Some("Moved".into()),
-                playback_start: false,
-                memory: false,
-            }]),
-            local_track_id: usb_track.local_track_id.clone(),
-            title: Some(usb_track.title.clone()),
-            artist: Some(usb_track.artist.clone()),
-            album: usb_track.album.clone(),
-        })
+        .save_usb_track_analysis_edits_with_progress(
+            SaveUsbTrackAnalysisEditsRequest {
+                usb_root: usb.to_string_lossy().to_string(),
+                usb_analysis_path_raw: analysis_raw.clone(),
+                usb_media_path_raw: media_raw.clone(),
+                bpm: usb_track.bpm,
+                key: None,
+                duration_ms: usb_track.duration_ms,
+                first_beat_ms: None,
+                cues: Some(vec![TrackCueInput {
+                    position_ms: 3_500,
+                    color_id: Some(5),
+                    name: Some("Moved".into()),
+                    playback_start: false,
+                    memory: false,
+                }]),
+                local_track_id: usb_track.local_track_id.clone(),
+                title: Some(usb_track.title.clone()),
+                artist: Some(usb_track.artist.clone()),
+                album: usb_track.album.clone(),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("usb save");
     assert!(
@@ -1631,28 +1637,31 @@ fn export_converts_a_track_the_stick_cant_play_and_keeps_its_timing() {
 
     let usb_track = first_usb_playlist_track(&backend, &usb);
     let saved = backend
-        .save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-            usb_root: usb.to_string_lossy().to_string(),
-            usb_analysis_path_raw: usb_track.usb_analysis_path_raw.clone().unwrap(),
-            usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
-            bpm: usb_track.bpm,
-            key: None,
-            duration_ms: usb_track.duration_ms,
-            first_beat_ms: None,
-            cues: Some(vec![TrackCueInput {
-                position_ms: 3_500,
-                color_id: None,
-                name: None,
-                playback_start: false,
-                memory: false,
-            }]),
-            // As the frontend sends it: no hint, so the stick's file has to
-            // be recognised as the track's transcode.
-            local_track_id: None,
-            title: Some(usb_track.title.clone()),
-            artist: Some(usb_track.artist.clone()),
-            album: usb_track.album.clone(),
-        })
+        .save_usb_track_analysis_edits_with_progress(
+            SaveUsbTrackAnalysisEditsRequest {
+                usb_root: usb.to_string_lossy().to_string(),
+                usb_analysis_path_raw: usb_track.usb_analysis_path_raw.clone().unwrap(),
+                usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
+                bpm: usb_track.bpm,
+                key: None,
+                duration_ms: usb_track.duration_ms,
+                first_beat_ms: None,
+                cues: Some(vec![TrackCueInput {
+                    position_ms: 3_500,
+                    color_id: None,
+                    name: None,
+                    playback_start: false,
+                    memory: false,
+                }]),
+                // As the frontend sends it: no hint, so the stick's file has to
+                // be recognised as the track's transcode.
+                local_track_id: None,
+                title: Some(usb_track.title.clone()),
+                artist: Some(usb_track.artist.clone()),
+                album: usb_track.album.clone(),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("usb save");
     assert_eq!(saved.local_track_id.as_deref(), Some(track_id.as_str()));
@@ -2495,23 +2504,26 @@ fn usb_save_without_cue_edit_leaves_device_cues_untouched() {
     );
     assert_ne!(usb_track.bpm, Some(131.5), "pick a BPM that differs");
 
-    let saved = backend.save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-        usb_root: usb.to_string_lossy().to_string(),
-        usb_analysis_path_raw: usb_track
-            .usb_analysis_path_raw
-            .clone()
-            .expect("usb analysis path raw"),
-        usb_media_path_raw: media_raw.clone(),
-        bpm: Some(131.5),
-        key: Some("Am".to_string()),
-        duration_ms: usb_track.duration_ms,
-        first_beat_ms: Some(300),
-        cues: None,
-        local_track_id: None,
-        title: Some(usb_track.title.clone()),
-        artist: Some(usb_track.artist.clone()),
-        album: usb_track.album.clone(),
-    });
+    let saved = backend.save_usb_track_analysis_edits_with_progress(
+        SaveUsbTrackAnalysisEditsRequest {
+            usb_root: usb.to_string_lossy().to_string(),
+            usb_analysis_path_raw: usb_track
+                .usb_analysis_path_raw
+                .clone()
+                .expect("usb analysis path raw"),
+            usb_media_path_raw: media_raw.clone(),
+            bpm: Some(131.5),
+            key: Some("Am".to_string()),
+            duration_ms: usb_track.duration_ms,
+            first_beat_ms: Some(300),
+            cues: None,
+            local_track_id: None,
+            title: Some(usb_track.title.clone()),
+            artist: Some(usb_track.artist.clone()),
+            album: usb_track.album.clone(),
+        },
+        |_, _, _| {},
+    );
     assert!(saved.ok, "usb save failed: {saved:?}");
 
     let ext_bytes = fs::read(&ext).unwrap();
@@ -2559,29 +2571,32 @@ fn usb_cue_only_save_leaves_device_grid_tempo_and_key_untouched() {
     };
     let edb_before = tempo_and_key();
 
-    let saved = backend.save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-        usb_root: usb.to_string_lossy().to_string(),
-        usb_analysis_path_raw: usb_track
-            .usb_analysis_path_raw
-            .clone()
-            .expect("usb analysis path raw"),
-        usb_media_path_raw: media_raw.clone(),
-        bpm: None,
-        key: None,
-        duration_ms: usb_track.duration_ms,
-        first_beat_ms: None,
-        cues: Some(vec![TrackCueInput {
-            position_ms: 6_000,
-            color_id: None,
-            name: Some("Drop".into()),
-            playback_start: false,
-            memory: true,
-        }]),
-        local_track_id: usb_track.local_track_id.clone(),
-        title: Some(usb_track.title.clone()),
-        artist: Some(usb_track.artist.clone()),
-        album: usb_track.album.clone(),
-    });
+    let saved = backend.save_usb_track_analysis_edits_with_progress(
+        SaveUsbTrackAnalysisEditsRequest {
+            usb_root: usb.to_string_lossy().to_string(),
+            usb_analysis_path_raw: usb_track
+                .usb_analysis_path_raw
+                .clone()
+                .expect("usb analysis path raw"),
+            usb_media_path_raw: media_raw.clone(),
+            bpm: None,
+            key: None,
+            duration_ms: usb_track.duration_ms,
+            first_beat_ms: None,
+            cues: Some(vec![TrackCueInput {
+                position_ms: 6_000,
+                color_id: None,
+                name: Some("Drop".into()),
+                playback_start: false,
+                memory: true,
+            }]),
+            local_track_id: usb_track.local_track_id.clone(),
+            title: Some(usb_track.title.clone()),
+            artist: Some(usb_track.artist.clone()),
+            album: usb_track.album.clone(),
+        },
+        |_, _, _| {},
+    );
     assert!(saved.ok, "usb save failed: {saved:?}");
 
     let ext_bytes = fs::read(&ext).unwrap();
@@ -2730,20 +2745,23 @@ fn usb_memory_cue_edits_reach_the_stick_the_library_and_a_re_export() {
         playback_start: false,
         memory: true,
     });
-    let saved = backend.save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-        usb_root: usb.to_string_lossy().to_string(),
-        usb_analysis_path_raw: analysis_raw,
-        usb_media_path_raw: media_raw.clone(),
-        bpm: None,
-        key: None,
-        duration_ms: usb_track.duration_ms,
-        first_beat_ms: None,
-        cues: Some(cues),
-        local_track_id: None,
-        title: Some(usb_track.title.clone()),
-        artist: Some(usb_track.artist.clone()),
-        album: usb_track.album.clone(),
-    });
+    let saved = backend.save_usb_track_analysis_edits_with_progress(
+        SaveUsbTrackAnalysisEditsRequest {
+            usb_root: usb.to_string_lossy().to_string(),
+            usb_analysis_path_raw: analysis_raw,
+            usb_media_path_raw: media_raw.clone(),
+            bpm: None,
+            key: None,
+            duration_ms: usb_track.duration_ms,
+            first_beat_ms: None,
+            cues: Some(cues),
+            local_track_id: None,
+            title: Some(usb_track.title.clone()),
+            artist: Some(usb_track.artist.clone()),
+            album: usb_track.album.clone(),
+        },
+        |_, _, _| {},
+    );
     assert!(saved.ok, "usb save failed: {saved:?}");
     let saved = saved.data.expect("save data");
     assert_eq!(saved.local_track_id.as_deref(), Some(track_id.as_str()));
@@ -2886,12 +2904,16 @@ fn concurrent_usb_saves_both_land_in_export_pdb() {
     let bpm_save = {
         let backend = backend.clone();
         let req = request(Some(133.33), None);
-        std::thread::spawn(move || backend.save_usb_track_analysis_edits(req))
+        std::thread::spawn(move || {
+            backend.save_usb_track_analysis_edits_with_progress(req, |_, _, _| {})
+        })
     };
     let key_save = {
         let backend = backend.clone();
         let req = request(None, Some("D#m"));
-        std::thread::spawn(move || backend.save_usb_track_analysis_edits(req))
+        std::thread::spawn(move || {
+            backend.save_usb_track_analysis_edits_with_progress(req, |_, _, _| {})
+        })
     };
     for handle in [bpm_save, key_save] {
         let res = handle.join().expect("save thread");
@@ -2926,30 +2948,33 @@ fn save_usb_track_analysis_edits_blocks_when_usb_not_connected() {
     );
     let usb_track = first_usb_playlist_track(&backend, &usb);
 
-    let blocked = backend.save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-        usb_root: root
-            .path()
-            .join("no-such-usb")
-            .to_string_lossy()
-            .to_string(),
-        usb_analysis_path_raw: usb_track.usb_analysis_path_raw.clone().unwrap(),
-        usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
-        bpm: usb_track.bpm,
-        key: None,
-        duration_ms: usb_track.duration_ms,
-        first_beat_ms: None,
-        cues: Some(vec![TrackCueInput {
-            position_ms: 1_000,
-            color_id: None,
-            name: None,
-            playback_start: false,
-            memory: false,
-        }]),
-        local_track_id: usb_track.local_track_id.clone(),
-        title: None,
-        artist: None,
-        album: None,
-    });
+    let blocked = backend.save_usb_track_analysis_edits_with_progress(
+        SaveUsbTrackAnalysisEditsRequest {
+            usb_root: root
+                .path()
+                .join("no-such-usb")
+                .to_string_lossy()
+                .to_string(),
+            usb_analysis_path_raw: usb_track.usb_analysis_path_raw.clone().unwrap(),
+            usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
+            bpm: usb_track.bpm,
+            key: None,
+            duration_ms: usb_track.duration_ms,
+            first_beat_ms: None,
+            cues: Some(vec![TrackCueInput {
+                position_ms: 1_000,
+                color_id: None,
+                name: None,
+                playback_start: false,
+                memory: false,
+            }]),
+            local_track_id: usb_track.local_track_id.clone(),
+            title: None,
+            artist: None,
+            album: None,
+        },
+        |_, _, _| {},
+    );
     assert!(
         !blocked.ok,
         "save must be blocked when the USB is not connected"
@@ -2979,26 +3004,29 @@ fn usb_save_of_a_track_missing_from_a_database_saves_where_it_is() {
         usb_root: blank_usb.to_string_lossy().to_string(),
     });
     let save = |position_ms: u32| {
-        backend.save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-            usb_root: usb.to_string_lossy().to_string(),
-            usb_analysis_path_raw: usb_track.usb_analysis_path_raw.clone().unwrap(),
-            usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
-            bpm: usb_track.bpm,
-            key: usb_track.key.clone(),
-            duration_ms: usb_track.duration_ms,
-            first_beat_ms: None,
-            cues: Some(vec![TrackCueInput {
-                position_ms,
-                color_id: None,
-                name: None,
-                playback_start: false,
-                memory: false,
-            }]),
-            local_track_id: usb_track.local_track_id.clone(),
-            title: None,
-            artist: None,
-            album: None,
-        })
+        backend.save_usb_track_analysis_edits_with_progress(
+            SaveUsbTrackAnalysisEditsRequest {
+                usb_root: usb.to_string_lossy().to_string(),
+                usb_analysis_path_raw: usb_track.usb_analysis_path_raw.clone().unwrap(),
+                usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
+                bpm: usb_track.bpm,
+                key: usb_track.key.clone(),
+                duration_ms: usb_track.duration_ms,
+                first_beat_ms: None,
+                cues: Some(vec![TrackCueInput {
+                    position_ms,
+                    color_id: None,
+                    name: None,
+                    playback_start: false,
+                    memory: false,
+                }]),
+                local_track_id: usb_track.local_track_id.clone(),
+                title: None,
+                artist: None,
+                album: None,
+            },
+            |_, _, _| {},
+        )
     };
     let ext = only_exported_ext(&usb);
     let assert_saved_without = |which: &str, position_ms: u32, missing: &Path, blank: &Path| {
@@ -3068,20 +3096,23 @@ fn save_usb_track_analysis_edits_empty_list_clears_device_and_local() {
     let usb_track = first_usb_playlist_track(&backend, &usb);
 
     let saved = backend
-        .save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-            usb_root: usb.to_string_lossy().to_string(),
-            usb_analysis_path_raw: usb_track.usb_analysis_path_raw.clone().unwrap(),
-            usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
-            bpm: usb_track.bpm,
-            key: None,
-            duration_ms: usb_track.duration_ms,
-            first_beat_ms: None,
-            cues: Some(vec![]),
-            local_track_id: usb_track.local_track_id.clone(),
-            title: Some(usb_track.title.clone()),
-            artist: Some(usb_track.artist.clone()),
-            album: usb_track.album.clone(),
-        })
+        .save_usb_track_analysis_edits_with_progress(
+            SaveUsbTrackAnalysisEditsRequest {
+                usb_root: usb.to_string_lossy().to_string(),
+                usb_analysis_path_raw: usb_track.usb_analysis_path_raw.clone().unwrap(),
+                usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
+                bpm: usb_track.bpm,
+                key: None,
+                duration_ms: usb_track.duration_ms,
+                first_beat_ms: None,
+                cues: Some(vec![]),
+                local_track_id: usb_track.local_track_id.clone(),
+                title: Some(usb_track.title.clone()),
+                artist: Some(usb_track.artist.clone()),
+                album: usb_track.album.clone(),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("usb save");
     assert!(saved.local_updated);
@@ -3188,35 +3219,38 @@ fn playback_start_cue_is_a_memory_point_only_and_round_trips_local_and_usb() {
 
     // A USB-side save that drags it past the hot cue pulls it back to the hot cue.
     let saved = backend
-        .save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-            usb_root: usb.to_string_lossy().to_string(),
-            usb_analysis_path_raw: analysis_raw,
-            usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
-            bpm: usb_track.bpm,
-            key: None,
-            duration_ms: usb_track.duration_ms,
-            first_beat_ms: None,
-            cues: Some(vec![
-                TrackCueInput {
-                    position_ms: 9_000,
-                    color_id: None,
-                    name: None,
-                    playback_start: true,
-                    memory: false,
-                },
-                TrackCueInput {
-                    position_ms: 4_000,
-                    color_id: Some(3),
-                    name: None,
-                    playback_start: false,
-                    memory: false,
-                },
-            ]),
-            local_track_id: usb_track.local_track_id.clone(),
-            title: Some(usb_track.title.clone()),
-            artist: Some(usb_track.artist.clone()),
-            album: usb_track.album.clone(),
-        })
+        .save_usb_track_analysis_edits_with_progress(
+            SaveUsbTrackAnalysisEditsRequest {
+                usb_root: usb.to_string_lossy().to_string(),
+                usb_analysis_path_raw: analysis_raw,
+                usb_media_path_raw: usb_track.usb_media_path.clone().unwrap(),
+                bpm: usb_track.bpm,
+                key: None,
+                duration_ms: usb_track.duration_ms,
+                first_beat_ms: None,
+                cues: Some(vec![
+                    TrackCueInput {
+                        position_ms: 9_000,
+                        color_id: None,
+                        name: None,
+                        playback_start: true,
+                        memory: false,
+                    },
+                    TrackCueInput {
+                        position_ms: 4_000,
+                        color_id: Some(3),
+                        name: None,
+                        playback_start: false,
+                        memory: false,
+                    },
+                ]),
+                local_track_id: usb_track.local_track_id.clone(),
+                title: Some(usb_track.title.clone()),
+                artist: Some(usb_track.artist.clone()),
+                album: usb_track.album.clone(),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("usb save");
     assert!(saved.local_updated);
@@ -3693,9 +3727,12 @@ fn assert_one_database_stick_reads_and_edits(keep: OnlyDb) {
     // Playlists, histories, inspect.
     let track = first_usb_playlist_track(&backend, &usb);
     let histories = backend
-        .fetch_usb_histories(FetchUsbHistoriesRequest {
-            usb_root: Some(usb_root.clone()),
-        })
+        .fetch_usb_histories_with_progress(
+            FetchUsbHistoriesRequest {
+                usb_root: Some(usb_root.clone()),
+            },
+            |_, _, _| {},
+        )
         .data
         .unwrap_or_else(|| panic!("{keep:?}: histories"));
     if keep == OnlyDb::Edb {
@@ -3722,26 +3759,29 @@ fn assert_one_database_stick_reads_and_edits(keep: OnlyDb) {
     let media_raw = track.usb_media_path.clone().expect("media path");
     let ext = only_exported_ext(&usb);
     let ext_before = fs::read(&ext).expect("read ext");
-    let saved = backend.save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-        usb_root: usb_root.clone(),
-        usb_analysis_path_raw: track.usb_analysis_path_raw.clone().unwrap(),
-        usb_media_path_raw: media_raw.clone(),
-        bpm: Some(126.0),
-        key: Some("G#m".to_string()),
-        duration_ms: track.duration_ms,
-        first_beat_ms: None,
-        cues: Some(vec![TrackCueInput {
-            position_ms: 1_500,
-            color_id: None,
-            name: None,
-            playback_start: false,
-            memory: false,
-        }]),
-        local_track_id: track.local_track_id.clone(),
-        title: None,
-        artist: None,
-        album: None,
-    });
+    let saved = backend.save_usb_track_analysis_edits_with_progress(
+        SaveUsbTrackAnalysisEditsRequest {
+            usb_root: usb_root.clone(),
+            usb_analysis_path_raw: track.usb_analysis_path_raw.clone().unwrap(),
+            usb_media_path_raw: media_raw.clone(),
+            bpm: Some(126.0),
+            key: Some("G#m".to_string()),
+            duration_ms: track.duration_ms,
+            first_beat_ms: None,
+            cues: Some(vec![TrackCueInput {
+                position_ms: 1_500,
+                color_id: None,
+                name: None,
+                playback_start: false,
+                memory: false,
+            }]),
+            local_track_id: track.local_track_id.clone(),
+            title: None,
+            artist: None,
+            album: None,
+        },
+        |_, _, _| {},
+    );
     assert!(saved.ok, "{keep:?}: cue/BPM/key save failed: {saved:?}");
     assert_ne!(
         fs::read(&ext).unwrap(),
@@ -3878,9 +3918,12 @@ fn assert_export_onto_one_database_stick_writes_both(keep: OnlyDb) {
     if keep == OnlyDb::Edb {
         // The rebuilt PDB gets the eDB's history with its playlists.
         let histories = backend
-            .fetch_usb_histories(FetchUsbHistoriesRequest {
-                usb_root: Some(usb.to_string_lossy().to_string()),
-            })
+            .fetch_usb_histories_with_progress(
+                FetchUsbHistoriesRequest {
+                    usb_root: Some(usb.to_string_lossy().to_string()),
+                },
+                |_, _, _| {},
+            )
             .data
             .expect("histories");
         assert_eq!(

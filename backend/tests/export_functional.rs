@@ -4947,9 +4947,12 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
     assert_eq!(action.id, "write_usb_engine_library");
     assert_eq!(action.label, "Write Engine DJ Library Now");
     let checked = backend
-        .check_usb_files(backend::models::CheckUsbFilesRequest {
-            usb_root: usb_root.clone(),
-        })
+        .check_usb_files_with_progress(
+            backend::models::CheckUsbFilesRequest {
+                usb_root: usb_root.clone(),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("check files");
     assert!(
@@ -5615,7 +5618,7 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
     }
     wait_for_next_backup_second();
     let saved = order_edit_ok(
-        backend.commit_usb_order_edit(usb_order_edit_request(&usb)),
+        backend.commit_usb_order_edit_with_progress(usb_order_edit_request(&usb), |_, _, _| {}),
         "commit playlist order",
     );
     assert_eq!(saved.status_text, "Order saved to the USB");
@@ -5709,7 +5712,7 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
 
     wait_for_next_backup_second();
     order_edit_ok(
-        backend.commit_usb_order_edit(usb_order_edit_request(&usb)),
+        backend.commit_usb_order_edit_with_progress(usb_order_edit_request(&usb), |_, _, _| {}),
         "commit track order",
     );
     assert_eq!(names(&usb_view_rows(&backend, &usb, &target)), expected);
@@ -6382,9 +6385,12 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
     assert_eq!(target_detail.only_in_pdb, 0, "{target_detail:?}");
     assert_eq!(target_detail.only_in_edb, 0, "{target_detail:?}");
     let checked = backend
-        .check_usb_files(backend::models::CheckUsbFilesRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .check_usb_files_with_progress(
+            backend::models::CheckUsbFilesRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("check files");
     assert!(
@@ -6655,9 +6661,12 @@ fn export_mirror_reexport_keeps_reused_analysis_and_artwork_files() {
         );
     }
 
-    let checked = backend.check_usb_files(backend::models::CheckUsbFilesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let checked = backend.check_usb_files_with_progress(
+        backend::models::CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(checked.ok, "check files failed: {checked:?}");
     let checked = checked.data.expect("check files data");
     assert!(
@@ -7060,9 +7069,12 @@ fn assert_mirror_prune_keeps_history_protected_track_full_shape(history_db: Hist
     assert!(keep_shape.artwork_file.exists());
 
     // --- Parity: no dangling rows, and the drives still agree ---
-    let checked = backend.check_usb_files(backend::models::CheckUsbFilesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let checked = backend.check_usb_files_with_progress(
+        backend::models::CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(checked.ok, "check files failed: {checked:?}");
     let checked = checked.data.expect("check files data");
     assert!(
@@ -7285,9 +7297,12 @@ fn export_mirror_prune_keeps_dropped_track_rows_when_shared_by_another_playlist(
         "playlist A must no longer list the shared track after the mirror prune"
     );
 
-    let checked = backend.check_usb_files(backend::models::CheckUsbFilesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let checked = backend.check_usb_files_with_progress(
+        backend::models::CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(checked.ok, "check files failed: {checked:?}");
     let checked = checked.data.expect("check files data");
     assert!(
@@ -8596,9 +8611,12 @@ fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
     // Nothing left for the checks to find but the source folder's music,
     // which is in no USB playlist.
     let checked = backend
-        .check_usb_files(backend::models::CheckUsbFilesRequest {
-            usb_root: usb_root.clone(),
-        })
+        .check_usb_files_with_progress(
+            backend::models::CheckUsbFilesRequest {
+                usb_root: usb_root.clone(),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("check files");
     let fixes: Vec<_> = checked.found_fixes.iter().map(|f| f.id.as_str()).collect();
@@ -8666,9 +8684,12 @@ fn purge_export_deletes_before_it_copies_new_tracks() {
         assert!(on_stick(&track.anlz_path).is_file(), "{track:?}");
     }
     let checked = backend
-        .check_usb_files(backend::models::CheckUsbFilesRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .check_usb_files_with_progress(
+            backend::models::CheckUsbFilesRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("check files");
     assert!(checked.found_fixes.is_empty(), "{:?}", checked.found_fixes);
@@ -8960,7 +8981,7 @@ fn edit_order_moves_folders_and_playlists_in_both_databases() {
         "pending order shown"
     );
 
-    let committed = backend.commit_usb_order_edit(order());
+    let committed = backend.commit_usb_order_edit_with_progress(order(), |_, _, _| {});
     assert!(committed.ok, "commit order edit: {committed:?}");
     assert_eq!(
         usb_tree_lines(&backend, &usb),
@@ -9009,7 +9030,7 @@ fn edit_order_moves_folders_and_playlists_in_both_databases() {
         expected,
         "pending tree shown"
     );
-    let committed = backend.commit_usb_order_edit(order());
+    let committed = backend.commit_usb_order_edit_with_progress(order(), |_, _, _| {});
     assert!(committed.ok, "commit moves: {committed:?}");
     assert_eq!(
         usb_tree_lines(&backend, &usb),
@@ -9165,7 +9186,7 @@ fn edit_order_moves_write_the_rows_export_writes() {
         });
         assert!(moved.ok, "move {item}: {moved:?}");
     }
-    let committed = backend.commit_usb_order_edit(order());
+    let committed = backend.commit_usb_order_edit_with_progress(order(), |_, _, _| {});
     assert!(committed.ok, "commit moves: {committed:?}");
     assert_eq!(usb_tree_lines(&backend, &moved), wanted_lines);
 

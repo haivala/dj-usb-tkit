@@ -754,13 +754,6 @@ impl BackendService {
         })
     }
 
-    pub fn commit_usb_order_edit(
-        &self,
-        req: UsbOrderEditRequest,
-    ) -> BackendResult<UsbOrderEditData> {
-        self.commit_usb_order_edit_with_progress(req, |_, _, _| {})
-    }
-
     /// Writes the pending order to the stick: one backup, then each database
     /// that holds an edited playlist patched in its staged copy and written
     /// back once, then one Engine DJ rebuild. Holds the USB write lock

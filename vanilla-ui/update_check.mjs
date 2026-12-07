@@ -19,7 +19,7 @@ import { STORAGE_KEY_UPDATE_DISMISSED } from "./settings_keys.mjs";
 import { openExternalUrl } from "./ui_utils.mjs";
 import { t } from "./ui_texts.mjs";
 
-export const RELEASES_PAGE_URL = "https://github.com/haivala/dj-usb-tkit/releases";
+const RELEASES_PAGE_URL = "https://github.com/haivala/dj-usb-tkit/releases";
 
 // The app stays open for days at a time, so the startup check is repeated.
 export const UPDATE_RECHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -66,7 +66,7 @@ function updateStatusText(state) {
 
 // The settings header's re-check button, the update line, and the
 // settings-button dot.
-export function renderUpdateNotice(ctx) {
+function renderUpdateNotice(ctx) {
   const { state, el } = ctx;
   const info = state.updateCheck;
   const available = !!info?.updateAvailable;
@@ -134,7 +134,7 @@ export async function refreshUpdateCheck(ctx, { manual = false } = {}) {
   }
 }
 
-export function renderUpdateBanner(ctx) {
+function renderUpdateBanner(ctx) {
   const { state, el, localStorage } = ctx;
 
   renderUpdateActions(ctx, el.updateBannerActions);
@@ -185,7 +185,7 @@ export function dismissUpdateBanner(ctx) {
 // Runs the backend's `install_update` job: progress, failure and the event-log
 // entries come through `job:event` like any other job (footer progress bar).
 // On success the app restarts, so the call never returns.
-export async function installUpdate(ctx) {
+async function installUpdate(ctx) {
   const { state, el } = ctx;
   if (state.updateInstalling) return;
 

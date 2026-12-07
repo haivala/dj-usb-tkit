@@ -90,7 +90,8 @@ pub struct PlaylistPath {
 
 impl PlaylistPath {
     /// A playlist at the top of the tree.
-    pub fn top_level(name: impl Into<String>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn top_level(name: impl Into<String>) -> Self {
         Self {
             folders: Vec::new(),
             name: name.into(),
@@ -360,16 +361,6 @@ pub fn pdb_page_size(bytes: &[u8]) -> BackendResult<usize> {
     crate::utils::read_u32_le_at(bytes, 4)
         .map(|v| v as usize)
         .ok_or_else(|| BackendError::Internal("PDB too small to read page size".into()))
-}
-
-/// The `seq` (offset `0x10`) of every data page. Used by tests to assert
-/// that an export's transaction-commit counter actually varies across pages
-/// — player firmware appears to reject PDBs whose data pages are all
-/// collapsed to `seq=1`.
-pub fn collect_pdb_data_page_seqs(bytes: &[u8]) -> Vec<u32> {
-    crate::pdb_page::data_pages(bytes)
-        .map(|(_, page)| read_u32_le(page, 0x10).unwrap_or(0))
-        .collect()
 }
 
 pub fn parse_pdb_track_debug_rows(path: &Path) -> BackendResult<Vec<PdbTrackDebugRow>> {

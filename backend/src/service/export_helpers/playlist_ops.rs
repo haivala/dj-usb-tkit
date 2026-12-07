@@ -246,7 +246,8 @@ pub fn edb_playlist_exclusive_tracks(
 
 /// [`remove_playlist_and_tracks_from_pdb_in`] in a write session of its own,
 /// written back to the USB.
-pub fn remove_playlist_and_tracks_from_pdb(
+#[cfg(test)]
+pub(crate) fn remove_playlist_and_tracks_from_pdb(
     usb_root: &Path,
     playlist_id_hint: Option<&str>,
     name_candidates: &[String],

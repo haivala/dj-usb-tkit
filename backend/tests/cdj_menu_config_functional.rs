@@ -487,9 +487,12 @@ fn repair_fixes_the_menu_pages_earlier_versions_wrote() {
 
     let usb_root_text = Some(usb_root.to_string_lossy().into_owned());
     let fixes: Vec<String> = backend
-        .check_usb_files(backend::models::CheckUsbFilesRequest {
-            usb_root: usb_root_text.clone(),
-        })
+        .check_usb_files_with_progress(
+            backend::models::CheckUsbFilesRequest {
+                usb_root: usb_root_text.clone(),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("check files")
         .found_fixes
@@ -503,10 +506,13 @@ fn repair_fixes_the_menu_pages_earlier_versions_wrote() {
         "{fixes:?}"
     );
     let applied = backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            usb_root: usb_root_text,
-            unindexed_playlist_name: None,
-        })
+        .repair_usb_diagnostics_with_progress(
+            RepairUsbDiagnosticsRequest {
+                usb_root: usb_root_text,
+                unindexed_playlist_name: None,
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("repair")
         .data;
@@ -531,9 +537,12 @@ fn repair_fixes_the_menu_pages_earlier_versions_wrote() {
         menu
     );
     let left: Vec<String> = backend
-        .check_usb_files(backend::models::CheckUsbFilesRequest {
-            usb_root: Some(usb_root.to_string_lossy().into_owned()),
-        })
+        .check_usb_files_with_progress(
+            backend::models::CheckUsbFilesRequest {
+                usb_root: Some(usb_root.to_string_lossy().into_owned()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("check files")
         .found_fixes

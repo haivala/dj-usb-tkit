@@ -557,7 +557,7 @@ fn test_pdb_with_one_artist() {
 /// or all-equal seq must fail this test.
 #[test]
 fn pdb_page_conventions_synthetic_fixture() {
-    use crate::pdb_reader::{collect_pdb_data_page_seqs, validate_pdb_page_conventions};
+    use crate::pdb_reader::validate_pdb_page_conventions;
 
     let mut data = PdbData::empty();
 
@@ -654,7 +654,11 @@ fn pdb_page_conventions_synthetic_fixture() {
     );
 
     // (2) seq variation check: data pages must not all share seq=1.
-    let data_seqs = collect_pdb_data_page_seqs(&bytes);
+    // The `seq` (offset `0x10`) of every data page: player firmware appears to
+    // reject PDBs whose data pages are all collapsed to `seq=1`.
+    let data_seqs = crate::pdb_page::data_pages(&bytes)
+        .map(|(_, page)| u32::from_le_bytes(page[0x10..0x14].try_into().unwrap()))
+        .collect::<Vec<_>>();
     assert!(
         data_seqs.len() >= 2,
         "expected several data pages in fixture, found {}",

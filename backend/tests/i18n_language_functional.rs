@@ -161,9 +161,12 @@ fn a_cached_usb_read_answers_in_the_current_language() {
     assert!(initialized.ok, "{initialized:?}");
     let read = || {
         backend
-            .fetch_usb_histories(FetchUsbHistoriesRequest {
-                usb_root: Some(usb.to_string_lossy().to_string()),
-            })
+            .fetch_usb_histories_with_progress(
+                FetchUsbHistoriesRequest {
+                    usb_root: Some(usb.to_string_lossy().to_string()),
+                },
+                |_, _, _| {},
+            )
             .data
             .expect("history data")
     };
@@ -340,9 +343,12 @@ fn diagnostics_report_follows_the_language() {
     let contents = usb.join("Contents");
     std::fs::create_dir_all(&contents).expect("create Contents");
     std::fs::write(contents.join("stray.mp3"), [0u8; 64]).expect("write stray file");
-    let repair = backend.check_usb_files(CheckUsbFilesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let repair = backend.check_usb_files_with_progress(
+        CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     let checked = repair.data.expect("check files");
     assert!(
         !checked.summary.symptoms.is_empty(),

@@ -671,7 +671,7 @@ export async function addLibrarySelectionToCurrentPlaylist(ctx, { trackIds = [],
   emitStatus(add.statusText);
 }
 
-export function createSingleSubmit(handler) {
+function createSingleSubmit(handler) {
   let submitted = false;
   return () => {
     if (submitted) return false;
@@ -684,7 +684,7 @@ export function createSingleSubmit(handler) {
 // Name, "exported to USB" mark and delete button of a sidebar playlist item.
 // `usbStatus` is the playlist's backend PlaylistUsbExportStatus, whose
 // `markLabel` says whether there is a mark and what it means.
-export function fillPlaylistSidebarItem(item, playlist, usbStatus) {
+function fillPlaylistSidebarItem(item, playlist, usbStatus) {
   item.querySelector(".nav-playlist-name").textContent = playlist.name;
   const status = item.querySelector(".nav-playlist-status");
   const label = usbStatus?.markLabel;
@@ -703,7 +703,7 @@ export function fillPlaylistSidebarItem(item, playlist, usbStatus) {
 // The playlist's track count and size come from the backend, over the whole
 // playlist and ignoring the search (what an export copies), with its first page
 // (`listSummaryText`). The total time is under the table, not repeated here.
-export function updatePlaylistPanelTitle(ctx, playlist) {
+function updatePlaylistPanelTitle(ctx, playlist) {
   const { el } = ctx;
   if (!playlist) return;
   const parts = [playlist.name];
@@ -930,7 +930,7 @@ function renderPlaylistEmptyState(ctx, playlist) {
 // Panel glue around the playlist track table that the controller does not own:
 // empty state, section visibility, search-input restore, is-analyzing pulse,
 // title, export buttons, sidebar. Run after every (re)render of the list.
-export function renderPlaylistPanelChrome(ctx) {
+function renderPlaylistPanelChrome(ctx) {
   const { state, el } = ctx;
   const playlist = getCurrentPlaylist(ctx);
   if (!playlist) return;

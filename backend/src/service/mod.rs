@@ -72,7 +72,8 @@ pub use engine_export::{EngineLibrarySummary, rebuild_engine_library};
 pub use rekordbox_import::detect_external_rekordbox_db;
 use rekordbox_import::detect_external_rekordbox_db as detect_external_rekordbox_db_util;
 pub use repair::{pdb_shape_problems, pdb_write_problems};
-pub use usb::initialize::initialize_usb;
+#[cfg(test)]
+pub(crate) use usb::initialize::initialize_usb;
 
 use crate::db::Db;
 use crate::error::{BackendError, BackendResult};

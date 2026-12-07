@@ -8,7 +8,7 @@
 //! large fixtures don't belong in the repo, but local
 //! development still gets coverage.
 
-use backend::pdb_reader::{collect_pdb_data_page_seqs, validate_pdb_page_conventions};
+use backend::pdb_reader::validate_pdb_page_conventions;
 
 #[test]
 fn reference_exported_pdb_matches_documented_conventions() {
@@ -41,7 +41,11 @@ fn reference_exported_pdb_matches_documented_conventions() {
             .join("\n")
     );
 
-    let seqs = collect_pdb_data_page_seqs(&bytes);
+    // The `seq` (offset `0x10`) of every data page: player firmware appears to
+    // reject PDBs whose data pages are all collapsed to `seq=1`.
+    let seqs = backend::pdb_page::data_pages(&bytes)
+        .map(|(_, page)| u32::from_le_bytes(page[0x10..0x14].try_into().unwrap()))
+        .collect::<Vec<_>>();
     assert!(
         seqs.len() >= 5,
         "expected reference fixture to have many data pages, found {}",

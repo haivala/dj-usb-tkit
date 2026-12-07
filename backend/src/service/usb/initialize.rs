@@ -11,12 +11,13 @@ use crate::i18n::tr;
 use crate::pdb_page;
 use std::path::Path;
 
-pub fn initialize_usb(root: &Path) -> BackendResult<crate::models::InitializeUsbData> {
+#[cfg(test)]
+pub(crate) fn initialize_usb(root: &Path) -> BackendResult<crate::models::InitializeUsbData> {
     initialize_usb_for(None, root)
 }
 
-/// [`initialize_usb`], with `service`'s parse caches dropped once the
-/// databases are written.
+/// Initializes the USB at `root`, with `service`'s parse caches dropped once
+/// the databases are written.
 pub(crate) fn initialize_usb_for(
     service: Option<&crate::service::BackendService>,
     root: &Path,

@@ -329,10 +329,13 @@ fn relocating_a_copys_folder_moves_the_copy() {
     fs::rename(lib.root.path().join("B"), lib.root.path().join("C")).expect("move folder");
 
     lib.svc
-        .relocate_source_root(RelocateSourceRootRequest {
-            old_root: lib.folder("B"),
-            new_root: lib.folder("C"),
-        })
+        .relocate_source_root_with_progress(
+            RelocateSourceRootRequest {
+                old_root: lib.folder("B"),
+                new_root: lib.folder("C"),
+            },
+            || {},
+        )
         .expect("relocate");
     assert_eq!(lib.copies(), vec![(lib.path("C"), id.clone())]);
     assert_eq!(lib.shown(&["C"]), vec![(id, lib.path("C"))]);

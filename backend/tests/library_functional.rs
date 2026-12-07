@@ -107,12 +107,22 @@ impl Service {
         browse_source_files(BrowseSourceFilesRequest) -> BrowseSourceFilesData;
         set_frontend_setting(SetFrontendSettingRequest) -> SetFrontendSettingData;
         set_source_folder_enabled(SetSourceFolderEnabledRequest) -> LibrarySourcesData;
-        relocate_source_root(RelocateSourceRootRequest) -> RelocateSourceRootData;
         materialize_source_track(MaterializeSourceTrackRequest) -> MaterializeSourceTrackData;
         resolve_track_identity(ResolveTrackIdentityRequest) -> ResolveTrackIdentityData;
         remove_source_folder(RemoveSourceFolderRequest) -> RemoveSourceFolderData;
         get_selection_duration(GetSelectionDurationRequest) -> GetSelectionDurationData;
         add_source_folders(AddSourceFoldersRequest) -> AddSourceFoldersData;
+    }
+
+    fn relocate_source_root_with_progress(
+        &self,
+        req: RelocateSourceRootRequest,
+        on_indexing: impl FnOnce(),
+    ) -> BackendResult<RelocateSourceRootData> {
+        result(
+            self.backend
+                .relocate_source_root_with_progress(req, on_indexing),
+        )
     }
 
     playlist_commands! {
@@ -2138,10 +2148,13 @@ fn relocate_source_root_updates_matching_track_paths() {
     drop(conn);
 
     let result = service
-        .relocate_source_root(RelocateSourceRootRequest {
-            old_root: old_root.path().to_string_lossy().to_string(),
-            new_root: new_root.path().to_string_lossy().to_string(),
-        })
+        .relocate_source_root_with_progress(
+            RelocateSourceRootRequest {
+                old_root: old_root.path().to_string_lossy().to_string(),
+                new_root: new_root.path().to_string_lossy().to_string(),
+            },
+            || {},
+        )
         .expect("relocate source root");
     assert_eq!(result.matched, 1);
     assert_eq!(result.updated, 1);
@@ -2189,10 +2202,13 @@ fn relocate_source_root_replaces_the_folder_once_every_track_moved() {
         .expect("switch off");
     let relocate = || {
         service
-            .relocate_source_root(RelocateSourceRootRequest {
-                old_root: old_str.clone(),
-                new_root: new_str.clone(),
-            })
+            .relocate_source_root_with_progress(
+                RelocateSourceRootRequest {
+                    old_root: old_str.clone(),
+                    new_root: new_str.clone(),
+                },
+                || {},
+            )
             .expect("relocate source root")
     };
     let folders = |data: &RelocateSourceRootData| -> Vec<(String, bool)> {
@@ -2241,10 +2257,13 @@ fn relocate_source_root_replaces_the_folder_once_every_track_moved() {
 fn relocate_source_root_rejects_same_root() {
     let (_dir, service) = test_service();
     let err = service
-        .relocate_source_root(RelocateSourceRootRequest {
-            old_root: "/music".to_string(),
-            new_root: "/music/".to_string(),
-        })
+        .relocate_source_root_with_progress(
+            RelocateSourceRootRequest {
+                old_root: "/music".to_string(),
+                new_root: "/music/".to_string(),
+            },
+            || {},
+        )
         .unwrap_err();
     assert!(matches!(err, BackendError::Validation(_)));
 }
@@ -2272,10 +2291,13 @@ fn relocate_source_root_accepts_a_case_only_rename() {
     drop(conn);
 
     let result = service
-        .relocate_source_root(RelocateSourceRootRequest {
-            old_root: old_root.to_string_lossy().to_string(),
-            new_root: new_root.to_string_lossy().to_string(),
-        })
+        .relocate_source_root_with_progress(
+            RelocateSourceRootRequest {
+                old_root: old_root.to_string_lossy().to_string(),
+                new_root: new_root.to_string_lossy().to_string(),
+            },
+            || {},
+        )
         .expect("a case-only rename is a real move on Linux");
     assert_eq!(result.updated, 1);
 

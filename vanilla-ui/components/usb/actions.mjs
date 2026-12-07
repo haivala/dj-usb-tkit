@@ -28,7 +28,7 @@ export function applyPlaylistUsbExportStatus(ctx, statusList) {
   return ctx.state.playlistUsbExportStatusById;
 }
 
-export function diagStatusIcon(status) {
+function diagStatusIcon(status) {
   if (status === "PASS") return "✓";
   if (status === "WARN") return "⚠";
   return "✗";
@@ -76,7 +76,7 @@ function fillDiagRow(tr, status, values) {
 
 // The report: the health card (`UsbHealthSummary`), then Technical details.
 // The automatic check, Check files and a repair's own check all render here.
-export function renderDiagnosticsReport(ctx, data) {
+function renderDiagnosticsReport(ctx, data) {
   const { el } = ctx;
   el.usbDiagnosticsCard.classList.remove("hidden");
   ctx.updateUsbHealthDot(data.overallStatus, data.healthText);
@@ -254,7 +254,7 @@ export function loadUsbRootFromStorage(ctx) {
 }
 
 // Each clear covers one list and its panel; the next read fills it again.
-export function clearUsbPlaylistsView(ctx) {
+function clearUsbPlaylistsView(ctx) {
   const { state, el } = ctx;
   forgetUsbListRead(ctx, "usb-playlists");
   state.usbPlaylists = [];
@@ -302,7 +302,7 @@ function refreshExportStatusInBackground(ctx) {
 }
 
 // A USB was selected, re-selected or cleared: nothing on screen applies any more.
-export function usbSelectionChanged(ctx) {
+function usbSelectionChanged(ctx) {
   ctx.state.usbDeviceName = null;
   ctx.state.usbNameTakenBy = null;
   ctx.updateUsbNameBadge();
@@ -319,7 +319,7 @@ export function usbSelectionChanged(ctx) {
 export async function pickSourceFolders(ctx) {
   return ctx.invoke("pick_source_folders");
 }
-export function updateUsbConfigControlsVisibility(ctx) {
+function updateUsbConfigControlsVisibility(ctx) {
   const { state, el } = ctx;
   const hasValidRoot = !!state.usbRoot && !!state.usbRootValid;
   el.usbSelectedControls.classList.toggle("hidden", !hasValidRoot);
@@ -1072,18 +1072,18 @@ function findByScopeId(items, scopeId) {
   return scopeId == null ? null : (items || []).find((item) => item.id === scopeId) || null;
 }
 
-export function renderUsbPlaylistHeading(ctx) {
+function renderUsbPlaylistHeading(ctx) {
   const playlist = findByScopeId(ctx.state.usbPlaylists, ctx.usbPlaylistTracksCtl.scopeId);
   renderTrackListHeading(ctx.el.usbPlaylistHeading, playlist, playlist?.name);
 }
 
-export function renderHistoryHeading(ctx) {
+function renderHistoryHeading(ctx) {
   const history = findByScopeId(ctx.state.histories, ctx.usbHistoryTracksCtl.scopeId);
   renderTrackListHeading(ctx.el.historyHeading, history, history?.headingText);
   ctx.el.exportHistoryTracklistBtn.disabled = !history?.canExportTracklist;
 }
 
-export function renderHistoryList(ctx) {
+function renderHistoryList(ctx) {
   const { state, el, document } = ctx;
   const items = state.histories.map((history) => {
     const li = cloneTemplate(document, "tplHistoryItem");
@@ -1259,7 +1259,7 @@ export async function pruneUsbDevice(ctx, id) {
   }
 }
 
-export function renderUsbRecentRoots(ctx) {
+function renderUsbRecentRoots(ctx) {
   const { state, el, document } = ctx;
   el.usbRecentList.replaceChildren();
   const devices = state.usbDevices;

@@ -273,20 +273,23 @@ fn run_every_write(rekordbox_shaped: bool) {
 
     // BPM edited on the stick (the track editor's save).
     let track = &stick.usb_playlist("Gate B").tracks[2];
-    let saved = backend.save_usb_track_analysis_edits(SaveUsbTrackAnalysisEditsRequest {
-        usb_root: usb.to_string_lossy().to_string(),
-        usb_analysis_path_raw: track.usb_analysis_path_raw.clone().expect("analysis path"),
-        usb_media_path_raw: track.usb_media_path.clone().expect("media path"),
-        bpm: Some(track.bpm.unwrap_or(120.0) + 1.0),
-        key: None,
-        duration_ms: track.duration_ms,
-        first_beat_ms: None,
-        cues: None,
-        local_track_id: track.local_track_id.clone(),
-        title: Some(track.title.clone()),
-        artist: Some(track.artist.clone()),
-        album: track.album.clone(),
-    });
+    let saved = backend.save_usb_track_analysis_edits_with_progress(
+        SaveUsbTrackAnalysisEditsRequest {
+            usb_root: usb.to_string_lossy().to_string(),
+            usb_analysis_path_raw: track.usb_analysis_path_raw.clone().expect("analysis path"),
+            usb_media_path_raw: track.usb_media_path.clone().expect("media path"),
+            bpm: Some(track.bpm.unwrap_or(120.0) + 1.0),
+            key: None,
+            duration_ms: track.duration_ms,
+            first_beat_ms: None,
+            cues: None,
+            local_track_id: track.local_track_id.clone(),
+            title: Some(track.title.clone()),
+            artist: Some(track.artist.clone()),
+            album: track.album.clone(),
+        },
+        |_, _, _| {},
+    );
     assert!(saved.ok, "analysis edit: {saved:?}");
     assert_clean(&usb, "BPM edit");
 
@@ -346,7 +349,7 @@ fn run_every_write(rekordbox_shaped: bool) {
         sort_dir: Some("desc".to_string()),
     });
     assert!(sorted.ok, "sort: {sorted:?}");
-    let committed = backend.commit_usb_order_edit(order());
+    let committed = backend.commit_usb_order_edit_with_progress(order(), |_, _, _| {});
     assert!(committed.ok, "commit order edit: {committed:?}");
     assert_clean(&usb, "order edit");
 
@@ -389,9 +392,12 @@ fn run_every_write(rekordbox_shaped: bool) {
 fn apply_every_fix(stick: &Stick) {
     let checked = stick
         .backend
-        .check_usb_files(backend::models::CheckUsbFilesRequest {
-            usb_root: stick.root(),
-        })
+        .check_usb_files_with_progress(
+            backend::models::CheckUsbFilesRequest {
+                usb_root: stick.root(),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("check files");
     assert!(
@@ -401,10 +407,13 @@ fn apply_every_fix(stick: &Stick) {
     );
     let applied = stick
         .backend
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            usb_root: stick.root(),
-            unindexed_playlist_name: None,
-        })
+        .repair_usb_diagnostics_with_progress(
+            RepairUsbDiagnosticsRequest {
+                usb_root: stick.root(),
+                unindexed_playlist_name: None,
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("repair apply")
         .data;

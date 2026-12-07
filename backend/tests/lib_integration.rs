@@ -4154,9 +4154,12 @@ fn fetch_usb_histories_opens_edb_exactly_once_not_once_per_read() {
     .expect("insert history content");
     drop(conn);
 
-    let histories = backend.fetch_usb_histories(FetchUsbHistoriesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let histories = backend.fetch_usb_histories_with_progress(
+        FetchUsbHistoriesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(histories.ok, "fetch usb histories failed: {histories:?}");
     assert_eq!(
         EDB_OPENS.with(std::cell::Cell::get),
@@ -4282,9 +4285,12 @@ fn repair_usb_diagnostics_preview_lists_missing_audio_references_fix() {
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     let _seed = seed_usb_missing_audio_fixture(&backend, &usb);
 
-    let preview_response = backend.check_usb_files(CheckUsbFilesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let preview_response = backend.check_usb_files_with_progress(
+        CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(
         preview_response.ok,
         "repair preview failed: {preview_response:?}"
@@ -4323,9 +4329,12 @@ fn repair_usb_diagnostics_preview_lists_unindexed_audio_paths_in_warnings() {
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     let unindexed_path = seed_usb_unindexed_audio_fixture(&backend, &usb);
 
-    let preview_response = backend.check_usb_files(CheckUsbFilesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let preview_response = backend.check_usb_files_with_progress(
+        CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(
         preview_response.ok,
         "repair preview failed: {preview_response:?}"
@@ -4607,9 +4616,12 @@ fn repair_usb_diagnostics_strict_upgrade_rewrites_pdb_from_edb() {
     .expect("link duplicate row");
     drop(conn);
 
-    let preview_response = backend.check_usb_files(CheckUsbFilesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let preview_response = backend.check_usb_files_with_progress(
+        CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(
         preview_response.ok,
         "repair preview failed: {preview_response:?}"
@@ -4623,10 +4635,13 @@ fn repair_usb_diagnostics_strict_upgrade_rewrites_pdb_from_edb() {
         "strict upgrade fix should be proposed as supported"
     );
 
-    let applied_response = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        unindexed_playlist_name: None,
-    });
+    let applied_response = backend.repair_usb_diagnostics_with_progress(
+        RepairUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            unindexed_playlist_name: None,
+        },
+        |_, _, _| {},
+    );
     assert!(
         applied_response.ok,
         "repair apply failed: {applied_response:?}"
@@ -4777,9 +4792,12 @@ fn repair_usb_diagnostics_strict_upgrade_is_not_proposed_when_neither_side_is_ri
     .expect("insert thin playlist content");
     drop(conn);
 
-    let preview_response = backend.check_usb_files(CheckUsbFilesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let preview_response = backend.check_usb_files_with_progress(
+        CheckUsbFilesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(
         preview_response.ok,
         "repair preview failed: {preview_response:?}"
@@ -4807,10 +4825,13 @@ fn repair_usb_diagnostics_apply_removes_missing_audio_references_from_db_and_pdb
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     let (missing_path, missing_track_id) = seed_usb_missing_audio_fixture(&backend, &usb);
 
-    let applied_response = backend.repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        unindexed_playlist_name: None,
-    });
+    let applied_response = backend.repair_usb_diagnostics_with_progress(
+        RepairUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            unindexed_playlist_name: None,
+        },
+        |_, _, _| {},
+    );
     assert!(
         applied_response.ok,
         "repair apply failed: {applied_response:?}"

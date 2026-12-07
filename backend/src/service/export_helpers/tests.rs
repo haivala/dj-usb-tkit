@@ -1307,7 +1307,9 @@ fn upsert_export_playlist_row_prefers_same_name_playlist_with_most_entries() {
         tracks: vec![],
     };
 
-    let chosen = upsert_export_playlist_row(&conn, &playlist).unwrap();
+    let chosen =
+        upsert_export_playlist_row_placed(&conn, &playlist, PlaylistPlacement::MoveToFront, None)
+            .unwrap();
     assert_eq!(
         chosen, 1,
         "should target the fullest same-name playlist row"
@@ -3842,7 +3844,9 @@ fn strict_parity_report_has_no_dictionary_id_issues_for_thin_manifest_fallback()
     let tx = conn.transaction().expect("start eDB tx");
     let content_id = insert_content_from_template(&tx, &seed_track, Some("2024-01-01"))
         .expect("seed content row");
-    let playlist_id = upsert_export_playlist_row(&tx, &playlist).expect("upsert playlist");
+    let playlist_id =
+        upsert_export_playlist_row_placed(&tx, &playlist, PlaylistPlacement::MoveToFront, None)
+            .expect("upsert playlist");
     link_playlist_content(&tx, playlist_id, content_id, 1).expect("link playlist content");
     tx.commit().expect("commit eDB tx");
 
@@ -3957,7 +3961,9 @@ fn strict_parity_report_has_no_dictionary_id_issues_when_edb_is_thin_but_manifes
         )
         .expect("thin eDB imageFilePath id");
     }
-    let playlist_id = upsert_export_playlist_row(&tx, &playlist).expect("upsert playlist");
+    let playlist_id =
+        upsert_export_playlist_row_placed(&tx, &playlist, PlaylistPlacement::MoveToFront, None)
+            .expect("upsert playlist");
     link_playlist_content(&tx, playlist_id, content_id, 1).expect("link playlist content");
     tx.commit().expect("commit eDB tx");
 
@@ -4055,7 +4061,9 @@ fn strict_parity_additive_write_keeps_dictionary_ids_resolved_with_thin_manifest
         .expect("seed base content row");
     let add_content_id = insert_content_from_template(&tx, &add_track_rich, Some("2024-01-01"))
         .expect("seed add content row");
-    let playlist_id = upsert_export_playlist_row(&tx, &playlist).expect("upsert playlist");
+    let playlist_id =
+        upsert_export_playlist_row_placed(&tx, &playlist, PlaylistPlacement::MoveToFront, None)
+            .expect("upsert playlist");
     link_playlist_content(&tx, playlist_id, base_content_id, 1).expect("link base track");
     tx.commit().expect("commit eDB tx");
 

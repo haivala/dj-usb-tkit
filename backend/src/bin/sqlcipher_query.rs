@@ -45,7 +45,6 @@ fn main() {
     let col_count = stmt.column_count();
     let col_names = stmt
         .column_names()
-        .into_iter()
         .map(|s| s.to_string())
         .collect::<Vec<_>>();
     println!("{}", col_names.join("|"));

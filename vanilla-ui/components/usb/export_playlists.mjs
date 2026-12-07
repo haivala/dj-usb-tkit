@@ -83,7 +83,7 @@ export async function analyzeExportPlaylistsMissing(ctx) {
   await ctx.analyzeTrackIds([], { playlistIds });
 }
 
-export function renderExportPlaylistsPage(ctx) {
+function renderExportPlaylistsPage(ctx) {
   const { el, document } = ctx;
   const { overview, selected, loading } = page(ctx);
   const rows = overview?.rows || [];

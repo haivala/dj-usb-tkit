@@ -50,7 +50,7 @@ export function deriveWaveformColors(hue, isDark, saturation = 82) {
 
 // Where a sound sits between bass (0) and treble (1), from its three bands;
 // null without any band (an analysis file with heights only).
-export function bandTone(low, mid, high) {
+function bandTone(low, mid, high) {
   const total = low + mid + high;
   if (!total) return null;
   return (mid * 0.5 + high) / total;
@@ -59,7 +59,7 @@ export function bandTone(low, mid, high) {
 // A bar's gradient colours: the theme's own for bass, turning up to 60
 // degrees further round the hue and lighter (darker on a light theme) as
 // the highs take over. Without bands, the theme's colours as they are.
-export function waveformBarColors(tone) {
+function waveformBarColors(tone) {
   if (tone === null) return { top: WAVEFORM_COLORS.mid, bottom: WAVEFORM_COLORS.base };
   const { hue, saturation, isDark } = WAVEFORM_COLORS;
   const h = (hue + Math.round(tone * 60)) % 360;
@@ -76,7 +76,7 @@ export function waveformBarColors(tone) {
   };
 }
 
-export function getWaveformPeaksFromElement(element) {
+function getWaveformPeaksFromElement(element) {
   if (!element) return [];
   const cached = waveformPeakCache.get(element);
   if (cached) return cached;

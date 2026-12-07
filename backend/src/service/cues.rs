@@ -1233,15 +1233,8 @@ impl BackendService {
     /// never has to merge two edit sets). The USB must be connected — a
     /// not-connected / missing-bundle / not-in-eDB state blocks the save with
     /// an error rather than a silent local-only downgrade.
-    pub fn save_usb_track_analysis_edits(
-        &self,
-        req: SaveUsbTrackAnalysisEditsRequest,
-    ) -> BackendResult<SaveUsbTrackAnalysisEditsData> {
-        self.save_usb_track_analysis_edits_with_progress(req, |_, _, _| {})
-    }
-
-    /// [`Self::save_usb_track_analysis_edits`], reporting each write phase
-    /// (`USB_SAVE_STEPS` total) so the UI shows progress instead of hanging
+    ///
+    /// Reports each write phase (`USB_SAVE_STEPS` total) so the UI shows progress instead of hanging
     /// while the stick is written. Holds `usb_write_lock` for the whole save:
     /// run as a background job, two saves could otherwise interleave their
     /// read-modify-write of the same staged `export.pdb` and lose an edit.

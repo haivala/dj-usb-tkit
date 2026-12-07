@@ -25,7 +25,7 @@ import {
 } from "./settings_keys.mjs";
 import { errorText, setChoiceValue } from "./ui_utils.mjs";
 
-export async function hydrateAppVersionLabel(ctx) {
+async function hydrateAppVersionLabel(ctx) {
   const { el, tauriIsTauri, tauriGetVersion } = ctx;
   let version = t("ui-settings-version-not-set");
   if (tauriIsTauri()) {
@@ -41,13 +41,13 @@ export async function hydrateAppVersionLabel(ctx) {
   el.settingsVersionText.textContent = t("ui-settings-version", { version });
 }
 
-export function checkForUpdate(ctx) {
+function checkForUpdate(ctx) {
   if (!ctx.isTauriRuntime()) return;
   refreshUpdateCheck(ctx);
   setInterval(() => refreshUpdateCheck(ctx), UPDATE_RECHECK_INTERVAL_MS);
 }
 
-export function restoreStoredUiPrefs(ctx) {
+function restoreStoredUiPrefs(ctx) {
   const { state, el, localStorage } = ctx;
 
   try {
@@ -158,7 +158,7 @@ export function restoreStoredUiPrefs(ctx) {
   }
 }
 
-export function applySidebarCollapsedUi(ctx) {
+function applySidebarCollapsedUi(ctx) {
   const { state, el, document } = ctx;
   applySidebarWidth(document, state.sidebarWidth);
   if (state.sidebarCollapsed) {
@@ -168,7 +168,7 @@ export function applySidebarCollapsedUi(ctx) {
   document.body.classList.toggle("sidebar-collapsed", !!state.sidebarCollapsed);
 }
 
-export function showHelpOnFirstVisit(ctx) {
+function showHelpOnFirstVisit(ctx) {
   const { el, localStorage } = ctx;
   try {
     if (!localStorage.getItem(STORAGE_KEY_HELP_SEEN)) {
@@ -181,7 +181,7 @@ export function showHelpOnFirstVisit(ctx) {
 // The backend runs them as a progress-bar job, or returns at once when
 // nothing is pending; a failure only gets logged, and they run again next
 // launch.
-export async function runDataMigrations(ctx) {
+async function runDataMigrations(ctx) {
   try {
     return await ctx.command("run_data_migrations");
   } catch (error) {
@@ -209,7 +209,7 @@ function openSourceBar(ctx) {
   });
 }
 
-export function runDeferredInitialLoad(ctx) {
+function runDeferredInitialLoad(ctx) {
   const { state } = ctx;
   (ctx.setTimeoutFn || setTimeout)(() => {
     const texts = {

@@ -589,13 +589,6 @@ impl BackendService {
         self.library_sources_data(&conn, &sources)
     }
 
-    pub fn relocate_source_root(
-        &self,
-        req: RelocateSourceRootRequest,
-    ) -> BackendResult<RelocateSourceRootData> {
-        self.relocate_source_root_with_progress(req, || {})
-    }
-
     /// Points the old folder's tracks at the same files under the new folder,
     /// then indexes the new folder, so files only it has join the library.
     /// `on_indexing` runs as that scan starts.

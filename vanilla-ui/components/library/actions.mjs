@@ -9,7 +9,7 @@ import { drawWaveformCanvas, invalidateWaveformCache } from "../../waveform.mjs"
 
 const LIBRARY_SEARCH_DEBOUNCE_MS = 180;
 
-export function trackArtworkChecked(track) {
+function trackArtworkChecked(track) {
   return track?.artworkChecked === true;
 }
 
@@ -301,7 +301,7 @@ export function applyLibraryDurationSummary(ctx, durationText) {
 // chrome the controller does not own: the "add a folder" empty state /
 // onboarding mode, and re-applying the transient `is-analyzing` row class
 // after a (re)render. The table itself is drawn by the controller.
-export function renderLibraryChrome(ctx) {
+function renderLibraryChrome(ctx) {
   const { state, el } = ctx;
   const noSources = !state.librarySources.everConfigured;
   el.libraryEmptyState.replaceChildren();
@@ -570,7 +570,7 @@ function patchLocalRowsByTrackId(ctx, id) {
 }
 
 // Patch every already-rendered USB row of `track` inside `container`.
-export function patchUsbRowsInContainer(ctx, container, track) {
+function patchUsbRowsInContainer(ctx, container, track) {
   const trackId = track?.id;
   if (!trackId) return false;
   const selector = `.track-grid-row[data-track-origin="usb"][data-track-id="${cssEscape(trackId)}"]`;
@@ -629,7 +629,7 @@ function renameTrackRows(ctx, fromId, toId) {
 
 // An analysis piece (job event) on a row while its track is analyzed: a
 // field that is absent or null leaves the row's value alone.
-export function patchTrackAnalysisFields(ctx, track, payload) {
+function patchTrackAnalysisFields(ctx, track, payload) {
   if (!track || !payload) return false;
   let changed = false;
   const put = (key, next) => {
@@ -676,7 +676,7 @@ export function patchTrackAnalysisFields(ctx, track, payload) {
   return changed;
 }
 
-export function patchLibraryRowCells(ctx, row, track) {
+function patchLibraryRowCells(ctx, row, track) {
   if (!row || !track) return false;
 
   const cells = row.querySelectorAll('[role="cell"]');

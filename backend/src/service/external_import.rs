@@ -123,7 +123,7 @@ pub(super) struct TrackImporter<S: ExternalSource> {
 }
 
 impl<S: ExternalSource> TrackImporter<S> {
-    pub fn new(source: S, tx: &Connection, data_dir: &Path) -> BackendResult<Self> {
+    pub(super) fn new(source: S, tx: &Connection, data_dir: &Path) -> BackendResult<Self> {
         let existing = {
             let mut stmt = tx.prepare("SELECT file_path, id FROM tracks")?;
             stmt.query_map([], |row| {
@@ -158,7 +158,11 @@ impl<S: ExternalSource> TrackImporter<S> {
 
     /// Insert or update one track; `None` when it was skipped (file missing
     /// or not a supported audio file).
-    pub fn upsert(&mut self, tx: &Connection, track: &S::Track) -> BackendResult<Option<String>> {
+    pub(super) fn upsert(
+        &mut self,
+        tx: &Connection,
+        track: &S::Track,
+    ) -> BackendResult<Option<String>> {
         let t = S::track(track);
         let file_path = t.file_path.to_string_lossy();
         // A missing file is skipped and reported, never deleted: the drive it's
@@ -433,7 +437,7 @@ impl<S: ExternalSource> TrackImporter<S> {
     }
 
     /// The summary log entries, appended after the per-track warnings.
-    pub fn finish_warnings(&mut self) -> Vec<WarningEntry> {
+    pub(super) fn finish_warnings(&mut self) -> Vec<WarningEntry> {
         let mut notes = Vec::new();
         // Each skipped track's file, so the status line's "(see event log)" finds them.
         for path in &self.not_found {

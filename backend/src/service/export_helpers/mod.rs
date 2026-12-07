@@ -30,7 +30,7 @@ pub use crate::edb::{
     populate_content_values_map, preferred_export_playlist_row_id,
     replace_export_playlist_row_with_identity, resolve_track_created_date_for_export,
     resolve_track_release_date_for_export, resolve_track_release_year_for_export, table_exists,
-    upsert_export_playlist_row, upsert_export_playlist_row_placed,
+    upsert_export_playlist_row_placed,
 };
 pub(crate) use crate::metadata::sanitize_metadata;
 pub use export_paths::{
@@ -54,16 +54,19 @@ pub use pdb_encoding::{
     encode_pdb_track_isrc_slot, encode_playlist_entry_row, encode_playlist_tree_row,
     encode_track_row,
 };
+#[cfg(test)]
+pub(crate) use pdb_menu::inspect_pdb_columns_playlist_order;
 pub use pdb_menu::{
-    PdbT16Row, encode_pdb_t16_row, encode_pdb_t17_cat_row, inspect_pdb_columns_playlist_order,
-    load_pdb_t16_decoded, load_pdb_t16_raw, load_pdb_t16_rows_from_bytes, load_pdb_t17_live_rows,
-    patch_pdb_columns_menu_set_by_kind, patch_pdb_t17_category_snapshot,
+    PdbT16Row, encode_pdb_t16_row, encode_pdb_t17_cat_row, load_pdb_t16_decoded, load_pdb_t16_raw,
+    load_pdb_t16_rows_from_bytes, load_pdb_t17_live_rows, patch_pdb_t17_category_snapshot,
 };
+#[cfg(test)]
+pub(crate) use playlist_ops::remove_playlist_and_tracks_from_pdb;
 pub use playlist_ops::{
     MirrorOrphanCleanup, PdbTrackRemoval, edb_playlist_exclusive_tracks,
-    remove_orphaned_dropped_tracks_from_dbs, remove_playlist_and_tracks_from_pdb,
-    remove_playlist_and_tracks_from_pdb_in, remove_playlist_from_edb, remove_tracks_from_pdb,
-    verify_edb_content, verify_edb_content_with_conn, verify_pdb_content,
+    remove_orphaned_dropped_tracks_from_dbs, remove_playlist_and_tracks_from_pdb_in,
+    remove_playlist_from_edb, remove_tracks_from_pdb, verify_edb_content,
+    verify_edb_content_with_conn, verify_pdb_content,
 };
 
 use crate::error::{BackendError, BackendResult};

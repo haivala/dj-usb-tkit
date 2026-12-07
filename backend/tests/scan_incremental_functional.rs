@@ -349,10 +349,13 @@ fn relocate_source_root_rewrites_paths_and_preserves_playlist_membership() {
     // A file only the new folder has: relocating indexes it.
     fs::write(new_media.join("Artist - B.mp3"), b"audio-b").expect("write track b");
 
-    let relocated = backend.relocate_source_root(RelocateSourceRootRequest {
-        old_root: old_root.clone(),
-        new_root: new_root.clone(),
-    });
+    let relocated = backend.relocate_source_root_with_progress(
+        RelocateSourceRootRequest {
+            old_root: old_root.clone(),
+            new_root: new_root.clone(),
+        },
+        || {},
+    );
     assert!(relocated.ok, "relocation failed: {relocated:?}");
     let relocated_data = relocated.data.expect("relocation data");
     assert_eq!(relocated_data.matched, 1);

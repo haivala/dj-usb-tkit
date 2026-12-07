@@ -225,7 +225,7 @@ fn crc_protected_header_frame_samples(path: &Path) -> Option<usize> {
 }
 
 #[derive(Debug)]
-pub struct DecoderError(pub String);
+pub(crate) struct DecoderError(pub String);
 
 impl std::fmt::Display for DecoderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -242,7 +242,7 @@ fn to_decoder_error(err: SymphoniaError) -> DecoderError {
 /// A streaming, seekable audio source backed directly by symphonia. Produces `f32` samples,
 /// rodio's sample type, so it's a drop-in for `sink.append(...)`.
 /// Gapless: the encoder delay and padding are trimmed.
-pub struct SeekableSymphoniaSource {
+pub(crate) struct SeekableSymphoniaSource {
     decoder: Box<dyn AudioDecoder>,
     format: Box<dyn FormatReader>,
     track_id: u32,
@@ -255,7 +255,7 @@ pub struct SeekableSymphoniaSource {
 }
 
 impl SeekableSymphoniaSource {
-    pub fn open(path: &Path) -> Result<Self, DecoderError> {
+    pub(crate) fn open(path: &Path) -> Result<Self, DecoderError> {
         let format = probe_format(path, None).map_err(to_decoder_error)?;
         let (track, params) = audio_track(format.as_ref())
             .ok_or_else(|| DecoderError("no track with a supported codec".to_string()))?;

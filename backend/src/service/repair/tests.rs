@@ -2287,10 +2287,13 @@ fn edb_playlist_tracks(usb_root: &Path, path: &str) -> Vec<String> {
 
 fn apply_strict_parity(service: &BackendService, usb_root: &Path) {
     let data = service
-        .repair_usb_diagnostics(RepairUsbDiagnosticsRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-            unindexed_playlist_name: None,
-        })
+        .repair_usb_diagnostics_with_progress(
+            RepairUsbDiagnosticsRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+                unindexed_playlist_name: None,
+            },
+            |_, _, _| {},
+        )
         .expect("repair apply");
     assert!(
         data.applied_fixes

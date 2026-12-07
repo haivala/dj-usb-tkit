@@ -31,7 +31,7 @@ const BAR_LINE_GAP_WIDTHS = 8;
 /// The view the editor opens on: the first 60 bars (4 beats each) at the
 /// track's BPM, so beat lines are spaced the same on every track whatever
 /// its tempo. The editor only opens for analysed tracks, which have a BPM.
-export function defaultViewSpanMs(bpm) {
+function defaultViewSpanMs(bpm) {
   return (DEFAULT_VIEW_BARS * 4 * 60_000) / Number(bpm);
 }
 

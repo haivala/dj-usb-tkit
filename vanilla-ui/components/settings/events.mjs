@@ -36,7 +36,7 @@ export function usesEssentia(state) {
   return state.bpmEngine === "essentia" || state.keyEngine === "essentia";
 }
 
-export function renderEssentiaInstallRow(ctx) {
+function renderEssentiaInstallRow(ctx) {
   const { state, el } = ctx;
 
   const show = usesEssentia(state);

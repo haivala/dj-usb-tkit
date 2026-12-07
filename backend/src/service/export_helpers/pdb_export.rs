@@ -231,7 +231,8 @@ pub(crate) fn t19_property_from_conn(
     .ok()
 }
 
-/// Write PDB export data.
+/// Write PDB export data: one playlist, in a write session of its own,
+/// written back to the USB.
 ///
 /// Existing PDBs are written through the topology-locked additive path only.
 /// A full rebuild is allowed only when there is no PDB on disk yet; falling
@@ -245,37 +246,17 @@ pub fn write_pdb(
     edb_sort_order: Option<u32>,
 ) -> BackendResult<WriteExportPdbResult> {
     let mut session = UsbWriteSession::without_service(usb_root);
-    let result = write_pdb_in(
-        &mut session,
+    let result = write_pdb_fresh_with_overrides(
+        usb_root,
         playlist,
         manifest,
         mirror_playlist_entries,
         edb_playlist_id,
         edb_sort_order,
+        Some(&mut session),
     )?;
     session.commit()?;
     Ok(result)
-}
-
-/// [`write_pdb`] in `session`, written back to the USB at once.
-pub fn write_pdb_in(
-    session: &mut UsbWriteSession<'_>,
-    playlist: &ExportPlaylistData,
-    manifest: &ExportManifest,
-    mirror_playlist_entries: bool,
-    edb_playlist_id: Option<u32>,
-    edb_sort_order: Option<u32>,
-) -> BackendResult<WriteExportPdbResult> {
-    let usb_root = session.usb_root().to_path_buf();
-    write_pdb_fresh_with_overrides(
-        &usb_root,
-        playlist,
-        manifest,
-        mirror_playlist_entries,
-        edb_playlist_id,
-        edb_sort_order,
-        Some(session),
-    )
 }
 
 pub fn preview_pdb(

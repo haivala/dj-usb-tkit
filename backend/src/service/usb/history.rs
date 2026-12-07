@@ -513,13 +513,6 @@ pub(super) fn build_history_track_date_index(
 }
 
 impl BackendService {
-    pub fn fetch_usb_histories(
-        &self,
-        req: FetchUsbHistoriesRequest,
-    ) -> BackendResult<FetchUsbHistoriesData> {
-        self.fetch_usb_histories_with_progress(req, |_, _, _| {})
-    }
-
     pub fn fetch_usb_histories_with_progress<F>(
         &self,
         req: FetchUsbHistoriesRequest,

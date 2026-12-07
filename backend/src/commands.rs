@@ -283,16 +283,6 @@ impl BackendCommands {
         wrap(self.service.get_usb_track_detail(req))
     }
 
-    pub fn save_usb_track_analysis_edits(
-        &self,
-        req: SaveUsbTrackAnalysisEditsRequest,
-    ) -> ApiResponse<SaveUsbTrackAnalysisEditsData> {
-        wrap_failed(
-            self.service.save_usb_track_analysis_edits(req),
-            tr::track_detail_save_cues_failed,
-        )
-    }
-
     pub fn save_usb_track_analysis_edits_with_progress<F>(
         &self,
         req: SaveUsbTrackAnalysisEditsRequest,
@@ -301,17 +291,11 @@ impl BackendCommands {
     where
         F: crate::progress::ProgressFn,
     {
-        wrap(
+        wrap_failed(
             self.service
                 .save_usb_track_analysis_edits_with_progress(req, on_progress),
+            tr::track_detail_save_cues_failed,
         )
-    }
-
-    pub fn relocate_source_root(
-        &self,
-        req: RelocateSourceRootRequest,
-    ) -> ApiResponse<RelocateSourceRootData> {
-        wrap(self.service.relocate_source_root(req))
     }
 
     pub fn relocate_source_root_with_progress(
@@ -705,13 +689,6 @@ impl BackendCommands {
         )
     }
 
-    pub fn fetch_usb_histories(
-        &self,
-        req: FetchUsbHistoriesRequest,
-    ) -> ApiResponse<FetchUsbHistoriesData> {
-        wrap(self.service.fetch_usb_histories(req))
-    }
-
     pub fn fetch_usb_histories_with_progress<F>(
         &self,
         req: FetchUsbHistoriesRequest,
@@ -814,13 +791,6 @@ impl BackendCommands {
         req: crate::models::UsbOrderEditRequest,
     ) -> ApiResponse<crate::models::UsbOrderEditData> {
         wrap(self.service.cancel_usb_order_edit(req))
-    }
-
-    pub fn commit_usb_order_edit(
-        &self,
-        req: crate::models::UsbOrderEditRequest,
-    ) -> ApiResponse<crate::models::UsbOrderEditData> {
-        self.commit_usb_order_edit_with_progress(req, |_, _, _| {})
     }
 
     pub fn commit_usb_order_edit_with_progress<F>(
@@ -1046,10 +1016,6 @@ impl BackendCommands {
         )
     }
 
-    pub fn check_usb_files(&self, req: CheckUsbFilesRequest) -> ApiResponse<RunUsbDiagnosticsData> {
-        wrap(self.service.check_usb_files(req))
-    }
-
     pub fn check_usb_files_with_progress<F>(
         &self,
         req: CheckUsbFilesRequest,
@@ -1059,13 +1025,6 @@ impl BackendCommands {
         F: crate::progress::ProgressFn,
     {
         wrap(self.service.check_usb_files_with_progress(req, on_progress))
-    }
-
-    pub fn repair_usb_diagnostics(
-        &self,
-        req: RepairUsbDiagnosticsRequest,
-    ) -> ApiResponse<WithPlaylists<RepairUsbDiagnosticsData>> {
-        wrap(self.with_playlists(self.service.repair_usb_diagnostics(req)))
     }
 
     pub fn repair_usb_diagnostics_with_progress<F>(

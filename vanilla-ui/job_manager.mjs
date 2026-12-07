@@ -77,14 +77,14 @@ export function stopProgressHeartbeat(ctx) {
   renderProgressTime(ctx);
 }
 
-export function pauseProgressHeartbeat(ctx) {
+function pauseProgressHeartbeat(ctx) {
   const { state } = ctx;
   if (state.progressPausedAtMs) return;
   state.progressPausedAtMs = Date.now();
   renderProgressTime(ctx);
 }
 
-export function resumeProgressHeartbeat(ctx) {
+function resumeProgressHeartbeat(ctx) {
   const { state } = ctx;
   if (!state.progressPausedAtMs) return;
   // Shift the start time forward by however long we were paused, so the
@@ -100,7 +100,7 @@ export function resumeProgressHeartbeat(ctx) {
 // track's first piece event arrived, so it looked like nothing was in
 // flight. The frozen interval was real work time, so unlike a resume the
 // start time isn't shifted.
-export function unfreezeProgressHeartbeat(ctx) {
+function unfreezeProgressHeartbeat(ctx) {
   const { state } = ctx;
   if (!state.progressPausedAtMs) return;
   state.progressPausedAtMs = null;
@@ -181,7 +181,7 @@ export function cancelTranscode(ctx) {
   });
 }
 
-export function updateAnalysisPauseButtonAppearance(el, paused) {
+function updateAnalysisPauseButtonAppearance(el, paused) {
   const label = t(paused ? "ui-job-resume-analysis" : "ui-job-pause-analysis");
   el.progressPauseBtn.setAttribute("aria-pressed", paused ? "true" : "false");
   el.progressPauseBtn.setAttribute("aria-label", label);

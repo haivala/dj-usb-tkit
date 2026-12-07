@@ -9,7 +9,7 @@ use crate::error::{BackendError, BackendResult};
 
 /// Which BPM/key detection engine to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnalysisEngine {
+pub(crate) enum AnalysisEngine {
     /// Built-in pure-Rust engine (stratum-dsp). No external runtime required.
     Stratum,
     /// Legacy essentia.js via Node.js shell-out.
@@ -18,7 +18,7 @@ pub enum AnalysisEngine {
 
 impl AnalysisEngine {
     /// Parse from setting string. Unknown values fall back to `Stratum`.
-    pub fn from_setting(s: &str) -> Self {
+    pub(crate) fn from_setting(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
             "essentia" => Self::Essentia,
             _ => Self::Stratum,
@@ -30,7 +30,7 @@ impl AnalysisEngine {
     /// steps when they have changed, so tracks analyzed before a change can be
     /// found. A bare `"stratum"` is stratum's raw estimate, before
     /// `refine_bpm`.
-    pub fn bpm_analyzer(&self) -> &'static str {
+    pub(crate) fn bpm_analyzer(&self) -> &'static str {
         match self {
             Self::Stratum => "stratum-v4",
             Self::Essentia => "essentia",
@@ -41,26 +41,26 @@ impl AnalysisEngine {
 /// Which engine detects the BPM (and places the first beat with it) and
 /// which the key; each is chosen in Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AnalysisEngines {
+pub(crate) struct AnalysisEngines {
     pub bpm: AnalysisEngine,
     pub key: AnalysisEngine,
 }
 
 impl AnalysisEngines {
     #[cfg(test)]
-    pub const STRATUM: Self = Self {
+    pub(crate) const STRATUM: Self = Self {
         bpm: AnalysisEngine::Stratum,
         key: AnalysisEngine::Stratum,
     };
 
-    pub fn uses(&self, engine: AnalysisEngine) -> bool {
+    pub(crate) fn uses(&self, engine: AnalysisEngine) -> bool {
         self.bpm == engine || self.key == engine
     }
 }
 
 /// BPM/key detection result (engine-agnostic).
 #[derive(Default)]
-pub struct BpmKeyResult {
+pub(crate) struct BpmKeyResult {
     pub bpm: Option<f64>,
     pub key: Option<String>,
     /// First beat (downbeat) position in milliseconds, from beat-grid analysis.
@@ -77,7 +77,7 @@ fn empty_bpm_key_result() -> BpmKeyResult {
 
 /// What to detect.
 #[derive(Debug, Clone, Copy)]
-pub struct DetectRequest {
+pub(crate) struct DetectRequest {
     pub bpm_min: u32,
     pub bpm_max: u32,
     pub detect_bpm: bool,
@@ -96,7 +96,7 @@ pub struct DetectRequest {
 ///   value per `ONSET_HOP` samples, a few hundred kilobytes for an hour.
 ///   `refine_bpm` pins the estimate on its two `beat_pieces`, and the first
 ///   beat is placed on its start (`place_first_beat`).
-pub struct DetectionAudio {
+pub(crate) struct DetectionAudio {
     pub sample_rate: u32,
     pub window: Vec<f32>,
     /// Where `window` starts in the track, in samples.
@@ -110,7 +110,7 @@ impl DetectionAudio {
     /// From all of a track's `samples` and its waveform bands, which spread
     /// evenly over them.
     #[cfg(test)]
-    pub fn from_samples(
+    pub(crate) fn from_samples(
         samples: &[f32],
         sample_rate: u32,
         mid_energy: &[u8],
@@ -158,7 +158,7 @@ impl DetectionAudio {
     /// first `FIRST_BEAT_WINDOW_SECS`; on its early beat piece when the start
     /// has no clear beat at that tempo (an intro of noise or pads). `None`
     /// for silence.
-    pub fn place_first_beat(&self, bpm: f64) -> Option<f64> {
+    pub(crate) fn place_first_beat(&self, bpm: f64) -> Option<f64> {
         let start = self.start(FIRST_BEAT_WINDOW_SECS);
         if has_clear_beat(&start, bpm) {
             return first_beat_secs_onsets(&start, bpm);
@@ -183,7 +183,7 @@ const BEAT_SPAN_MAX_SECS: usize = 15 * 60;
 /// them, so they tell 0.01 BPM apart as well as all the audio between them.
 /// `low_energy` is the waveform's low band, its bins spread evenly over the
 /// track (`beat_strength`).
-pub fn beat_pieces(low_energy: &[u8], total: usize, sample_rate: u32) -> [Range<usize>; 2] {
+pub(crate) fn beat_pieces(low_energy: &[u8], total: usize, sample_rate: u32) -> [Range<usize>; 2] {
     let piece = BEAT_PIECE_SECS * sample_rate as usize;
     let strength = beat_strength(low_energy);
     let early = best_window(&strength, total, 0..total.div_ceil(2), piece);
@@ -217,7 +217,7 @@ fn best_window(score: &[u8], total: usize, within: Range<usize>, window: usize) 
 /// Run BPM/key detection using the stratum-dsp engine; what isn't asked for
 /// is left out (`None`) and costs nothing. BPM compares estimates from the
 /// harmonic and beat-rich windows, pinning either on the same beat pieces.
-pub fn detect_bpm_key_stratum(
+pub(crate) fn detect_bpm_key_stratum(
     audio: &DetectionAudio,
     request: &DetectRequest,
 ) -> BackendResult<BpmKeyResult> {
@@ -783,14 +783,14 @@ fn envelope_of_energies(energy: &[f32]) -> Vec<f32> {
 /// `onset_envelope` built as a track decodes, chunk by chunk, keeping
 /// nothing but one energy per `ONSET_HOP` samples.
 #[derive(Default)]
-pub struct OnsetAccumulator {
+pub(crate) struct OnsetAccumulator {
     energies: Vec<f32>,
     energy: f32,
     filled: usize,
 }
 
 impl OnsetAccumulator {
-    pub fn push(&mut self, samples: &[f32]) {
+    pub(crate) fn push(&mut self, samples: &[f32]) {
         for &x in samples {
             self.energy += x * x;
             self.filled += 1;
@@ -802,7 +802,7 @@ impl OnsetAccumulator {
     }
 
     /// `onset_envelope` of everything pushed.
-    pub fn finish(mut self) -> Vec<f32> {
+    pub(crate) fn finish(mut self) -> Vec<f32> {
         if self.filled > 0 {
             self.energies.push(self.energy);
         }

@@ -48,7 +48,7 @@ const WHEEL: [(&[&str], &[&str]); 12] = [
 /// Position on the Camelot wheel as `(number 1..=12, minor)`. Accepts classic
 /// sharp or flat spellings (`F#m`, `Ebm`, `Db`, "A minor", "C major") and
 /// strings that are already Camelot (`8A`, `12b`). `None` for anything else.
-pub fn camelot_position(key: &str) -> Option<(u8, bool)> {
+pub(crate) fn camelot_position(key: &str) -> Option<(u8, bool)> {
     let mut norm: String = key
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -108,7 +108,7 @@ pub(crate) fn same_key_any_notation(a: &str, b: &str) -> bool {
 /// The label the UI shows for `key`. Classic returns the stored string as-is;
 /// Camelot converts when the key is recognised and otherwise falls back to
 /// the stored string.
-pub fn display_key(key: &str, notation: KeyNotation) -> String {
+pub(crate) fn display_key(key: &str, notation: KeyNotation) -> String {
     match notation {
         KeyNotation::Classic => key.to_string(),
         KeyNotation::Camelot => match camelot_position(key) {
@@ -121,18 +121,18 @@ pub fn display_key(key: &str, notation: KeyNotation) -> String {
 /// Colour group 0..=11 (Camelot number − 1) for the key pill's `key-pill--hN`
 /// class. Independent of the display notation so a key keeps its colour when
 /// the user switches notation.
-pub fn key_color_index(key: &str) -> Option<u8> {
+pub(crate) fn key_color_index(key: &str) -> Option<u8> {
     camelot_position(key).map(|(number, _)| number - 1)
 }
 
 /// Wheel order for sorting: 1A, 1B, 2A, … 12B. `None` for unrecognised keys.
-pub fn key_sort_rank(key: &str) -> Option<u16> {
+pub(crate) fn key_sort_rank(key: &str) -> Option<u16> {
     camelot_position(key).map(|(number, minor)| u16::from(number) * 2 + u16::from(!minor))
 }
 
 /// Display label + colour group for an optional stored key, as sent on the
 /// wire (`keyDisplay`, `keyColor`). Blank keys give `(None, None)`.
-pub fn key_display_fields(
+pub(crate) fn key_display_fields(
     key: Option<&str>,
     notation: KeyNotation,
 ) -> (Option<String>, Option<u8>) {
@@ -144,7 +144,7 @@ pub fn key_display_fields(
 
 /// Order two optional keys by wheel position; recognised keys sort before
 /// unrecognised ones, which fall back to a case-insensitive string compare.
-pub fn compare_keys(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
+pub(crate) fn compare_keys(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
     let rank = |key: Option<&str>| key.and_then(key_sort_rank).unwrap_or(u16::MAX);
     rank(a).cmp(&rank(b)).then_with(|| {
         a.unwrap_or_default()

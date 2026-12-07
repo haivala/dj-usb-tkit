@@ -753,13 +753,6 @@ pub(super) fn write_back_both_or_neither(
 }
 
 impl BackendService {
-    pub fn repair_usb_diagnostics(
-        &self,
-        req: RepairUsbDiagnosticsRequest,
-    ) -> BackendResult<RepairUsbDiagnosticsData> {
-        self.repair_usb_diagnostics_with_progress(req, |_, _, _| {})
-    }
-
     /// Repair USB: runs every detector (the check and Check files), then,
     /// with a backup first, every fix found, and checks again. A USB with
     /// unlisted audio and no `unindexed_playlist_name` in the request writes
@@ -909,13 +902,6 @@ impl BackendService {
             diagnostics,
             usb_content_changed,
         })
-    }
-
-    pub fn check_usb_files(
-        &self,
-        req: CheckUsbFilesRequest,
-    ) -> BackendResult<RunUsbDiagnosticsData> {
-        self.check_usb_files_with_progress(req, |_, _, _| {})
     }
 
     /// Check files: the check plus every detector that reads the stick's

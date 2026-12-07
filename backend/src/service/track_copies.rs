@@ -31,7 +31,7 @@ pub(super) struct CopyOrigin {
 impl CopyOrigin {
     /// The origin of a path a library import met: `source_flag` is the
     /// library's `tracks` flag column, which the copies table shares.
-    pub fn of_library(source_flag: &str) -> Self {
+    pub(super) fn of_library(source_flag: &str) -> Self {
         Self {
             rekordbox: source_flag == "rekordbox_db_source",
             mixxx: source_flag == "mixxx_db_source",
@@ -135,7 +135,7 @@ pub(super) struct KnownCopy {
 impl KnownCopy {
     /// Whether the file still has the size and modification time it was
     /// compared at.
-    pub fn unchanged(&self, size: Option<i64>, modified: Option<i64>) -> bool {
+    pub(super) fn unchanged(&self, size: Option<i64>, modified: Option<i64>) -> bool {
         size == Some(self.size) && modified == self.modified
     }
 }
@@ -145,7 +145,7 @@ impl KnownCopy {
 pub(super) struct KnownCopies(HashMap<String, KnownCopy>);
 
 impl KnownCopies {
-    pub fn load(conn: &Connection) -> BackendResult<Self> {
+    pub(super) fn load(conn: &Connection) -> BackendResult<Self> {
         let mut stmt = conn.prepare(
             "SELECT c.file_path, t.file_path, t.rowid, c.file_size_bytes,
                     c.file_modified_at, c.rekordbox_db_source, c.mixxx_db_source
@@ -169,11 +169,11 @@ impl KnownCopies {
         Ok(Self(rows.collect::<Result<_, _>>()?))
     }
 
-    pub fn get(&self, path: &str) -> Option<&KnownCopy> {
+    pub(super) fn get(&self, path: &str) -> Option<&KnownCopy> {
         self.0.get(path)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &KnownCopy)> {
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&String, &KnownCopy)> {
         self.0.iter()
     }
 }

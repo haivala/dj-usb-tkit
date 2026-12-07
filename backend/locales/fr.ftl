@@ -638,7 +638,6 @@ repair-fix-duplicate-copies = Supprimer les copies audio en double
 repair-fix-duplicate-copies-description = Fichiers audio de la clé USB dans aucune playlist, chacun copie octet pour octet d'un morceau du même dossier : { $count }. Supprime chaque copie ; le morceau original garde ses playlists, ses cues et son analyse. Voir le Journal des événements pour la liste des fichiers.
 repair-fix-unindexed = Ajouter l'audio non indexé à une playlist
 repair-fix-unindexed-description = Fichiers audio de la clé USB dans aucune playlist (p. ex. après une restauration des bases de données depuis une sauvegarde) : { $count }. Ajoute chacun à la playlist USB nommée ci-dessous, en réutilisant ses fichiers d'analyse ; rien n'est copié ni supprimé. Voir le Journal des événements pour la liste des fichiers.
-repair-fix-unindexed-name-label = Nom de la playlist
 repair-fix-unindexed-default-name = Unindexed
 repair-fix-relink = Reconnecter les fichiers audio déplacés
 repair-fix-relink-description = Morceaux pointant vers un fichier absent alors que le même morceau est sur la clé USB sous un autre nom ou dans un autre dossier : { $count }. Fait pointer chacun vers le fichier trouvé ; il garde ses playlists, ses cues et son analyse. Voir le Journal des événements pour la liste.
@@ -895,7 +894,6 @@ repair-warning-playlist-id-shared = playlists partageant l'identifiant { $id } a
 repair-warning-save-failed = Échec de l'enregistrement des bases de données réparées sur la clé USB : { $error }
 
 repair-warning-duplicate-audio-removed = fichier audio en double supprimé : { $path }
-repair-warning-beat-grid-length-unknown = beatgrid non reconstruite : durée du morceau inconnue pour { $path }
 repair-warning-analysis-separated = propre fichier d'analyse pour { $track } : { $path }
 repair-warning-app-analysis = fichier d'analyse obsolète : { $track } ({ $reasons })
 repair-app-analysis-reason-shared = partage le fichier d'un autre morceau
@@ -920,7 +918,6 @@ repair-warning-empty-analysis-write-failed = échec de la réparation (analyse v
 repair-warning-relink-edb-unavailable = reconnexion de l'audio déplacé : eDB indisponible, seule la PDB a été mise à jour
 repair-warning-unindexed-unreadable = audio non indexé ignoré, illisible : { $path } : { $error }
 repair-warning-unindexed-no-analysis = l'audio non indexé n'a pas de fichiers d'analyse sur la clé USB : { $path }
-repair-warning-unindexed-edb-unavailable = audio non indexé : eDB indisponible, seule la PDB a été mise à jour
 repair-warning-missing-audio-edb-unavailable = réparation ignorée (audio manquant) : impossible d'ouvrir l'eDB en lecture-écriture
 
 repair-log-applied = réparation appliquée : { $outcome }

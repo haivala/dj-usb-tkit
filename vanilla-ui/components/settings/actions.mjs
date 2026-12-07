@@ -55,7 +55,7 @@ const ACCENT_SATURATION = 82;
 const GREY_CHROMA = 0.1;
 
 // "#rrggbb" → hue in degrees, or null for a grey (no hue).
-export function hueOfHexColor(hex) {
+function hueOfHexColor(hex) {
   const match = /^#([0-9a-f]{6})$/i.exec(hex);
   if (!match) return null;
   const n = parseInt(match[1], 16);

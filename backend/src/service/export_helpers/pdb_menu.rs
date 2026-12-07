@@ -1,6 +1,5 @@
 //! PDB t16 (columns catalog) and t17 (category snapshot) read/write helpers.
 
-use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::error::{BackendError, BackendResult};
@@ -228,7 +227,10 @@ pub fn load_pdb_t16_decoded(usb_root: &Path) -> BackendResult<Vec<PdbT16Row>> {
     Ok(out)
 }
 
-pub fn inspect_pdb_columns_playlist_order(usb_root: &Path) -> BackendResult<Option<(bool, usize)>> {
+#[cfg(test)]
+pub(crate) fn inspect_pdb_columns_playlist_order(
+    usb_root: &Path,
+) -> BackendResult<Option<(bool, usize)>> {
     let rows = load_pdb_t16_raw(usb_root)?;
     if rows.is_empty() {
         return Ok(None);
@@ -240,86 +242,6 @@ pub fn inspect_pdb_columns_playlist_order(usb_root: &Path) -> BackendResult<Opti
         return Ok(None);
     };
     Ok(Some((playlist_idx != 0, rows.len())))
-}
-
-/// Rewrite the PDB `columns` table (t16) to exactly match `desired`, which is
-/// the ordered list of `(kind, display_name)` pairs that should appear on the
-/// player. Adds rows for kinds not currently in PDB, drops rows for kinds not in
-/// `desired`, and preserves existing row bytes byte-for-byte when both the
-/// kind and display name match.
-///
-/// `display_name` is the clean menu label (e.g. `"GENRE"`) without the
-/// U+FFFA..U+FFFB localization-marker wrapping; the wrapping is applied during
-/// encoding. Row ids are renumbered 1..N in the new order.
-///
-/// Returns `Ok(true)` when PDB bytes changed, `Ok(false)` when the patch was a
-/// no-op. Returns an error if the new t16 payload cannot fit in the existing
-/// page capacity (we never grow the PDB here; large reflows go through the
-/// export writer).
-pub fn patch_pdb_columns_menu_set_by_kind(
-    usb_root: &Path,
-    desired: &[(u16, String)],
-) -> BackendResult<bool> {
-    let pdb_path = crate::service::usb::staging::required_pdb(usb_root)?;
-    let mut bytes = std::fs::read(&pdb_path)?;
-    let page_size = 4096usize;
-    if bytes.len() < page_size || bytes.len() % page_size != 0 {
-        return Err(BackendError::Internal(
-            "PDB columns set patch failed: invalid page alignment".to_string(),
-        ));
-    }
-
-    let (data_pages, rows) = load_pdb_t16_rows(&bytes, page_size)?;
-    if data_pages.is_empty() {
-        return Ok(false);
-    }
-    let original_rows = rows.clone();
-
-    let mut existing_by_kind: HashMap<u16, Vec<u8>> = HashMap::new();
-    for row in &rows {
-        if let Some(kind) = row_kind_u16(row) {
-            existing_by_kind.entry(kind).or_insert_with(|| row.clone());
-        }
-    }
-
-    let mut seen = HashSet::<u16>::new();
-    let mut rebuilt = Vec::<Vec<u8>>::with_capacity(desired.len());
-    for (idx, (kind, name)) in desired.iter().enumerate() {
-        if !seen.insert(*kind) {
-            continue;
-        }
-        let id = u16::try_from(idx + 1).unwrap_or(u16::MAX);
-        let row = if let Some(existing) = existing_by_kind.get(kind) {
-            // Reuse existing bytes when the name also matches; otherwise
-            // re-encode from scratch with the supplied display name.
-            let existing_name = decode_pdb_row_string(existing, 4).unwrap_or_default();
-            if existing_name == *name {
-                let mut bytes = existing.clone();
-                if bytes.len() >= 2 {
-                    bytes[0..2].copy_from_slice(&id.to_le_bytes());
-                }
-                bytes
-            } else {
-                encode_pdb_t16_row(id, *kind, name)
-            }
-        } else {
-            encode_pdb_t16_row(id, *kind, name)
-        };
-        if row.is_empty() {
-            return Err(BackendError::Internal(format!(
-                "PDB columns set patch failed: could not encode kind {kind}"
-            )));
-        }
-        rebuilt.push(row);
-    }
-
-    if rebuilt == original_rows {
-        return Ok(false);
-    }
-
-    rewrite_pdb_t16_rows(&mut bytes, page_size, &data_pages, &rebuilt)?;
-    std::fs::write(&pdb_path, bytes)?;
-    Ok(true)
 }
 
 /// The live t17 rows of the staged PDB, one per eDB `category` row. Rekordbox
@@ -532,54 +454,6 @@ mod tests {
             .expect("inspect")
             .expect("rows present");
         assert!(count > 0);
-    }
-
-    // --- patch_pdb_columns_menu_set_by_kind ---
-
-    #[test]
-    fn patch_pdb_columns_menu_set_by_kind_adds_renames_and_drops_rows() {
-        let (_dir, usb_root) = test_usb_root();
-        let before = load_pdb_t16_decoded(&usb_root).expect("decoded before");
-        assert!(before.len() >= 2, "fixture needs at least two columns rows");
-
-        // Keep the first row's kind+name unchanged (byte-reuse path), rename
-        // the second row's kind (re-encode path), drop the rest, and add a
-        // brand new kind not present in the fixture.
-        let mut desired: Vec<(u16, String)> = vec![
-            (before[0].kind, before[0].name.clone()),
-            (before[1].kind, format!("{} RENAMED", before[1].name)),
-            (9999, "CUSTOM".to_string()),
-        ];
-
-        let changed = patch_pdb_columns_menu_set_by_kind(&usb_root, &desired).expect("patch set");
-        assert!(changed);
-
-        let after = load_pdb_t16_decoded(&usb_root).expect("decoded after");
-        assert_eq!(after.len(), 3);
-        assert_eq!(after[0].name, before[0].name);
-        assert_eq!(after[1].name, format!("{} RENAMED", before[1].name));
-        assert_eq!(after[2].kind, 9999);
-        assert_eq!(after[2].name, "CUSTOM");
-
-        let no_op = patch_pdb_columns_menu_set_by_kind(&usb_root, &desired).expect("patch again");
-        assert!(!no_op);
-
-        // Duplicate kinds in `desired` are deduped, keeping the first occurrence.
-        desired.push((9999, "DUPLICATE".to_string()));
-        let dedup_changed =
-            patch_pdb_columns_menu_set_by_kind(&usb_root, &desired).expect("patch dedup");
-        assert!(!dedup_changed);
-    }
-
-    #[test]
-    fn patch_pdb_columns_menu_set_by_kind_errors_on_bad_alignment() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let db_dir = dir.path().join(USB_VENDOR_ROOT_DIR).join(USB_VENDOR_DB_DIR);
-        std::fs::create_dir_all(&db_dir).unwrap();
-        std::fs::write(db_dir.join("export.pdb"), vec![0u8; 100]).unwrap();
-        let err =
-            patch_pdb_columns_menu_set_by_kind(dir.path(), &[(1, "X".to_string())]).unwrap_err();
-        assert!(matches!(err, BackendError::Internal(_)));
     }
 
     // --- encode_pdb_t17_cat_row / patch_pdb_t17_category_snapshot ---

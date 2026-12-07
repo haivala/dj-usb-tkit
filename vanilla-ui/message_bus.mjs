@@ -7,7 +7,7 @@ function trimmed(value) {
 // A warning or error should never be visible only in the transient status bar — this
 // decides whether a status update should also persist to the Event Log. Startup-phase
 // status is always mirrored too (coalesced, for reviewing a failed startup afterward).
-export function shouldPersistStatusToEventLog(level, isStartupPhase) {
+function shouldPersistStatusToEventLog(level, isStartupPhase) {
   if (isStartupPhase) return true;
   return level === "warn" || level === "error";
 }
@@ -51,7 +51,7 @@ function normalizeUiMessage(input = {}) {
 
 // The status line, and after it, when the backend sent one, the link to the Event Log
 // ("(2 warnings)"): its own response field, so no text is parsed here.
-export function setStatusText(el, text, warningText = "") {
+function setStatusText(el, text, warningText = "") {
   const target = el.statusText;
   const doc = target.ownerDocument;
   target.replaceChildren(doc.createTextNode(String(text ?? "")));

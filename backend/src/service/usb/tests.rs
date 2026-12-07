@@ -2479,9 +2479,12 @@ fn commit_order_edit(
     service: &crate::service::BackendService,
     usb_root: &Path,
 ) -> crate::error::BackendResult<crate::models::UsbOrderEditData> {
-    service.commit_usb_order_edit(crate::models::UsbOrderEditRequest {
-        usb_root: root_text(usb_root),
-    })
+    service.commit_usb_order_edit_with_progress(
+        crate::models::UsbOrderEditRequest {
+            usb_root: root_text(usb_root),
+        },
+        |_, _, _| {},
+    )
 }
 
 /// Moves the row of `file` to before the row of `before` (the end: `None`).
@@ -2981,7 +2984,11 @@ fn usb_order_edit_refuses_changes_while_it_saves() {
                 .is_err()
         );
         assert!(during.cancel_usb_order_edit(edit.clone()).is_err());
-        assert!(during.commit_usb_order_edit(edit).is_err());
+        assert!(
+            during
+                .commit_usb_order_edit_with_progress(edit, |_, _, _| {})
+                .is_err()
+        );
         assert!(
             during
                 .select_usb(crate::models::SelectUsbRequest {

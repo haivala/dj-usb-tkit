@@ -116,7 +116,7 @@ export function stopPlayheadInterpolation(ctx) {
   state.playheadRun = null;
 }
 
-export function beginPlaybackIntent(state, kind, target = {}) {
+function beginPlaybackIntent(state, kind, target = {}) {
   state.playbackGeneration = (state.playbackGeneration || 0) + 1;
   state.playbackPendingKind = kind;
   state.playbackPendingRowKey = kind === "play" ? (target.rowKey || null) : null;
@@ -124,18 +124,18 @@ export function beginPlaybackIntent(state, kind, target = {}) {
   return state.playbackGeneration;
 }
 
-export function isGenerationCurrent(state, generation) {
+function isGenerationCurrent(state, generation) {
   return generation === undefined || state.playbackGeneration === generation;
 }
 
-export function clearPlaybackIntentIfCurrent(state, generation) {
+function clearPlaybackIntentIfCurrent(state, generation) {
   if (!isGenerationCurrent(state, generation)) return;
   state.playbackPendingKind = null;
   state.playbackPendingRowKey = null;
   state.playbackPendingTrackId = null;
 }
 
-export function withBackendQueue(state, jobFn) {
+function withBackendQueue(state, jobFn) {
   const prior = state.playbackBackendQueue || Promise.resolve();
   const run = prior.catch(() => {}).then(jobFn);
   state.playbackBackendQueue = run.catch(() => {});
@@ -161,7 +161,7 @@ function resetPlaybackState(ctx) {
 /// event). The backend owns the paused flag and the position; this only
 /// projects them: paused freezes the playhead at `positionMs`, resumed restarts
 /// the interpolation from there.
-export function applyPauseStatus(ctx, status) {
+function applyPauseStatus(ctx, status) {
   const { state, emitStatus } = ctx;
   if (!(status.playing || status.paused)) return;
   state.playbackPaused = !!status.paused;

@@ -114,7 +114,7 @@ pub(crate) struct DifferingFields {
 }
 
 impl DifferingFields {
-    pub fn any(self) -> bool {
+    pub(super) fn any(self) -> bool {
         self.cues || self.bpm || self.key || self.grid
     }
 }

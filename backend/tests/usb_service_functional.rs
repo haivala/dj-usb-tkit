@@ -748,9 +748,12 @@ fn fetch_usb_histories_returns_empty_result_when_pdb_is_missing() {
     let data_dir = root.path().join("data");
     let backend = BackendCommands::new(&data_dir).expect("create backend");
 
-    let histories = backend.fetch_usb_histories(FetchUsbHistoriesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let histories = backend.fetch_usb_histories_with_progress(
+        FetchUsbHistoriesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(histories.ok, "fetch usb histories failed: {histories:?}");
     let data = histories.data.expect("history data");
     assert!(data.items.is_empty());
@@ -851,9 +854,12 @@ fn fetch_usb_histories_marks_a_session_with_no_tracks_as_not_exportable() {
     common::append_history_to_pdb(&pdb_path(&usb), 1, &[]);
 
     let data = backend
-        .fetch_usb_histories(FetchUsbHistoriesRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .fetch_usb_histories_with_progress(
+            FetchUsbHistoriesRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("history data");
     assert_eq!(data.items.len(), 1);
@@ -903,9 +909,12 @@ fn fetch_usb_histories_reads_injected_pdb_history_rows_and_materializes_tracks()
     common::append_history_to_pdb(&pdb_path(&usb), 1, &history_track_ids[..1]);
     common::append_history_to_pdb(&pdb_path(&usb), 2, &history_track_ids);
 
-    let histories = backend.fetch_usb_histories(FetchUsbHistoriesRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let histories = backend.fetch_usb_histories_with_progress(
+        FetchUsbHistoriesRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(histories.ok, "fetch usb histories failed: {histories:?}");
     let data = histories.data.expect("history data");
     assert_eq!(data.counts.imported_playlists, 2);
@@ -917,9 +926,12 @@ fn fetch_usb_histories_reads_injected_pdb_history_rows_and_materializes_tracks()
     };
     assert_eq!(ids(&data.items), ["usb-h-2", "usb-h-1"]);
     let cached = backend
-        .fetch_usb_histories(FetchUsbHistoriesRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .fetch_usb_histories_with_progress(
+            FetchUsbHistoriesRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("cached history data");
     assert_eq!(ids(&cached.items), ["usb-h-2", "usb-h-1"]);
@@ -1054,9 +1066,12 @@ fn fetch_usb_histories_lists_sessions_from_both_databases() {
     drop(edb);
 
     let data = backend
-        .fetch_usb_histories(FetchUsbHistoriesRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .fetch_usb_histories_with_progress(
+            FetchUsbHistoriesRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("history data");
     let listed = data

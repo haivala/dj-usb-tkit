@@ -41,7 +41,7 @@ const MIXXX_CUE_LOOP: i64 = 4;
 // Mixxx `library.coverart_type` value for a cover image file next to the track.
 const MIXXX_COVER_TYPE_FILE: i64 = 2;
 
-pub fn detect_external_mixxx_db() -> DetectExternalMixxxDbData {
+pub(super) fn detect_external_mixxx_db() -> DetectExternalMixxxDbData {
     match external_mixxx_db_candidates()
         .into_iter()
         .find(|c| c.is_file())

@@ -1231,14 +1231,6 @@ impl PlaylistPlacement {
     }
 }
 
-/// [`upsert_export_playlist_row_placed`], moved first.
-pub fn upsert_export_playlist_row(
-    conn: &rusqlite::Connection,
-    playlist: &ExportPlaylistData,
-) -> BackendResult<i64> {
-    upsert_export_playlist_row_placed(conn, playlist, PlaylistPlacement::MoveToFront, None)
-}
-
 /// The eDB playlist row `playlist` is exported into: the same-named one, or a
 /// new one, placed by `placement`.
 ///
@@ -2231,8 +2223,9 @@ pub fn dynamic_insert(
 #[cfg(test)]
 mod tests {
     use super::{
-        EdbRead, ExportPlaylistData, open_edb, open_edb_from_usb_root, open_edb_rw, read_edb,
-        replace_export_playlist_row_with_identity, upsert_export_playlist_row,
+        EdbRead, ExportPlaylistData, PlaylistPlacement, open_edb, open_edb_from_usb_root,
+        open_edb_rw, read_edb, replace_export_playlist_row_with_identity,
+        upsert_export_playlist_row_placed,
     };
     use crate::service::usb::vendor_compat::{
         USB_CONTENTS_DIR, USB_VENDOR_DB_DIR, USB_VENDOR_ROOT_DIR,
@@ -2480,8 +2473,13 @@ mod tests {
             name: "Exported".to_string(),
             tracks: Vec::new(),
         };
-        let playlist_id =
-            upsert_export_playlist_row(&conn, &playlist).expect("upsert existing playlist");
+        let playlist_id = upsert_export_playlist_row_placed(
+            &conn,
+            &playlist,
+            PlaylistPlacement::MoveToFront,
+            None,
+        )
+        .expect("upsert existing playlist");
         assert_eq!(playlist_id, 2);
 
         let rows = conn
@@ -2599,8 +2597,13 @@ mod tests {
 
         let expected_after_one_run = vec![(1, 1), (2, 2), (3, 0), (4, 3), (5, 4)];
         for _ in 0..2 {
-            let playlist_id =
-                upsert_export_playlist_row(&conn, &playlist).expect("upsert existing playlist");
+            let playlist_id = upsert_export_playlist_row_placed(
+                &conn,
+                &playlist,
+                PlaylistPlacement::MoveToFront,
+                None,
+            )
+            .expect("upsert existing playlist");
             assert_eq!(playlist_id, 3);
             let rows = conn
                 .prepare(
@@ -2647,7 +2650,13 @@ mod tests {
             name: "Bad\0Name".to_string(),
             tracks: Vec::new(),
         };
-        let playlist_id = upsert_export_playlist_row(&conn, &playlist).expect("upsert playlist");
+        let playlist_id = upsert_export_playlist_row_placed(
+            &conn,
+            &playlist,
+            PlaylistPlacement::MoveToFront,
+            None,
+        )
+        .expect("upsert playlist");
         assert_eq!(playlist_id, 1);
 
         let name = conn
@@ -2681,7 +2690,13 @@ mod tests {
             name: "New".to_string(),
             tracks: Vec::new(),
         };
-        let playlist_id = upsert_export_playlist_row(&conn, &playlist).expect("upsert playlist");
+        let playlist_id = upsert_export_playlist_row_placed(
+            &conn,
+            &playlist,
+            PlaylistPlacement::MoveToFront,
+            None,
+        )
+        .expect("upsert playlist");
 
         let row = conn
             .query_row(
