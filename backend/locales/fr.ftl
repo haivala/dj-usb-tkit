@@ -1833,6 +1833,7 @@ ui-event-log-button-new-errors = { $count ->
    *[other] Journal des événements, { $count } nouvelles erreurs
 }
 ui-event-log-button-linked-details = Journal des événements, contient des détails sur le rapport USB
+ui-event-log-button-back = Retour à la page précédente
 ui-event-log-summary-count = { $count ->
     [one] { $count } événement
    *[other] { $count } événements

@@ -115,6 +115,8 @@ export function createInitialState() {
     eventLogUnseenErrors: 0,
     // A USB report pointed at Event Log details not yet looked at (header dot).
     eventLogHasLinkedDetails: false,
+    // The page the Event Log was opened from: its header button goes back there.
+    eventLogReturnView: null,
     sidebarCollapsed: false,
     sidebarWidth: 220,
     externalRekordboxDbPath: null,

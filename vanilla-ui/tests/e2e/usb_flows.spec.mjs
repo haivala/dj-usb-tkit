@@ -573,6 +573,17 @@ test("USB playlist removal and the Event Log", async ({ page }) => {
     await page.locator('.nav-item[data-view="library"]').click();
     await expect(badge).toBeHidden();
 
+    // With the log open, the button goes back to the page it was opened from.
+    await page.locator('.nav-item[data-view="usb"]').click();
+    await page.locator("#eventLogBtn").click();
+    await expect(page.locator("#eventLogBtn")).toHaveAttribute("aria-label", "Back to the previous page");
+    await expect(page.locator("#eventLogBtn")).toHaveAttribute("data-tooltip", "Back to the previous page");
+    await page.locator("#eventLogBtn").click();
+    await expect(page.locator('.nav-item[data-view="usb"]')).toHaveClass(/active/);
+    await expect(page.locator("#eventLogBtn")).not.toHaveClass(/active/);
+    await expect(page.locator("#eventLogBtn")).toHaveAttribute("aria-label", "Event Log");
+    await page.locator('.nav-item[data-view="library"]').click();
+
     const marker = `console-mirror-${Date.now()}`;
     await page.evaluate((text) => {
       // Repeated "console"-sourced warnings: the source filter still lists it once.

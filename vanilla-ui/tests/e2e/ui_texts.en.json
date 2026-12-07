@@ -68,6 +68,7 @@
     "ui-drive-name-skip": "Not now",
     "ui-drive-name-title-name": "Name This Drive",
     "ui-drive-name-title-rename": "Rename This Drive",
+    "ui-event-log-button-back": "Back to the previous page",
     "ui-event-log-button-linked-details": "Event Log, has details for the USB report",
     "ui-event-log-button-new-errors": {
       "one": "Event Log, {count} new error",

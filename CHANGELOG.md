@@ -39,6 +39,8 @@
 
 ## Unreleased
 
+- **Improvement:** With the Event Log open, its header button takes you back to the page you opened the log from.
+
 ## 0.7.7
 
 **Severity:** feature

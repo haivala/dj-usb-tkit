@@ -2458,6 +2458,8 @@ ui-event-log-button-new-errors = { $count ->
 }
 # The same, when a USB report links to details in the log.
 ui-event-log-button-linked-details = Event Log, has details for the USB report
+# The same button while the Event Log is open: it goes back to the page the log was opened from.
+ui-event-log-button-back = Back to the previous page
 # The count above the list. $count: the entries shown.
 ui-event-log-summary-count = { $count ->
     [one] { $count } event

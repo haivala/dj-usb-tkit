@@ -352,6 +352,7 @@ export async function switchView(ctx, viewId) {
       ctx.emitStatus(errorText(err));
     }
   }
+  if (viewChanged && viewId === "event-log") state.eventLogReturnView = state.activeTab;
   state.activeTab = viewId;
 
   // Backups opens from the USB page, so the USB entry stays highlighted.
@@ -364,6 +365,7 @@ export async function switchView(ctx, viewId) {
   });
 
   el.eventLogBtn.classList.toggle("active", viewId === "event-log");
+  ctx.renderEventLogBadge();
 
   state.selectedPlaylistFolderId = null;
   el.navPlaylistList.querySelectorAll(".nav-playlist-item").forEach((btn) => {
