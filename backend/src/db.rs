@@ -207,6 +207,16 @@ impl Db {
               PRIMARY KEY (track_id, format)
             );
 
+            -- Each track's masterContentId on USBs (service::export): its id,
+            -- or `<id>:<format>` for a transcode, kept so a track keeps its
+            -- number across exports and repairs.
+            CREATE TABLE IF NOT EXISTS track_export_identity (
+              track_id TEXT PRIMARY KEY,
+              master_content_id INTEGER NOT NULL UNIQUE,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS app_settings (
               key TEXT PRIMARY KEY,
               value TEXT NOT NULL,

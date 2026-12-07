@@ -881,7 +881,6 @@ impl BackendService {
         warnings: &mut Vec<WarningEntry>,
     ) -> BackendResult<(usize, usize, usize)> {
         let local_conn = self.db.connect()?;
-        Self::ensure_track_export_identity_schema(&local_conn)?;
         // The day the files join the USB's collection: the PDB writes it to
         // its date-added slot from `generated_at`, and the eDB's
         // `dateCreated` (which rekordbox never leaves empty) gets the same.

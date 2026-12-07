@@ -291,7 +291,6 @@ impl LibraryIndex {
             }
             index.tracks.push(track);
         }
-        BackendService::ensure_track_export_identity_schema(conn)?;
         let mut stmt =
             conn.prepare("SELECT track_id, master_content_id FROM track_export_identity")?;
         let rows = stmt.query_map([], |row| {

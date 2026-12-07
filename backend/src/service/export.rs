@@ -803,7 +803,6 @@ impl<'a> TrackPlanner<'a> {
         options: &'a ExportToUsbOptions,
         warnings: &mut Vec<WarningEntry>,
     ) -> BackendResult<Self> {
-        BackendService::ensure_track_export_identity_schema(local_conn)?;
         let app_master_db_id = BackendService::ensure_local_u32_setting(
             local_conn,
             SETTING_EXPORT_MASTER_DB_ID,
@@ -3251,22 +3250,6 @@ impl BackendService {
         Ok((None, None, None))
     }
 
-    pub(crate) fn ensure_track_export_identity_schema(
-        conn: &rusqlite::Connection,
-    ) -> BackendResult<()> {
-        conn.execute_batch(
-            r#"
-        CREATE TABLE IF NOT EXISTS track_export_identity (
-          track_id TEXT PRIMARY KEY,
-          master_content_id INTEGER NOT NULL UNIQUE,
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-        "#,
-        )?;
-        Ok(())
-    }
-
     pub(crate) fn ensure_local_u32_setting(
         conn: &rusqlite::Connection,
         key: &str,
@@ -4111,7 +4094,6 @@ mod tests {
     fn ensure_track_master_content_id_is_stable_and_unique_per_track() {
         let (_dir, service) = test_service();
         let conn = service.db.connect().expect("connect");
-        BackendService::ensure_track_export_identity_schema(&conn).expect("create schema");
 
         let id_a1 =
             BackendService::ensure_track_master_content_id(&conn, "track-a").expect("assign id a");
@@ -4128,7 +4110,6 @@ mod tests {
     fn resolve_manifest_identity_reuses_existing_identity_verbatim() {
         let (_dir, service) = test_service();
         let conn = service.db.connect().expect("connect");
-        BackendService::ensure_track_export_identity_schema(&conn).expect("create schema");
 
         let existing: super::UsbTrackIdentity =
             (Some(11), Some(22), Some(33), Some("/art.jpg".to_string()));
@@ -4148,7 +4129,6 @@ mod tests {
     fn resolve_manifest_identity_assigns_new_identity_when_owns_waveform() {
         let (_dir, service) = test_service();
         let conn = service.db.connect().expect("connect");
-        BackendService::ensure_track_export_identity_schema(&conn).expect("create schema");
 
         let resolved =
             BackendService::resolve_manifest_identity(&conn, "track-a", None, true, 999, 888)
@@ -4162,7 +4142,6 @@ mod tests {
     fn resolve_manifest_identity_none_when_not_owning_waveform_and_no_existing() {
         let (_dir, service) = test_service();
         let conn = service.db.connect().expect("connect");
-        BackendService::ensure_track_export_identity_schema(&conn).expect("create schema");
 
         let resolved =
             BackendService::resolve_manifest_identity(&conn, "track-a", None, false, 999, 888)

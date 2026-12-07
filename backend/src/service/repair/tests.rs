@@ -2653,7 +2653,6 @@ fn library_track(
     )
     .unwrap();
     if let Some(master_content_id) = master_content_id {
-        BackendService::ensure_track_export_identity_schema(&conn).unwrap();
         conn.execute(
             "INSERT INTO track_export_identity (track_id, master_content_id, created_at, \
              updated_at) VALUES (?1, ?2, 'now', 'now')",
