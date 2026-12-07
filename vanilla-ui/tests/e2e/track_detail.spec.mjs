@@ -48,6 +48,7 @@ function installTrackDetailMock(page, opts = {}) {
     // Tiny stand-in for the backend player clock, so pause/resume
     // report a real (advancing, then frozen) position like player.rs does.
     const clock = { offsetMs: 0, startedAt: null, loaded: false };
+    window.__playerClock = clock;
     const positionMs = () =>
       Math.min(180000, clock.offsetMs + (clock.startedAt == null ? 0 : Date.now() - clock.startedAt));
     const status = () => ({
@@ -1908,6 +1909,16 @@ test("cue editor playback", async ({ page }) => {
     // The playhead carries on from the paused spot.
     await expect.poll(() => modalPlayheadMs(page)).toBeGreaterThan(pausedMs);
     expect(await modalPlayheadMs(page)).toBeLessThan(pausedMs + 2000);
+
+    // The playhead follows the audio the backend has played, not the page's
+    // clock: when the two part (here the audio is at 60 s with no event about
+    // it), it catches up on its own.
+    await page.evaluate(() => {
+      window.__playerClock.offsetMs = 60000;
+      window.__playerClock.startedAt = Date.now();
+    });
+    await expect.poll(() => modalPlayheadMs(page)).toBeGreaterThan(60000);
+    expect(await modalPlayheadMs(page)).toBeLessThan(62000);
   }
 
   await reopen(page);

@@ -41,10 +41,13 @@
 
 - **Improvement:** The same file in two places is one track that can be found in both. Removing the source folder of a track's file, or deleting or moving the file, keeps the track with its cues, analysis, edits and playlist places when an identical copy is still in the library: the track moves to the copy. A copy changed since it was found is not used.
 - **Improvement:** Removing a source folder, or a scan no longer finding a file, keeps the tracks your rekordbox or Mixxx library holds, with their cues, analysis, edits and playlist places, as an import already did for a file it can't find. The next import updates the same track when the library points at the file again. The question before removing a folder says so.
-- **Fix:** With only the source folder of a track's identical copy shown, the library listed the copy as an unanalyzed file, and adding it to a playlist made a second track. The library now shows the track there, at the copy's path; Show in folder and playback use that file.
-- **Fix:** When rekordbox or Mixxx lists an identical copy of a library track's file, an import now gives the track that library's BPM, key, beat grid, cues and cover where the track has none, and asks about the values that differ, as for the track's own file. Before, they were dropped. The copy renames nothing. Seen only through that library, the track shows at the library's file.
 - **Improvement:** With a large library, scrolling, searching and sorting stay quick while an analysis runs: a track the analysis finishes no longer makes the next page rebuild the whole library list, only its library tracks are read again.
 - **Improvement:** The source folder chips turn green for a fully analyzed folder much faster with many folders and a large library, at startup and after every finished job.
+- **Improvement:** Tag reading copes with more files: a release year written as a full date in an older ID3 tag is read, a FLAC file with a damaged tag block still has its other tags read, and Lyrics3 tags are read.
+- **Fix:** With only the source folder of a track's identical copy shown, the library listed the copy as an unanalyzed file, and adding it to a playlist made a second track. The library now shows the track there, at the copy's path; Show in folder and playback use that file.
+- **Fix:** When rekordbox or Mixxx lists an identical copy of a library track's file, an import now gives the track that library's BPM, key, beat grid, cues and cover where the track has none, and asks about the values that differ, as for the track's own file. Before, they were dropped. The copy renames nothing. Seen only through that library, the track shows at the library's file.
+- **Fix:** The playhead in the track lists and the cue editor follows the audio actually played. Before, it ran on the clock from where playback started, so during long playback or after the audio stalled it could drift from what was heard, and a cue added at the playhead landed off the spot.
+- **Chore:** Updated dependencies (`rusqlite` with SQLCipher, `r2d2_sqlite`, `rodio`, `lofty`, `alsa-sys`) and removed an analysis decoding path that never ran.
 
 ## 0.7.6
 

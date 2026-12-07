@@ -59,8 +59,13 @@ export function scrubRatioFromPointer(event, waveformElement) {
   return Math.max(0, Math.min(1, x / rect.width));
 }
 
-// Drives the waveform playhead by wall-clock interpolation from a single known
-// position/duration snapshot, instead of depending on a stream of backend push events.
+/// How often a running playhead re-anchors on the backend's position.
+const PLAYHEAD_RESYNC_MS = 500;
+
+// Drives the waveform playhead smoothly by wall-clock interpolation from a
+// backend position/duration snapshot, re-anchored every PLAYHEAD_RESYNC_MS on
+// the backend's position (the audio actually played), so it can't drift from
+// what is heard.
 export function startPlayheadInterpolation(ctx, {
   waveformEl,
   initialPositionMs,
@@ -71,11 +76,31 @@ export function startPlayheadInterpolation(ctx, {
   stopPlayheadInterpolation(ctx);
   if (!waveformEl || !(durationMs > 0)) return;
 
-  const startWallClockMs = nowFn();
+  // This run's identity: a reply that lands after a newer start/stop is dropped.
+  const run = {};
+  state.playheadRun = run;
+  let anchorPositionMs = initialPositionMs;
+  let anchorWallClockMs = nowFn();
+  let lastSyncMs = anchorWallClockMs;
+  let syncInFlight = false;
+  const isCurrent = () => state.playheadRun === run && state.activeWaveform === waveformEl;
+
+  const resync = () => {
+    syncInFlight = true;
+    lastSyncMs = nowFn();
+    ctx.command("get_playback_status_native").then((status) => {
+      // Paused and stopped arrive as their own events; only a playing status re-anchors.
+      if (!isCurrent() || !status.playing) return;
+      anchorPositionMs = status.positionMs;
+      anchorWallClockMs = nowFn();
+    }, () => {}).finally(() => { syncInFlight = false; });
+  };
+
   const tick = () => {
-    if (state.activeWaveform !== waveformEl) return;
-    const elapsedMs = nowFn() - startWallClockMs;
-    const positionMs = Math.min(durationMs, initialPositionMs + elapsedMs);
+    if (!isCurrent()) return;
+    const now = nowFn();
+    if (!syncInFlight && now - lastSyncMs >= PLAYHEAD_RESYNC_MS) resync();
+    const positionMs = Math.min(durationMs, anchorPositionMs + (now - anchorWallClockMs));
     setWaveformPlayhead(waveformEl, positionMs / durationMs, true);
     state.playheadAnimationHandle = requestAnimationFrameFn(tick);
   };
@@ -88,6 +113,7 @@ export function stopPlayheadInterpolation(ctx) {
     cancelAnimationFrameFn(state.playheadAnimationHandle);
   }
   state.playheadAnimationHandle = null;
+  state.playheadRun = null;
 }
 
 export function beginPlaybackIntent(state, kind, target = {}) {

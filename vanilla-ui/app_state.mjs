@@ -150,6 +150,8 @@ export function createInitialState() {
     playbackPendingTrackId: null,
     playbackBackendQueue: null,
     playheadAnimationHandle: null,
+    // The running playhead interpolation (see startPlayheadInterpolation).
+    playheadRun: null,
     progressPercent: 0,
     progressBaseText: "",
     progressHeartbeatTimer: null,

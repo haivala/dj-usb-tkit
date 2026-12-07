@@ -2,7 +2,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
@@ -179,8 +179,10 @@ struct WorkerState {
     stream: Option<MixerDeviceSink>,
     sink: Option<Player>,
     path: Option<PathBuf>,
-    started_at: Option<Instant>,
-    start_offset_ms: u64,
+    /// Track time at the sink's position zero. A decoder is seeked before it goes into a
+    /// new sink, so the sink counts from there; after a seek through the sink its position
+    /// is already the track time, and this is 0.
+    position_base_ms: u64,
     duration_ms: Option<u64>,
     next_play_generation: u64,
     pending_play: Option<PendingPlay>,
@@ -333,12 +335,10 @@ fn begin_play_in_worker(
         if sink.try_seek(Duration::from_millis(offset_ms)).is_ok() {
             if start_paused {
                 sink.pause();
-                state.started_at = None;
             } else {
                 sink.play();
-                state.started_at = Some(Instant::now());
             }
-            state.start_offset_ms = offset_ms;
+            state.position_base_ms = 0;
             let _ = reply_tx.send(Ok(snapshot(state)));
             return;
         }
@@ -452,8 +452,7 @@ fn load_playback_state(
     stop_in_worker(state);
     state.sink = Some(sink);
     state.path = Some(normalized_path);
-    state.started_at = Some(Instant::now());
-    state.start_offset_ms = offset_ms;
+    state.position_base_ms = offset_ms;
     state.duration_ms = duration_ms;
     snapshot(state)
 }
@@ -647,15 +646,13 @@ fn stop_in_worker(state: &mut WorkerState) {
     if let Some(sink) = state.sink.take() {
         sink.stop();
     }
-    state.started_at = None;
-    state.start_offset_ms = 0;
+    state.position_base_ms = 0;
     state.duration_ms = None;
 }
 
-/// Pausing folds the elapsed wall-clock time into `start_offset_ms` and clears
-/// `started_at`, so the reported position freezes; the sink's own paused flag
-/// (`Player::is_paused`) is the single record of "paused". A no-op unless a track
-/// is loaded and actually playing.
+/// The sink's own paused flag (`Player::is_paused`) is the single record of "paused";
+/// a paused sink stops counting its position. A no-op unless a track is loaded and
+/// actually playing.
 fn pause_in_worker(state: &mut WorkerState) {
     let Some(sink) = state.sink.as_ref() else {
         return;
@@ -664,11 +661,9 @@ fn pause_in_worker(state: &mut WorkerState) {
         return;
     }
     sink.pause();
-    state.start_offset_ms = position_ms(state);
-    state.started_at = None;
 }
 
-/// Restarts the wall clock from the frozen position. A no-op unless paused.
+/// A no-op unless paused.
 fn resume_in_worker(state: &mut WorkerState) {
     let Some(sink) = state.sink.as_ref() else {
         return;
@@ -677,15 +672,15 @@ fn resume_in_worker(state: &mut WorkerState) {
         return;
     }
     sink.play();
-    state.started_at = Some(Instant::now());
 }
 
+/// The playhead: the audio the sink has actually played, not wall-clock time, so it
+/// stays with the audio through pauses, seeks and output stalls.
 fn position_ms(state: &WorkerState) -> u64 {
-    let elapsed_ms = state
-        .started_at
-        .map(|s| s.elapsed().as_millis().min(u128::from(u64::MAX)) as u64)
-        .unwrap_or(0);
-    let position_ms = state.start_offset_ms.saturating_add(elapsed_ms);
+    let played_ms = state.sink.as_ref().map_or(0, |sink| {
+        sink.get_pos().as_millis().min(u128::from(u64::MAX)) as u64
+    });
+    let position_ms = state.position_base_ms.saturating_add(played_ms);
     match state.duration_ms {
         Some(total) => position_ms.min(total),
         None => position_ms,
@@ -696,9 +691,6 @@ fn snapshot(state: &mut WorkerState) -> PlaybackStatusData {
     let loaded = state.sink.as_ref().is_some_and(|sink| !sink.empty());
     let paused = loaded && state.sink.as_ref().is_some_and(Player::is_paused);
     let playing = loaded && !paused;
-    if !playing {
-        state.started_at = None;
-    }
 
     PlaybackStatusData {
         path: path_text(state.path.as_deref()),
@@ -798,7 +790,6 @@ mod tests {
             sink: Some(sink),
             path: Some(PathBuf::from("fake/track.mp3")),
             duration_ms: Some(1234),
-            started_at: Some(Instant::now()),
             ..Default::default()
         };
         let (tx, rx) = mpsc::channel();
@@ -812,7 +803,6 @@ mod tests {
             state.sink.is_none(),
             "sink should be torn down, mirroring an explicit stop"
         );
-        assert!(state.started_at.is_none());
     }
 
     #[test]
@@ -908,21 +898,40 @@ mod tests {
         assert_eq!(status.duration_ms, None);
     }
 
+    const TEST_RATE: rodio::SampleRate = nz!(44_100);
+
+    /// A sink with endless mono silence queued, and the queue's output, which a test
+    /// pulls in place of the audio device.
+    fn loaded_sink() -> (Player, rodio::queue::SourcesQueueOutput) {
+        let (sink, output) = Player::new();
+        sink.append(rodio::source::Zero::new(nz!(1), TEST_RATE));
+        (sink, output)
+    }
+
+    /// Lets the "device" play `ms` of audio.
+    fn play_audio(output: &mut rodio::queue::SourcesQueueOutput, ms: u64) {
+        let samples = (u64::from(TEST_RATE.get()) * ms / 1000) as usize;
+        assert_eq!(output.by_ref().take(samples).count(), samples);
+    }
+
+    /// The sink reports its position every 5 ms of audio.
+    fn assert_near(position_ms: u64, expected_ms: u64) {
+        assert!(
+            position_ms.abs_diff(expected_ms) <= 10,
+            "expected ~{expected_ms} ms, got {position_ms}"
+        );
+    }
+
     #[test]
     fn snapshot_clamps_position_to_duration_and_reports_playing() {
-        let (sink, _unused_output) = Player::new();
-        // Bumps len() > 0 so `snapshot` sees the sink as playing without actually
-        // decoding audio.
-        sink.append(rodio::source::Zero::new(nz!(1), nz!(44_100)));
+        let (sink, mut output) = loaded_sink();
         let mut state = WorkerState {
             sink: Some(sink),
             path: Some(PathBuf::from("fake/track.mp3")),
             duration_ms: Some(10),
-            // Comfortably larger than any scheduling jitter, so elapsed time will
-            // exceed duration_ms without risking Instant subtraction underflow.
-            started_at: Some(Instant::now() - Duration::from_millis(500)),
             ..Default::default()
         };
+        play_audio(&mut output, 500);
 
         let status = snapshot(&mut state);
 
@@ -933,37 +942,51 @@ mod tests {
         );
     }
 
-    /// A sink with audio queued (never drained in tests) and a known clock:
-    /// "playing" for 1 s from a 2 s offset of a 10 s track.
-    fn loaded_state_playing_at_3s() -> WorkerState {
-        let (sink, _unused_output) = Player::new();
-        sink.append(rodio::source::Zero::new(nz!(1), nz!(44_100)));
-        WorkerState {
+    #[test]
+    fn position_follows_the_played_audio_not_the_clock() {
+        let (sink, mut output) = loaded_sink();
+        let mut state = WorkerState {
             sink: Some(sink),
             path: Some(PathBuf::from("fake/track.mp3")),
             duration_ms: Some(10_000),
-            start_offset_ms: 2_000,
-            started_at: Some(Instant::now() - Duration::from_millis(1_000)),
+            position_base_ms: 2_000,
             ..Default::default()
-        }
+        };
+        // Time passes but the device plays nothing (a stall): the playhead stays put.
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(snapshot(&mut state).position_ms, 2_000);
+
+        play_audio(&mut output, 1_000);
+        assert_near(snapshot(&mut state).position_ms, 3_000);
+    }
+
+    /// "Playing" a 10 s track that was opened at 2 s, with 1 s of it played.
+    fn loaded_state_playing_at_3s() -> (WorkerState, rodio::queue::SourcesQueueOutput) {
+        let (sink, mut output) = loaded_sink();
+        play_audio(&mut output, 1_000);
+        let state = WorkerState {
+            sink: Some(sink),
+            path: Some(PathBuf::from("fake/track.mp3")),
+            duration_ms: Some(10_000),
+            position_base_ms: 2_000,
+            ..Default::default()
+        };
+        (state, output)
     }
 
     #[test]
     fn pause_freezes_position_and_reports_paused() {
-        let mut state = loaded_state_playing_at_3s();
+        let (mut state, mut output) = loaded_state_playing_at_3s();
 
         pause_in_worker(&mut state);
+        // The sink takes the pause at its next 5 ms report.
+        play_audio(&mut output, 10);
         let status = snapshot(&mut state);
 
         assert!(status.paused);
         assert!(!status.playing);
-        assert!(state.started_at.is_none(), "wall clock stops while paused");
-        assert!(
-            (3_000..3_500).contains(&status.position_ms),
-            "position should freeze at ~3 s, got {}",
-            status.position_ms
-        );
-        thread::sleep(Duration::from_millis(50));
+        assert_near(status.position_ms, 3_000);
+        play_audio(&mut output, 500);
         assert_eq!(
             snapshot(&mut state).position_ms,
             status.position_ms,
@@ -973,21 +996,18 @@ mod tests {
 
     #[test]
     fn resume_continues_from_the_paused_position() {
-        let mut state = loaded_state_playing_at_3s();
+        let (mut state, mut output) = loaded_state_playing_at_3s();
         pause_in_worker(&mut state);
+        play_audio(&mut output, 500);
         let paused_at = snapshot(&mut state).position_ms;
 
         resume_in_worker(&mut state);
+        play_audio(&mut output, 250);
         let status = snapshot(&mut state);
 
         assert!(status.playing);
         assert!(!status.paused);
-        assert!(state.started_at.is_some());
-        assert!(
-            status.position_ms >= paused_at && status.position_ms < paused_at + 500,
-            "resume should pick up at the paused spot ({paused_at}), got {}",
-            status.position_ms
-        );
+        assert_near(status.position_ms, paused_at + 250);
     }
 
     #[test]
@@ -999,22 +1019,20 @@ mod tests {
         let status = snapshot(&mut idle);
         assert!(!status.playing && !status.paused);
 
-        // Resume while already playing leaves the clock alone.
-        let mut state = loaded_state_playing_at_3s();
-        let started_at = state.started_at;
+        // Resume while already playing keeps playing.
+        let (mut state, _output) = loaded_state_playing_at_3s();
         resume_in_worker(&mut state);
-        assert_eq!(state.started_at, started_at);
+        assert!(snapshot(&mut state).playing);
 
-        // A second pause doesn't re-fold the (already frozen) position.
+        // A second pause leaves it paused.
         pause_in_worker(&mut state);
-        let offset = state.start_offset_ms;
         pause_in_worker(&mut state);
-        assert_eq!(state.start_offset_ms, offset);
+        assert!(snapshot(&mut state).paused);
     }
 
     #[test]
     fn natural_stop_not_detected_while_paused() {
-        let mut state = loaded_state_playing_at_3s();
+        let (mut state, _output) = loaded_state_playing_at_3s();
         pause_in_worker(&mut state);
         let (tx, rx) = mpsc::channel();
 
@@ -1025,13 +1043,50 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_clears_started_at_when_not_playing() {
+    fn seeking_the_loaded_track_reports_the_seek_target() {
+        let path = mp3_fixture_path();
+        let (sink, mut output) = loaded_sink();
         let mut state = WorkerState {
-            started_at: Some(Instant::now()),
+            sink: Some(sink),
+            path: Some(normalize_and_validate_path(path.to_str().unwrap()).unwrap()),
+            duration_ms: Some(10_000),
+            // Opened at 2 s: after the seek the sink's position is the track time itself.
+            position_base_ms: 2_000,
             ..Default::default()
         };
-        snapshot(&mut state);
-        assert!(state.started_at.is_none());
+        // The seek is carried out by the audio thread: a "device" plays in real time.
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let device = {
+            let done = done.clone();
+            thread::spawn(move || {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    play_audio(&mut output, 5);
+                    thread::sleep(Duration::from_millis(5));
+                }
+            })
+        };
+        let (tx, _rx) = mpsc::channel();
+        let (reply_tx, reply_rx) = mpsc::channel();
+
+        begin_play_in_worker(
+            &mut state,
+            &tx,
+            path.to_string_lossy().into_owned(),
+            Some(5_000),
+            None,
+            false,
+            reply_tx,
+        );
+        let status = reply_rx.recv().unwrap().expect("seek succeeds");
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        device.join().unwrap();
+
+        assert!(status.playing);
+        assert!(
+            (5_000..5_500).contains(&status.position_ms),
+            "expected ~5000 ms, got {}",
+            status.position_ms
+        );
     }
 
     #[test]
