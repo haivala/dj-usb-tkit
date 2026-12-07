@@ -95,17 +95,9 @@ pub struct ValidateUsbRootRequest {
 pub struct ValidateUsbRootData {
     pub valid: bool,
     pub normalized_root: Option<String>,
-    // Backend only (CLI tools, tests): the UI gets `can_initialize` and the text.
+    /// Not sent: the UI gets `can_initialize` and the text built from it.
     #[serde(default, skip_serializing)]
     pub has_write_access: bool,
-    #[serde(default, skip_serializing)]
-    pub has_vendor_root: bool,
-    #[serde(default, skip_serializing)]
-    pub has_contents: bool,
-    #[serde(default, skip_serializing)]
-    pub has_pdb: bool,
-    #[serde(default, skip_serializing)]
-    pub has_edb: bool,
     /// The folder isn't a usable USB yet, but the app can set it up.
     #[serde(default)]
     pub can_initialize: bool,

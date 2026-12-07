@@ -116,10 +116,6 @@ pub struct ImportExternalPlaylistData {
     pub skipped: usize,
     /// Tracks new to the local library.
     pub indexed: usize,
-    /// Files the import couldn't find. Not sent: each is logged as a warning
-    /// (`scan.*.file-not-found`).
-    #[serde(default, skip_serializing)]
-    pub not_found: Vec<String>,
     pub warnings: Vec<WarningEntry>,
     /// Tracks whose values differ from the library's. Not sent: the
     /// several-list import merges them into its own `conflicts`.

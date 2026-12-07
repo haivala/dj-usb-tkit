@@ -21,11 +21,14 @@ fn main() {
     let backend = BackendCommands::new(&data_dir)
         .unwrap_or_else(|e| fail(format!("backend init: {}", e.message)));
 
-    let resp = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
-        usb_root: Some(usb_root),
-        playlist_id: None,
-        playlist_name: playlist_name.clone(),
-    });
+    let resp = backend.remove_usb_playlist_with_progress(
+        RemoveUsbPlaylistRequest {
+            usb_root: Some(usb_root),
+            playlist_id: None,
+            playlist_name: playlist_name.clone(),
+        },
+        |_, _, _| {},
+    );
 
     if resp.ok {
         let d = resp.data.unwrap();

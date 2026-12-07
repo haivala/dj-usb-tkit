@@ -237,7 +237,8 @@ pub(crate) fn t19_property_from_conn(
 /// Existing PDBs are written through the topology-locked additive path only.
 /// A full rebuild is allowed only when there is no PDB on disk yet; falling
 /// back to a rebuilt blob for a populated USB is a known player database corruption class.
-pub fn write_pdb(
+#[cfg(test)]
+pub(crate) fn write_pdb(
     usb_root: &Path,
     playlist: &ExportPlaylistData,
     manifest: &ExportManifest,
@@ -247,35 +248,15 @@ pub fn write_pdb(
 ) -> BackendResult<WriteExportPdbResult> {
     let mut session = UsbWriteSession::without_service(usb_root);
     let result = write_pdb_fresh_with_overrides(
-        usb_root,
         playlist,
         manifest,
         mirror_playlist_entries,
         edb_playlist_id,
         edb_sort_order,
-        Some(&mut session),
+        &mut session,
     )?;
     session.commit()?;
     Ok(result)
-}
-
-pub fn preview_pdb(
-    usb_root: &Path,
-    playlist: &ExportPlaylistData,
-    manifest: &ExportManifest,
-    mirror_playlist_entries: bool,
-    edb_playlist_id: Option<u32>,
-    edb_sort_order: Option<u32>,
-) -> BackendResult<WriteExportPdbResult> {
-    write_pdb_fresh_with_overrides(
-        usb_root,
-        playlist,
-        manifest,
-        mirror_playlist_entries,
-        edb_playlist_id,
-        edb_sort_order,
-        None,
-    )
 }
 
 pub(super) fn normalize_pdb_key_name(value: &str) -> String {
@@ -423,17 +404,17 @@ pub(super) fn resolve_key_id_by_name(
         .find_map(|k| key_id_by_name.get(&k).copied())
 }
 
+#[cfg(test)]
 pub(super) fn write_pdb_fresh_with_overrides(
-    usb_root: &Path,
     playlist: &ExportPlaylistData,
     manifest: &ExportManifest,
     mirror_playlist_entries: bool,
     override_playlist_id: Option<u32>,
     override_sort_order: Option<u32>,
-    session: Option<&mut UsbWriteSession<'_>>,
+    session: &mut UsbWriteSession<'_>,
 ) -> BackendResult<WriteExportPdbResult> {
-    write_pdb_playlists(
-        usb_root,
+    write_pdb_playlists_in(
+        session,
         &[PdbPlaylistWrite {
             playlist,
             manifest,
@@ -445,7 +426,6 @@ pub(super) fn write_pdb_fresh_with_overrides(
             folders: None,
             tracks_only: false,
         }],
-        session,
     )
 }
 
@@ -456,42 +436,18 @@ pub(crate) fn write_pdb_playlists_in(
     writes: &[PdbPlaylistWrite<'_>],
 ) -> BackendResult<WriteExportPdbResult> {
     let usb_root = session.usb_root().to_path_buf();
-    write_pdb_playlists(&usb_root, writes, Some(session))
-}
-
-fn write_pdb_playlists(
-    usb_root: &Path,
-    writes: &[PdbPlaylistWrite<'_>],
-    session: Option<&mut UsbWriteSession<'_>>,
-) -> BackendResult<WriteExportPdbResult> {
-    if std::env::var("PDB_WRITE_MODE")
-        .ok()
-        .map(|v| v.eq_ignore_ascii_case("skip"))
-        .unwrap_or(false)
-    {
-        return Ok(WriteExportPdbResult {
-            inserted_tracks: 0,
-            inserted_playlists: 0,
-            topology_issues: Vec::new(),
-            writer_warnings: Vec::new(),
-        });
-    }
     let build = build_pdb_for_playlists(
-        usb_root,
+        &usb_root,
         writes,
         // The eDB export runs first, so this is the property it just wrote.
-        edb_t19_property(usb_root),
+        edb_t19_property(&usb_root),
         false,
         &[],
     )?;
-    if let Some(session) = session {
-        session.write_pdb(&build.bytes)?;
-    }
+    session.write_pdb(&build.bytes)?;
     Ok(WriteExportPdbResult {
         inserted_tracks: build.inserted_tracks,
         inserted_playlists: build.inserted_playlists,
-        topology_issues: Vec::new(),
-        writer_warnings: Vec::new(),
     })
 }
 
@@ -1576,7 +1532,7 @@ pub(crate) fn build_pdb_for_playlists(
 /// Delegates to `write_pdb()` with `mirror_playlist_entries=true`.
 /// Overrides the playlist's PDB id and sort_order to match eDB values.
 #[cfg(test)]
-pub fn rewrite_pdb_playlist_from_manifest(
+pub(crate) fn rewrite_pdb_playlist_from_manifest(
     usb_root: &Path,
     playlist: &ExportPlaylistData,
     manifest: &ExportManifest,
@@ -1585,13 +1541,12 @@ pub fn rewrite_pdb_playlist_from_manifest(
 ) -> BackendResult<WriteExportPdbResult> {
     let mut session = UsbWriteSession::without_service(usb_root);
     let result = write_pdb_fresh_with_overrides(
-        usb_root,
         playlist,
         manifest,
         true,
         Some(playlist_pdb_id),
         Some(sort_order),
-        Some(&mut session),
+        &mut session,
     )?;
     session.commit()?;
     Ok(result)

@@ -389,17 +389,20 @@ fn setup_clean_strict_parity_fixture_with_artwork() -> (TempDir, BackendCommands
     assert!(added.ok, "add failed: {added:?}");
     assert_eq!(added.data.expect("add data").data.added, 1);
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: true,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: true,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
 
     (root, backend, usb, playlist_name)
@@ -501,17 +504,20 @@ fn setup_two_playlist_fixture(
         assert!(added.ok, "add failed: {added:?}");
         assert_eq!(added.data.expect("add data").data.added, 1);
 
-        let export = backend.export_to_usb(ExportToUsbRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-            playlist_id,
-            options: Some(ExportToUsbOptions {
-                include_artwork: false,
-                include_analysis: true,
-                prune_stale: false,
-                ..Default::default()
-            }),
-            sort: None,
-        });
+        let export = backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+                playlist_id,
+                options: Some(ExportToUsbOptions {
+                    include_artwork: false,
+                    include_analysis: true,
+                    prune_stale: false,
+                    ..Default::default()
+                }),
+                sort: None,
+            },
+            |_, _, _| {},
+        );
         assert!(export.ok, "export failed: {export:?}");
     }
 
@@ -538,9 +544,12 @@ fn parity_detail_for_playlist(
     usb_root: &Path,
     playlist_name: &str,
 ) -> UsbParityPlaylistDetail {
-    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb_root.to_string_lossy().to_string()),
-    });
+    let parity = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb_root.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(parity.ok, "parity failed: {parity:?}");
     parity
         .data
@@ -749,24 +758,33 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
         prune_stale: false,
         ..Default::default()
     });
-    let export_one = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: options.clone(),
-        sort: None,
-    });
+    let export_one = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: options.clone(),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export_one.ok, "first export failed: {export_one:?}");
-    let export_two = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options,
-        sort: None,
-    });
+    let export_two = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options,
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export_two.ok, "second export failed: {export_two:?}");
 
-    let imported = backend.fetch_usb_playlists(FetchUsbPlaylistsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let imported = backend.fetch_usb_playlists_with_progress(
+        FetchUsbPlaylistsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(imported.ok, "fetch usb playlists failed: {imported:?}");
     let imported_data = imported.data.expect("imported data");
     let imported_playlist = imported_data
@@ -783,9 +801,12 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
     let imported_count = imported_playlist.track_count;
     assert_eq!(imported_count, 2, "expected imported track count 2");
 
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     let diagnostics_data = diagnostics.data.expect("diagnostics data");
     assert_eq!(
@@ -822,9 +843,12 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
             )
         });
 
-    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let parity = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(parity.ok, "parity failed: {parity:?}");
     let parity_data = parity.data.expect("parity data").data;
     assert_eq!(
@@ -861,9 +885,12 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
 fn clean_export_fixture_reaches_full_strict_parity_pass() {
     let (_root, backend, usb, playlist_name) = setup_clean_strict_parity_fixture();
 
-    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let parity = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(parity.ok, "parity failed: {parity:?}");
     let parity_data = parity.data.expect("parity data").data;
 
@@ -975,9 +1002,12 @@ fn diagnostics_and_repair_pdb_header_compatibility_without_previous_snapshot() {
     let _ = fs::remove_dir_all(vendor_db_dir(&usb).join("backups"));
     write_pdb_header_compatibility_value(&pdb_path, 7);
 
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     let diagnostics_data = diagnostics.data.expect("diagnostics data");
     let header_check = diagnostics_data
@@ -1071,9 +1101,12 @@ fn diagnostics_and_repair_pdb_header_compatibility_ignores_backup_snapshot_drift
     create_previous_pdb_snapshot_with_header(&usb, &pdb_path, "export_2099-01-01_00-00-00.pdb", 1);
     write_pdb_header_compatibility_value(&pdb_path, 5);
 
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     let diagnostics_data = diagnostics.data.expect("diagnostics data");
     let header_check = diagnostics_data
@@ -1115,9 +1148,12 @@ fn rekordbox_pdb_header_compatibility_value_4_never_warns_and_rides_along_with_a
     let pdb_path = vendor_db_dir(&usb).join("export.pdb");
     write_pdb_header_compatibility_value(&pdb_path, 4);
 
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     let diagnostics_data = diagnostics.data.expect("diagnostics data");
     let header_check = diagnostics_data
@@ -1205,9 +1241,12 @@ fn strict_repair_preview_and_apply_repopulate_edb_for_exported_playlist_gap_case
     .expect("remove playlist entry from primary row");
     drop(conn);
 
-    let parity_before = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let parity_before = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(parity_before.ok, "parity before failed: {parity_before:?}");
     let before_playlist = parity_before
         .data
@@ -1244,9 +1283,12 @@ fn strict_repair_preview_and_apply_repopulate_edb_for_exported_playlist_gap_case
         "strict repair should not report failed fixes: {repair_data:?}"
     );
 
-    let parity_after = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let parity_after = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(parity_after.ok, "parity after failed: {parity_after:?}");
     let after_playlist = parity_after
         .data
@@ -1290,9 +1332,12 @@ fn strict_repair_replaces_placeholder_edb_dates_with_the_pdb_date() {
     drop(conn);
 
     let field_notes = || {
-        let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-            usb_root: usb_root.clone(),
-        });
+        let parity = backend.run_usb_diagnostics_with_progress(
+            RunUsbDiagnosticsRequest {
+                usb_root: usb_root.clone(),
+            },
+            |_, _, _| {},
+        );
         parity
             .data
             .expect("parity data")
@@ -1800,9 +1845,12 @@ fn preview_repair(backend: &BackendCommands, usb: &Path) -> RunUsbDiagnosticsDat
 /// that the repair builds, nothing fails, and the library checks read
 /// whichever database is there.
 fn assert_one_database_diagnostics(backend: &BackendCommands, usb: &Path, file_name: &str) {
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     let data = diagnostics.data.expect("diagnostics data").data;
     let checks = data
@@ -2052,9 +2100,12 @@ fn repair_removes_an_empty_duplicate_pdb_playlist_before_strict_parity() {
     let parsed = parse_pdb(&pdb_path).expect("parse PDB");
     assert_eq!(parsed.playlist_tree.len(), 2);
 
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     let diagnostics = diagnostics.data.expect("diagnostics data").data;
     let check = diagnostics
         .pdb_integrity
@@ -2697,9 +2748,12 @@ fn operational_diagnostics_do_not_walk_usbanlz_files() {
     fs::create_dir_all(&stray_dir).expect("create stray analysis dir");
     fs::write(stray_dir.join("ANLZ0000.DAT"), []).expect("write empty stray analysis file");
 
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     let data = diagnostics.data.expect("diagnostics data");
 
@@ -3339,11 +3393,14 @@ fn strict_repair_source_selection_matrix_uses_supported_deltas() {
         .find(|row| !row.is_folder && row.name == playlist_none)
         .map(|row| row.id)
         .expect("playlist id before matrix neither");
-    let removed = backend_none.remove_usb_playlist(RemoveUsbPlaylistRequest {
-        usb_root: Some(usb_none.to_string_lossy().to_string()),
-        playlist_id: Some(format!("usb-pl-{target_playlist_id}")),
-        playlist_name: playlist_none.clone(),
-    });
+    let removed = backend_none.remove_usb_playlist_with_progress(
+        RemoveUsbPlaylistRequest {
+            usb_root: Some(usb_none.to_string_lossy().to_string()),
+            playlist_id: Some(format!("usb-pl-{target_playlist_id}")),
+            playlist_name: playlist_none.clone(),
+        },
+        |_, _, _| {},
+    );
     assert!(
         removed.ok,
         "remove usb playlist for matrix neither failed: {removed:?}"
@@ -3443,17 +3500,20 @@ fn parity_report_overall_status_and_required_summary_use_strict_player_wording()
     assert!(added.ok, "add failed: {added:?}");
     assert_eq!(added.data.expect("add data").data.added, 2);
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
     let vendor_db = vendor_db_dir(&usb).join("exportLibrary.db");
     let conn = open_edb(&vendor_db);
@@ -3478,9 +3538,12 @@ fn parity_report_overall_status_and_required_summary_use_strict_player_wording()
     .expect("remove one playlist member from eDB");
     drop(conn);
 
-    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let parity = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(parity.ok, "parity failed: {parity:?}");
     let parity_data = parity.data.expect("parity data").data;
 
@@ -3567,17 +3630,20 @@ fn parity_report_fails_when_membership_exists_only_in_pdb() {
     assert!(added.ok, "add failed: {added:?}");
     assert_eq!(added.data.expect("add data").data.added, 2);
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
 
     let vendor_db = vendor_db_dir(&usb).join("exportLibrary.db");
@@ -3603,9 +3669,12 @@ fn parity_report_fails_when_membership_exists_only_in_pdb() {
     .expect("remove one playlist member from eDB");
     drop(conn);
 
-    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let parity = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(parity.ok, "parity failed: {parity:?}");
     let parity_data = parity.data.expect("parity data").data;
 
@@ -3759,30 +3828,36 @@ fn playlist_resolution_stays_passable_for_partial_cross_source_match() {
     assert!(added.ok, "add failed: {added:?}");
     assert_eq!(added.data.expect("add data").data.added, 2);
 
-    let full_export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: full_playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let full_export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: full_playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(full_export.ok, "full export failed: {full_export:?}");
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
 
     let vendor_db = vendor_db_dir(&usb).join("exportLibrary.db");
@@ -3808,9 +3883,12 @@ fn playlist_resolution_stays_passable_for_partial_cross_source_match() {
     .expect("remove one playlist member from eDB");
     drop(conn);
 
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     let diagnostics_data = diagnostics.data.expect("diagnostics data");
 
@@ -3921,17 +3999,20 @@ fn playlist_resolution_warns_for_partially_resolved_playlist() {
     assert!(added.ok, "add failed: {added:?}");
     assert_eq!(added.data.expect("add data").data.added, 5);
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
     let vendor_db = vendor_db_dir(&usb).join("exportLibrary.db");
     let conn = open_edb(&vendor_db);
@@ -3956,9 +4037,12 @@ fn playlist_resolution_warns_for_partially_resolved_playlist() {
     .expect("remove one referenced content row");
     drop(conn);
 
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     let diagnostics_data = diagnostics.data.expect("diagnostics data");
 
@@ -4061,17 +4145,20 @@ fn parity_report_flags_player_quality_metadata_gaps_and_required_section() {
     assert!(added.ok, "add failed: {added:?}");
     assert_eq!(added.data.expect("add data").data.added, 1);
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
 
     let vendor_db = vendor_db_dir(&usb).join("exportLibrary.db");
@@ -4119,9 +4206,12 @@ fn parity_report_flags_player_quality_metadata_gaps_and_required_section() {
     })
     .expect("mutate export pdb");
 
-    let parity = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let parity = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(parity.ok, "parity failed: {parity:?}");
     let parity_data = parity.data.expect("parity data").data;
 
@@ -4233,17 +4323,20 @@ fn multi_track_export_produces_structurally_clean_pdb() {
     });
     assert!(added.ok, "add tracks: {added:?}");
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "first export: {export:?}");
 
     assert_no_pdb_structural_repairs(&backend, &usb);
@@ -4251,17 +4344,20 @@ fn multi_track_export_produces_structurally_clean_pdb() {
 
     // Second export (additive path): same playlist, verify structural integrity
     // is preserved after the additive writer runs again.
-    let export2 = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export2 = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export2.ok, "second export: {export2:?}");
 
     assert_no_pdb_structural_repairs(&backend, &usb);
@@ -4560,9 +4656,12 @@ fn repair_fix_empty_analysis_files_skips_unmapped_stray_bundle() {
 // ── fix_bpm_key_mismatch ────────────────────────────────────────────────────
 
 fn bpm_key_check_status(backend: &BackendCommands, usb: &Path) -> backend::models::DiagStatus {
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     diagnostics
         .data
@@ -4908,9 +5007,12 @@ fn outdated_analysis(backend: &BackendCommands, usb: &Path) -> Vec<String> {
 
 /// The Event Log lines a diagnosis of `usb` writes.
 fn diagnostics_warnings(backend: &BackendCommands, usb: &Path) -> Vec<String> {
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
     diagnostics
         .data
@@ -5999,17 +6101,20 @@ fn export_never_overwrites_another_tracks_analysis_file() {
         .find(|p| p.name == playlist_name)
         .expect("playlist")
         .id;
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
 
     assert_eq!(
@@ -7729,17 +7834,20 @@ fn exporting_again_puts_the_library_waveform_on_a_reused_bundle() {
         .find(|p| p.name == playlist_name)
         .expect("playlist")
         .id;
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
 
     // The stick's bundle, reused, now shows the library's waveform, and the
@@ -8038,9 +8146,12 @@ fn repair_all(backend: &BackendCommands, usb: &Path) -> RunUsbDiagnosticsData {
 
 /// The path agreement check of the stick's diagnostics.
 fn path_agreement(backend: &BackendCommands, usb: &Path) -> backend::models::DiagCheck {
-    let diagnostics = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     diagnostics
         .data
         .expect("diagnostics data")
@@ -8084,11 +8195,14 @@ fn history_sync_copies_a_played_track_only_the_pdb_has() {
         .clone();
     common::append_history_to_pdb(&pdb_path, 1, &[played]);
     // Its playlist goes; the history keeps the track in both databases.
-    let removed = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: None,
-        playlist_name: control.clone(),
-    });
+    let removed = backend.remove_usb_playlist_with_progress(
+        RemoveUsbPlaylistRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: None,
+            playlist_name: control.clone(),
+        },
+        |_, _, _| {},
+    );
     assert!(removed.ok, "removal failed: {removed:?}");
     // Then the eDB loses its row.
     open_edb(&edb_path)

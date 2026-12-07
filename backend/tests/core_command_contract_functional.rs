@@ -862,9 +862,12 @@ fn usb_order_edit_moves_need_an_edit_and_ids_on_the_usb() {
         usb_root: usb.clone(),
     });
     assert!(!waiting.ok, "Edit order waits for the USB check");
-    let check = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: usb.clone(),
-    });
+    let check = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: usb.clone(),
+        },
+        |_, _, _| {},
+    );
     assert!(check.ok, "USB check failed: {check:?}");
     let begun = backend.begin_usb_order_edit(UsbOrderEditRequest {
         usb_root: usb.clone(),

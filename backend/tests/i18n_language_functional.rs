@@ -28,6 +28,11 @@ const LANGUAGE_SETTING: &str = "ui_language_v1";
 
 static LANGUAGE_LOCK: Mutex<()> = Mutex::new(());
 
+/// The language the UI texts come in, as the app asks for them.
+fn ui_language(backend: &BackendCommands) -> String {
+    backend.get_ui_texts().data.expect("ui texts").language
+}
+
 /// Holds the lock, and puts English back when the test ends (also on a failed assert).
 struct LanguageTest {
     _lock: MutexGuard<'static, ()>,
@@ -84,7 +89,7 @@ fn saving_the_language_switches_it_for_every_thread() {
 
     let saved = save_language(&backend, TEST_LANGUAGE);
     assert!(saved.ok, "{saved:?}");
-    assert_eq!(i18n::current_language(), TEST_LANGUAGE);
+    assert_eq!(ui_language(&backend), TEST_LANGUAGE);
 
     // Commands run on worker threads (Tauri's blocking pool, the analysis coordinator); the
     // language isn't per thread.
@@ -104,10 +109,10 @@ fn saving_the_language_switches_it_for_every_thread() {
         value: Some(ENGLISH.to_string()),
     });
     assert!(!generic.ok, "{generic:?}");
-    assert_eq!(i18n::current_language(), TEST_LANGUAGE);
+    assert_eq!(ui_language(&backend), TEST_LANGUAGE);
 
     assert!(save_language(&backend, ENGLISH).ok);
-    assert_eq!(i18n::current_language(), ENGLISH);
+    assert_eq!(ui_language(&backend), ENGLISH);
 }
 
 #[test]
@@ -121,10 +126,10 @@ fn the_saved_language_is_applied_at_startup() {
     // A new process starts in English until the desktop app applies the saved language.
     i18n::set_language(ENGLISH).expect("English");
     let restarted = BackendCommands::new(&data_dir).expect("create backend again");
-    assert_eq!(i18n::current_language(), ENGLISH);
+    assert_eq!(ui_language(&restarted), ENGLISH);
     let applied = restarted.apply_saved_language();
     assert!(applied.ok, "{applied:?}");
-    assert_eq!(i18n::current_language(), TEST_LANGUAGE);
+    assert_eq!(ui_language(&restarted), TEST_LANGUAGE);
 }
 
 #[test]
@@ -136,14 +141,14 @@ fn with_no_saved_language_the_computers_is_applied_at_startup() {
     assert!(applied.ok, "{applied:?}");
     // The computer running the test decides which: whichever it is, it isn't saved.
     assert_eq!(
-        i18n::current_language(),
+        ui_language(&backend),
         i18n::system_language().unwrap_or(ENGLISH)
     );
     i18n::set_language(ENGLISH).expect("English");
     let restarted = BackendCommands::new(root.path().join("data")).expect("create backend again");
     assert!(restarted.apply_saved_language().ok);
     assert_eq!(
-        i18n::current_language(),
+        ui_language(&restarted),
         i18n::system_language().unwrap_or(ENGLISH)
     );
 }
@@ -207,7 +212,7 @@ fn an_error_shows_the_current_language_and_logs_english() {
     let shown = refused.error.expect("error").message;
     assert!(is_test_language(&shown), "{shown:?}");
     assert_eq!(
-        i18n::current_language(),
+        ui_language(&backend),
         TEST_LANGUAGE,
         "a refused language changes nothing"
     );
@@ -297,9 +302,12 @@ fn diagnostics_report_follows_the_language() {
     });
     assert!(initialized.ok, "{initialized:?}");
     let run = || -> RunUsbDiagnosticsData {
-        let response = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        });
+        let response = backend.run_usb_diagnostics_with_progress(
+            RunUsbDiagnosticsRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        );
         response.data.expect("diagnostics data").data
     };
     // What the report's layout decides: which boxes and columns, and the verdict.
@@ -378,9 +386,12 @@ fn playlist_table_follows_the_language() {
     let _test = LanguageTest::start();
     let (_root, backend, usb, playlist_name) = parity_fixture::setup_clean_strict_parity_fixture();
     let run = || -> RunUsbDiagnosticsData {
-        let response = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        });
+        let response = backend.run_usb_diagnostics_with_progress(
+            RunUsbDiagnosticsRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        );
         response.data.expect("diagnostics data").data
     };
 

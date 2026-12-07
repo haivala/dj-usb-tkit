@@ -143,17 +143,20 @@ fn setup_clean_strict_parity_fixture_with(
     assert!(added.ok, "add failed: {added:?}");
     assert_eq!(added.data.expect("add data").data.added, 1);
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
 
     (root, backend, usb, playlist_name)

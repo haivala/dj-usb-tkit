@@ -107,7 +107,6 @@ impl Service {
         browse_source_files(BrowseSourceFilesRequest) -> BrowseSourceFilesData;
         set_frontend_setting(SetFrontendSettingRequest) -> SetFrontendSettingData;
         set_source_folder_enabled(SetSourceFolderEnabledRequest) -> LibrarySourcesData;
-        materialize_source_track(MaterializeSourceTrackRequest) -> MaterializeSourceTrackData;
         resolve_track_identity(ResolveTrackIdentityRequest) -> ResolveTrackIdentityData;
         remove_source_folder(RemoveSourceFolderRequest) -> RemoveSourceFolderData;
         get_selection_duration(GetSelectionDurationRequest) -> GetSelectionDurationData;
@@ -2311,75 +2310,57 @@ fn relocate_source_root_accepts_a_case_only_rename() {
 }
 
 #[test]
-fn materialize_source_track_inserts_new_then_updates_existing() {
+fn resolve_track_identity_materializes_a_file_once() {
     let (_dir, service) = test_service();
     let dir = tempfile::tempdir().expect("tempdir");
     let file_path = dir.path().join("song.mp3");
     std::fs::write(&file_path, b"data").expect("write file");
+    let resolve = |title: &str| {
+        service
+            .resolve_track_identity(ResolveTrackIdentityRequest {
+                track_id: Some(file_path.to_string_lossy().to_string()),
+                title: title.to_string(),
+                artist: "Artist".to_string(),
+                file_path: Some(file_path.to_string_lossy().to_string()),
+                ..Default::default()
+            })
+            .expect("resolve identity")
+    };
 
-    let inserted = service
-        .materialize_source_track(MaterializeSourceTrackRequest {
-            file_path: file_path.to_string_lossy().to_string(),
-            title: "Song".to_string(),
-            artist: "Artist".to_string(),
-            album: None,
-            track_number: None,
-            key: None,
-            file_size_bytes: None,
-            format_ext: None,
-            sample_rate_hz: None,
-            bit_depth: None,
-            bitrate_kbps: None,
-        })
-        .expect("materialize new track");
-
-    let updated = service
-        .materialize_source_track(MaterializeSourceTrackRequest {
-            file_path: file_path.to_string_lossy().to_string(),
-            title: "Song Updated".to_string(),
-            artist: "Artist".to_string(),
-            album: None,
-            track_number: None,
-            key: None,
-            file_size_bytes: None,
-            format_ext: None,
-            sample_rate_hz: None,
-            bit_depth: None,
-            bitrate_kbps: None,
-        })
-        .expect("materialize existing track");
-    assert_eq!(inserted.track_id, updated.track_id);
+    let first = resolve("Song");
+    assert!(first.materialized);
+    // The file is a track now: asked again, the answer is that track.
+    let again = resolve("Song Again");
+    assert!(!again.materialized);
+    assert_eq!(first.track_id, again.track_id);
 
     let conn = service.db.connect().expect("connect");
-    let title: String = conn
+    let rows: i64 = conn
         .query_row(
-            "SELECT title FROM tracks WHERE id = ?1",
-            params![updated.track_id],
+            "SELECT COUNT(*) FROM tracks WHERE file_path = ?1",
+            params![file_path.to_string_lossy()],
             |r| r.get(0),
         )
-        .expect("read title");
-    assert_eq!(title, "Song Updated");
+        .expect("count rows");
+    assert_eq!(rows, 1);
 }
 
 #[test]
-fn materialize_source_track_rejects_missing_file() {
+fn resolve_track_identity_does_not_materialize_a_missing_file() {
     let (_dir, service) = test_service();
-    let err = service
-        .materialize_source_track(MaterializeSourceTrackRequest {
-            file_path: "/definitely/does/not/exist.mp3".to_string(),
+    let path = "/definitely/does/not/exist.mp3".to_string();
+    let result = service
+        .resolve_track_identity(ResolveTrackIdentityRequest {
+            track_id: Some(path.clone()),
             title: "Song".to_string(),
             artist: "Artist".to_string(),
-            album: None,
-            track_number: None,
-            key: None,
-            file_size_bytes: None,
-            format_ext: None,
-            sample_rate_hz: None,
-            bit_depth: None,
-            bitrate_kbps: None,
+            file_path: Some(path),
+            ..Default::default()
         })
-        .unwrap_err();
-    assert!(matches!(err, BackendError::NotFound(_)));
+        .expect("resolve identity");
+    assert!(!result.materialized);
+    assert!(result.track_id.is_none());
+    assert!(result.track.is_none());
 }
 
 #[test]

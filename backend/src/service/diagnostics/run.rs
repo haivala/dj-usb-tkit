@@ -11,13 +11,6 @@ use crate::service::usb::staging::{UsbDatabases, UsbDatabasesExt};
 pub(crate) const CHECK_STEPS: usize = 6;
 
 impl BackendService {
-    pub fn run_usb_diagnostics(
-        &self,
-        req: RunUsbDiagnosticsRequest,
-    ) -> BackendResult<RunUsbDiagnosticsData> {
-        self.run_usb_diagnostics_with_progress(req, |_, _, _| {})
-    }
-
     pub fn run_usb_diagnostics_with_progress<F>(
         &self,
         req: RunUsbDiagnosticsRequest,
@@ -568,7 +561,6 @@ impl BackendService {
                 playlist_details,
                 cdj_counter_snapshot,
                 cdj_counter_section,
-                engine_library_section,
                 warnings: raw_warnings,
             },
             sections_status,

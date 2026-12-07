@@ -167,10 +167,10 @@ fn run_op(svc: &BackendService, op: &Value) {
         "connect" => {
             svc.select_usb(request("select_usb", json!({ "path": op["usbRoot"] })))
                 .unwrap_or_else(|e| fail("select_usb", e));
-            svc.run_usb_diagnostics(request(
-                "run_usb_diagnostics",
-                json!({ "usbRoot": op["usbRoot"] }),
-            ))
+            svc.run_usb_diagnostics_with_progress(
+                request("run_usb_diagnostics", json!({ "usbRoot": op["usbRoot"] })),
+                |_, _, _| {},
+            )
             .unwrap_or_else(|e| fail("run_usb_diagnostics", e));
         }
         "export" => {

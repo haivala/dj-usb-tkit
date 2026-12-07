@@ -208,17 +208,20 @@ fn export_playlist(
     let added = add_from_library(backend, &playlist_id, track_ids);
     assert!(added.ok, "add_tracks failed: {added:?}");
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
     playlist_id
 }
@@ -288,11 +291,14 @@ fn pdb_export_three_playlists_remove_middle_validates_structure() {
     // Phase 2: Remove playlist B
     // Track 1 is shared (in A) → preserved
     // Track 2 is shared (in C) → preserved
-    let removed = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: None,
-        playlist_name: "Playlist B".to_string(),
-    });
+    let removed = backend.remove_usb_playlist_with_progress(
+        RemoveUsbPlaylistRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: None,
+            playlist_name: "Playlist B".to_string(),
+        },
+        |_, _, _| {},
+    );
     assert!(removed.ok, "remove Playlist B failed: {removed:?}");
 
     validate_pdb_header(&usb);
@@ -338,11 +344,14 @@ fn pdb_export_three_playlists_remove_middle_validates_structure() {
     // Phase 3: Remove playlist A
     // Track 0 is exclusive → removed
     // Track 1 is exclusive (was shared with B, but B is gone) → removed
-    let removed = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: None,
-        playlist_name: "Playlist A".to_string(),
-    });
+    let removed = backend.remove_usb_playlist_with_progress(
+        RemoveUsbPlaylistRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: None,
+            playlist_name: "Playlist A".to_string(),
+        },
+        |_, _, _| {},
+    );
     assert!(removed.ok, "remove Playlist A failed: {removed:?}");
 
     validate_pdb_header(&usb);
@@ -391,17 +400,20 @@ fn pdb_re_export_same_playlist_preserves_track_ids() {
     let added = add_from_library(&backend, &playlist_id, &[track_ids[2].clone()]);
     assert!(added.ok, "add track failed");
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "re-export failed");
 
     let parsed2 = parse_pdb(&pdb_path(&usb)).expect("parse 2");

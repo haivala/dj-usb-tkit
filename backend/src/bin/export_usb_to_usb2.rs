@@ -133,9 +133,12 @@ fn main() {
         cursor = data.next_cursor;
     }
 
-    let usb = backend.fetch_usb_playlists(FetchUsbPlaylistsRequest {
-        usb_root: Some(source_root.to_string_lossy().to_string()),
-    });
+    let usb = backend.fetch_usb_playlists_with_progress(
+        FetchUsbPlaylistsRequest {
+            usb_root: Some(source_root.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     if !usb.ok {
         fail_with_cleanup(
             format!(

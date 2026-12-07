@@ -665,8 +665,16 @@ pub(super) fn library_length_known(track: &Track) -> bool {
 impl BackendService {
     /// The source folders may have changed outside the app: the next library
     /// listing walks them again.
-    pub fn forget_source_folder_listings(&self) {
+    pub(crate) fn forget_source_folder_listings(&self) {
         self.library_scan_cache.forget_listings();
+    }
+
+    /// Walks the source folders again in the background, the library pages
+    /// keeping the old listings meanwhile; `on_changed` when a folder's
+    /// files changed.
+    pub fn refresh_source_folder_listings(&self, on_changed: impl Fn() + Send + 'static) {
+        self.library_scan_cache
+            .refresh_listings_in_background(on_changed);
     }
 
     pub fn scan_library(&self, req: ScanLibraryRequest) -> BackendResult<ScanLibraryData> {
@@ -722,7 +730,6 @@ impl BackendService {
                 indexed: 0,
                 updated: 0,
                 removed: 0,
-                not_found,
                 warnings,
                 status_text: self.folders_indexed_status(0)?,
                 conflicts: None,
@@ -1075,7 +1082,6 @@ impl BackendService {
             indexed,
             updated,
             removed,
-            not_found,
             warnings,
             status_text: self.folders_indexed_status(indexed)?,
             conflicts: None,
@@ -1629,7 +1635,7 @@ impl BackendService {
         Ok(built.copies.len())
     }
 
-    pub fn materialize_source_track(
+    pub(crate) fn materialize_source_track(
         &self,
         req: MaterializeSourceTrackRequest,
     ) -> BackendResult<MaterializeSourceTrackData> {

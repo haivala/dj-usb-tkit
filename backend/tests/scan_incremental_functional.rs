@@ -140,7 +140,7 @@ fn library_search_sees_track_edits_and_new_files() {
     assert_eq!(search("neurofunk").len(), 1);
 
     fs::write(media.join("Other - Neurofunk Tune.mp3"), b"audio-b").expect("write new");
-    backend.forget_source_folder_listings();
+    library_sources::refresh_after_outside_change(&backend);
     assert_eq!(search("neurofunk").len(), 2);
 }
 
@@ -160,7 +160,7 @@ fn library_scan_drops_the_saved_tags_of_files_it_takes_in() {
         false,
     );
     fs::write(media.join("Artist - New.mp3"), b"audio-a").expect("write new file");
-    backend.forget_source_folder_listings();
+    library_sources::refresh_after_outside_change(&backend);
     let listed = backend
         .browse_source_files(BrowseSourceFilesRequest {
             limit: 10,
@@ -196,7 +196,7 @@ fn scan_analysis_skips_unindexed_files() {
     library_sources::show_only(&backend, roots.clone(), false, false);
     fs::write(media.join("Artist - Unindexed.mp3"), b"audio-b").expect("write unindexed");
     // The window regaining focus: the folders may have changed outside the app.
-    backend.forget_source_folder_listings();
+    library_sources::refresh_after_outside_change(&backend);
     let listed = backend
         .browse_source_files(BrowseSourceFilesRequest {
             limit: 10,
@@ -265,8 +265,14 @@ fn scan_missing_source_root_reports_not_found_without_pruning_tracks() {
     assert_eq!(missing_data.indexed, 0);
     assert_eq!(missing_data.updated, 0);
     assert_eq!(missing_data.removed, 0);
-    assert_eq!(missing_data.not_found, vec![source_root.clone()]);
-    assert!(!missing_data.warnings.is_empty());
+    assert!(
+        missing_data
+            .warnings
+            .iter()
+            .any(|w| w.message.contains(&source_root)),
+        "the missing folder is logged: {:?}",
+        missing_data.warnings
+    );
 
     // Plugged back in, the library shows the same track again: the scan of
     // the missing root didn't prune it.

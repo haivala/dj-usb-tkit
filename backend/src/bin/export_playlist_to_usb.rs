@@ -27,28 +27,16 @@ fn resolve_data_dir(arg: Option<PathBuf>) -> PathBuf {
 
 fn main() {
     let args = env::args().collect::<Vec<_>>();
-    if args.len() < 3 || args.len() > 5 {
+    if args.len() < 3 || args.len() > 4 {
         fail(
-            "usage: cargo run --bin export_playlist_to_usb -- <playlist_name> <usb_root> [data_dir|backend.db] [--dry-run]",
+            "usage: cargo run --bin export_playlist_to_usb -- <playlist_name> <usb_root> [data_dir|backend.db]",
         );
     }
 
     let playlist_name = args[1].trim().to_string();
     let usb_root = PathBuf::from(&args[2]);
 
-    let mut data_dir_arg: Option<PathBuf> = None;
-    let mut dry_run = false;
-    for arg in &args[3..] {
-        if arg == "--dry-run" {
-            dry_run = true;
-        } else if data_dir_arg.is_none() {
-            data_dir_arg = Some(PathBuf::from(arg));
-        } else {
-            fail(format!("unexpected argument: {arg}"));
-        }
-    }
-
-    let data_dir = resolve_data_dir(data_dir_arg);
+    let data_dir = resolve_data_dir(args.get(3).map(PathBuf::from));
 
     if playlist_name.is_empty() {
         fail("playlist_name must not be empty");
@@ -137,13 +125,6 @@ fn main() {
     };
     let playlist_id = playlist.id.clone();
 
-    if dry_run {
-        // Use process-local env toggle consumed by export service.
-        unsafe {
-            env::set_var("USB_EXPORT_DRY_RUN", "1");
-        }
-    }
-
     let init = backend.initialize_usb(InitializeUsbRequest {
         usb_root: usb_root.to_string_lossy().to_string(),
     });
@@ -157,12 +138,15 @@ fn main() {
         ));
     }
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb_root.to_string_lossy().to_string()),
-        playlist_id,
-        options: None,
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb_root.to_string_lossy().to_string()),
+            playlist_id,
+            options: None,
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     if !export.ok {
         let error = export.error.as_ref();
         fail(format!(
@@ -178,23 +162,13 @@ fn main() {
     let data = export
         .data
         .unwrap_or_else(|| fail("missing export_to_usb data"));
-    if dry_run {
-        println!(
-            "dry-run '{}' -> {} (tracks={}, skipped={})",
-            data.data.playlist_name,
-            data.data.usb_root,
-            data.data.exported_tracks,
-            data.data.skipped_tracks
-        );
-    } else {
-        println!(
-            "exported '{}' -> {} (tracks={}, skipped={})",
-            data.data.playlist_name,
-            data.data.usb_root,
-            data.data.exported_tracks,
-            data.data.skipped_tracks
-        );
-    }
+    println!(
+        "exported '{}' -> {} (tracks={}, skipped={})",
+        data.data.playlist_name,
+        data.data.usb_root,
+        data.data.exported_tracks,
+        data.data.skipped_tracks
+    );
     if !data.data.warnings.is_empty() {
         let warnings = data
             .data

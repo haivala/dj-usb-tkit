@@ -307,7 +307,7 @@ pub fn open_edb(path: &Path, warnings: &mut Vec<WarningEntry>) -> Option<rusqlit
 
 /// A dev tool's read-only connection to any rekordbox database at `path`:
 /// an eDB as [`open_edb`] unlocks it, else a rekordbox `master.db` with its
-/// key, else with the key in the `USB_DB_KEY` environment variable.
+/// key.
 pub fn open_rekordbox_db_for_tools(path: &Path) -> Result<rusqlite::Connection, String> {
     open_rekordbox_db_for_tools_with(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
 }
@@ -328,21 +328,12 @@ fn open_rekordbox_db_for_tools_with(
     if let Some(conn) = open_edb_with_flags(path, flags) {
         return Ok(conn);
     }
-    let extra = std::env::var("USB_DB_KEY").ok();
-    let keys = [
-        Some(crate::service::usb::vendor_compat::DEFAULT_MASTER_DB_KEY),
-        extra
-            .as_deref()
-            .map(str::trim)
-            .filter(|key| !key.is_empty()),
-    ];
-    for key in keys.into_iter().flatten() {
-        let Ok(conn) = rusqlite::Connection::open_with_flags(path, flags) else {
-            continue;
-        };
-        if conn.execute_batch(&format!("PRAGMA key='{key}';")).is_ok() && has_schema(&conn) {
-            return Ok(conn);
-        }
+    let key = crate::service::usb::vendor_compat::DEFAULT_MASTER_DB_KEY;
+    if let Ok(conn) = rusqlite::Connection::open_with_flags(path, flags)
+        && conn.execute_batch(&format!("PRAGMA key='{key}';")).is_ok()
+        && has_schema(&conn)
+    {
+        return Ok(conn);
     }
     Err(format!(
         "{} doesn't open with any known key",

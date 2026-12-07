@@ -12,6 +12,7 @@ pub trait SourcesApi {
     fn add_folders(&self, paths: Vec<String>) -> Vec<SourceFolder>;
     fn switch_folder(&self, path: String, enabled: bool);
     fn switch_library(&self, library: ExternalLibrary, enabled: bool);
+    fn refresh_folders(&self, on_changed: Box<dyn Fn() + Send>);
 }
 
 impl<T: SourcesApi> SourcesApi for &T {
@@ -25,6 +26,10 @@ impl<T: SourcesApi> SourcesApi for &T {
 
     fn switch_library(&self, library: ExternalLibrary, enabled: bool) {
         (**self).switch_library(library, enabled)
+    }
+
+    fn refresh_folders(&self, on_changed: Box<dyn Fn() + Send>) {
+        (**self).refresh_folders(on_changed)
     }
 }
 
@@ -45,6 +50,10 @@ impl SourcesApi for BackendCommands {
             .set_external_library_enabled(SetExternalLibraryEnabledRequest { library, enabled });
         assert!(switched.ok, "switch library: {switched:?}");
     }
+
+    fn refresh_folders(&self, on_changed: Box<dyn Fn() + Send>) {
+        self.refresh_source_folder_listings(on_changed);
+    }
 }
 
 impl SourcesApi for BackendService {
@@ -64,6 +73,22 @@ impl SourcesApi for BackendService {
         self.set_external_library_enabled(SetExternalLibraryEnabledRequest { library, enabled })
             .expect("switch library");
     }
+
+    fn refresh_folders(&self, on_changed: Box<dyn Fn() + Send>) {
+        self.refresh_source_folder_listings(on_changed);
+    }
+}
+
+/// The window regaining focus: the listed source folders are read again, as
+/// the app does then. Returns once a listing changed.
+#[allow(dead_code)]
+pub fn refresh_after_outside_change(api: impl SourcesApi) {
+    let (changed, wait) = std::sync::mpsc::channel();
+    api.refresh_folders(Box::new(move || {
+        let _ = changed.send(());
+    }));
+    wait.recv_timeout(std::time::Duration::from_secs(30))
+        .expect("a source folder listing changed");
 }
 
 /// The library shows exactly `roots` (added if new) and the imported

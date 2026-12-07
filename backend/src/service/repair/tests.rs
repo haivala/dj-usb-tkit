@@ -1180,9 +1180,12 @@ fn diagnostics_fail_misaligned_long_ascii_until_the_user_repairs() {
     let service_data_dir = tempdir().expect("service data dir");
     let service = BackendService::new(service_data_dir.path()).expect("backend service");
     let report = service
-        .run_usb_diagnostics(crate::models::RunUsbDiagnosticsRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-        })
+        .run_usb_diagnostics_with_progress(
+            crate::models::RunUsbDiagnosticsRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .expect("diagnostics");
     let check = report
         .section_groups
@@ -3113,9 +3116,12 @@ fn history_session_appends_on_fresh_pages_like_a_cdj() {
 /// The USB check's symptom lines.
 fn check_symptoms(service: &BackendService, usb_root: &Path) -> Vec<String> {
     service
-        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-        })
+        .run_usb_diagnostics_with_progress(
+            RunUsbDiagnosticsRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .expect("USB check")
         .summary
         .symptoms

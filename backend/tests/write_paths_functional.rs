@@ -48,25 +48,31 @@ impl Stick {
     }
 
     fn export(&self, playlist: usize, prune_stale: bool) {
-        let exported = self.backend.export_to_usb(ExportToUsbRequest {
-            usb_root: self.root(),
-            playlist_id: self.playlists[playlist].clone(),
-            options: Some(ExportToUsbOptions {
-                include_artwork: false,
-                include_analysis: true,
-                prune_stale,
-                ..Default::default()
-            }),
-            sort: None,
-        });
+        let exported = self.backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: self.root(),
+                playlist_id: self.playlists[playlist].clone(),
+                options: Some(ExportToUsbOptions {
+                    include_artwork: false,
+                    include_analysis: true,
+                    prune_stale,
+                    ..Default::default()
+                }),
+                sort: None,
+            },
+            |_, _, _| {},
+        );
         assert!(exported.ok, "export {playlist}: {exported:?}");
     }
 
     fn usb_playlists(&self) -> Vec<UsbPlaylist> {
         self.backend
-            .fetch_usb_playlists(FetchUsbPlaylistsRequest {
-                usb_root: self.root(),
-            })
+            .fetch_usb_playlists_with_progress(
+                FetchUsbPlaylistsRequest {
+                    usb_root: self.root(),
+                },
+                |_, _, _| {},
+            )
             .data
             .expect("fetch usb playlists")
             .data
@@ -320,9 +326,12 @@ fn run_every_write(rekordbox_shaped: bool) {
         usb_root: root.clone(),
     };
     // Edit order waits for the USB check, as after selecting the USB.
-    let check = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: root.clone(),
-    });
+    let check = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: root.clone(),
+        },
+        |_, _, _| {},
+    );
     assert!(check.ok, "USB check: {check:?}");
     assert!(backend.begin_usb_order_edit(order()).ok, "begin order edit");
     let a = stick.usb_playlist("Gate A");
@@ -354,11 +363,14 @@ fn run_every_write(rekordbox_shaped: bool) {
     assert_clean(&usb, "order edit");
 
     // A playlist removed from the stick, with its tracks.
-    let removed = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
-        usb_root: root.clone(),
-        playlist_id: None,
-        playlist_name: "Gate B".to_string(),
-    });
+    let removed = backend.remove_usb_playlist_with_progress(
+        RemoveUsbPlaylistRequest {
+            usb_root: root.clone(),
+            playlist_id: None,
+            playlist_name: "Gate B".to_string(),
+        },
+        |_, _, _| {},
+    );
     assert!(removed.ok, "remove playlist: {removed:?}");
     assert_clean(&usb, "remove playlist");
 

@@ -512,7 +512,6 @@ impl BackendService {
             // only tracks merged into an identical copy's track are.
             removed: merged.len(),
             conflicts: import_conflicts(S::KIND, library_path, &importer.conflicts),
-            not_found: importer.not_found,
             warnings,
             status_text,
         })
@@ -608,7 +607,6 @@ impl BackendService {
             skipped: entry_ids.len() - local_ids.len(),
             indexed: importer.indexed,
             conflicts: import_conflicts(S::KIND, req.path.as_deref(), &importer.conflicts),
-            not_found: importer.not_found,
             warnings,
         })
     }

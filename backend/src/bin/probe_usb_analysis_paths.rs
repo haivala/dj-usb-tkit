@@ -83,9 +83,12 @@ fn main() {
         return;
     }
 
-    let resp = backend.fetch_usb_playlists(FetchUsbPlaylistsRequest {
-        usb_root: Some(usb_root.to_string_lossy().to_string()),
-    });
+    let resp = backend.fetch_usb_playlists_with_progress(
+        FetchUsbPlaylistsRequest {
+            usb_root: Some(usb_root.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     if !resp.ok {
         fail(
             resp.error

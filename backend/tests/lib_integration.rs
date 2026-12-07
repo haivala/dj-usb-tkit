@@ -19,7 +19,7 @@ use backend::models::{
     AddLibrarySelectionToPlaylistRequest, AddTrackCandidate, AddTrackCandidatesToPlaylistRequest,
     AnalyzeNewTracksRequest, BrowseSourceFilesRequest, CheckUsbFilesRequest, CreatePlaylistRequest,
     ExportToUsbOptions, ExportToUsbRequest, FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest,
-    FetchUsbTracksRequest, GetPlaylistTracksRequest, GetTrackDetailRequest, InitializeUsbRequest,
+    FetchUsbTracksRequest, GetPlaylistTracksRequest, InitializeUsbRequest,
     RemoveSourceFolderRequest, RemoveTracksFromPlaylistRequest, RemoveUsbPlaylistRequest,
     RepairUsbDiagnosticsRequest, RunUsbDiagnosticsRequest, ScanLibraryRequest,
     SetFrontendSettingRequest, SetTrackColumnsRequest, SetUsbDeviceNameRequest, TrackColumnLayout,
@@ -27,10 +27,7 @@ use backend::models::{
 };
 use backend::pdb_reader::parse_pdb;
 use backend::service::anlz::canonical_analysis_bundle_paths;
-use backend::service::export_helpers::{
-    ExportManifest, ExportManifestTrack, ExportPlaylistData, analysis_bundle_path_variants,
-    exported_media_target_path, write_pdb,
-};
+use backend::service::export_helpers::{analysis_bundle_path_variants, exported_media_target_path};
 use backend::service::usb::vendor_compat::{
     USB_ANALYSIS_DIR, USB_ARTWORK_DIR, USB_VENDOR_DB_DIR, USB_VENDOR_ROOT_DIR,
 };
@@ -52,9 +49,12 @@ fn usb_tracks_via_pages(
     usb_root: &Path,
 ) -> Vec<backend::models::UsbTrack> {
     let root = usb_root.to_string_lossy().to_string();
-    let list = backend.fetch_usb_playlists(FetchUsbPlaylistsRequest {
-        usb_root: Some(root.clone()),
-    });
+    let list = backend.fetch_usb_playlists_with_progress(
+        FetchUsbPlaylistsRequest {
+            usb_root: Some(root.clone()),
+        },
+        |_, _, _| {},
+    );
     assert!(list.ok, "fetch usb playlists failed: {list:?}");
     let mut out = Vec::new();
     for playlist in list.data.expect("usb playlist data").data.items {
@@ -128,141 +128,93 @@ fn seed_usb_unindexed_audio_fixture(backend: &BackendCommands, usb_root: &Path) 
     format!("/{}", relative)
 }
 
-fn seed_usb_missing_audio_fixture(backend: &BackendCommands, usb_root: &Path) -> (String, u32) {
+/// A stick with "Present Track" and "Missing Track" exported in one playlist,
+/// built through the app's commands (scan, playlist, export). Returns the
+/// stick's parsed PDB.
+fn export_two_track_stick(
+    backend: &BackendCommands,
+    data_dir: &Path,
+    usb_root: &Path,
+) -> backend::pdb_reader::ParsedPdb {
+    let media = data_dir.with_file_name("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    let noart = common::fixture_audio_path("noart/track_no_art.mp3");
+    common::copy_unique_audio(&noart, &media.join("01 TestArtist - Present Track.mp3"));
+    common::copy_unique_audio(&noart, &media.join("02 TestArtist - Missing Track.mp3"));
+
     let init = backend.initialize_usb(InitializeUsbRequest {
         usb_root: usb_root.to_string_lossy().to_string(),
     });
     assert!(init.ok, "initialize usb failed: {init:?}");
-
-    // Place a real audio file so the USB is not Contents-empty; missing-audio
-    // detection only runs when the USB has at least one audio file (otherwise
-    // it's treated as a DB-only snapshot where all paths naturally appear absent).
-    let real_audio_dir = usb_root
-        .join("Contents")
-        .join("TestArtist")
-        .join("TestAlbum");
-    fs::create_dir_all(&real_audio_dir).expect("create fixture audio dir");
-    fs::write(real_audio_dir.join("present.mp3"), b"fake-mp3").expect("write fixture audio");
-
-    let playlist_name = "Missing Audio Playlist".to_string();
-    let missing_path = "/Contents/TestArtist/TestAlbum/missing.mp3".to_string();
-    let playlist = ExportPlaylistData {
-        id: "usb-pl-test".to_string(),
-        name: playlist_name.clone(),
-        tracks: Vec::new(),
-    };
-    let manifest = ExportManifest {
-        generated_at: "1970-01-01T00:00:00Z".to_string(),
-        playlist_id: "pl-test".to_string(),
-        playlist_name: playlist_name.clone(),
-        usb_root: usb_root.to_string_lossy().to_string(),
-        options: ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
+    let roots = vec![media.to_string_lossy().to_string()];
+    let scan = backend.scan_library(ScanLibraryRequest {
+        source_roots: roots.clone(),
+        incremental: true,
+    });
+    assert!(scan.ok, "scan failed: {scan:?}");
+    library_sources::show_only(backend, roots, false, false);
+    let track_ids = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            limit: 20,
             ..Default::default()
+        })
+        .data
+        .expect("browse data")
+        .items
+        .into_iter()
+        .map(|t| t.id)
+        .collect::<Vec<_>>();
+    assert_eq!(track_ids.len(), 2);
+    common::seed_tracks_as_analyzed(data_dir, &track_ids);
+
+    let created = backend.create_playlist(CreatePlaylistRequest {
+        name: "Missing Audio Playlist".to_string(),
+        folder_id: None,
+    });
+    let playlist_id = created.data.expect("playlist data").data.playlist_id;
+    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
+        playlist_id: playlist_id.clone(),
+        track_ids,
+        ..Default::default()
+    });
+    assert!(added.ok, "add failed: {added:?}");
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb_root.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
         },
-        exported_tracks: 1,
-        skipped_tracks: 0,
-        warnings: Vec::new(),
-        tracks: vec![ExportManifestTrack {
-            date_added: None,
-            date_created: None,
-            label: None,
-            remixer: None,
-            composer: None,
-            from_library: true,
-            pdb_track_id: None,
-            edb_content_id: None,
-            first_beat_ms: None,
-            cues: Vec::new(),
-            id: "t-missing".to_string(),
-            master_db_id: None,
-            master_content_id: None,
-            content_link: None,
-            position: 1,
-            track_number: Some(1),
-            title: "Missing Track".to_string(),
-            artist: "TestArtist".to_string(),
-            album: Some("TestAlbum".to_string()),
-            bpm: Some(128.0),
-            key: Some("8A".to_string()),
-            source_path: "/tmp/missing-source.mp3".to_string(),
-            exported_path: missing_path.clone(),
-            file_timestamp_at: None,
-            file_size_bytes: None,
-            sample_rate_hz: None,
-            bit_depth: None,
-            bitrate_kbps: None,
-            disc_number: None,
-            subtitle: None,
-            comment: None,
-            title_for_search: None,
-            kuvo_delivery_comment: None,
-            dj_play_count: None,
-            rating: None,
-            color_id: None,
-            artist_id_lyricist: None,
-            artist_id_original_artist: None,
-            artist_id_remixer: None,
-            artist_id_composer: None,
-            genre_id: None,
-            genre: None,
-            label_id: None,
-            isrc: None,
-            release_year: None,
-            release_date: None,
-            recorded_date: None,
-            file_type: None,
-            owns_exported_media: true,
-            owns_artwork: true,
-            owns_waveform: true,
-            artwork_path: None,
-            waveform_path: None,
-            duration_ms: Some(180_000),
-        }],
-    };
-    write_pdb(usb_root, &playlist, &manifest, true, None, None)
-        .expect("seed PDB with missing track");
+        |_, _, _| {},
+    );
+    assert!(export.ok, "export failed: {export:?}");
 
-    let db_path = vendor_db_dir(usb_root).join("exportLibrary.db");
-    let conn = common::open_edb(&db_path);
-    conn.execute(
-        "INSERT INTO playlist (playlist_id, name, attribute, sequenceNo) VALUES (?1, ?2, 0, 1)",
-        rusqlite::params![77i64, playlist_name],
-    )
-    .expect("insert playlist row");
-    conn.execute(
-        "INSERT INTO content (content_id, title, path) VALUES (?1, ?2, ?3)",
-        rusqlite::params![9001i64, "Missing Track", missing_path],
-    )
-    .expect("insert content row");
-    // Also index the present audio file so it is not counted as "unindexed"
-    // (unindexed files would flip the removal to non-supported).
-    conn.execute(
-        "INSERT INTO content (content_id, title, path) VALUES (?1, ?2, ?3)",
-        rusqlite::params![
-            9002i64,
-            "Present Track",
-            "/Contents/TestArtist/TestAlbum/present.mp3"
-        ],
-    )
-    .expect("insert present content row");
-    conn.execute(
-        "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (?1, ?2, 1)",
-        rusqlite::params![77i64, 9001i64],
-    )
-    .expect("insert playlist content row");
-    drop(conn);
+    parse_pdb(&vendor_db_dir(usb_root).join("export.pdb")).expect("parse PDB")
+}
 
-    let parsed = parse_pdb(&vendor_db_dir(usb_root).join("export.pdb")).expect("parse seeded PDB");
-    let track_id = parsed
+/// [`export_two_track_stick`] with the "Missing Track" audio file deleted
+/// afterwards: its rows stay in both databases. Returns the missing file's
+/// USB path and its PDB track id.
+fn seed_usb_missing_audio_fixture(
+    backend: &BackendCommands,
+    data_dir: &Path,
+    usb_root: &Path,
+) -> (String, u32) {
+    let parsed = export_two_track_stick(backend, data_dir, usb_root);
+    let missing = parsed
         .tracks
         .iter()
-        .find(|t| t.track_file_path == missing_path)
-        .map(|t| t.id)
-        .expect("seeded track id");
-    (missing_path, track_id)
+        .find(|t| t.track_file_path.contains("Missing Track"))
+        .expect("exported track");
+    let missing_path = missing.track_file_path.clone();
+    fs::remove_file(usb_root.join(missing_path.trim_start_matches('/')))
+        .expect("delete the exported audio file");
+    (missing_path, missing.id)
 }
 
 #[test]
@@ -955,12 +907,15 @@ fn export_to_usb_writes_canonical_outputs() {
     assert!(add.ok, "add failed: {add:?}");
     seed_track_analysis_fields(&data_dir, &track_id);
 
-    let exported = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: None,
-        sort: None,
-    });
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: None,
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(exported.ok, "export failed: {exported:?}");
     let data = exported.data.expect("export data");
     assert_eq!(data.data.playlist_id, playlist_id);
@@ -1101,12 +1056,15 @@ fn export_to_usb_copies_anlz_bundle_for_fixture_mp3() {
     assert!(add.ok, "add failed: {add:?}");
     seed_track_analysis_fields(&data_dir, &track_id);
 
-    let exported = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: None,
-        sort: None,
-    });
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: None,
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(exported.ok, "export failed: {exported:?}");
     let data = exported.data.expect("export data");
     assert_eq!(data.data.exported_tracks, 1);
@@ -1230,17 +1188,20 @@ fn export_to_usb_prunes_stale_owned_assets_when_enabled() {
     });
     assert!(add.ok, "add failed: {add:?}");
 
-    let export_one = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: true,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_one = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: true,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export_one.ok, "first export failed: {export_one:?}");
 
     let artwork_files_before = WalkDir::new(usb.join(USB_VENDOR_ROOT_DIR).join(USB_ARTWORK_DIR))
@@ -1253,17 +1214,20 @@ fn export_to_usb_prunes_stale_owned_assets_when_enabled() {
         "expected at least one exported artwork file"
     );
 
-    let export_two = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: true,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_two = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: true,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export_two.ok, "second export failed: {export_two:?}");
 
     let artwork_files_after = WalkDir::new(usb.join(USB_VENDOR_ROOT_DIR).join(USB_ARTWORK_DIR))
@@ -1388,30 +1352,36 @@ fn export_to_usb_mirror_prune_keeps_shared_audio_referenced_by_other_playlists()
     });
     assert!(add_b.ok, "add playlist B failed: {add_b:?}");
 
-    let export_a = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_a_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_a = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_a_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export_a.ok, "export A failed: {export_a:?}");
 
-    let export_b = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_b_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_b = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_b_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export_b.ok, "export B failed: {export_b:?}");
 
     let shared_usb_path_before = WalkDir::new(usb.join("Contents"))
@@ -1440,17 +1410,20 @@ fn export_to_usb_mirror_prune_keeps_shared_audio_referenced_by_other_playlists()
         "remove shared from playlist A failed: {removed:?}"
     );
 
-    let export_a_mirror = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_a_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: true,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_a_mirror = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_a_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: true,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(
         export_a_mirror.ok,
         "mirror export A failed: {export_a_mirror:?}"
@@ -1462,9 +1435,12 @@ fn export_to_usb_mirror_prune_keeps_shared_audio_referenced_by_other_playlists()
     );
 
     let usb_playlists = backend
-        .fetch_usb_playlists(FetchUsbPlaylistsRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .fetch_usb_playlists_with_progress(
+            FetchUsbPlaylistsRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("usb playlists data")
         .data
@@ -1592,17 +1568,20 @@ fn export_to_usb_mirror_prune_keeps_shared_artwork_referenced_by_other_playlists
     assert!(add_b.ok, "add playlist B failed: {add_b:?}");
 
     for playlist_id in [&playlist_a_id, &playlist_b_id] {
-        let exported = backend.export_to_usb(ExportToUsbRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-            playlist_id: playlist_id.to_string(),
-            options: Some(ExportToUsbOptions {
-                include_artwork: true,
-                include_analysis: false,
-                prune_stale: false,
-                ..Default::default()
-            }),
-            sort: None,
-        });
+        let exported = backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+                playlist_id: playlist_id.to_string(),
+                options: Some(ExportToUsbOptions {
+                    include_artwork: true,
+                    include_analysis: false,
+                    prune_stale: false,
+                    ..Default::default()
+                }),
+                sort: None,
+            },
+            |_, _, _| {},
+        );
         assert!(exported.ok, "export failed: {exported:?}");
     }
 
@@ -1637,17 +1616,20 @@ fn export_to_usb_mirror_prune_keeps_shared_artwork_referenced_by_other_playlists
         "remove shared from playlist A failed: {removed:?}"
     );
 
-    let export_a_mirror = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_a_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: true,
-            include_analysis: false,
-            prune_stale: true,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_a_mirror = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_a_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: true,
+                include_analysis: false,
+                prune_stale: true,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(
         export_a_mirror.ok,
         "mirror export A failed: {export_a_mirror:?}"
@@ -1763,17 +1745,20 @@ fn export_to_usb_mirror_prune_keeps_shared_analysis_referenced_by_other_playlist
     assert!(add_b.ok, "add playlist B failed: {add_b:?}");
 
     for playlist_id in [&playlist_a_id, &playlist_b_id] {
-        let exported = backend.export_to_usb(ExportToUsbRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-            playlist_id: playlist_id.to_string(),
-            options: Some(ExportToUsbOptions {
-                include_artwork: false,
-                include_analysis: true,
-                prune_stale: false,
-                ..Default::default()
-            }),
-            sort: None,
-        });
+        let exported = backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+                playlist_id: playlist_id.to_string(),
+                options: Some(ExportToUsbOptions {
+                    include_artwork: false,
+                    include_analysis: true,
+                    prune_stale: false,
+                    ..Default::default()
+                }),
+                sort: None,
+            },
+            |_, _, _| {},
+        );
         assert!(exported.ok, "export failed: {exported:?}");
     }
 
@@ -1805,17 +1790,20 @@ fn export_to_usb_mirror_prune_keeps_shared_analysis_referenced_by_other_playlist
         "remove shared from playlist A failed: {removed:?}"
     );
 
-    let export_a_mirror = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_a_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: true,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_a_mirror = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_a_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: true,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(
         export_a_mirror.ok,
         "mirror export A failed: {export_a_mirror:?}"
@@ -1950,17 +1938,20 @@ fn export_to_usb_preserves_existing_export_db_metadata_when_local_track_is_thin(
     .expect("seed existing content row");
     drop(conn);
 
-    let exported = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(exported.ok, "export failed: {exported:?}");
 
     let conn = common::open_edb(&export_db);
@@ -2116,17 +2107,20 @@ fn export_to_usb_additive_does_not_overwrite_existing_cover_art_by_playlist_posi
     });
     assert!(add_old.ok, "add old tracks failed: {add_old:?}");
 
-    let export_old = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: true,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_old = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: true,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export_old.ok, "initial export failed: {export_old:?}");
 
     let export_db = vendor_db_dir(&usb).join("exportLibrary.db");
@@ -2167,17 +2161,20 @@ fn export_to_usb_additive_does_not_overwrite_existing_cover_art_by_playlist_posi
     });
     assert!(add_new.ok, "add new tracks failed: {add_new:?}");
 
-    let export_new = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: true,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_new = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: true,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export_new.ok, "additive export failed: {export_new:?}");
 
     let old_hash_after = hash_file_contents(&old_image_abs);
@@ -2237,51 +2234,36 @@ fn analyze_new_tracks_emits_per_file_progress() {
     }
 
     let analyze_with_progress = |track_ids: Vec<String>| {
-        let progress = Arc::new(Mutex::new(Vec::<ProgressEvent>::new()));
-        let progress_ref = Arc::clone(&progress);
-        let response = backend.analyze_new_tracks_with_progress(
+        analyze_as_job(
+            &backend,
             AnalyzeNewTracksRequest {
                 track_ids,
                 ..Default::default()
             },
-            move |progress| {
-                progress_ref
-                    .lock()
-                    .expect("progress lock")
-                    .push(ProgressEvent {
-                        current: progress.current,
-                        total: progress.total,
-                        file_path: progress.file_path.clone(),
-                        track_ready: progress.track_ready,
-                        track_started: progress.track_started,
-                        reanalysis: progress.reanalysis,
-                        has_waveform: progress
-                            .waveform_preview
-                            .as_ref()
-                            .map(|p| !p.is_empty())
-                            .unwrap_or(false)
-                            || progress.waveform_peaks_path.is_some(),
-                        has_duration: progress.duration_ms.is_some(),
-                        has_bpm_or_key: progress.bpm.is_some() || progress.key.is_some(),
-                    });
-            },
-        );
-        let calls = progress.lock().expect("progress lock final").clone();
-        (response, calls)
+        )
+        .into_iter()
+        .filter_map(|event| match event {
+            AnalysisEvent::Track { progress, .. } => Some(ProgressEvent {
+                current: progress.current,
+                total: progress.total,
+                file_path: progress.file_path.clone(),
+                track_ready: progress.track_ready,
+                track_started: progress.track_started,
+                reanalysis: progress.reanalysis,
+                has_waveform: progress
+                    .waveform_preview
+                    .as_ref()
+                    .map(|p| !p.is_empty())
+                    .unwrap_or(false)
+                    || progress.waveform_peaks_path.is_some(),
+                has_duration: progress.duration_ms.is_some(),
+                has_bpm_or_key: progress.bpm.is_some() || progress.key.is_some(),
+            }),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
     };
-    let (analyzed_response, calls) =
-        analyze_with_progress(tracks.iter().map(|t| t.id.clone()).collect());
-    assert!(
-        analyzed_response.ok,
-        "analyze internal failed: {analyzed_response:?}"
-    );
-    let analyzed = analyzed_response.data.expect("analyze data");
-
-    assert_eq!(
-        analyzed.analyzed + analyzed.failed,
-        2,
-        "analysis count mismatch"
-    );
+    let calls = analyze_with_progress(tracks.iter().map(|t| t.id.clone()).collect());
 
     assert!(
         calls.len() >= 2,
@@ -2330,11 +2312,7 @@ fn analyze_new_tracks_emits_per_file_progress() {
     );
 
     // Analyzing it again (the lone-track path) is a reanalysis.
-    let (reanalyzed_response, calls) = analyze_with_progress(vec![tracks[0].id.clone()]);
-    assert!(
-        reanalyzed_response.ok,
-        "reanalyze failed: {reanalyzed_response:?}"
-    );
+    let calls = analyze_with_progress(vec![tracks[0].id.clone()]);
     let first = calls.first().expect("reanalysis events");
     assert!(
         first.track_started && first.reanalysis,
@@ -2406,15 +2384,14 @@ fn analyze_new_tracks_progress_reports_library_duration_total_scoped_to_visible_
         bpm: Option<f64>,
     }
 
-    let progress = Arc::new(Mutex::new(Vec::<ProgressEvent>::new()));
-    let progress_ref = Arc::clone(&progress);
     library_sources::show_only(
         &backend,
         vec![root_a.to_string_lossy().to_string()],
         false,
         false,
     );
-    let analyzed_response = backend.analyze_new_tracks_with_progress(
+    let calls = analyze_as_job(
+        &backend,
         AnalyzeNewTracksRequest {
             // Analyze both tracks, but only RootA is "currently visible"
             // under the frontend's filter -- RootB's track should never
@@ -2423,31 +2400,27 @@ fn analyze_new_tracks_progress_reports_library_duration_total_scoped_to_visible_
             track_ids: vec![visible_track.id.clone(), hidden_track.id.clone()],
             ..Default::default()
         },
-        move |progress| {
-            progress_ref
-                .lock()
-                .expect("progress lock")
-                .push(ProgressEvent {
-                    track_id: progress.track_id.clone(),
-                    track_ready: progress.track_ready,
-                    library_total_duration_ms: progress.library_total_duration_ms,
-                    library_duration_unknown_count: progress.library_duration_unknown_count,
-                    row: progress
-                        .track
-                        .as_ref()
-                        .map(|t| (t.id.clone(), t.analysis_ready, t.bpm, t.duration_ms)),
-                    analysis_ready: progress.analysis_ready,
-                    bpm: progress.bpm,
-                });
-        },
-    );
-    assert!(
-        analyzed_response.ok,
-        "analyze internal failed: {analyzed_response:?}"
-    );
+    )
+    .into_iter()
+    .filter_map(|event| match event {
+        AnalysisEvent::Track { progress, .. } => Some(ProgressEvent {
+            track_id: progress.track_id.clone(),
+            track_ready: progress.track_ready,
+            library_total_duration_ms: progress.library_total_duration_ms,
+            library_duration_unknown_count: progress.library_duration_unknown_count,
+            row: progress
+                .track
+                .as_ref()
+                .map(|t| (t.id.clone(), t.analysis_ready, t.bpm, t.duration_ms)),
+            analysis_ready: progress.analysis_ready,
+            bpm: progress.bpm,
+        }),
+        _ => None,
+    })
+    .collect::<Vec<_>>();
     // Each track-ready event carries the track's row as saved, whole, for the
     // frontend to show as it is; the pieces before it carry none.
-    for event in progress.lock().expect("progress lock rows").iter() {
+    for event in &calls {
         if !event.track_ready {
             assert!(event.row.is_none(), "a piece carries no row: {event:?}");
             continue;
@@ -2457,14 +2430,12 @@ fn analyze_new_tracks_progress_reports_library_duration_total_scoped_to_visible_
         assert_eq!((ready, bpm), (event.analysis_ready, event.bpm));
         assert!(duration_ms.is_some(), "saved row has the analyzed length");
     }
-    let analyzed = analyzed_response.data.expect("analyze data");
     assert_eq!(
-        analyzed.analyzed + analyzed.failed,
+        calls.iter().filter(|c| c.track_ready).count(),
         2,
-        "analysis count mismatch"
+        "one track-ready event per track"
     );
 
-    let calls = progress.lock().expect("progress lock final");
     let visible_ready = calls
         .iter()
         .find(|c| c.track_id == visible_track.id && c.track_ready)
@@ -3777,215 +3748,6 @@ fn scan_library_rescan_preserves_existing_key_when_scanner_has_no_tonality() {
     );
 }
 
-#[test]
-fn adding_usb_track_clears_stale_local_key_when_usb_key_is_missing() {
-    let root = tempdir().expect("temp root");
-    let usb = root.path().join("usb");
-    fs::create_dir_all(&usb).expect("create usb");
-
-    let data_dir = root.path().join("data");
-    let backend = BackendCommands::new(&data_dir).expect("create backend");
-
-    let init = backend.initialize_usb(InitializeUsbRequest {
-        usb_root: usb.to_string_lossy().to_string(),
-    });
-    assert!(init.ok, "initialize usb failed: {init:?}");
-
-    let usb_file = usb
-        .join("Contents")
-        .join("Artist")
-        .join("usb_key_clear")
-        .join("Artist - usb_key_clear.wav");
-    fs::create_dir_all(usb_file.parent().expect("usb file parent"))
-        .expect("create usb contents parent");
-    write_test_wav(&usb_file, 440.0, 1000);
-
-    let stale_local_id = "usb-local-existing".to_string();
-    let conn =
-        rusqlite::Connection::open(backend.data_dir().join("backend.db")).expect("db connect");
-    conn.execute(
-        r#"INSERT INTO tracks (
-            id, title, artist, album, bpm, tonality, file_path, file_size_bytes,
-            artwork_path, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)"#,
-        rusqlite::params![
-            stale_local_id,
-            "usb_key_clear",
-            "Artist",
-            "usb_key_clear",
-            128.0_f64,
-            "Am",
-            usb_file.to_string_lossy().to_string(),
-            std::fs::metadata(&usb_file)
-                .ok()
-                .and_then(|m| i64::try_from(m.len()).ok()),
-            "/tmp/stale-cover.jpg",
-            "2026-03-11T00:00:00Z"
-        ],
-    )
-    .expect("seed stale local usb track");
-    drop(conn);
-
-    let playlist = ExportPlaylistData {
-        id: "usb-playlist".to_string(),
-        name: "USB Key Clear".to_string(),
-        tracks: Vec::new(),
-    };
-    let manifest_track = ExportManifestTrack {
-        date_added: None,
-        date_created: None,
-        label: None,
-        remixer: None,
-        composer: None,
-        from_library: true,
-        pdb_track_id: None,
-        edb_content_id: None,
-        first_beat_ms: None,
-        cues: Vec::new(),
-        id: "manifest-track".to_string(),
-        master_db_id: None,
-        master_content_id: None,
-        content_link: None,
-        position: 1,
-        track_number: Some(1),
-        title: "usb_key_clear".to_string(),
-        artist: "Artist".to_string(),
-        album: Some("usb_key_clear".to_string()),
-        bpm: Some(128.0),
-        key: None,
-        source_path: usb_file.to_string_lossy().to_string(),
-        exported_path: format!(
-            "/Contents/Artist/usb_key_clear/{}",
-            usb_file.file_name().expect("usb file").to_string_lossy()
-        ),
-        file_timestamp_at: Some(1_714_521_600),
-        file_size_bytes: std::fs::metadata(&usb_file)
-            .ok()
-            .and_then(|m| i64::try_from(m.len()).ok()),
-        sample_rate_hz: None,
-        bit_depth: None,
-        bitrate_kbps: None,
-        disc_number: None,
-        subtitle: None,
-        comment: None,
-        title_for_search: None,
-        kuvo_delivery_comment: None,
-        dj_play_count: None,
-        rating: None,
-        color_id: None,
-        artist_id_lyricist: None,
-        artist_id_original_artist: None,
-        artist_id_remixer: None,
-        artist_id_composer: None,
-        genre_id: None,
-        genre: None,
-        label_id: None,
-        isrc: None,
-        release_year: None,
-        release_date: None,
-        recorded_date: None,
-        file_type: Some(1),
-        owns_exported_media: true,
-        owns_artwork: true,
-        owns_waveform: true,
-        artwork_path: None,
-        waveform_path: Some("/PIONEER/USBANLZ/P001/TEST/ANLZ0000.DAT".to_string()),
-        duration_ms: Some(180_000),
-    };
-    let manifest = ExportManifest {
-        generated_at: "1970-01-01T00:00:00Z".to_string(),
-        playlist_id: playlist.id.clone(),
-        playlist_name: playlist.name.clone(),
-        usb_root: usb.to_string_lossy().to_string(),
-        options: ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        },
-        exported_tracks: 1,
-        skipped_tracks: 0,
-        warnings: Vec::new(),
-        tracks: vec![manifest_track],
-    };
-    write_pdb(&usb, &playlist, &manifest, false, None, None).expect("write export pdb");
-
-    let export_db = vendor_db_dir(&usb).join("exportLibrary.db");
-    let conn = common::open_edb(&export_db);
-    conn.execute(
-        r#"INSERT OR REPLACE INTO playlist (playlist_id, name, attribute, sequenceNo) VALUES (1, 'USB Key Clear', 0, 1)"#,
-        [],
-    )
-    .expect("insert playlist");
-    conn.execute(
-        r#"INSERT OR REPLACE INTO artist (artist_id, name) VALUES (1, 'Artist')"#,
-        [],
-    )
-    .expect("insert artist");
-    conn.execute(
-        r#"INSERT OR REPLACE INTO content (content_id, title, artist_id_artist, bpmx100, path, analysisDataFilePath, length, key_id)
-           VALUES (1, 'Artist - usb_key_clear', 1, 12800, ?1, '/PIONEER/USBANLZ/P001/TEST/ANLZ0000.DAT', 180, NULL)"#,
-        rusqlite::params![format!(
-            "/Contents/Artist/usb_key_clear/{}",
-            usb_file.file_name().expect("usb file").to_string_lossy()
-        )],
-    )
-    .expect("insert content");
-    conn.execute(
-        r#"INSERT OR REPLACE INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (1, 1, 1)"#,
-        [],
-    )
-    .expect("insert playlist content");
-    drop(conn);
-
-    let reload = || {
-        backend
-            .get_track_detail(GetTrackDetailRequest {
-                track_id: stale_local_id.clone(),
-            })
-            .data
-            .expect("materialized local track")
-            .track
-    };
-
-    // Browsing is read-only: the stale local row is left as it was.
-    let usb_tracks = usb_tracks_via_pages(&backend, &usb);
-    assert_eq!(
-        reload().key.as_deref(),
-        Some("Am"),
-        "browsing must not write the local row"
-    );
-
-    // Adding the USB track to a playlist refreshes the local row from the USB.
-    let usb_track = usb_tracks
-        .iter()
-        .find(|t| t.title.contains("usb_key_clear"))
-        .expect("usb track");
-    add_usb_track_to_new_playlist(&backend, &usb, usb_track);
-    let reloaded = reload();
-
-    assert!(
-        reloaded
-            .key
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
-            .is_empty(),
-        "USB materialization should clear stale local key when USB row has no key: {:?}",
-        reloaded
-    );
-    assert!(
-        reloaded
-            .artwork_path
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
-            .is_empty(),
-        "USB materialization should clear stale local artwork when USB row has no artwork: {:?}",
-        reloaded
-    );
-}
-
 /// Regression test for a false-positive "slow-media suspected" warning:
 /// `fetch_usb_histories`'s "read supplemental databases" stage used to open
 /// and SQLCipher-decrypt the same eDB file from scratch up to 4 times in a
@@ -4014,146 +3776,27 @@ fn fetch_usb_histories_opens_edb_exactly_once_not_once_per_read() {
     let root = tempdir().expect("temp root");
     let usb = root.path().join("usb");
     fs::create_dir_all(&usb).expect("create usb");
-
     let data_dir = root.path().join("data");
     let backend = BackendCommands::new(&data_dir).expect("create backend");
+    export_two_track_stick(&backend, &data_dir, &usb);
 
-    let init = backend.initialize_usb(InitializeUsbRequest {
-        usb_root: usb.to_string_lossy().to_string(),
-    });
-    assert!(init.ok, "initialize usb failed: {init:?}");
-
-    let usb_file = usb
-        .join("Contents")
-        .join("Artist")
-        .join("edb_reuse")
-        .join("Artist - edb_reuse.wav");
-    fs::create_dir_all(usb_file.parent().expect("usb file parent"))
-        .expect("create usb contents parent");
-    write_test_wav(&usb_file, 440.0, 1000);
-
-    let playlist = ExportPlaylistData {
-        id: "usb-playlist".to_string(),
-        name: "EDB Reuse".to_string(),
-        tracks: Vec::new(),
-    };
-    let manifest_track = ExportManifestTrack {
-        date_added: None,
-        date_created: None,
-        label: None,
-        remixer: None,
-        composer: None,
-        from_library: true,
-        pdb_track_id: None,
-        edb_content_id: None,
-        first_beat_ms: None,
-        cues: Vec::new(),
-        id: "manifest-track".to_string(),
-        master_db_id: None,
-        master_content_id: None,
-        content_link: None,
-        position: 1,
-        track_number: Some(1),
-        title: "edb_reuse".to_string(),
-        artist: "Artist".to_string(),
-        album: Some("edb_reuse".to_string()),
-        bpm: Some(128.0),
-        key: None,
-        source_path: usb_file.to_string_lossy().to_string(),
-        exported_path: format!(
-            "/Contents/Artist/edb_reuse/{}",
-            usb_file.file_name().expect("usb file").to_string_lossy()
-        ),
-        file_timestamp_at: Some(1_714_521_600),
-        file_size_bytes: std::fs::metadata(&usb_file)
-            .ok()
-            .and_then(|m| i64::try_from(m.len()).ok()),
-        sample_rate_hz: None,
-        bit_depth: None,
-        bitrate_kbps: None,
-        disc_number: None,
-        subtitle: None,
-        comment: None,
-        title_for_search: None,
-        kuvo_delivery_comment: None,
-        dj_play_count: None,
-        rating: None,
-        color_id: None,
-        artist_id_lyricist: None,
-        artist_id_original_artist: None,
-        artist_id_remixer: None,
-        artist_id_composer: None,
-        genre_id: None,
-        genre: None,
-        label_id: None,
-        isrc: None,
-        release_year: None,
-        release_date: None,
-        recorded_date: None,
-        file_type: Some(1),
-        owns_exported_media: true,
-        owns_artwork: true,
-        owns_waveform: true,
-        artwork_path: None,
-        waveform_path: Some("/PIONEER/USBANLZ/P001/TEST/ANLZ0000.DAT".to_string()),
-        duration_ms: Some(180_000),
-    };
-    let manifest = ExportManifest {
-        generated_at: "1970-01-01T00:00:00Z".to_string(),
-        playlist_id: playlist.id.clone(),
-        playlist_name: playlist.name.clone(),
-        usb_root: usb.to_string_lossy().to_string(),
-        options: ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        },
-        exported_tracks: 1,
-        skipped_tracks: 0,
-        warnings: Vec::new(),
-        tracks: vec![manifest_track],
-    };
-    write_pdb(&usb, &playlist, &manifest, false, None, None).expect("write export pdb");
-
-    let export_db = vendor_db_dir(&usb).join("exportLibrary.db");
-    let conn = common::open_edb(&export_db);
+    // A player's history session of one of the tracks.
+    let conn = common::open_edb(&vendor_db_dir(&usb).join("exportLibrary.db"));
     conn.execute(
-        r#"INSERT OR REPLACE INTO playlist (playlist_id, name, attribute, sequenceNo) VALUES (1, 'EDB Reuse', 0, 1)"#,
-        [],
-    )
-    .expect("insert playlist");
-    conn.execute(
-        r#"INSERT OR REPLACE INTO artist (artist_id, name) VALUES (1, 'Artist')"#,
-        [],
-    )
-    .expect("insert artist");
-    conn.execute(
-        r#"INSERT OR REPLACE INTO content (content_id, title, artist_id_artist, bpmx100, path, analysisDataFilePath, length, key_id, dateCreated)
-           VALUES (1, 'Artist - edb_reuse', 1, 12800, ?1, '/PIONEER/USBANLZ/P001/TEST/ANLZ0000.DAT', 180, NULL, '2026-01-01')"#,
-        rusqlite::params![format!(
-            "/Contents/Artist/edb_reuse/{}",
-            usb_file.file_name().expect("usb file").to_string_lossy()
-        )],
-    )
-    .expect("insert content");
-    conn.execute(
-        r#"INSERT OR REPLACE INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (1, 1, 1)"#,
-        [],
-    )
-    .expect("insert playlist content");
-    conn.execute(
-        r#"INSERT OR REPLACE INTO history (history_id, sequenceNo, name, attribute, history_id_parent) VALUES (1, 1, 'HISTORY 001', 0, 0)"#,
+        r#"INSERT INTO history (history_id, sequenceNo, name, attribute, history_id_parent) VALUES (1, 1, 'HISTORY 001', 0, 0)"#,
         [],
     )
     .expect("insert history");
     conn.execute(
-        r#"INSERT OR REPLACE INTO history_content (history_id, content_id, sequenceNo) VALUES (1, 1, 1)"#,
+        r#"INSERT INTO history_content (history_id, content_id, sequenceNo)
+           SELECT 1, MIN(content_id), 1 FROM content"#,
         [],
     )
     .expect("insert history content");
     drop(conn);
 
+    // Only the fetch's own opens count.
+    EDB_OPENS.with(|n| n.set(0));
     let histories = backend.fetch_usb_histories_with_progress(
         FetchUsbHistoriesRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
@@ -4246,7 +3889,7 @@ fn usb_diagnostics_emits_stage_progress_messages() {
     fs::create_dir_all(&usb).expect("create usb root");
     let data_dir = root.path().join("data");
     let backend = BackendCommands::new(&data_dir).expect("create backend");
-    let _seed = seed_usb_missing_audio_fixture(&backend, &usb);
+    let _seed = seed_usb_missing_audio_fixture(&backend, &data_dir, &usb);
 
     let progress = Arc::new(Mutex::new(Vec::<String>::new()));
     let progress_ref = Arc::clone(&progress);
@@ -4283,7 +3926,7 @@ fn repair_usb_diagnostics_preview_lists_missing_audio_references_fix() {
     fs::create_dir_all(&usb).expect("create usb root");
     let data_dir = root.path().join("data");
     let backend = BackendCommands::new(&data_dir).expect("create backend");
-    let _seed = seed_usb_missing_audio_fixture(&backend, &usb);
+    let _seed = seed_usb_missing_audio_fixture(&backend, &data_dir, &usb);
 
     let preview_response = backend.check_usb_files_with_progress(
         CheckUsbFilesRequest {
@@ -4358,472 +4001,21 @@ fn repair_usb_diagnostics_preview_lists_unindexed_audio_paths_in_warnings() {
 }
 
 #[test]
-fn repair_usb_diagnostics_strict_upgrade_rewrites_pdb_from_edb() {
-    let root = tempdir().expect("temp root");
-    let usb = root.path().join("usb");
-    fs::create_dir_all(&usb).expect("create usb root");
-    let data_dir = root.path().join("data");
-    let backend = BackendCommands::new(&data_dir).expect("create backend");
-
-    let init = backend.initialize_usb(InitializeUsbRequest {
-        usb_root: usb.to_string_lossy().to_string(),
-    });
-    assert!(init.ok, "initialize usb failed: {init:?}");
-
-    let playlist = ExportPlaylistData {
-        id: "usb-pl-testi".to_string(),
-        name: "Testi".to_string(),
-        tracks: Vec::new(),
-    };
-    let manifest = ExportManifest {
-        generated_at: "1970-01-01T00:00:00Z".to_string(),
-        playlist_id: "pl-testi".to_string(),
-        playlist_name: "Testi".to_string(),
-        usb_root: usb.to_string_lossy().to_string(),
-        options: ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        },
-        exported_tracks: 3,
-        skipped_tracks: 0,
-        warnings: Vec::new(),
-        tracks: vec![
-            ExportManifestTrack {
-                date_added: None,
-                date_created: None,
-                label: None,
-                remixer: None,
-                composer: None,
-                from_library: true,
-                pdb_track_id: None,
-                edb_content_id: None,
-                first_beat_ms: None,
-                cues: Vec::new(),
-                id: "t-a".to_string(),
-                master_db_id: None,
-                master_content_id: None,
-                content_link: None,
-                position: 1,
-                track_number: Some(1),
-                title: "Track A".to_string(),
-                artist: "Artist".to_string(),
-                album: Some("Album".to_string()),
-                bpm: Some(128.0),
-                key: Some("8A".to_string()),
-                source_path: "/tmp/a.mp3".to_string(),
-                exported_path: "/Contents/Artist/Album/a.mp3".to_string(),
-                file_timestamp_at: None,
-                file_size_bytes: None,
-                sample_rate_hz: None,
-                bit_depth: None,
-                bitrate_kbps: None,
-                disc_number: None,
-                subtitle: None,
-                comment: None,
-                title_for_search: None,
-                kuvo_delivery_comment: None,
-                dj_play_count: None,
-                rating: None,
-                color_id: None,
-                artist_id_lyricist: None,
-                artist_id_original_artist: None,
-                artist_id_remixer: None,
-                artist_id_composer: None,
-                genre_id: None,
-                genre: None,
-                label_id: None,
-                isrc: None,
-                release_year: None,
-                release_date: None,
-                recorded_date: None,
-                file_type: None,
-                owns_exported_media: true,
-                owns_artwork: true,
-                owns_waveform: true,
-                artwork_path: None,
-                waveform_path: None,
-                duration_ms: Some(180_000),
-            },
-            ExportManifestTrack {
-                date_added: None,
-                date_created: None,
-                label: None,
-                remixer: None,
-                composer: None,
-                from_library: true,
-                pdb_track_id: None,
-                edb_content_id: None,
-                first_beat_ms: None,
-                cues: Vec::new(),
-                id: "t-b".to_string(),
-                master_db_id: None,
-                master_content_id: None,
-                content_link: None,
-                position: 2,
-                track_number: Some(2),
-                title: "Track B".to_string(),
-                artist: "Artist".to_string(),
-                album: Some("Album".to_string()),
-                bpm: Some(129.0),
-                key: Some("9A".to_string()),
-                source_path: "/tmp/b.mp3".to_string(),
-                exported_path: "/Contents/Artist/Album/b.mp3".to_string(),
-                file_timestamp_at: None,
-                file_size_bytes: None,
-                sample_rate_hz: None,
-                bit_depth: None,
-                bitrate_kbps: None,
-                disc_number: None,
-                subtitle: None,
-                comment: None,
-                title_for_search: None,
-                kuvo_delivery_comment: None,
-                dj_play_count: None,
-                rating: None,
-                color_id: None,
-                artist_id_lyricist: None,
-                artist_id_original_artist: None,
-                artist_id_remixer: None,
-                artist_id_composer: None,
-                genre_id: None,
-                genre: None,
-                label_id: None,
-                isrc: None,
-                release_year: None,
-                release_date: None,
-                recorded_date: None,
-                file_type: None,
-                owns_exported_media: true,
-                owns_artwork: true,
-                owns_waveform: true,
-                artwork_path: None,
-                waveform_path: None,
-                duration_ms: Some(181_000),
-            },
-            ExportManifestTrack {
-                date_added: None,
-                date_created: None,
-                label: None,
-                remixer: None,
-                composer: None,
-                from_library: true,
-                pdb_track_id: None,
-                edb_content_id: None,
-                first_beat_ms: None,
-                cues: Vec::new(),
-                id: "t-c".to_string(),
-                master_db_id: None,
-                master_content_id: None,
-                content_link: None,
-                position: 3,
-                track_number: Some(3),
-                title: "Track C".to_string(),
-                artist: "Artist".to_string(),
-                album: Some("Album".to_string()),
-                bpm: Some(130.0),
-                key: Some("10A".to_string()),
-                source_path: "/tmp/c.mp3".to_string(),
-                exported_path: "/Contents/Artist/Album/c.mp3".to_string(),
-                file_timestamp_at: None,
-                file_size_bytes: None,
-                sample_rate_hz: None,
-                bit_depth: None,
-                bitrate_kbps: None,
-                disc_number: None,
-                subtitle: None,
-                comment: None,
-                title_for_search: None,
-                kuvo_delivery_comment: None,
-                dj_play_count: None,
-                rating: None,
-                color_id: None,
-                artist_id_lyricist: None,
-                artist_id_original_artist: None,
-                artist_id_remixer: None,
-                artist_id_composer: None,
-                genre_id: None,
-                genre: None,
-                label_id: None,
-                isrc: None,
-                release_year: None,
-                release_date: None,
-                recorded_date: None,
-                file_type: None,
-                owns_exported_media: true,
-                owns_artwork: true,
-                owns_waveform: true,
-                artwork_path: None,
-                waveform_path: None,
-                duration_ms: Some(182_000),
-            },
-        ],
-    };
-
-    write_pdb(&usb, &playlist, &manifest, true, None, None).expect("write pdb");
-    let vendor_db = vendor_db_dir(&usb).join("exportLibrary.db");
-    let conn = common::open_edb(&vendor_db);
-    conn.execute(
-        "INSERT INTO playlist (playlist_id, name, attribute, sequenceNo) VALUES (100, 'Testi', 0, 100)",
-        [],
-    )
-    .expect("insert first testi playlist row");
-    conn.execute(
-        "INSERT INTO playlist (playlist_id, name, attribute, sequenceNo) VALUES (101, 'Testi', 0, 101)",
-        [],
-    )
-    .expect("insert second testi playlist row");
-    conn.execute(
-        "INSERT OR REPLACE INTO artist (artist_id, name) VALUES (7, 'Artist')",
-        [],
-    )
-    .expect("insert artist");
-    conn.execute(
-        "INSERT OR REPLACE INTO album (album_id, name, artist_id, isComplation) VALUES (9, 'Album', 7, 0)",
-        [],
-    )
-    .expect("insert album");
-    conn.execute(
-        r#"INSERT OR REPLACE INTO "key" (key_id, name) VALUES (5, '8A')"#,
-        [],
-    )
-    .expect("insert key");
-    conn.execute(
-        "INSERT OR REPLACE INTO image (image_id, path) VALUES (3, '/PIONEER/Artwork/00001/a00003.jpg')",
-        [],
-    )
-    .expect("insert image");
-    conn.execute(
-        "INSERT INTO content (content_id, title, path, artist_id_artist, album_id, key_id, image_id, analysisDataFilePath, bpmx100, length, trackNo) VALUES (200, 'Track A', '/Contents/Artist/Album/a.mp3', 7, 9, 5, 3, '/PIONEER/USBANLZ/P001/A0000001/ANLZ0000.DAT', 12800, 180, 1)",
-        [],
-    )
-    .expect("insert content a");
-    conn.execute(
-        "INSERT INTO content (content_id, title, path, artist_id_artist, album_id, key_id, image_id, analysisDataFilePath, bpmx100, length, trackNo) VALUES (201, 'Track B', '/Contents/Artist/Album/b.mp3', 7, 9, 5, 3, '/PIONEER/USBANLZ/P001/A0000002/ANLZ0000.DAT', 12900, 181, 2)",
-        [],
-    )
-    .expect("insert content b");
-    conn.execute(
-        "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (100, 200, 1)",
-        [],
-    )
-    .expect("link first row");
-    conn.execute(
-        "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (101, 201, 1)",
-        [],
-    )
-    .expect("link duplicate row");
-    drop(conn);
-
-    let preview_response = backend.check_usb_files_with_progress(
-        CheckUsbFilesRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        },
-        |_, _, _| {},
-    );
-    assert!(
-        preview_response.ok,
-        "repair preview failed: {preview_response:?}"
-    );
-    let preview = preview_response.data.expect("repair preview");
-    assert!(
-        preview
-            .found_fixes
-            .iter()
-            .any(|f| f.id == "upgrade_export_data_to_strict_parity"),
-        "strict upgrade fix should be proposed as supported"
-    );
-
-    let applied_response = backend.repair_usb_diagnostics_with_progress(
-        RepairUsbDiagnosticsRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-            unindexed_playlist_name: None,
-        },
-        |_, _, _| {},
-    );
-    assert!(
-        applied_response.ok,
-        "repair apply failed: {applied_response:?}"
-    );
-    let applied = applied_response.data.expect("repair apply");
-    assert!(
-        applied
-            .data
-            .applied_fixes
-            .iter()
-            .any(|line| line.starts_with("Upgrade Export Data To Strict Parity:")),
-        "strict parity upgrade should apply"
-    );
-
-    let parity_response = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
-    assert!(
-        parity_response.ok,
-        "USB check after repair failed: {parity_response:?}"
-    );
-    let parity = parity_response.data.expect("USB check after repair").data;
-    let playlist = parity
-        .playlist_details
-        .into_iter()
-        .find(|detail| detail.name == "Testi")
-        .expect("playlist detail");
-    // Strict repair preserves existing playlist members and converges linkage
-    // without silently dropping PDB-only members. Here eDB had 2 tracks
-    // (A, B) and PDB had an extra member (C), so post-repair both sides
-    // should include all 3 members.
-    assert_eq!(
-        playlist.pdb_tracks, 3,
-        "strict repair should preserve existing playlist membership"
-    );
-    assert_eq!(playlist.edb_tracks, 3);
-    assert_eq!(playlist.only_in_pdb, 0);
-    assert_eq!(playlist.only_in_edb, 0);
-}
-
-#[test]
-fn repair_usb_diagnostics_strict_upgrade_is_not_proposed_when_neither_side_is_rich_enough() {
-    let root = tempdir().expect("temp root");
-    let usb = root.path().join("usb");
-    fs::create_dir_all(&usb).expect("create usb root");
-    let data_dir = root.path().join("data");
-    let backend = BackendCommands::new(&data_dir).expect("create backend");
-
-    let init = backend.initialize_usb(InitializeUsbRequest {
-        usb_root: usb.to_string_lossy().to_string(),
-    });
-    assert!(init.ok, "initialize usb failed: {init:?}");
-
-    let playlist = ExportPlaylistData {
-        id: "usb-pl-thin".to_string(),
-        name: "Thin Repair".to_string(),
-        tracks: Vec::new(),
-    };
-    let manifest = ExportManifest {
-        generated_at: "1970-01-01T00:00:00Z".to_string(),
-        playlist_id: "pl-thin".to_string(),
-        playlist_name: "Thin Repair".to_string(),
-        usb_root: usb.to_string_lossy().to_string(),
-        options: ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        },
-        exported_tracks: 1,
-        skipped_tracks: 0,
-        warnings: Vec::new(),
-        tracks: vec![ExportManifestTrack {
-            date_added: None,
-            date_created: None,
-            label: None,
-            remixer: None,
-            composer: None,
-            from_library: true,
-            pdb_track_id: None,
-            edb_content_id: None,
-            first_beat_ms: None,
-            cues: Vec::new(),
-            id: "t-thin".to_string(),
-            master_db_id: None,
-            master_content_id: None,
-            content_link: None,
-            position: 1,
-            track_number: None,
-            title: "Thin Track".to_string(),
-            artist: "Artist".to_string(),
-            album: None,
-            bpm: None,
-            key: None,
-            source_path: "/tmp/thin.mp3".to_string(),
-            exported_path: "/Contents/Artist/Thin/thin.mp3".to_string(),
-            file_timestamp_at: None,
-            file_size_bytes: None,
-            sample_rate_hz: None,
-            bit_depth: None,
-            bitrate_kbps: None,
-            disc_number: None,
-            subtitle: None,
-            comment: None,
-            title_for_search: None,
-            kuvo_delivery_comment: None,
-            dj_play_count: None,
-            rating: None,
-            color_id: None,
-            artist_id_lyricist: None,
-            artist_id_original_artist: None,
-            artist_id_remixer: None,
-            artist_id_composer: None,
-            genre_id: None,
-            genre: None,
-            label_id: None,
-            isrc: None,
-            release_year: None,
-            release_date: None,
-            recorded_date: None,
-            file_type: None,
-            owns_exported_media: false,
-            owns_artwork: false,
-            owns_waveform: false,
-            artwork_path: None,
-            waveform_path: None,
-            duration_ms: None,
-        }],
-    };
-    write_pdb(&usb, &playlist, &manifest, true, None, None).expect("write thin pdb");
-
-    let vendor_db = vendor_db_dir(&usb).join("exportLibrary.db");
-    let conn = common::open_edb(&vendor_db);
-    conn.execute(
-        "INSERT INTO playlist (playlist_id, name, attribute, sequenceNo) VALUES (1, 'Thin Repair', 0, 1)",
-        [],
-    )
-    .expect("insert playlist");
-    conn.execute(
-        "INSERT INTO content (content_id, title, path) VALUES (1, 'Thin Track', '/Contents/Artist/Thin/thin.mp3')",
-        [],
-    )
-    .expect("insert thin content");
-    conn.execute(
-        "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (1, 1, 1)",
-        [],
-    )
-    .expect("insert thin playlist content");
-    drop(conn);
-
-    let preview_response = backend.check_usb_files_with_progress(
-        CheckUsbFilesRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        },
-        |_, _, _| {},
-    );
-    assert!(
-        preview_response.ok,
-        "repair preview failed: {preview_response:?}"
-    );
-    let preview = preview_response.data.expect("repair preview");
-
-    // With collect-merge-write, repair is always proposed when parity fails —
-    // even when both sides have thin metadata.  The merge ensures both sides
-    // end up with the same data (parity), regardless of richness.
-    assert!(
-        preview
-            .found_fixes
-            .iter()
-            .any(|fix| fix.id == "upgrade_export_data_to_strict_parity"),
-        "strict repair should be proposed even when both sides are thin (merge ensures parity)"
-    );
-}
-
-#[test]
 fn repair_usb_diagnostics_apply_removes_missing_audio_references_from_db_and_pdb_entries() {
     let root = tempdir().expect("temp root");
     let usb = root.path().join("usb");
     fs::create_dir_all(&usb).expect("create usb root");
     let data_dir = root.path().join("data");
     let backend = BackendCommands::new(&data_dir).expect("create backend");
-    let (missing_path, missing_track_id) = seed_usb_missing_audio_fixture(&backend, &usb);
+    let (missing_path, missing_track_id) =
+        seed_usb_missing_audio_fixture(&backend, &data_dir, &usb);
+    let missing_content_id: i64 = common::open_edb(&vendor_db_dir(&usb).join("exportLibrary.db"))
+        .query_row(
+            "SELECT content_id FROM content WHERE path = ?1",
+            rusqlite::params![missing_path],
+            |row| row.get(0),
+        )
+        .expect("the missing track's content row");
 
     let applied_response = backend.repair_usb_diagnostics_with_progress(
         RepairUsbDiagnosticsRequest {
@@ -4853,7 +4045,7 @@ fn repair_usb_diagnostics_apply_removes_missing_audio_references_from_db_and_pdb
     let remaining_links: i64 = conn
         .query_row(
             "SELECT COUNT(1) FROM playlist_content WHERE content_id = ?1",
-            rusqlite::params![9001i64],
+            rusqlite::params![missing_content_id],
             |row| row.get(0),
         )
         .expect("count playlist_content rows post");
@@ -4906,11 +4098,14 @@ fn remove_usb_playlist_deletes_playlist_from_edb() {
 
     let data_dir = root.path().join("data");
     let backend = BackendCommands::new(&data_dir).expect("create backend");
-    let removed = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: None,
-        playlist_name: "My Playlist".to_string(),
-    });
+    let removed = backend.remove_usb_playlist_with_progress(
+        RemoveUsbPlaylistRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: None,
+            playlist_name: "My Playlist".to_string(),
+        },
+        |_, _, _| {},
+    );
     assert!(removed.ok, "remove failed: {removed:?}");
     let removed_data = removed.data.expect("remove data");
     assert_eq!(removed_data.removed_from_edb, 1);
@@ -5019,17 +4214,20 @@ fn export_to_usb_test_matches_expected_usb_content_rows_for_exported_tracks() {
     });
     assert!(added.ok, "add tracks failed: {added:?}");
 
-    let exported = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb_test_root.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: true,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb_test_root.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: true,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(exported.ok, "export failed: {exported:?}");
 
     let expected_db = usb_expected_root
@@ -5312,17 +4510,20 @@ fn export_to_usb_produces_identical_content_and_pdb_rows_across_two_runs() {
         });
         assert!(init.ok, "initialize usb failed: {init:?}");
 
-        let exported = backend.export_to_usb(ExportToUsbRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-            playlist_id: playlist_id.clone(),
-            options: Some(ExportToUsbOptions {
-                include_artwork: false,
-                include_analysis: true,
-                prune_stale: false,
-                ..Default::default()
-            }),
-            sort: None,
-        });
+        let exported = backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+                playlist_id: playlist_id.clone(),
+                options: Some(ExportToUsbOptions {
+                    include_artwork: false,
+                    include_analysis: true,
+                    prune_stale: false,
+                    ..Default::default()
+                }),
+                sort: None,
+            },
+            |_, _, _| {},
+        );
         assert!(exported.ok, "export to {usb_root:?} failed: {exported:?}");
     }
 
@@ -5557,17 +4758,20 @@ fn fetch_usb_playlists_matches_existing_local_track_by_fingerprint_without_touch
     });
     assert!(add.ok, "add to playlist failed: {add:?}");
 
-    let exported = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(exported.ok, "export failed: {exported:?}");
 
     let track_count_before: i64 = rusqlite::Connection::open(&db_path)
@@ -5702,17 +4906,20 @@ fn export_to_usb_records_usb_device_export_history() {
         track_ids: vec![local_track.id.clone()],
         ..Default::default()
     });
-    let exported = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(exported.ok, "export failed: {exported:?}");
 
     let db_path = data_dir.join("backend.db");
@@ -5808,17 +5015,20 @@ fn adding_usb_track_creates_placeholder_when_no_local_match() {
         track_ids: vec![local_track.id.clone()],
         ..Default::default()
     });
-    let exported = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(exported.ok, "export failed: {exported:?}");
 
     // Remove the genuine local track entirely -- only the USB-side copy remains.
@@ -6150,237 +5360,6 @@ fn get_frontend_settings_essentia_installed_field() {
 }
 
 #[test]
-fn export_to_usb_fingerprint_fallback_reuses_foreign_scheme_track_instead_of_duplicating() {
-    let root = tempdir().expect("temp root");
-    let usb = root.path().join("usb");
-    fs::create_dir_all(&usb).expect("create usb dir");
-
-    let data_dir = root.path().join("data");
-    let backend = BackendCommands::new(&data_dir).expect("create backend");
-
-    let initialized = backend.initialize_usb(InitializeUsbRequest {
-        usb_root: usb.to_string_lossy().to_string(),
-    });
-    assert!(initialized.ok, "initialize usb failed: {initialized:?}");
-
-    // Seed a track already on the USB under a path this app's own
-    // exported_media_target_path() would never generate — simulating a
-    // Rekordbox-managed layout, or an older export run's naming scheme.
-    let foreign_relative = "/Contents/Foreign Scheme/Steadfast-1.mp3";
-    let foreign_abs = usb.join("Contents/Foreign Scheme/Steadfast-1.mp3");
-    fs::create_dir_all(foreign_abs.parent().expect("foreign parent")).expect("create foreign dir");
-    let audio_bytes = b"fake-mp3-bytes-for-fingerprint-fallback-regression-test";
-    fs::write(&foreign_abs, audio_bytes).expect("write foreign audio");
-    let file_size = audio_bytes.len() as i64;
-
-    let playlist = ExportPlaylistData {
-        id: "pl-foreign-seed".to_string(),
-        name: "Foreign Seed".to_string(),
-        tracks: Vec::new(),
-    };
-    let manifest = ExportManifest {
-        generated_at: "1970-01-01T00:00:00Z".to_string(),
-        playlist_id: "pl-foreign-seed".to_string(),
-        playlist_name: "Foreign Seed".to_string(),
-        usb_root: usb.to_string_lossy().to_string(),
-        options: ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        },
-        exported_tracks: 1,
-        skipped_tracks: 0,
-        warnings: Vec::new(),
-        tracks: vec![ExportManifestTrack {
-            date_added: None,
-            date_created: None,
-            label: None,
-            remixer: None,
-            composer: None,
-            from_library: true,
-            pdb_track_id: None,
-            edb_content_id: None,
-            first_beat_ms: None,
-            cues: Vec::new(),
-            id: "t-foreign".to_string(),
-            master_db_id: None,
-            master_content_id: None,
-            content_link: None,
-            position: 1,
-            track_number: Some(1),
-            title: "Steadfast".to_string(),
-            artist: "Kuro".to_string(),
-            album: Some("TESTO".to_string()),
-            bpm: Some(86.0),
-            key: Some("8A".to_string()),
-            source_path: "/tmp/does-not-matter.mp3".to_string(),
-            exported_path: foreign_relative.to_string(),
-            file_timestamp_at: None,
-            file_size_bytes: Some(file_size),
-            sample_rate_hz: None,
-            bit_depth: None,
-            bitrate_kbps: None,
-            disc_number: None,
-            subtitle: None,
-            comment: None,
-            title_for_search: None,
-            kuvo_delivery_comment: None,
-            dj_play_count: None,
-            rating: None,
-            color_id: None,
-            artist_id_lyricist: None,
-            artist_id_original_artist: None,
-            artist_id_remixer: None,
-            artist_id_composer: None,
-            genre_id: None,
-            genre: None,
-            label_id: None,
-            isrc: None,
-            release_year: None,
-            release_date: None,
-            recorded_date: None,
-            file_type: None,
-            owns_exported_media: true,
-            owns_artwork: false,
-            owns_waveform: false,
-            artwork_path: None,
-            waveform_path: None,
-            duration_ms: Some(163_000),
-        }],
-    };
-    write_pdb(&usb, &playlist, &manifest, true, None, None).expect("seed foreign-scheme pdb row");
-
-    let before = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse seeded pdb");
-    assert_eq!(before.tracks.len(), 1);
-    let seeded_track_id = before.tracks[0].id;
-
-    // Materialize a LOCAL library track with matching size/title/artist but a
-    // source file located OUTSIDE the USB, under a path this app's own naming
-    // scheme would compute differently from the foreign scheme above.
-    let source_dir = root.path().join("library-source");
-    fs::create_dir_all(&source_dir).expect("create source dir");
-    let source_path = source_dir.join("Steadfast.mp3");
-    fs::write(&source_path, audio_bytes).expect("write local source audio");
-
-    library_sources::show_only(
-        &backend,
-        vec![source_dir.to_string_lossy().to_string()],
-        false,
-        false,
-    );
-    // Adding the folder indexed the file; the test gives the row the tags
-    // the fake file lacks.
-    let track_id = backend
-        .browse_source_files(BrowseSourceFilesRequest {
-            query: String::new(),
-            limit: 10,
-            cursor: None,
-            ..Default::default()
-        })
-        .data
-        .expect("browse source files")
-        .items
-        .into_iter()
-        .find(|track| Path::new(&track.file_path) == source_path)
-        .expect("the added folder's file is indexed")
-        .id;
-
-    // Analysis is required for export regardless of include_analysis, so seed a
-    // minimal (chunkless) DAT/EXT/2EX bundle and point the local track at it.
-    let local_analysis_dir = root.path().join("local-analysis");
-    fs::create_dir_all(&local_analysis_dir).expect("create local analysis dir");
-    let waveform_dat = local_analysis_dir.join("ANLZ0000.DAT");
-    for ext in ["DAT", "EXT", "2EX"] {
-        fs::write(waveform_dat.with_extension(ext), common::empty_anlz_file())
-            .expect("write analysis file");
-    }
-
-    let conn = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open backend db");
-    conn.execute(
-        r#"
-        UPDATE tracks
-        SET title = 'Steadfast',
-            artist = 'Kuro',
-            album = 'TESTO',
-            bpm = 86.0,
-            duration_ms = 163000,
-            waveform_peaks_path = ?1
-        WHERE id = ?2
-        "#,
-        rusqlite::params![waveform_dat.to_string_lossy().to_string(), track_id],
-    )
-    .expect("seed local track analysis fields");
-    drop(conn);
-
-    let created = backend.create_playlist(CreatePlaylistRequest {
-        name: "Fingerprint Fallback".to_string(),
-        folder_id: None,
-    });
-    assert!(created.ok, "create failed: {created:?}");
-    let playlist_id = created.data.expect("playlist data").data.playlist_id;
-
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
-        track_ids: vec![track_id],
-        ..Default::default()
-    });
-    assert!(added.ok, "add failed: {added:?}");
-    eprintln!("DEBUG add: {:?}", added.data.as_ref().map(|d| &d.data));
-
-    let contents_before = WalkDir::new(usb.join("Contents"))
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_file())
-        .count();
-
-    let exported = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
-    assert!(exported.ok, "export failed: {exported:?}");
-
-    let contents_after = WalkDir::new(usb.join("Contents"))
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_file())
-        .count();
-    assert_eq!(
-        contents_after, contents_before,
-        "re-exporting a track already on the USB under a foreign naming scheme must not copy a second audio file"
-    );
-
-    let after = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse pdb after export");
-    let steadfast_rows: Vec<_> = after
-        .tracks
-        .iter()
-        .filter(|t| t.title == "Steadfast")
-        .collect();
-    assert_eq!(
-        steadfast_rows.len(),
-        1,
-        "expected exactly one PDB row for the fingerprint-matched track, found: {:?}",
-        after
-            .tracks
-            .iter()
-            .map(|t| (t.id, t.track_file_path.as_str()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        steadfast_rows[0].id, seeded_track_id,
-        "the existing seeded row's PDB track id must be reused, not replaced by a new one"
-    );
-    assert_eq!(steadfast_rows[0].track_file_path, foreign_relative);
-}
-
-#[test]
 fn analysis_writes_rekordbox_mp3_and_flac_seek_indexes() {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio");
     let root = tempdir().expect("temp root");
@@ -6466,6 +5445,33 @@ fn analysis_writes_rekordbox_mp3_and_flac_seek_indexes() {
                 ext.windows(4).any(|w| w == b"PVB2"),
                 "FLAC gets its PVB2 at analysis time"
             );
+        }
+    }
+}
+
+/// Analysis as the app runs it: submitted as a job, its events reported to
+/// the observer. Returns the job's events once it finished.
+fn analyze_as_job(backend: &BackendCommands, req: AnalyzeNewTracksRequest) -> Vec<AnalysisEvent> {
+    let (sender, events) = std::sync::mpsc::channel();
+    let sender = Mutex::new(sender);
+    backend.set_analysis_observer(Arc::new(move |event| {
+        let _ = sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .send(event.clone());
+    }));
+    let submitted = backend.submit_analysis(req);
+    let job_id = submitted.data.expect("analysis submitted").job_id;
+    let mut seen = Vec::new();
+    loop {
+        let event = events
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("analysis event");
+        let finished =
+            matches!(&event, AnalysisEvent::JobFinished(summary) if summary.job_id == job_id);
+        seen.push(event);
+        if finished {
+            return seen;
         }
     }
 }

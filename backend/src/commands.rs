@@ -28,23 +28,23 @@ use crate::models::{
     ImportExternalPlaylistsRequest, InitializeUsbData, InitializeUsbRequest, InspectUsbTrackData,
     InspectUsbTrackRequest, LibrarySourcesData, ListExternalPlaylistsData,
     ListExternalPlaylistsRequest, ListMatchingTrackIdsData, ListMatchingTrackIdsRequest,
-    ListUsbBackupsData, ListUsbBackupsRequest, ListUsbDevicesData, MaterializeSourceTrackData,
-    MaterializeSourceTrackRequest, MovePlaylistTreeItemData, MovePlaylistTreeItemRequest,
-    PlayResolvedTrackData, PlayResolvedTrackRequest, PlaybackMetronomeData, PlaybackStatusData,
-    PruneUsbDeviceData, PruneUsbDeviceRequest, RelocateSourceRootData, RelocateSourceRootRequest,
-    RemoveSourceFolderData, RemoveSourceFolderRequest, RemoveTracksFromPlaylistData,
-    RemoveTracksFromPlaylistRequest, RemoveUsbPlaylistData, RemoveUsbPlaylistRequest,
-    RenamePlaylistData, RenamePlaylistFolderData, RenamePlaylistFolderRequest,
-    RenamePlaylistRequest, ReorderPlaylistTracksData, ReorderPlaylistTracksRequest,
-    RepairUsbDiagnosticsData, RepairUsbDiagnosticsRequest, ResolveTrackIdentityData,
-    ResolveTrackIdentityRequest, RestoreUsbBackupData, RestoreUsbBackupRequest,
-    RunDataMigrationsData, RunUsbDiagnosticsData, RunUsbDiagnosticsRequest,
-    SaveTrackAnalysisEditsData, SaveTrackAnalysisEditsRequest, SaveTrackMetadataEditsData,
-    SaveTrackMetadataEditsRequest, SaveUsbTrackAnalysisEditsData, SaveUsbTrackAnalysisEditsRequest,
-    SaveUsbTrackMetadataEditsData, SaveUsbTrackMetadataEditsRequest, ScanLibraryData,
-    ScanLibraryRequest, ScanMixxxDbRequest, ScanRekordboxDbRequest, SetAnalysisPausedData,
-    SetExternalLibraryEnabledRequest, SetFrontendSettingData, SetFrontendSettingRequest,
-    SetPlaybackMetronomeRequest, SetPlaylistFolderCollapsedData, SetPlaylistFolderCollapsedRequest,
+    ListUsbBackupsData, ListUsbBackupsRequest, ListUsbDevicesData, MovePlaylistTreeItemData,
+    MovePlaylistTreeItemRequest, PlayResolvedTrackData, PlayResolvedTrackRequest,
+    PlaybackMetronomeData, PlaybackStatusData, PruneUsbDeviceData, PruneUsbDeviceRequest,
+    RelocateSourceRootData, RelocateSourceRootRequest, RemoveSourceFolderData,
+    RemoveSourceFolderRequest, RemoveTracksFromPlaylistData, RemoveTracksFromPlaylistRequest,
+    RemoveUsbPlaylistData, RemoveUsbPlaylistRequest, RenamePlaylistData, RenamePlaylistFolderData,
+    RenamePlaylistFolderRequest, RenamePlaylistRequest, ReorderPlaylistTracksData,
+    ReorderPlaylistTracksRequest, RepairUsbDiagnosticsData, RepairUsbDiagnosticsRequest,
+    ResolveTrackIdentityData, ResolveTrackIdentityRequest, RestoreUsbBackupData,
+    RestoreUsbBackupRequest, RunDataMigrationsData, RunUsbDiagnosticsData,
+    RunUsbDiagnosticsRequest, SaveTrackAnalysisEditsData, SaveTrackAnalysisEditsRequest,
+    SaveTrackMetadataEditsData, SaveTrackMetadataEditsRequest, SaveUsbTrackAnalysisEditsData,
+    SaveUsbTrackAnalysisEditsRequest, SaveUsbTrackMetadataEditsData,
+    SaveUsbTrackMetadataEditsRequest, ScanLibraryData, ScanLibraryRequest, ScanMixxxDbRequest,
+    ScanRekordboxDbRequest, SetAnalysisPausedData, SetExternalLibraryEnabledRequest,
+    SetFrontendSettingData, SetFrontendSettingRequest, SetPlaybackMetronomeRequest,
+    SetPlaylistFolderCollapsedData, SetPlaylistFolderCollapsedRequest,
     SetSourceFolderEnabledRequest, SetUsbBackgroundColorRequest, SetUsbDeviceNameData,
     SetUsbDeviceNameRequest, StopPlaybackData, TrackDetail, TracksMetadataSummary,
     UpdateUsbPlayerMenuConfigData, UpdateUsbPlayerMenuConfigRequest, UsbBackgroundColorData,
@@ -207,13 +207,6 @@ impl BackendCommands {
         req: SetExternalLibraryEnabledRequest,
     ) -> ApiResponse<LibrarySourcesData> {
         wrap(self.service.set_external_library_enabled(req))
-    }
-
-    pub fn materialize_source_track(
-        &self,
-        req: MaterializeSourceTrackRequest,
-    ) -> ApiResponse<MaterializeSourceTrackData> {
-        wrap(self.service.materialize_source_track(req))
     }
 
     pub fn resolve_track_identity(
@@ -421,17 +414,11 @@ impl BackendCommands {
         wrap(self.with_playlists(self.service.add_track_candidates_to_playlist(req)))
     }
 
-    pub fn forget_source_folder_listings(&self) {
-        self.service.forget_source_folder_listings();
-    }
-
     /// Walks the source folders again in the background, the library pages
     /// keeping the old listings meanwhile; `on_changed` when a folder's
     /// files changed.
     pub fn refresh_source_folder_listings(&self, on_changed: impl Fn() + Send + 'static) {
-        self.service
-            .library_scan_cache
-            .refresh_listings_in_background(on_changed);
+        self.service.refresh_source_folder_listings(on_changed);
     }
 
     /// Where the library listing reports reading the source folders: the
@@ -666,13 +653,6 @@ impl BackendCommands {
         )
     }
 
-    pub fn fetch_usb_playlists(
-        &self,
-        req: FetchUsbPlaylistsRequest,
-    ) -> ApiResponse<WithPlaylists<FetchUsbPlaylistsData>> {
-        wrap(self.with_playlists(self.service.fetch_usb_playlists(req)))
-    }
-
     pub fn fetch_usb_playlists_with_progress<F>(
         &self,
         req: FetchUsbPlaylistsRequest,
@@ -734,16 +714,6 @@ impl BackendCommands {
         wrap(self.service.set_usb_background_color(req))
     }
 
-    pub fn remove_usb_playlist(
-        &self,
-        req: RemoveUsbPlaylistRequest,
-    ) -> ApiResponse<RemoveUsbPlaylistData> {
-        wrap_failed(
-            self.service.remove_usb_playlist(req),
-            tr::usb_playlists_remove_failed,
-        )
-    }
-
     pub fn remove_usb_playlist_with_progress<F>(
         &self,
         req: RemoveUsbPlaylistRequest,
@@ -752,9 +722,10 @@ impl BackendCommands {
     where
         F: crate::progress::ProgressFn,
     {
-        wrap(
+        wrap_failed(
             self.service
                 .remove_usb_playlist_with_progress(req, on_progress),
+            tr::usb_playlists_remove_failed,
         )
     }
 
@@ -850,20 +821,6 @@ impl BackendCommands {
         wrap(self.service.analyze_new_tracks(req))
     }
 
-    pub fn analyze_new_tracks_with_progress<F>(
-        &self,
-        req: AnalyzeNewTracksRequest,
-        on_progress: F,
-    ) -> ApiResponse<AnalyzeNewTracksData>
-    where
-        F: FnMut(&crate::service::analysis::AnalyzeTrackProgress),
-    {
-        wrap(
-            self.service
-                .analyze_new_tracks_with_progress(req, on_progress),
-        )
-    }
-
     pub fn submit_analysis(
         &self,
         req: AnalyzeNewTracksRequest,
@@ -929,13 +886,6 @@ impl BackendCommands {
         )
     }
 
-    pub fn export_to_usb(
-        &self,
-        req: ExportToUsbRequest,
-    ) -> ApiResponse<WithPlaylists<ExportToUsbData>> {
-        wrap(self.with_playlists(self.service.export_to_usb(req)))
-    }
-
     pub fn export_to_usb_with_progress<F>(
         &self,
         req: ExportToUsbRequest,
@@ -991,13 +941,6 @@ impl BackendCommands {
         req: SetPlaybackMetronomeRequest,
     ) -> ApiResponse<PlaybackMetronomeData> {
         wrap(self.service.set_playback_metronome(&self.playback, req))
-    }
-
-    pub fn run_usb_diagnostics(
-        &self,
-        req: RunUsbDiagnosticsRequest,
-    ) -> ApiResponse<WithPlaylists<RunUsbDiagnosticsData>> {
-        wrap(self.with_playlists(self.service.run_usb_diagnostics(req)))
     }
 
     pub fn run_usb_diagnostics_with_progress<F>(

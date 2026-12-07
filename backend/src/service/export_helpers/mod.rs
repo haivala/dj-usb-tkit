@@ -16,7 +16,7 @@ mod tests;
 pub use deferred_close::FileCloser;
 pub use edb_export::*;
 pub(crate) use field_table::{EdbContentFields, is_placeholder_date, read_edb_content_fields};
-pub use pdb_export::*;
+pub(crate) use pdb_export::*;
 
 // Re-export submodule items at this level for backward compatibility.
 #[cfg(test)]
@@ -237,12 +237,6 @@ pub struct WriteExportLibraryDbResult {
 pub struct WriteExportPdbResult {
     pub inserted_tracks: usize,
     pub inserted_playlists: usize,
-    pub topology_issues: Vec<String>,
-    /// Non-fatal warnings produced by the PDB writer (e.g. tracks dropped
-    /// because their encoded row exceeded a single PDB page). Surfaced into
-    /// the export job response so the UI Event Log shows them.
-    #[allow(clippy::vec_init_then_push)]
-    pub writer_warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

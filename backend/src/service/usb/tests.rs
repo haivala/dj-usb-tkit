@@ -909,14 +909,20 @@ fn selecting_a_usb_its_diagnostics_and_playlists_share_one_pdb_parse_and_edb_rea
     let first_edb = cached_edb(&service);
 
     service
-        .run_usb_diagnostics(crate::models::RunUsbDiagnosticsRequest {
-            usb_root: Some(root_text.clone()),
-        })
+        .run_usb_diagnostics_with_progress(
+            crate::models::RunUsbDiagnosticsRequest {
+                usb_root: Some(root_text.clone()),
+            },
+            |_, _, _| {},
+        )
         .expect("diagnostics");
     service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: Some(root_text.clone()),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: Some(root_text.clone()),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch playlists");
     assert!(std::sync::Arc::ptr_eq(&first, &cached(&service)));
     assert!(std::sync::Arc::ptr_eq(&first_edb, &cached_edb(&service)));
@@ -924,9 +930,12 @@ fn selecting_a_usb_its_diagnostics_and_playlists_share_one_pdb_parse_and_edb_rea
     // A write to the stick drops it: the next reader parses the new file.
     service.invalidate_usb_parse_cache();
     service
-        .run_usb_diagnostics(crate::models::RunUsbDiagnosticsRequest {
-            usb_root: Some(root_text),
-        })
+        .run_usb_diagnostics_with_progress(
+            crate::models::RunUsbDiagnosticsRequest {
+                usb_root: Some(root_text),
+            },
+            |_, _, _| {},
+        )
         .expect("diagnostics again");
     assert!(!std::sync::Arc::ptr_eq(&first, &cached(&service)));
     assert!(!std::sync::Arc::ptr_eq(&first_edb, &cached_edb(&service)));
@@ -1115,10 +1124,6 @@ fn validate_usb_root_initialized_usb_is_valid_and_registers_device() {
         })
         .expect("validate");
     assert!(result.valid);
-    assert!(result.has_vendor_root);
-    assert!(result.has_contents);
-    assert!(result.has_pdb);
-    assert!(result.has_edb);
     assert!(result.normalized_root.is_some());
 
     let devices = service.list_usb_devices().expect("list devices");
@@ -1902,9 +1907,12 @@ fn fetch_usb_playlists_returns_playlist_with_track() {
     let (_usb_dir, usb_root) = seeded_playlist_usb();
 
     let result = service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch usb playlists");
 
     assert_eq!(result.items.len(), 1);
@@ -1921,9 +1929,12 @@ fn fetch_usb_playlists_computes_total_duration_server_side() {
     let (_dir2, service) = test_service();
 
     let result = service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch usb playlists");
 
     assert_eq!(result.items.len(), 1);
@@ -1943,9 +1954,12 @@ fn fetch_usb_playlist_tracks_paginates_filters_sorts_and_hydrates_the_page() {
     let (_dir2, service) = test_service();
     let root = usb_root.to_string_lossy().to_string();
     let list = service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: Some(root.clone()),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: Some(root.clone()),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch playlists");
     let playlist_id = list.items[0].id.clone();
 
@@ -2038,9 +2052,12 @@ fn fetch_usb_playlist_tracks_is_read_only_and_finds_tracks_added_since() {
     let (_dir2, service) = test_service();
     let root = usb_root.to_string_lossy().to_string();
     let list = service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: Some(root.clone()),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: Some(root.clone()),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch playlists");
     let fetch = || {
         service
@@ -2126,9 +2143,12 @@ fn adding_a_usb_track_keeps_what_the_stick_knows_about_it() {
     let (_dir2, service) = test_service();
     let root = usb_root.to_string_lossy().to_string();
     let list = service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: Some(root.clone()),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: Some(root.clone()),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch playlists");
     let row = service
         .fetch_usb_playlist_tracks(crate::models::FetchUsbTracksRequest {
@@ -2200,9 +2220,12 @@ fn fetch_usb_playlist_tracks_takes_matched_tracks_artwork_from_the_library() {
     let (data_dir, service) = test_service();
     let root = usb_root.to_string_lossy().to_string();
     let list = service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: Some(root.clone()),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: Some(root.clone()),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch playlists");
     let fetch = || {
         service
@@ -2277,9 +2300,12 @@ fn fetch_usb_playlist_tracks_survives_concurrent_calls() {
     let (_dir2, service) = test_service();
     let root = usb_root.to_string_lossy().to_string();
     let list = service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: Some(root.clone()),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: Some(root.clone()),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch playlists");
     let playlist_id = list.items[0].id.clone();
     let mut handles = Vec::new();
@@ -2464,9 +2490,12 @@ fn usb_edb_files(usb_root: &Path, name: &str) -> Vec<String> {
 /// the USB runs (Edit order waits for it).
 fn begin_order_edit(service: &crate::service::BackendService, usb_root: &Path) {
     service
-        .run_usb_diagnostics(crate::models::RunUsbDiagnosticsRequest {
-            usb_root: root_text(usb_root),
-        })
+        .run_usb_diagnostics_with_progress(
+            crate::models::RunUsbDiagnosticsRequest {
+                usb_root: root_text(usb_root),
+            },
+            |_, _, _| {},
+        )
         .expect("USB check");
     service
         .begin_usb_order_edit(crate::models::UsbOrderEditRequest {
@@ -2512,9 +2541,12 @@ fn move_file(
 
 fn only_playlist_id(service: &crate::service::BackendService, usb_root: &Path) -> String {
     service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: root_text(usb_root),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: root_text(usb_root),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch playlists")
         .items[0]
         .id
@@ -2572,9 +2604,12 @@ fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
     let root = root_text(&usb_root);
     let names_in_order = |service: &crate::service::BackendService| {
         service
-            .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-                usb_root: root.clone(),
-            })
+            .fetch_usb_playlists_with_progress(
+                crate::models::FetchUsbPlaylistsRequest {
+                    usb_root: root.clone(),
+                },
+                |_, _, _| {},
+            )
             .expect("fetch playlists")
             .items
     };
@@ -2623,9 +2658,12 @@ fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
 
     // Players reading the PDB don't show C: Edit order waits for Repair USB.
     service
-        .run_usb_diagnostics(crate::models::RunUsbDiagnosticsRequest {
-            usb_root: root.clone(),
-        })
+        .run_usb_diagnostics_with_progress(
+            crate::models::RunUsbDiagnosticsRequest {
+                usb_root: root.clone(),
+            },
+            |_, _, _| {},
+        )
         .expect("USB check");
     let refused = service
         .begin_usb_order_edit(crate::models::UsbOrderEditRequest {
@@ -2897,9 +2935,12 @@ fn usb_order_edit_that_comes_out_different_in_the_two_databases_is_not_saved() {
 
     // The check finds it, so Edit order waits for Repair USB.
     service
-        .run_usb_diagnostics(crate::models::RunUsbDiagnosticsRequest {
-            usb_root: root_text(&usb_root),
-        })
+        .run_usb_diagnostics_with_progress(
+            crate::models::RunUsbDiagnosticsRequest {
+                usb_root: root_text(&usb_root),
+            },
+            |_, _, _| {},
+        )
         .expect("USB check");
     let refused = service
         .begin_usb_order_edit(crate::models::UsbOrderEditRequest {
@@ -3050,7 +3091,7 @@ fn failed_playlist_removal_keeps_both_databases_and_audio_for_retry() {
         playlist_name: "My Playlist".into(),
     };
     service
-        .remove_usb_playlist(request())
+        .remove_usb_playlist_with_progress(request(), |_, _, _| {})
         .expect_err("second database write fails");
     assert_eq!(usb_db_bytes(&root), before);
     for path in &audio {
@@ -3058,7 +3099,7 @@ fn failed_playlist_removal_keeps_both_databases_and_audio_for_retry() {
     }
     std::fs::remove_dir(blocker).unwrap();
     service
-        .remove_usb_playlist(request())
+        .remove_usb_playlist_with_progress(request(), |_, _, _| {})
         .expect("retry the removal");
     assert!(audio.iter().all(|path| !path.exists()));
 }
@@ -3069,19 +3110,25 @@ fn remove_usb_playlist_removes_from_pdb_and_edb() {
     let (_usb_dir, usb_root) = seeded_playlist_usb();
 
     let result = service
-        .remove_usb_playlist(crate::models::RemoveUsbPlaylistRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-            playlist_id: None,
-            playlist_name: "My Playlist".to_string(),
-        })
+        .remove_usb_playlist_with_progress(
+            crate::models::RemoveUsbPlaylistRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+                playlist_id: None,
+                playlist_name: "My Playlist".to_string(),
+            },
+            |_, _, _| {},
+        )
         .expect("remove usb playlist");
 
     assert_eq!(result.removed_from_pdb, 1);
 
     let after = service
-        .fetch_usb_playlists(crate::models::FetchUsbPlaylistsRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-        })
+        .fetch_usb_playlists_with_progress(
+            crate::models::FetchUsbPlaylistsRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .expect("fetch after remove");
     assert!(after.items.iter().all(|p| p.name != "My Playlist"));
 }
@@ -3124,11 +3171,14 @@ fn remove_usb_playlist_writes_back_edb_to_the_stick() {
     let _guard = crate::service::usb::staging::set_cache_root_for_test(Some(cache_dir));
 
     let result = service
-        .remove_usb_playlist(crate::models::RemoveUsbPlaylistRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-            playlist_id: None,
-            playlist_name: "My Playlist".to_string(),
-        })
+        .remove_usb_playlist_with_progress(
+            crate::models::RemoveUsbPlaylistRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+                playlist_id: None,
+                playlist_name: "My Playlist".to_string(),
+            },
+            |_, _, _| {},
+        )
         .expect("remove usb playlist");
     assert_eq!(result.removed_from_edb, 1);
 
@@ -3157,11 +3207,14 @@ fn remove_usb_playlist_rejects_empty_name() {
     let (_dir, service) = test_service();
     let (_usb_dir, usb_root) = test_usb_root();
     let err = service
-        .remove_usb_playlist(crate::models::RemoveUsbPlaylistRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-            playlist_id: None,
-            playlist_name: "   ".to_string(),
-        })
+        .remove_usb_playlist_with_progress(
+            crate::models::RemoveUsbPlaylistRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+                playlist_id: None,
+                playlist_name: "   ".to_string(),
+            },
+            |_, _, _| {},
+        )
         .unwrap_err();
     assert!(matches!(err, crate::error::BackendError::Internal(_)));
 }
@@ -3171,11 +3224,14 @@ fn remove_usb_playlist_not_found_returns_error() {
     let (_dir, service) = test_service();
     let (_usb_dir, usb_root) = test_usb_root();
     let err = service
-        .remove_usb_playlist(crate::models::RemoveUsbPlaylistRequest {
-            usb_root: Some(usb_root.to_string_lossy().to_string()),
-            playlist_id: None,
-            playlist_name: "Does Not Exist".to_string(),
-        })
+        .remove_usb_playlist_with_progress(
+            crate::models::RemoveUsbPlaylistRequest {
+                usb_root: Some(usb_root.to_string_lossy().to_string()),
+                playlist_id: None,
+                playlist_name: "Does Not Exist".to_string(),
+            },
+            |_, _, _| {},
+        )
         .unwrap_err();
     assert!(matches!(err, crate::error::BackendError::NotFound(_)));
 }

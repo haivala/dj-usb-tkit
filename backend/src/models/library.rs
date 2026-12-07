@@ -20,10 +20,6 @@ pub struct ScanLibraryData {
     pub indexed: usize,
     pub updated: usize,
     pub removed: usize,
-    /// Files the scan or import couldn't find. Not sent: each is logged as a warning (an
-    /// import's `scan.*.file-not-found`, the folder scan's missing-folders line).
-    #[serde(default, skip_serializing)]
-    pub not_found: Vec<String>,
     #[serde(default)]
     pub warnings: Vec<WarningEntry>,
     /// The status line: for a folder scan the folder count and the tracks
@@ -227,7 +223,7 @@ pub struct MaterializeSourceTrackData {
     pub track_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolveTrackIdentityRequest {
     #[serde(default)]

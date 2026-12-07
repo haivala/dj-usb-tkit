@@ -363,7 +363,10 @@ fn list_and_import_rekordbox_playlists_and_history() {
         .expect("import playlist");
     assert_eq!(imported.name, "Friday");
     assert_eq!(imported.added, 3);
-    assert_eq!(imported.not_found, vec!["/nowhere/missing.mp3".to_string()]);
+    assert_eq!(
+        not_found_paths(&imported.warnings),
+        vec!["/nowhere/missing.mp3".to_string()]
+    );
     let codes: Vec<_> = imported.warnings.iter().map(|w| w.code.as_str()).collect();
     for code in [
         "scan.rekordbox-db.playlist-duplicates-skipped",
@@ -846,7 +849,11 @@ fn scan_rekordbox_db_maps_wine_drive_paths_to_linux_paths() {
     );
     let result = scan_rekordbox(&backend, &master_path);
     assert_eq!(result.indexed, 1);
-    assert!(result.not_found.is_empty(), "{:?}", result.not_found);
+    assert!(
+        not_found_paths(&result.warnings).is_empty(),
+        "{:?}",
+        result.warnings
+    );
 
     let file_path: String = library_db(&data_dir)
         .query_row(
@@ -940,7 +947,7 @@ fn scan_rekordbox_db_imports_updates_keeps_missing_and_reports_resource_warnings
     // unplugged).
     assert_eq!(result.removed, 0);
     assert_eq!(
-        result.not_found,
+        not_found_paths(&result.warnings),
         vec![removed_path.to_string_lossy().to_string()]
     );
     let warning_codes: Vec<_> = result.warnings.iter().map(|w| w.code.as_str()).collect();
@@ -1282,7 +1289,7 @@ fn scan_mixxx_db_imports_tracks_cues_and_cover_and_keeps_local_cues() {
     );
     assert_eq!(result.removed, 0);
     assert_eq!(
-        result.not_found,
+        not_found_paths(&result.warnings),
         vec![missing_path.to_string_lossy().to_string()]
     );
     // The missing file is logged, so the status line's "(see event log)" finds it.
@@ -1521,7 +1528,7 @@ fn list_and_import_mixxx_playlists_crates_and_set_logs() {
     assert_eq!(imported.added, 3);
     assert_eq!(imported.indexed, 3);
     assert_eq!(
-        imported.not_found,
+        not_found_paths(&imported.warnings),
         vec![missing.to_string_lossy().to_string()]
     );
     let codes: Vec<_> = imported.warnings.iter().map(|w| w.code.as_str()).collect();
@@ -2188,4 +2195,14 @@ fn scan_mixxx_db_rejects_non_mixxx_database() {
         error.message.contains("library/track_locations"),
         "{error:?}"
     );
+}
+
+/// The track files an import logged as not found, in log order.
+fn not_found_paths(warnings: &[backend::models::WarningEntry]) -> Vec<String> {
+    warnings
+        .iter()
+        .filter(|w| w.code.ends_with(".file-not-found"))
+        .filter_map(|w| w.message.strip_prefix("track file not found, skipped: "))
+        .map(str::to_string)
+        .collect()
 }

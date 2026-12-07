@@ -25,9 +25,12 @@ fn main() {
         }
     };
 
-    let response = backend.run_usb_diagnostics(RunUsbDiagnosticsRequest {
-        usb_root: Some(usb_root),
-    });
+    let response = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb_root),
+        },
+        |_, _, _| {},
+    );
 
     if !response.ok {
         eprintln!("diagnostics failed: {:?}", response.error);

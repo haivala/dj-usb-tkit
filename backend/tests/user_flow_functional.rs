@@ -15,11 +15,11 @@ use backend::models::{
     FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest, FetchUsbTracksRequest,
     GetPlaylistExportSpaceRequest, GetPlaylistTracksRequest, GetTrackDetailRequest,
     GetUsbTrackDetailRequest, GetUsbTracksMetadataSummaryRequest, InitializeUsbRequest,
-    InspectUsbTrackRequest, MaterializeSourceTrackRequest, RemoveUsbPlaylistRequest,
-    RunUsbDiagnosticsRequest, SaveTrackAnalysisEditsRequest, SaveTrackMetadataEditsRequest,
-    SaveUsbTrackAnalysisEditsRequest, SaveUsbTrackMetadataEditsRequest, ScanLibraryRequest,
-    SelectUsbRequest, SetFrontendSettingRequest, SetUsbAudioFormatsRequest, TrackCueInput,
-    UsbMetadataEditTrack, UsbTrack,
+    InspectUsbTrackRequest, RemoveUsbPlaylistRequest, RunUsbDiagnosticsRequest,
+    SaveTrackAnalysisEditsRequest, SaveTrackMetadataEditsRequest, SaveUsbTrackAnalysisEditsRequest,
+    SaveUsbTrackMetadataEditsRequest, ScanLibraryRequest, SelectUsbRequest,
+    SetFrontendSettingRequest, SetUsbAudioFormatsRequest, TrackCueInput, UsbMetadataEditTrack,
+    UsbTrack,
 };
 use backend::pdb_reader::parse_pdb;
 use backend::service::anlz::{
@@ -227,17 +227,20 @@ fn user_like_flow_imports_sources_analyzes_and_adds_from_library_usb_and_history
     assert_eq!(scoped_analyze.analyzed, 0);
     assert_eq!(scoped_analyze.failed, 0);
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: source_playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: source_playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
     assert_eq!(export.data.expect("export data").data.exported_tracks, 3);
 
@@ -251,9 +254,12 @@ fn user_like_flow_imports_sources_analyzes_and_adds_from_library_usb_and_history
     assert_eq!(history_track_ids.len(), 2, "need two exported track ids");
     common::append_history_to_pdb(&pdb_path(&usb), 1, &history_track_ids);
 
-    let usb_playlists = backend.fetch_usb_playlists(FetchUsbPlaylistsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let usb_playlists = backend.fetch_usb_playlists_with_progress(
+        FetchUsbPlaylistsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(
         usb_playlists.ok,
         "fetch usb playlists failed: {usb_playlists:?}"
@@ -963,17 +969,20 @@ fn export_to_usb_writes_cues_into_anlz_and_edb() {
         ..Default::default()
     });
 
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
 
     // The exported .EXT under PIONEER/USBANLZ carries memory + hot per cue.
@@ -1035,9 +1044,12 @@ fn export_to_usb_writes_cues_into_anlz_and_edb() {
     // add-to-playlist path (not the bare USB import).
     let fresh_data_dir = root.path().join("data2");
     let fresh = BackendCommands::new(&fresh_data_dir).expect("fresh backend");
-    let imported = fresh.fetch_usb_playlists(FetchUsbPlaylistsRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-    });
+    let imported = fresh.fetch_usb_playlists_with_progress(
+        FetchUsbPlaylistsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+        },
+        |_, _, _| {},
+    );
     assert!(imported.ok, "fetch usb playlists failed: {imported:?}");
     let imported_playlist = imported
         .data
@@ -1165,9 +1177,12 @@ fn add_never_viewed_usb_track_materializes_row_and_imports_anlz_cues() {
     let fresh_data_dir = root.path().join("data_fresh");
     let fresh = BackendCommands::new(&fresh_data_dir).expect("fresh backend");
     let usb_track = fresh
-        .fetch_usb_playlists(FetchUsbPlaylistsRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .fetch_usb_playlists_with_progress(
+            FetchUsbPlaylistsRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("usb playlists")
         .data
@@ -1355,17 +1370,20 @@ fn export_one_track_with_cues_to(
         track_ids: vec![track_id.clone()],
         ..Default::default()
     });
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "export failed: {export:?}");
 
     (backend, data_dir, usb, track_id, playlist_id)
@@ -1396,9 +1414,12 @@ fn open_usb_edb(usb: &Path) -> rusqlite::Connection {
 
 fn first_usb_playlist_track(backend: &BackendCommands, usb: &Path) -> backend::models::UsbTrack {
     backend
-        .fetch_usb_playlists(FetchUsbPlaylistsRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .fetch_usb_playlists_with_progress(
+            FetchUsbPlaylistsRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("fetch usb playlists")
         .data
@@ -1612,9 +1633,12 @@ fn export_converts_a_track_the_stick_cant_play_and_keeps_its_timing() {
     // The stick's row is recognised as the library track by the
     // transcode's size.
     let usb_playlist = backend
-        .fetch_usb_playlists(FetchUsbPlaylistsRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .fetch_usb_playlists_with_progress(
+            FetchUsbPlaylistsRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+            },
+            |_, _, _| {},
+        )
         .data
         .expect("usb playlists")
         .data
@@ -1733,17 +1757,20 @@ fn re_export_as_a_transcode_keeps_the_tracks_old_file_on_the_stick() {
         "{}",
         convert.tooltip
     );
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb_text.clone()),
-        playlist_id: playlist_id.clone(),
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb_text.clone()),
+            playlist_id: playlist_id.clone(),
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "re-export failed: {export:?}");
     // The export made the MP3: it goes as that transcode now.
     let track = export_file();
@@ -2213,17 +2240,20 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
     assert_eq!(library_date(), user_date);
 
     // A re-export keeps the genre and release date in both databases.
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "re-export failed: {export:?}");
     let parsed = parse_pdb(&pdb_path(&usb)).expect("parse pdb");
     let pdb_row = parsed
@@ -2856,17 +2886,20 @@ fn usb_memory_cue_edits_reach_the_stick_the_library_and_a_re_export() {
     backend.initialize_usb(InitializeUsbRequest {
         usb_root: usb2.to_string_lossy().to_string(),
     });
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb2.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb2.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "re-export failed: {export:?}");
     assert_eq!(
         lone_memory_points(&fs::read(only_exported_ext(&usb2)).unwrap()),
@@ -3314,17 +3347,20 @@ fn re_export_reconciles_on_usb_bundle_to_edited_local_master() {
     );
 
     let re_export = |backend: &BackendCommands| {
-        let out = backend.export_to_usb(ExportToUsbRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-            playlist_id: playlist_id.clone(),
-            options: Some(ExportToUsbOptions {
-                include_artwork: false,
-                include_analysis: true,
-                prune_stale: false,
-                ..Default::default()
-            }),
-            sort: None,
-        });
+        let out = backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+                playlist_id: playlist_id.clone(),
+                options: Some(ExportToUsbOptions {
+                    include_artwork: false,
+                    include_analysis: true,
+                    prune_stale: false,
+                    ..Default::default()
+                }),
+                sort: None,
+            },
+            |_, _, _| {},
+        );
         assert!(out.ok, "re-export failed: {out:?}");
     };
 
@@ -3524,7 +3560,7 @@ fn startup_hydration_reopen_keeps_waveform_bpm_key_and_length_without_reanalysis
 }
 
 #[test]
-fn browse_only_track_can_be_materialized_and_added_without_scan_or_analysis() {
+fn browse_only_track_is_indexed_when_added_without_scan_or_analysis() {
     let root = tempdir().expect("temp root");
     let data_dir = root.path().join("data");
     let source = root.path().join("source");
@@ -3546,7 +3582,7 @@ fn browse_only_track_can_be_materialized_and_added_without_scan_or_analysis() {
         &mp3,
     )
     .expect("copy fixture track");
-    backend.forget_source_folder_listings();
+    library_sources::refresh_after_outside_change(&backend);
     let browsed = backend
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
@@ -3565,22 +3601,7 @@ fn browse_only_track_can_be_materialized_and_added_without_scan_or_analysis() {
         "browse-only row should use file path before materialization"
     );
 
-    let materialized = backend
-        .materialize_source_track(MaterializeSourceTrackRequest {
-            file_path: browsed_track.file_path.clone(),
-            title: browsed_track.title.clone(),
-            artist: browsed_track.artist.clone(),
-            album: browsed_track.album.clone(),
-            track_number: browsed_track.track_number,
-            key: browsed_track.key.clone(),
-            file_size_bytes: browsed_track.file_size_bytes,
-            format_ext: browsed_track.format_ext.clone(),
-            sample_rate_hz: browsed_track.sample_rate_hz,
-            bit_depth: browsed_track.bit_depth,
-            bitrate_kbps: browsed_track.bitrate_kbps,
-        })
-        .data
-        .expect("materialize data");
+    let browsed_id = browsed_track.id.clone();
 
     let created = backend.create_playlist(CreatePlaylistRequest {
         name: "Browse Only".to_string(),
@@ -3597,7 +3618,8 @@ fn browse_only_track_can_be_materialized_and_added_without_scan_or_analysis() {
     );
     let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
         playlist_id: playlist_id.clone(),
-        track_ids: vec![materialized.track_id.clone()],
+        // Its path id: adding it indexes it, as the app does.
+        track_ids: vec![browsed_id.clone()],
         ..Default::default()
     });
     assert!(added.ok, "add failed: {added:?}");
@@ -3612,7 +3634,10 @@ fn browse_only_track_can_be_materialized_and_added_without_scan_or_analysis() {
         .expect("playlist tracks")
         .items;
     assert_eq!(playlist_tracks.len(), 1, "expected added browse-only track");
-    assert_eq!(playlist_tracks[0].id, materialized.track_id);
+    assert_ne!(
+        playlist_tracks[0].id, browsed_id,
+        "the added track is indexed under its own id"
+    );
     assert_eq!(
         playlist_tracks[0].file_path,
         mp3.to_string_lossy().to_string()
@@ -3852,9 +3877,12 @@ fn assert_one_database_stick_reads_and_edits(keep: OnlyDb) {
 
     // The check names the missing database instead of failing.
     let checked = backend
-        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
-            usb_root: Some(usb_root.clone()),
-        })
+        .run_usb_diagnostics_with_progress(
+            RunUsbDiagnosticsRequest {
+                usb_root: Some(usb_root.clone()),
+            },
+            |_, _, _| {},
+        )
         .data
         .unwrap_or_else(|| panic!("{keep:?}: USB check failed"))
         .data;
@@ -3884,26 +3912,32 @@ fn assert_export_onto_one_database_stick_writes_both(keep: OnlyDb) {
     let root = tempdir().expect("temp root");
     let (backend, _data_dir, usb, _track_id, playlist_id) = one_database_stick(root.path(), keep);
     let usb_root = usb.to_string_lossy().to_string();
-    let export = backend.export_to_usb(ExportToUsbRequest {
-        usb_root: Some(usb_root.clone()),
-        playlist_id,
-        options: Some(ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb_root.clone()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export.ok, "{keep:?}: export failed: {export:?}");
     assert!(
         pdb_path(&usb).is_file() && common::edb_path(&usb).is_file(),
         "{keep:?}: both databases after the export"
     );
     let parity = backend
-        .run_usb_diagnostics(RunUsbDiagnosticsRequest {
-            usb_root: Some(usb_root),
-        })
+        .run_usb_diagnostics_with_progress(
+            RunUsbDiagnosticsRequest {
+                usb_root: Some(usb_root),
+            },
+            |_, _, _| {},
+        )
         .data
         .unwrap_or_else(|| panic!("{keep:?}: USB check"))
         .data;
@@ -4055,11 +4089,14 @@ fn removing_a_playlist_keeps_a_track_only_the_edb_history_holds() {
     let media = track.usb_media_path.clone().expect("media path");
     let ext = only_exported_ext(&usb);
 
-    let removed = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: None,
-        playlist_name: "USB Cue Edit".to_string(),
-    });
+    let removed = backend.remove_usb_playlist_with_progress(
+        RemoveUsbPlaylistRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: None,
+            playlist_name: "USB Cue Edit".to_string(),
+        },
+        |_, _, _| {},
+    );
     assert!(removed.ok, "removal failed: {removed:?}");
     let data = removed.data.expect("data");
     assert_eq!((data.tracks_removed, data.tracks_kept_shared), (0, 1));
@@ -4095,11 +4132,14 @@ fn removing_a_playlist_from_an_edb_only_stick_removes_its_own_tracks() {
             .trim_start_matches('/'),
     );
     let remove = |name: &str| {
-        backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-            playlist_id: None,
-            playlist_name: name.to_string(),
-        })
+        backend.remove_usb_playlist_with_progress(
+            RemoveUsbPlaylistRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+                playlist_id: None,
+                playlist_name: name.to_string(),
+            },
+            |_, _, _| {},
+        )
     };
     let content_rows = || {
         open_usb_edb(&usb)
@@ -4125,11 +4165,14 @@ fn removing_a_playlist_from_an_edb_only_stick_removes_its_own_tracks() {
         .execute_batch("DELETE FROM history_content; DELETE FROM history;")
         .expect("drop the history");
     let ext = only_exported_ext(&usb);
-    let removed = backend.remove_usb_playlist(RemoveUsbPlaylistRequest {
-        usb_root: Some(usb.to_string_lossy().to_string()),
-        playlist_id: None,
-        playlist_name: "USB Cue Edit".to_string(),
-    });
+    let removed = backend.remove_usb_playlist_with_progress(
+        RemoveUsbPlaylistRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: None,
+            playlist_name: "USB Cue Edit".to_string(),
+        },
+        |_, _, _| {},
+    );
     assert!(removed.ok, "removal failed: {removed:?}");
     assert_eq!(removed.data.expect("data").tracks_removed, 1);
     let audio = usb.join(

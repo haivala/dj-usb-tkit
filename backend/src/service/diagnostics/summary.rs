@@ -426,7 +426,6 @@ pub(super) struct UsbCheckParts {
     pub(super) playlist_details: Vec<UsbParityPlaylistDetail>,
     pub(super) cdj_counter_snapshot: Option<PlayerCounterSnapshot>,
     pub(super) cdj_counter_section: Option<DiagSection>,
-    pub(super) engine_library_section: Option<DiagSection>,
     pub(super) warnings: Vec<WarningEntry>,
 }
 
@@ -460,7 +459,6 @@ pub(super) fn usb_check_data(
         playlist_details: parts.playlist_details,
         cdj_counter_snapshot: parts.cdj_counter_snapshot,
         cdj_counter_section: parts.cdj_counter_section,
-        engine_library_section: parts.engine_library_section,
         found_fixes: Vec::new(),
         unsupported_items: Vec::new(),
         detected_issues: Vec::new(),

@@ -43,7 +43,8 @@
 - **Improvement:** With the Event Log open, its header button takes you back to the page you opened the log from.
 - **Improvement:** Settings is easier to scan: each section is its own card, language and key notation come first under General, the colour settings are part of Theme, the controls line up in one column, and corners, key notation and the BPM and key engines are buttons like the theme instead of dropdowns. Dropdowns everywhere look like the buttons next to them.
 - **Fix:** When saving a USB track's cues or beat grid fails, the message starts with "Could not save cues:" as it does for a library track, instead of showing only the bare error.
-- **Chore:** Code cleanup before 1.0.0: functions, texts and exports nothing used are removed, and tests go through the same USB save, check, repair, history and playlist-order calls the app makes.
+- **Fix:** When removing a USB playlist fails, the message starts with "Remove USB playlist failed:" instead of showing only the bare error.
+- **Chore:** Code cleanup before 1.0.0: functions, texts, exports and developer switches (an export dry run, two debug environment variables) nothing used are removed, and tests go through the same export, USB save, check, repair, history, playlist-removal and playlist-order calls the app makes.
 
 ## 0.7.7
 

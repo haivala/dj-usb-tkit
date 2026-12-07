@@ -247,33 +247,39 @@ fn strict_shape_compare_detects_match_and_mismatch_on_generated_usb_roots() {
     );
     assert!(added.ok, "add tracks failed: {added:?}");
 
-    let export_expected = backend.export_to_usb(backend::models::ExportToUsbRequest {
-        usb_root: Some(expected_root.to_string_lossy().to_string()),
-        playlist_id: playlist_id.clone(),
-        options: Some(backend::models::ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_expected = backend.export_to_usb_with_progress(
+        backend::models::ExportToUsbRequest {
+            usb_root: Some(expected_root.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: Some(backend::models::ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(
         export_expected.ok,
         "export expected failed: {export_expected:?}"
     );
 
-    let export_actual = backend.export_to_usb(backend::models::ExportToUsbRequest {
-        usb_root: Some(actual_root.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(backend::models::ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let export_actual = backend.export_to_usb_with_progress(
+        backend::models::ExportToUsbRequest {
+            usb_root: Some(actual_root.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(backend::models::ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(export_actual.ok, "export actual failed: {export_actual:?}");
 
     let matching_diff = compare_usb_shape(&expected_root, &actual_root);
@@ -512,17 +518,20 @@ fn export_preserves_full_20_table_family() {
     assert!(added.ok, "add tracks failed: {added:?}");
 
     // Export
-    let exported = backend.export_to_usb(backend::models::ExportToUsbRequest {
-        usb_root: Some(usb_root.to_string_lossy().to_string()),
-        playlist_id,
-        options: Some(backend::models::ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: true,
-            prune_stale: false,
-            ..Default::default()
-        }),
-        sort: None,
-    });
+    let exported = backend.export_to_usb_with_progress(
+        backend::models::ExportToUsbRequest {
+            usb_root: Some(usb_root.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(backend::models::ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
     assert!(exported.ok, "export failed: {exported:?}");
 
     // Verify PDB shape after export

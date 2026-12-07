@@ -36,6 +36,8 @@ mod playback;
 mod playlist_tree;
 mod playlists;
 mod rekordbox_resources;
+#[cfg(test)]
+mod anomaly_stick_tests;
 mod settings;
 mod shared_builds;
 mod source_roots;

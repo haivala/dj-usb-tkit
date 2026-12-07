@@ -99,13 +99,6 @@ impl BackendService {
         })
     }
 
-    pub fn fetch_usb_playlists(
-        &self,
-        req: FetchUsbPlaylistsRequest,
-    ) -> BackendResult<FetchUsbPlaylistsData> {
-        self.fetch_usb_playlists_with_progress(req, |_, _, _| {})
-    }
-
     pub fn fetch_usb_playlists_with_progress<F>(
         &self,
         req: FetchUsbPlaylistsRequest,
@@ -412,13 +405,6 @@ impl BackendService {
             *guard = Some((cache_key, Arc::clone(&resolved)));
         }
         self.finish_usb_playlists(&usb_root, &resolved)
-    }
-
-    pub fn remove_usb_playlist(
-        &self,
-        req: RemoveUsbPlaylistRequest,
-    ) -> BackendResult<RemoveUsbPlaylistData> {
-        self.remove_usb_playlist_with_progress(req, |_, _, _| {})
     }
 
     pub fn remove_usb_playlist_with_progress<F>(

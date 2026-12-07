@@ -164,12 +164,9 @@ pub struct RunUsbDiagnosticsData {
     /// The player-counter snapshot rendered as a `DiagSection`.
     #[serde(default, skip_serializing)]
     pub cdj_counter_section: Option<DiagSection>,
-    /// The Engine DJ library by the stick's setting (`engine_library_section`).
-    #[serde(default, skip_serializing)]
-    pub engine_library_section: Option<DiagSection>,
     /// After Check files (or a repair's check): every fix Repair USB would
-    /// run, and what it can't fix. Backend-only (CLI tool, tests); the UI
-    /// gets them as the summary's lines and a Technical details section.
+    /// run, and what it can't fix. Not sent: the repair runs from them, and
+    /// the UI gets them as the summary's lines and a Technical details section.
     #[serde(default, skip_serializing)]
     pub found_fixes: Vec<RepairFixProposal>,
     #[serde(default, skip_serializing)]
@@ -436,7 +433,8 @@ pub struct RepairUsbDiagnosticsData {
     /// audio playlist's name; send the request again with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_needed: Option<RepairNameNeeded>,
-    // Backend only (CLI tools, tests): the UI gets `diagnostics`.
+    // Not sent: the UI gets `diagnostics`. The repair CLI prints the issues
+    // and the fixes applied, skipped and failed; tests read the rest.
     #[serde(default, skip_serializing)]
     pub detected_issues: Vec<String>,
     #[serde(default, skip_serializing)]

@@ -234,7 +234,7 @@ fn the_library_counts_the_copies_it_leaves_out() {
         b"identical audio bytes",
     )
     .expect("write another copy");
-    lib.svc.forget_source_folder_listings();
+    library_sources::refresh_after_outside_change(&lib.svc);
     let text = copies_text(&["A", "B"]).expect("copies text");
     assert!(text.starts_with("2 copies ("), "{text}");
     assert_eq!(lib.svc.log_library_copies().expect("log copies"), 2);

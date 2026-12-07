@@ -1503,10 +1503,6 @@ fn detect_bpm_key_with_essentia_js(
         "detectKey": request.detect_key
     });
 
-    let debug = std::env::var("DJTKIT_ESSENTIA_DEBUG")
-        .ok()
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
     let output = match essentia_worker_pool().invoke(&config, &args) {
         Ok(output) => output,
         Err(err) => {
@@ -1519,12 +1515,6 @@ fn detect_bpm_key_with_essentia_js(
         }
     };
     let _ = std::fs::remove_file(&tmp_path);
-    if debug {
-        crate::logging::debug(
-            "essentia-js",
-            format!("stdout={}", String::from_utf8_lossy(&output)),
-        );
-    }
     let parsed: EssentiaResult = match serde_json::from_slice(&output) {
         Ok(parsed) => parsed,
         Err(err) => {
@@ -1539,15 +1529,6 @@ fn detect_bpm_key_with_essentia_js(
             return Err(BackendError::Internal(format!("{message} | {details}")));
         }
     };
-    if debug {
-        crate::logging::debug(
-            "essentia-js",
-            format!(
-                "parsed ok={} bpm={:?} key={:?}",
-                parsed.ok, parsed.bpm, parsed.key
-            ),
-        );
-    }
     if !parsed.ok {
         let stdout_text = String::from_utf8_lossy(&output).trim().to_string();
         let message = "BPM/key analysis runtime reported failure".to_string();

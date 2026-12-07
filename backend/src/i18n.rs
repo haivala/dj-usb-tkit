@@ -301,7 +301,8 @@ pub fn languages() -> Vec<&'static str> {
 }
 
 /// The process's current language code.
-pub fn current_language() -> &'static str {
+#[cfg(test)]
+fn current_language() -> &'static str {
     current().language
 }
 

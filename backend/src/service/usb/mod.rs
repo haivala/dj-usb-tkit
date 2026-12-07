@@ -28,7 +28,7 @@ pub mod vendor_compat;
 use self::root::{
     canonicalize_or_self, has_write_access, normalize_usb_root_path, resolve_usb_root,
 };
-use self::staging::{UsbDatabases, UsbDatabasesExt};
+use self::staging::UsbDatabases;
 use self::vendor_compat::USB_CONTENTS_DIR;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -169,10 +169,6 @@ impl BackendService {
                 valid: false,
                 has_write_access: false,
                 normalized_root: None,
-                has_vendor_root: false,
-                has_contents: false,
-                has_pdb: false,
-                has_edb: false,
                 can_initialize: false,
                 status_text: String::new(),
                 init_hint_text: String::new(),
@@ -199,10 +195,6 @@ impl BackendService {
                 valid: false,
                 has_write_access: false,
                 normalized_root: None,
-                has_vendor_root: false,
-                has_contents: false,
-                has_pdb: false,
-                has_edb: false,
                 can_initialize: false,
                 status_text: String::new(),
                 init_hint_text: String::new(),
@@ -247,9 +239,7 @@ impl BackendService {
         // `usb::staging::stage_file_with_root`'s verified-this-connect fast
         // path. A database the USB lacks is dropped from staging. Best-effort:
         // a staging hiccup shouldn't fail validation.
-        let databases = UsbDatabases::on_connect(&normalized);
-        let has_pdb = databases.pdb().is_some();
-        let has_edb = databases.edb().is_some();
+        UsbDatabases::on_connect(&normalized);
 
         let has_write_access = has_write_access(&normalized);
         if !has_write_access {
@@ -265,10 +255,6 @@ impl BackendService {
             valid: has_vendor_root && has_contents,
             has_write_access,
             normalized_root: Some(normalized.to_string_lossy().to_string()),
-            has_vendor_root,
-            has_contents,
-            has_pdb,
-            has_edb,
             can_initialize: false,
             status_text: String::new(),
             init_hint_text: String::new(),
@@ -332,10 +318,6 @@ impl BackendService {
                 valid: false,
                 normalized_root: None,
                 has_write_access: false,
-                has_vendor_root: false,
-                has_contents: false,
-                has_pdb: false,
-                has_edb: false,
                 can_initialize: false,
                 status_text: tr::usb_root_cleared().render(),
                 init_hint_text: String::new(),
