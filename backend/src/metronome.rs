@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use rodio::Source;
 use rodio::source::SeekError;
+use rodio::{ChannelCount, SampleRate, Source};
 
 /// How long one click rings out.
 const CLICK_MS: f64 = 30.0;
@@ -159,7 +159,7 @@ pub struct MetronomeSource<S> {
     click: f64,
 }
 
-impl<S: Source<Item = i16>> MetronomeSource<S> {
+impl<S: Source> MetronomeSource<S> {
     pub fn new(inner: S, settings: Arc<MetronomeSettings>, start_ms: u64) -> Self {
         Self {
             inner,
@@ -173,20 +173,18 @@ impl<S: Source<Item = i16>> MetronomeSource<S> {
     }
 }
 
-impl<S: Source<Item = i16>> Iterator for MetronomeSource<S> {
-    type Item = i16;
+impl<S: Source> Iterator for MetronomeSource<S> {
+    type Item = f32;
 
-    fn next(&mut self) -> Option<i16> {
+    fn next(&mut self) -> Option<f32> {
         let sample = self.inner.next()?;
         if self.sample_in_frame == 0 {
-            self.channels = self.inner.channels().max(1);
-            let rate = f64::from(self.inner.sample_rate().max(1));
+            self.channels = self.inner.channels().get();
+            let rate = f64::from(self.inner.sample_rate().get());
             (self.music_gain, self.click) = match self.settings.active() {
                 Some(a) => (
                     a.music_gain,
-                    a.click_gain
-                        * click_at(a.first_beat_ms, a.beat_interval_ms, self.position_ms)
-                        * f64::from(i16::MAX),
+                    a.click_gain * click_at(a.first_beat_ms, a.beat_interval_ms, self.position_ms),
                 ),
                 None => (1.0, 0.0),
             };
@@ -200,24 +198,20 @@ impl<S: Source<Item = i16>> Iterator for MetronomeSource<S> {
             return Some(sample);
         }
         let mixed = f64::from(sample) * self.music_gain + self.click;
-        Some(
-            mixed
-                .round()
-                .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16,
-        )
+        Some(mixed.clamp(-1.0, 1.0) as f32)
     }
 }
 
-impl<S: Source<Item = i16>> Source for MetronomeSource<S> {
-    fn current_frame_len(&self) -> Option<usize> {
-        self.inner.current_frame_len()
+impl<S: Source> Source for MetronomeSource<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
     }
 
-    fn channels(&self) -> u16 {
+    fn channels(&self) -> ChannelCount {
         self.inner.channels()
     }
 
-    fn sample_rate(&self) -> u32 {
+    fn sample_rate(&self) -> SampleRate {
         self.inner.sample_rate()
     }
 
@@ -236,16 +230,30 @@ impl<S: Source<Item = i16>> Source for MetronomeSource<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rodio::math::nz;
     use rodio::source::Zero;
 
-    const RATE: u32 = 48_000;
+    const SAMPLE_RATE: SampleRate = nz!(48_000);
+    const RATE: u32 = SAMPLE_RATE.get();
+
+    /// The tests read levels on a 16-bit scale: a sample as an i16 level.
+    fn level(sample: f32) -> i16 {
+        (f64::from(sample) * f64::from(i16::MAX)).round() as i16
+    }
+
+    /// Up to `count` samples of `source`, as 16-bit levels.
+    fn levels(source: impl Iterator<Item = f32>, count: usize) -> Vec<i16> {
+        source.take(count).map(level).collect()
+    }
+
+    fn silence(channels: ChannelCount) -> Zero {
+        Zero::new(channels, SAMPLE_RATE)
+    }
 
     /// Mono silence through the metronome: the samples are the clicks alone.
     fn clicks(settings: &Arc<MetronomeSettings>, start_ms: u64, seconds: f64) -> Vec<i16> {
-        let silence = Zero::<i16>::new(1, RATE);
-        MetronomeSource::new(silence, settings.clone(), start_ms)
-            .take((seconds * f64::from(RATE)) as usize)
-            .collect()
+        let source = MetronomeSource::new(silence(nz!(1)), settings.clone(), start_ms);
+        levels(source, (seconds * f64::from(RATE)) as usize)
     }
 
     /// Peak level in the window [from_ms, to_ms) of a buffer that starts at `start_ms`.
@@ -314,33 +322,38 @@ mod tests {
         assert_eq!(peak(&samples, 10_250.0, 10_250.0, 10_490.0), 0);
         assert!(peak(&samples, 10_250.0, 10_500.0, 10_510.0) > 3000);
 
-        let mut source = MetronomeSource::new(Zero::<i16>::new(1, RATE), settings, 0);
+        let mut source = MetronomeSource::new(silence(nz!(1)), settings, 0);
         source
             .try_seek(Duration::from_millis(30_100))
             .expect("zero source seeks");
         // 30.1 s is 100 ms past a beat: silent until the 30.5 s beat.
-        let after_seek: Vec<i16> = source.by_ref().take((RATE as usize) * 3 / 10).collect();
+        let after_seek = levels(source.by_ref(), (RATE as usize) * 3 / 10);
         assert!(after_seek.iter().all(|s| *s == 0));
         // 30.4–30.55 s: takes in the 30.5 s beat.
-        let next: Vec<i16> = source.take((RATE as usize) * 15 / 100).collect();
+        let next = levels(source, (RATE as usize) * 15 / 100);
         assert!(next.iter().any(|s| s.saturating_abs() > 3000));
     }
 
     #[test]
     fn toggles_live_while_playing() {
         let settings = Arc::new(MetronomeSettings::default());
-        let mut source = MetronomeSource::new(Zero::<i16>::new(1, RATE), settings.clone(), 0);
-        let first: Vec<i16> = source.by_ref().take(RATE as usize).collect();
+        let mut source = MetronomeSource::new(silence(nz!(1)), settings.clone(), 0);
+        let first = levels(source.by_ref(), RATE as usize);
         assert!(first.iter().all(|s| *s == 0));
         settings.set(true, 0.0, 120.0, DEFAULT_MIX);
-        let second: Vec<i16> = source.take(RATE as usize).collect();
+        let second = levels(source, RATE as usize);
         assert!(second.iter().any(|s| s.saturating_abs() > 3000));
     }
 
     /// One second of a constant mono level through the metronome.
-    fn over_level(settings: &Arc<MetronomeSettings>, level: i16) -> Vec<i16> {
-        let music = rodio::buffer::SamplesBuffer::new(1, RATE, vec![level; RATE as usize]);
-        MetronomeSource::new(music, settings.clone(), 0).collect()
+    fn over_level(settings: &Arc<MetronomeSettings>, music_level: i16) -> Vec<i16> {
+        let sample = (f64::from(music_level) / f64::from(i16::MAX)) as f32;
+        let music =
+            rodio::buffer::SamplesBuffer::new(nz!(1), SAMPLE_RATE, vec![sample; RATE as usize]);
+        levels(
+            MetronomeSource::new(music, settings.clone(), 0),
+            RATE as usize,
+        )
     }
 
     #[test]
@@ -410,9 +423,7 @@ mod tests {
     fn same_click_on_every_channel_of_a_frame() {
         let settings = Arc::new(MetronomeSettings::default());
         settings.set(true, 0.0, 120.0, DEFAULT_MIX);
-        let stereo: Vec<i16> = MetronomeSource::new(Zero::<i16>::new(2, RATE), settings, 0)
-            .take(2 * 480)
-            .collect();
+        let stereo = levels(MetronomeSource::new(silence(nz!(2)), settings, 0), 2 * 480);
         for frame in stereo.chunks(2) {
             assert_eq!(frame[0], frame[1]);
         }

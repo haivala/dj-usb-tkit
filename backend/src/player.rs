@@ -4,7 +4,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rodio::{OutputStream, Sink, Source};
+use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -176,9 +176,8 @@ struct PendingPlay {
 
 #[derive(Default)]
 struct WorkerState {
-    stream: Option<OutputStream>,
-    stream_handle: Option<rodio::OutputStreamHandle>,
-    sink: Option<Sink>,
+    stream: Option<MixerDeviceSink>,
+    sink: Option<Player>,
     path: Option<PathBuf>,
     started_at: Option<Instant>,
     start_offset_ms: u64,
@@ -345,11 +344,10 @@ fn begin_play_in_worker(
         }
     }
 
-    if state.stream.is_none() || state.stream_handle.is_none() {
+    if state.stream.is_none() {
         match open_output_stream() {
-            Ok((stream, stream_handle)) => {
+            Ok(stream) => {
                 state.stream = Some(stream);
-                state.stream_handle = Some(stream_handle);
             }
             Err(err) => {
                 let _ = reply_tx.send(Err(err));
@@ -413,21 +411,13 @@ fn finish_play_in_worker(
         }
     };
 
-    let Some(stream_handle) = state.stream_handle.as_ref() else {
+    let Some(stream) = state.stream.as_ref() else {
         let _ = pending.reply_tx.send(Err(BackendError::Internal(
             "audio output handle unavailable after initialization".to_string(),
         )));
         return;
     };
-    let sink = match Sink::try_new(stream_handle) {
-        Ok(sink) => sink,
-        Err(err) => {
-            let _ = pending.reply_tx.send(Err(BackendError::Internal(format!(
-                "failed to create audio sink: {err}"
-            ))));
-            return;
-        }
-    };
+    let sink = Player::connect_new(stream.mixer());
 
     let duration_ms = decoder
         .total_duration()
@@ -454,7 +444,7 @@ fn finish_play_in_worker(
 
 fn load_playback_state(
     state: &mut WorkerState,
-    sink: Sink,
+    sink: Player,
     normalized_path: PathBuf,
     offset_ms: u64,
     duration_ms: Option<u64>,
@@ -486,14 +476,17 @@ fn compute_target_offset_ms(
     offset_ms
 }
 
-fn open_output_stream() -> BackendResult<(OutputStream, rodio::OutputStreamHandle)> {
+fn open_output_stream() -> BackendResult<MixerDeviceSink> {
     let _alsa_error_silencer = AlsaErrorSilencer::new();
     let _stderr_probe_silencer = StderrProbeSilencer::new();
-    OutputStream::try_default().map_err(|err| {
+    let mut stream = DeviceSinkBuilder::open_default_sink().map_err(|err| {
         BackendError::Internal(format!(
             "audio output unavailable via system default device: {err}"
         ))
-    })
+    })?;
+    // rodio otherwise prints a "Dropping DeviceSink" notice to stderr when the stream goes.
+    stream.log_on_drop(false);
+    Ok(stream)
 }
 
 #[cfg(any(
@@ -661,7 +654,7 @@ fn stop_in_worker(state: &mut WorkerState) {
 
 /// Pausing folds the elapsed wall-clock time into `start_offset_ms` and clears
 /// `started_at`, so the reported position freezes; the sink's own paused flag
-/// (`Sink::is_paused`) is the single record of "paused". A no-op unless a track
+/// (`Player::is_paused`) is the single record of "paused". A no-op unless a track
 /// is loaded and actually playing.
 fn pause_in_worker(state: &mut WorkerState) {
     let Some(sink) = state.sink.as_ref() else {
@@ -701,7 +694,7 @@ fn position_ms(state: &WorkerState) -> u64 {
 
 fn snapshot(state: &mut WorkerState) -> PlaybackStatusData {
     let loaded = state.sink.as_ref().is_some_and(|sink| !sink.empty());
-    let paused = loaded && state.sink.as_ref().is_some_and(Sink::is_paused);
+    let paused = loaded && state.sink.as_ref().is_some_and(Player::is_paused);
     let playing = loaded && !paused;
     if !playing {
         state.started_at = None;
@@ -748,6 +741,7 @@ fn normalize_and_validate_path(path: &str) -> BackendResult<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rodio::math::nz;
 
     fn flac_fixture_path() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -798,7 +792,7 @@ mod tests {
 
     #[test]
     fn natural_stop_detected_when_sink_has_no_queued_audio() {
-        let (sink, _unused_output) = Sink::new_idle();
+        let (sink, _unused_output) = Player::new();
         // sink.empty() == true immediately — nothing was ever appended.
         let mut state = WorkerState {
             sink: Some(sink),
@@ -823,9 +817,9 @@ mod tests {
 
     #[test]
     fn natural_stop_not_detected_while_sink_still_has_queued_audio() {
-        let (sink, _unused_output) = Sink::new_idle();
+        let (sink, _unused_output) = Player::new();
         // Bumps len() > 0; the infinite Zero source is never polled/drained in this test.
-        sink.append(rodio::source::Zero::<f32>::new(1, 44_100));
+        sink.append(rodio::source::Zero::new(nz!(1), nz!(44_100)));
         let mut state = WorkerState {
             sink: Some(sink),
             ..Default::default()
@@ -916,10 +910,10 @@ mod tests {
 
     #[test]
     fn snapshot_clamps_position_to_duration_and_reports_playing() {
-        let (sink, _unused_output) = Sink::new_idle();
+        let (sink, _unused_output) = Player::new();
         // Bumps len() > 0 so `snapshot` sees the sink as playing without actually
         // decoding audio.
-        sink.append(rodio::source::Zero::<f32>::new(1, 44_100));
+        sink.append(rodio::source::Zero::new(nz!(1), nz!(44_100)));
         let mut state = WorkerState {
             sink: Some(sink),
             path: Some(PathBuf::from("fake/track.mp3")),
@@ -942,8 +936,8 @@ mod tests {
     /// A sink with audio queued (never drained in tests) and a known clock:
     /// "playing" for 1 s from a 2 s offset of a 10 s track.
     fn loaded_state_playing_at_3s() -> WorkerState {
-        let (sink, _unused_output) = Sink::new_idle();
-        sink.append(rodio::source::Zero::<f32>::new(1, 44_100));
+        let (sink, _unused_output) = Player::new();
+        sink.append(rodio::source::Zero::new(nz!(1), nz!(44_100)));
         WorkerState {
             sink: Some(sink),
             path: Some(PathBuf::from("fake/track.mp3")),

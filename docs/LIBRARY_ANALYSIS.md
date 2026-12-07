@@ -36,9 +36,8 @@ analysis keeps (step 1).
    and no key wanted, nothing is detected: the audio is only decoded and the
    first beat placed.
 2. **Decode, once.** `decode_audio_with_waveform` reads the file one time,
-   mixed down to mono (rodio first, Symphonia when rodio can't read it). A
-   file with no decodable audio fails here; it's never drawn from its raw
-   bytes. The track's length comes from its metadata.
+   mixed down to mono with Symphonia. A file with no decodable audio fails
+   here; it's never drawn from its raw bytes. The track's length comes from its metadata.
 3. **Waveform, from all of the audio.** While decoding, `WaveformAccumulator`
    splits every sample into three bands with 2nd-order Butterworth filters
    (low under 350 Hz, high over 1000 Hz, mid what's left) and fills one bin

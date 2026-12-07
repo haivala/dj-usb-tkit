@@ -26,7 +26,6 @@ use image::imageops::FilterType;
 use lofty::file::TaggedFileExt;
 use lofty::picture::PictureType;
 use lofty::probe::read_from_path;
-use rodio::{Decoder, Source};
 use rusqlite::params;
 use std::collections::HashSet;
 use std::fs::File;
@@ -1694,8 +1693,7 @@ pub(crate) fn decode_audio_mono_samples(
 }
 
 /// Decodes `path` to mono, handing each piece to `on_chunk` with the sample
-/// rate, until the audio ends or `on_chunk` returns false. Rodio first, then
-/// Symphonia when rodio can't read the file. Returns the sample rate.
+/// rate, until the audio ends or `on_chunk` returns false. Returns the sample rate.
 pub(crate) fn decode_audio_mono_chunks(
     path: &Path,
     on_chunk: &mut dyn FnMut(&[f32], u32) -> bool,
@@ -1707,82 +1705,11 @@ pub(crate) fn decode_audio_mono_chunks(
 /// to `meter` before the mix to mono.
 pub(crate) fn decode_audio_mono_chunks_metered(
     path: &Path,
-    mut meter: Option<&mut LoudnessMeter>,
+    meter: Option<&mut LoudnessMeter>,
     on_chunk: &mut dyn FnMut(&[f32], u32) -> bool,
 ) -> BackendResult<u32> {
-    let primary_err = match decode_audio_mono_chunks_rodio(path, meter.as_deref_mut(), on_chunk) {
-        Ok(rate) => return Ok(rate),
-        Err(err) => err,
-    };
-    // rodio gave up: the measurement starts over with Symphonia's decode.
-    if let Some(meter) = meter.as_deref_mut() {
-        *meter = LoudnessMeter::default();
-    }
-
-    match decode_audio_mono_chunks_symphonia(path, meter, on_chunk) {
-        Ok(rate) => Ok(rate),
-        Err(fallback_err) => Err(BackendError::Internal(format!(
-            "decoder error (rodio: {primary_err}; symphonia: {fallback_err})"
-        ))),
-    }
-}
-
-/// Frames handed to `on_chunk` at a time by the rodio decoder.
-const DECODE_CHUNK_FRAMES: usize = 16_384;
-
-fn decode_audio_mono_chunks_rodio(
-    path: &Path,
-    mut meter: Option<&mut LoudnessMeter>,
-    on_chunk: &mut dyn FnMut(&[f32], u32) -> bool,
-) -> Result<u32, String> {
-    let file = File::open(path).map_err(|err| err.to_string())?;
-    let decoder = Decoder::new(BufReader::new(file)).map_err(|err| format!("{err}"))?;
-    let sample_rate = decoder.sample_rate().max(1);
-    let channels = decoder.channels().max(1) as usize;
-
-    let mut chunk = Vec::<f32>::with_capacity(DECODE_CHUNK_FRAMES);
-    let mut produced = false;
-    let mut acc = 0.0f32;
-    let mut in_frame = 0usize;
-    let inv_channels = 1.0f32 / channels as f32;
-    // rodio Decoder yields i16 samples (-32768..32767); normalise to -1.0..1.0.
-    let scale = 1.0 / i16::MAX as f32;
-    let mut frame = Vec::<f32>::with_capacity(channels);
-    for sample in decoder {
-        let sample = sample as f32 * scale;
-        acc += sample;
-        in_frame += 1;
-        if meter.is_some() {
-            frame.push(sample);
-        }
-        if in_frame == channels {
-            if let Some(meter) = meter.as_deref_mut() {
-                meter.push_frame(&frame, sample_rate);
-                frame.clear();
-            }
-            chunk.push(acc * inv_channels);
-            acc = 0.0;
-            in_frame = 0;
-            if chunk.len() == DECODE_CHUNK_FRAMES {
-                produced = true;
-                if !on_chunk(&chunk, sample_rate) {
-                    return Ok(sample_rate);
-                }
-                chunk.clear();
-            }
-        }
-    }
-    if in_frame > 0 {
-        chunk.push(acc / in_frame as f32);
-    }
-    if !chunk.is_empty() {
-        produced = true;
-        on_chunk(&chunk, sample_rate);
-    }
-    if !produced {
-        return Err("decoder produced no samples".to_string());
-    }
-    Ok(sample_rate)
+    decode_audio_mono_chunks_symphonia(path, meter, on_chunk)
+        .map_err(|err| BackendError::Internal(format!("decoder error: {err}")))
 }
 
 fn decode_audio_mono_chunks_symphonia(
@@ -3644,10 +3571,7 @@ mod tests {
         std::fs::write(&path, b"definitely not an audio file").unwrap();
         let err = decode_audio_mono_samples(&path, 1000).unwrap_err();
         match err {
-            BackendError::Internal(msg) => {
-                assert!(msg.contains("rodio"));
-                assert!(msg.contains("symphonia"));
-            }
+            BackendError::Internal(msg) => assert!(msg.starts_with("decoder error: ")),
             other => panic!("unexpected error: {other:?}"),
         }
     }

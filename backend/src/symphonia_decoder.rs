@@ -12,16 +12,18 @@
 //! This wraps symphonia's own `FormatReader`/`Decoder` directly (the same public APIs
 //! rodio's own private decoder uses) over a `MediaSource` that reports a real byte length
 //! (`file.metadata()?.len()`), which is all several demuxers need to seek efficiently. rodio
-//! is still used for everything else (`Sink`/`OutputStream`/`cpal` audio output) — only its
+//! is still used for everything else (`Player`/`MixerDeviceSink`/`cpal` audio output) — only its
 //! decoder layer is bypassed here.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
-use rodio::Source;
+use rodio::math::nz;
 use rodio::source::SeekError as RodioSeekError;
+use rodio::{ChannelCount, SampleRate, Source};
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::well_known::{
     CODEC_ID_AAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_VORBIS,
@@ -394,8 +396,8 @@ fn to_decoder_error(err: SymphoniaError) -> DecoderError {
     DecoderError(err.to_string())
 }
 
-/// A streaming, seekable audio source backed directly by symphonia. Produces `i16` samples,
-/// matching rodio's own decoder convention, so it's a drop-in for `sink.append(...)`.
+/// A streaming, seekable audio source backed directly by symphonia. Produces `f32` samples,
+/// rodio's sample type, so it's a drop-in for `sink.append(...)`.
 /// Gapless: the encoder delay and padding are trimmed.
 pub struct SeekableSymphoniaSource {
     decoder: Box<dyn AudioDecoder>,
@@ -404,7 +406,7 @@ pub struct SeekableSymphoniaSource {
     current_frame_offset: usize,
     total_duration: Option<Time>,
     /// The last decoded packet, interleaved.
-    buffer: Vec<i16>,
+    buffer: Vec<f32>,
     rate: u32,
     channels: u16,
 }
@@ -533,15 +535,15 @@ impl SeekableSymphoniaSource {
         }
         decoded.map_err(to_decoder_error)?;
         self.take_decoded();
-        self.current_frame_offset = samples_to_pass as usize * self.channels() as usize;
+        self.current_frame_offset = samples_to_pass as usize * usize::from(self.channels);
         Ok(())
     }
 }
 
 impl Iterator for SeekableSymphoniaSource {
-    type Item = i16;
+    type Item = f32;
 
-    fn next(&mut self) -> Option<i16> {
+    fn next(&mut self) -> Option<f32> {
         if self.current_frame_offset >= self.buffer.len() {
             self.decode_next()?;
             self.current_frame_offset = 0;
@@ -554,16 +556,16 @@ impl Iterator for SeekableSymphoniaSource {
 }
 
 impl Source for SeekableSymphoniaSource {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         Some(self.buffer.len())
     }
 
-    fn channels(&self) -> u16 {
-        self.channels
+    fn channels(&self) -> ChannelCount {
+        ChannelCount::new(self.channels).unwrap_or(nz!(1))
     }
 
-    fn sample_rate(&self) -> u32 {
-        self.rate
+    fn sample_rate(&self) -> SampleRate {
+        SampleRate::new(self.rate).unwrap_or(nz!(1))
     }
 
     fn total_duration(&self) -> Option<Duration> {
@@ -585,7 +587,7 @@ impl Source for SeekableSymphoniaSource {
             Time::try_from_secs_f64(pos.as_secs_f64()).unwrap_or(Time::ZERO)
         };
 
-        let to_skip = self.current_frame_offset % self.channels().max(1) as usize;
+        let to_skip = self.current_frame_offset % usize::from(self.channels().get());
 
         let seek_res = self
             .format
@@ -596,10 +598,10 @@ impl Source for SeekableSymphoniaSource {
                     track_id: None,
                 },
             )
-            .map_err(|err| RodioSeekError::Other(Box::new(to_decoder_error(err))))?;
+            .map_err(|err| RodioSeekError::Other(Arc::new(to_decoder_error(err))))?;
 
         self.refine_position(seek_res)
-            .map_err(|err| RodioSeekError::Other(Box::new(err)))?;
+            .map_err(|err| RodioSeekError::Other(Arc::new(err)))?;
         self.current_frame_offset += to_skip;
 
         Ok(())
@@ -674,10 +676,14 @@ mod tests {
         write_padded_aifc(&path, 2280, 44_100);
 
         let mut source = SeekableSymphoniaSource::open(&path).expect("padded AIFF should open");
-        assert_eq!(source.channels(), 2);
-        assert_eq!(source.sample_rate(), 44_100);
+        assert_eq!(source.channels().get(), 2);
+        assert_eq!(source.sample_rate().get(), 44_100);
         // The first samples are the audio, not the 0xEE padding.
-        let first: Vec<i16> = source.by_ref().take(4).collect();
+        let first: Vec<i16> = source
+            .by_ref()
+            .take(4)
+            .map(|sample| (sample * 32_768.0).round() as i16)
+            .collect();
         assert_eq!(first, vec![-10_000, -10_000, -9_900, -9_900]);
         assert_eq!(source.count(), 44_100 * 2 - 4);
     }
@@ -750,9 +756,7 @@ mod tests {
     fn seekable_symphonia_source_exposes_stream_metadata() {
         let decoder =
             SeekableSymphoniaSource::open(&wav_fixture_path()).expect("should decode wav fixture");
-        assert!(decoder.channels() >= 1);
-        assert!(decoder.sample_rate() > 0);
-        assert!(decoder.current_frame_len().unwrap_or(0) > 0);
+        assert!(decoder.current_span_len().unwrap_or(0) > 0);
     }
 
     #[test]
@@ -761,7 +765,7 @@ mod tests {
             .expect("should decode flac fixture");
         // Pull far more samples than a single packet holds to force at least
         // one internal packet refill (Iterator::next's buffer-exhausted branch).
-        let samples: Vec<i16> = decoder.take(200_000).collect();
+        let samples: Vec<f32> = decoder.take(200_000).collect();
         assert!(!samples.is_empty());
     }
 
