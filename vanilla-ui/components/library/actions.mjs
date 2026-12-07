@@ -372,6 +372,10 @@ export function createLibraryTracksController(ctx) {
       if (ctx.el.libraryCountsText) {
         ctx.el.libraryCountsText.textContent = data.listSummaryText;
       }
+      if (ctx.el.libraryCopiesLink) {
+        ctx.el.libraryCopiesLink.textContent = data.listCopiesText ?? "";
+        ctx.el.libraryCopiesLink.hidden = !data.listCopiesText;
+      }
     },
     onPage: () => renderLibraryChrome(ctx),
   });

@@ -926,6 +926,7 @@ fn main() {
             backend::tauri_commands::import::import_external_playlists,
             backend::tauri_commands::import::apply_external_track_data,
             backend::tauri_commands::library::browse_source_files,
+            backend::tauri_commands::library::log_library_copies,
             backend::tauri_commands::library::get_library_sources,
             backend::tauri_commands::library::add_source_folders,
             backend::tauri_commands::library::remove_source_folder,

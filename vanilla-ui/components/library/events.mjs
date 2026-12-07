@@ -109,6 +109,13 @@ export function bindLibraryEvents(ctx) {
     analyzeLibrary().catch(catchErr(emitStatus));
   });
 
+  // The library's identical copies: listed in the Event Log on demand.
+  el.libraryCopiesLink.addEventListener("click", () => {
+    command("log_library_copies", {})
+      .then(() => ctx.switchView("event-log"))
+      .catch(catchErr(emitStatus));
+  });
+
   // Library chips: the checkbox is a pure filter (never an import); ↻ imports.
   el.libraryChipsContainer.addEventListener("change", (event) => {
     const checkbox = event.target.closest(".source-chip-toggle");

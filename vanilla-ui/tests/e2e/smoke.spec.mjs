@@ -465,6 +465,37 @@ test("source chips", async ({ page }) => {
   expect(calls.some((c) => c.command === "browse_source_files")).toBe(true);
 });
 
+// The identical copies the library leaves out, after its counts: hidden
+// without any; a click has the backend list them in the Event Log, shown.
+test("the library's copies link lists them in the Event Log", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__e2eSourceFolders = ["/music"];
+    const backend = window.__e2eBackend;
+    backend.install();
+    backend.override(async (command, _request, _payload, next) => {
+      if (command === "log_library_copies") {
+        window.__loggedCopies = (window.__loggedCopies || 0) + 1;
+        return backend.ok(2);
+      }
+      if (command !== "browse_source_files" || !sessionStorage.getItem("copies")) return undefined;
+      const answer = await next();
+      return { ...answer, data: { ...answer.data, listCopiesText: "2 copies (8 MB)" } };
+    });
+  });
+  await page.goto("/");
+  const link = page.locator("#libraryCopiesLink");
+  await expect(page.locator("#libraryCountsText")).toHaveText("mock list summary");
+  await expect(link).toBeHidden();
+
+  await page.evaluate(() => sessionStorage.setItem("copies", "1"));
+  await page.reload();
+  await expect(link).toBeVisible();
+  await expect(link).toHaveText("2 copies (8 MB)");
+  await link.click();
+  await expect(page.locator("#panel-event-log")).toHaveClass(/active/);
+  expect(await page.evaluate(() => window.__loggedCopies)).toBe(1);
+});
+
 // Reading the source folders can take long (a first start, a slow disk): the
 // window shows first, and the backend's `listing` job shows on the bar.
 test("the window shows before the source folders are read", async ({ page }) => {

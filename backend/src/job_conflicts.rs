@@ -207,6 +207,7 @@ pub fn command_block(command: &str) -> Option<CommandBlock> {
         "list_mixxx_playlists"
         | "list_rekordbox_playlists"
         | "browse_source_files"
+        | "log_library_copies"
         | "get_library_sources"
         | "resolve_track_identity"
         | "get_track_detail"

@@ -202,6 +202,44 @@ fn the_scan_records_a_copy_and_either_folder_shows_the_track() {
     assert_eq!(lib.copies(), vec![(lib.path("B"), id)]);
 }
 
+/// The library list's "N copies (size)" next to its counts: the listed files
+/// it leaves out as identical copies, recorded by a scan or found by the
+/// listing, but not the copy a track shows at.
+#[test]
+fn the_library_counts_the_copies_it_leaves_out() {
+    let lib = Library::new();
+    let copies_text = |folders: &[&str]| {
+        library_sources::show_only(&lib.svc, lib.folders(folders), false, false);
+        lib.svc
+            .browse_source_files(BrowseSourceFilesRequest {
+                query: String::new(),
+                limit: 50,
+                cursor: None,
+                ..Default::default()
+            })
+            .expect("browse")
+            .list_copies_text
+    };
+    let one_copy = |text: Option<String>| text.is_some_and(|text| text.starts_with("1 copy ("));
+
+    // B's file, a recorded copy, is left out while A's file shows the track.
+    assert!(one_copy(copies_text(&["A", "B"])));
+    assert_eq!(copies_text(&["A"]), None);
+    assert_eq!(copies_text(&["B"]), None, "the track shows at B's file");
+
+    // A copy the listing finds before any scan records it counts too, and
+    // the Event Log gets both.
+    fs::write(
+        lib.root.path().join("B").join("Song again.mp3"),
+        b"identical audio bytes",
+    )
+    .expect("write another copy");
+    lib.svc.forget_source_folder_listings();
+    let text = copies_text(&["A", "B"]).expect("copies text");
+    assert!(text.starts_with("2 copies ("), "{text}");
+    assert_eq!(lib.svc.log_library_copies().expect("log copies"), 2);
+}
+
 #[test]
 fn a_row_shown_at_a_copy_plays_the_copy() {
     let lib = Library::new();

@@ -1366,6 +1366,32 @@ main {
   font-size: 13px;
 }
 
+/* "149 copies (5.2 GB)" after the library's counts: a link to the list. */
+.library-copies-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent, #4a9eff);
+  cursor: pointer;
+}
+
+.library-copies-link[hidden] {
+  display: none;
+}
+
+.library-copies-link:hover {
+  background: none;
+  box-shadow: none;
+  text-decoration: underline;
+}
+
+.library-copies-link::before {
+  content: "·";
+  margin: 0 0.35em;
+  color: var(--muted);
+}
+
 /* A labelled row of source chips: folders, then imported DJ libraries. */
 .source-row {
   display: flex;

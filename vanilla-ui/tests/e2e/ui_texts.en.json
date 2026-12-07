@@ -187,6 +187,7 @@
     "ui-library-analyze-library": "Analyze Library",
     "ui-library-chip-not-imported-mixxx-tooltip": "Not imported yet: click ↻ to import from Mixxx",
     "ui-library-chip-not-imported-rekordbox-tooltip": "Not imported yet: click ↻ to import from rekordbox",
+    "ui-library-copies-tooltip": "Identical copies of library files in the shown folders: the library uses the other file. Click to list them in the Event Log.",
     "ui-library-empty-add-folder": "Add Folder",
     "ui-library-empty-heading": "Add a music folder to get started",
     "ui-library-empty-import-mixxx": "Mixxx library",

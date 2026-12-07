@@ -96,6 +96,15 @@ pub async fn browse_source_files(
     .await)
 }
 
+/// Lists the library's identical copies in the Event Log.
+#[tauri::command]
+pub async fn log_library_copies(
+    state: State<'_, BackendCommands>,
+) -> Result<ApiResponse<usize>, String> {
+    let commands = state.inner().clone();
+    Ok(run_blocking_command("log_library_copies", move || commands.log_library_copies()).await)
+}
+
 /// Reports the library listing's reading of the source folders as a
 /// `listing` job, when it takes long enough to show (`ListingProgress`):
 /// the folders' files found while walking them, then the tags read of the
@@ -125,6 +134,13 @@ pub fn report_listing_progress(app: AppHandle, commands: &BackendCommands) {
                 total,
                 done * 100 / total.max(1),
                 crate::progress::count(tr::job_listing_tags().render(), done, total),
+            ),
+            ListingStep::Comparing { done, total } => (
+                "job.progress",
+                done,
+                total,
+                done * 100 / total.max(1),
+                crate::progress::count(tr::job_listing_comparing().render(), done, total),
             ),
             ListingStep::Finished => (
                 "job.completed",

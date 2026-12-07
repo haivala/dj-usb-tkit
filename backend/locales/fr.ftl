@@ -1025,6 +1025,7 @@ job-scan-library-progress = Recherche des fichiers audio
 job-listing-started = Lecture des dossiers sources
 job-listing-files = Recherche des fichiers audio des dossiers sources
 job-listing-tags = Lecture des tags des fichiers pas encore dans la bibliothèque
+job-listing-comparing = Comparaison des fichiers qui semblent être des copies de fichiers de la bibliothèque
 job-listing-completed = Dossiers sources lus
 progress-detail-files-found = { $count ->
     [one] { $count } fichier
@@ -1316,6 +1317,10 @@ track-list-summary-size = { $count ->
     [one] { $count } morceau
    *[other] { $count } morceaux
 } · { $size }
+library-copies-summary = { $count ->
+    [one] { $count } copie
+   *[other] { $count } copies
+} ({ $size })
 track-list-total-time = Durée totale : { $duration }
 track-list-total-time-unknown = Durée totale : { $duration } ({ $count ->
     [one] { $count } sans durée
@@ -2356,6 +2361,7 @@ ui-usb-engine-library = Bibliothèque Engine DJ
 ui-usb-engine-library-players = Denon Prime / Numark Mixstream
 ui-usb-backups-tooltip = Lister, restaurer et supprimer les sauvegardes des bases de données de cette clé USB
 ui-usb-diag-log-link = → journal des événements
+ui-library-copies-tooltip = Copies identiques de fichiers de la bibliothèque dans les dossiers affichés : la bibliothèque utilise l'autre fichier. Cliquez pour les lister dans le journal des événements.
 ui-usb-drag-to-set-tooltip = Glisser pour définir l'ordre de préférence
 ui-usb-edb = eDB
 ui-usb-forget-tooltip = Supprimer cette clé USB de cet ordinateur

@@ -77,6 +77,10 @@ pub struct BrowseSourceFilesData {
     /// "30 tracks · 412 MB", from the two values above.
     #[serde(default)]
     pub list_summary_text: String,
+    /// "149 copies (5.2 GB)": the listed files left out as identical copies
+    /// of library files, and their size. None without any.
+    #[serde(default)]
+    pub list_copies_text: Option<String>,
     /// The footer, "Total time: 1:02:03 (2 without length)", from `total_duration_ms` and
     /// `duration_unknown_count`.
     #[serde(default)]

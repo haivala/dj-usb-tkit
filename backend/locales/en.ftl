@@ -1332,6 +1332,7 @@ job-scan-library-progress = Discovering audio files
 job-listing-started = Reading source folders
 job-listing-files = Listing the source folders' audio files
 job-listing-tags = Reading the tags of files not yet in the library
+job-listing-comparing = Comparing files that look like copies of library files
 job-listing-completed = Source folders read
 # $count: audio files found so far.
 progress-detail-files-found = { $count ->
@@ -1742,6 +1743,11 @@ track-list-summary-size = { $count ->
     [one] { $count } track
    *[other] { $count } tracks
 } · { $size }
+# Next to the library's track count: listed files left out as identical copies of library files, and their total size.
+library-copies-summary = { $count ->
+    [one] { $count } copy
+   *[other] { $count } copies
+} ({ $size })
 # A track list's footer: the total length of its tracks.
 # $duration: the length, as 1:02:03 or 3:45.
 track-list-total-time = Total time: { $duration }
@@ -3090,6 +3096,7 @@ ui-usb-engine-library = Engine DJ library
 ui-usb-engine-library-players = Denon Prime / Numark Mixstream
 ui-usb-backups-tooltip = List, restore and delete backups of this USB's databases
 ui-usb-diag-log-link = → event log
+ui-library-copies-tooltip = Identical copies of library files in the shown folders: the library uses the other file. Click to list them in the Event Log.
 ui-usb-drag-to-set-tooltip = Drag to set the order of preference
 ui-usb-edb = eDB
 ui-usb-forget-tooltip = Delete this USB from this computer

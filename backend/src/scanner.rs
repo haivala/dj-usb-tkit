@@ -142,6 +142,12 @@ pub enum ListingStep {
         done: usize,
         total: usize,
     },
+    /// Comparing a file not in the library with a library file of the same
+    /// size, to tell a copy; counted with `ReadingTags`.
+    Comparing {
+        done: usize,
+        total: usize,
+    },
     Finished,
 }
 
@@ -248,11 +254,13 @@ pub struct ScanCache {
     saved_reads_loaded: OnceLock<()>,
     /// Files read since the last `save_new_reads`.
     unsaved_reads: Mutex<Vec<PathBuf>>,
+    /// Pairs compared since the last `save_new_reads`.
+    unsaved_comparisons: Mutex<Vec<(PathBuf, PathBuf)>>,
 }
 
 type FileStamp = (u64, Option<SystemTime>);
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct CachedComparison {
     stamps: (FileStamp, FileStamp),
     same: bool,
@@ -293,7 +301,8 @@ impl ScanCache {
         }
     }
 
-    /// The reads saved by earlier runs, into `entries`, once.
+    /// The reads and comparisons saved by earlier runs, into `entries` and
+    /// `same_bytes`, once.
     fn load_saved_reads(&self) {
         self.saved_reads_loaded.get_or_init(|| {
             let Some(store) = &self.tag_store else { return };
@@ -309,12 +318,46 @@ impl ScanCache {
                     format!("saved tag reads could not be loaded: {err}"),
                 ),
             }
+            match store.load_comparisons() {
+                Ok(saved) => {
+                    let mut same_bytes = self.same_bytes.lock().unwrap_or_else(|e| e.into_inner());
+                    for (pair, comparison) in saved {
+                        same_bytes.entry(pair).or_insert(comparison);
+                    }
+                }
+                Err(err) => logging::debug(
+                    "library-scan",
+                    format!("saved file comparisons could not be loaded: {err}"),
+                ),
+            }
         });
     }
 
-    /// Saves the tag reads made since the last call, for the next run.
+    /// Saves the tag reads and file comparisons made since the last call,
+    /// for the next run.
     pub fn save_new_reads(&self) {
         let Some(store) = &self.tag_store else { return };
+        let pairs = std::mem::take(
+            &mut *self
+                .unsaved_comparisons
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        if !pairs.is_empty() {
+            let rows = {
+                let same_bytes = self.same_bytes.lock().unwrap_or_else(|e| e.into_inner());
+                pairs
+                    .iter()
+                    .filter_map(|pair| ComparisonRow::new(pair, same_bytes.get(pair)?))
+                    .collect::<Vec<_>>()
+            };
+            if let Err(err) = store.save_comparisons(&rows) {
+                logging::debug(
+                    "library-scan",
+                    format!("file comparisons could not be saved: {err}"),
+                );
+            }
+        }
         let paths =
             std::mem::take(&mut *self.unsaved_reads.lock().unwrap_or_else(|e| e.into_inner()));
         if paths.is_empty() {
@@ -336,8 +379,10 @@ impl ScanCache {
         }
     }
 
-    /// Drops the tag reads of `paths`, here and in the saved ones: a library
-    /// scan took these files in, and their library rows hold the tags now.
+    /// Drops the tag reads of `paths`, and the comparisons of a file not in
+    /// the library among them, here and in the saved ones: a library scan
+    /// took these files in, and their library rows hold the tags now (a copy
+    /// is a recorded copy of a track).
     pub fn forget_reads<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
         self.load_saved_reads();
         let paths = paths.into_iter().collect::<HashSet<_>>();
@@ -352,6 +397,14 @@ impl ScanCache {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|path| !paths.contains(path.as_path()));
+        self.same_bytes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(path, _), _| !paths.contains(path.as_path()));
+        self.unsaved_comparisons
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(path, _)| !paths.contains(path.as_path()));
         if let Some(store) = &self.tag_store
             && let Err(err) = store.forget(&paths)
         {
@@ -583,15 +636,17 @@ impl ScanCache {
         Ok(track)
     }
 
-    /// `compare(a, b)`, remembered while neither file's size or modification
-    /// time changes: a copy of a library file is hidden on every listing,
-    /// and reading both files each time is what made it slow.
+    /// `compare(a, b)`, remembered between runs while neither file's size
+    /// or modification time changes: a copy of a library file is hidden on
+    /// every listing, and reading both files at every start is what made it
+    /// slow.
     pub fn same_bytes(
         &self,
         a: &ListedAudioFile,
         b: &ListedAudioFile,
         compare: impl FnOnce(&Path, &Path) -> bool,
     ) -> bool {
+        self.load_saved_reads();
         let stamps = ((a.len, a.modified), (b.len, b.modified));
         let key = (a.path.clone(), b.path.clone());
         let lock = || self.same_bytes.lock().unwrap_or_else(|e| e.into_inner());
@@ -601,7 +656,11 @@ impl ScanCache {
             return hit.same;
         }
         let same = compare(&a.path, &b.path);
-        lock().insert(key, CachedComparison { stamps, same });
+        lock().insert(key.clone(), CachedComparison { stamps, same });
+        self.unsaved_comparisons
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(key);
         same
     }
 }
@@ -656,6 +715,39 @@ impl TagStoreRow {
     }
 }
 
+/// One saved comparison, as stored: both files' paths, sizes and
+/// modification times, and whether their bytes were the same.
+struct ComparisonRow {
+    path: String,
+    other_path: String,
+    len: i64,
+    modified_ns: Option<i64>,
+    other_len: i64,
+    other_modified_ns: Option<i64>,
+    same: bool,
+}
+
+impl ComparisonRow {
+    fn new((path, other_path): &(PathBuf, PathBuf), comparison: &CachedComparison) -> Option<Self> {
+        let ((len, modified), (other_len, other_modified)) = comparison.stamps;
+        Some(Self {
+            path: path.to_str()?.to_string(),
+            other_path: other_path.to_str()?.to_string(),
+            len: i64::try_from(len).ok()?,
+            modified_ns: modified.and_then(system_time_ns),
+            other_len: i64::try_from(other_len).ok()?,
+            other_modified_ns: other_modified.and_then(system_time_ns),
+            same: comparison.same,
+        })
+    }
+}
+
+/// A stored time back: nanoseconds since 1970.
+fn time_from_ns(ns: Option<i64>) -> Option<SystemTime> {
+    ns.and_then(|ns| u64::try_from(ns).ok())
+        .map(|ns| UNIX_EPOCH + Duration::from_nanos(ns))
+}
+
 /// Nanoseconds since 1970, for a time that has them.
 fn system_time_ns(time: SystemTime) -> Option<i64> {
     i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()
@@ -674,6 +766,16 @@ impl TagStore {
               len INTEGER NOT NULL,
               modified_ns INTEGER,
               tags TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS file_comparisons (
+              path TEXT NOT NULL,
+              other_path TEXT NOT NULL,
+              len INTEGER NOT NULL,
+              modified_ns INTEGER,
+              other_len INTEGER NOT NULL,
+              other_modified_ns INTEGER,
+              same INTEGER NOT NULL,
+              PRIMARY KEY (path, other_path)
             );
             "#,
         )?;
@@ -701,9 +803,7 @@ impl TagStore {
             else {
                 continue;
             };
-            let modified = modified_ns
-                .and_then(|ns| u64::try_from(ns).ok())
-                .map(|ns| UNIX_EPOCH + Duration::from_nanos(ns));
+            let modified = time_from_ns(modified_ns);
             saved.push((
                 PathBuf::from(path),
                 CachedScan {
@@ -716,13 +816,80 @@ impl TagStore {
         Ok(saved)
     }
 
+    /// Every saved comparison; one with a size out of range is left out
+    /// (compared again).
+    fn load_comparisons(&self) -> rusqlite::Result<Vec<((PathBuf, PathBuf), CachedComparison)>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare(
+            "SELECT path, other_path, len, modified_ns, other_len, other_modified_ns, same \
+             FROM file_comparisons",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<i64>>(5)?,
+                row.get::<_, bool>(6)?,
+            ))
+        })?;
+        let mut saved = Vec::new();
+        for row in rows {
+            let (path, other_path, len, modified_ns, other_len, other_modified_ns, same) = row?;
+            let (Ok(len), Ok(other_len)) = (u64::try_from(len), u64::try_from(other_len)) else {
+                continue;
+            };
+            saved.push((
+                (PathBuf::from(path), PathBuf::from(other_path)),
+                CachedComparison {
+                    stamps: (
+                        (len, time_from_ns(modified_ns)),
+                        (other_len, time_from_ns(other_modified_ns)),
+                    ),
+                    same,
+                },
+            ));
+        }
+        Ok(saved)
+    }
+
+    /// Drops the saved reads of `paths`, and the comparisons of those not in
+    /// the library.
     fn forget(&self, paths: &HashSet<&Path>) -> rusqlite::Result<()> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;
         {
-            let mut stmt = tx.prepare("DELETE FROM file_tags WHERE path = ?1")?;
+            let mut tags = tx.prepare("DELETE FROM file_tags WHERE path = ?1")?;
+            let mut comparisons = tx.prepare("DELETE FROM file_comparisons WHERE path = ?1")?;
             for path in paths.iter().filter_map(|path| path.to_str()) {
-                stmt.execute([path])?;
+                tags.execute([path])?;
+                comparisons.execute([path])?;
+            }
+        }
+        tx.commit()
+    }
+
+    fn save_comparisons(&self, rows: &[ComparisonRow]) -> rusqlite::Result<()> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO file_comparisons \
+                 (path, other_path, len, modified_ns, other_len, other_modified_ns, same) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for row in rows {
+                stmt.execute(rusqlite::params![
+                    row.path,
+                    row.other_path,
+                    row.len,
+                    row.modified_ns,
+                    row.other_len,
+                    row.other_modified_ns,
+                    row.same
+                ])?;
             }
         }
         tx.commit()
@@ -1868,6 +2035,68 @@ mod tests {
         drop(scanning_run);
         let after_scan = ScanCache::with_saved_reads(data.path());
         assert!(!after_scan.is_scanned(&listed(&after_scan)[0]));
+    }
+
+    #[test]
+    fn file_comparisons_are_kept_for_the_next_run_until_a_file_changes() {
+        let dir = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let roots = [dir.path().to_string_lossy().to_string()];
+        let kept = dir.path().join("a.wav");
+        let copy = dir.path().join("b.wav");
+        fs::write(&kept, make_minimal_wav()).unwrap();
+        fs::write(&copy, make_minimal_wav()).unwrap();
+        let listed = |cache: &ScanCache| {
+            let mut files = cache
+                .list_audio_files(&roots, &mut ListingProgress::silent())
+                .unwrap()
+                .to_vec();
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            (files.remove(1), files.remove(0))
+        };
+        // Whether `same_bytes` compared the files, and its answer.
+        let compare = |cache: &ScanCache| {
+            let (copy, kept) = listed(cache);
+            let mut compared = false;
+            let same = cache.same_bytes(&copy, &kept, |a, b| {
+                compared = true;
+                fs::read(a).unwrap() == fs::read(b).unwrap()
+            });
+            (compared, same)
+        };
+
+        let first_run = ScanCache::with_saved_reads(data.path());
+        assert_eq!(compare(&first_run), (true, true));
+        first_run.save_new_reads();
+        drop(first_run);
+
+        // The next run knows the answer without opening either file.
+        let next_run = ScanCache::with_saved_reads(data.path());
+        assert_eq!(compare(&next_run), (false, true));
+        drop(next_run);
+
+        // A changed file is compared again.
+        let modified = fs::metadata(&kept).unwrap().modified().unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&kept)
+            .unwrap()
+            .set_modified(modified + Duration::from_secs(5))
+            .unwrap();
+        let changed_run = ScanCache::with_saved_reads(data.path());
+        assert_eq!(compare(&changed_run), (true, true));
+        changed_run.save_new_reads();
+        drop(changed_run);
+
+        // A copy a library scan took in is a recorded copy of its track: its
+        // comparisons are dropped, for this run and the next.
+        let scanning_run = ScanCache::with_saved_reads(data.path());
+        assert_eq!(compare(&scanning_run), (false, true));
+        scanning_run.forget_reads([copy.as_path()]);
+        assert_eq!(compare(&scanning_run), (true, true));
+        drop(scanning_run);
+        let after_scan = ScanCache::with_saved_reads(data.path());
+        assert_eq!(compare(&after_scan), (true, true));
     }
 
     #[test]

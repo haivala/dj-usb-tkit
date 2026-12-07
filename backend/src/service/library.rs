@@ -472,13 +472,33 @@ pub(crate) struct BuiltLibrary {
     /// The path a library row shows when it isn't the track's own: a copy of
     /// its file in what is shown (`track_copies`).
     shown_paths: Vec<Option<String>>,
+    /// The listed files left out as identical copies of a library track's
+    /// file, by path.
+    pub(crate) copies: Vec<LibraryCopy>,
     /// The folder listings' version and the library rows shown
     /// (`LibraryRows::signature`) this was built from.
     listings_version: u64,
     rows_signature: u64,
 }
 
+/// A listed file the library list leaves out: an identical copy of the
+/// file `kept_path`, the one the library uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LibraryCopy {
+    pub path: String,
+    pub kept_path: String,
+    pub size_bytes: u64,
+}
+
 impl BuiltLibrary {
+    /// "149 copies (5.2 GB)", for a list with copies left out.
+    fn copies_text(&self) -> Option<String> {
+        (!self.copies.is_empty()).then(|| {
+            let size = self.copies.iter().map(|copy| copy.size_bytes).sum();
+            tr::library_copies_summary(self.copies.len(), crate::utils::byte_size(size)).render()
+        })
+    }
+
     /// The tracks a search finds, in the list's order.
     pub(crate) fn matching<'a>(&'a self, query: &'a TrackQuery) -> impl Iterator<Item = &'a Track> {
         self.tracks
@@ -514,6 +534,7 @@ impl BuiltLibrary {
             return None;
         }
         let mut built = Self {
+            copies: self.copies.clone(),
             listings_version: self.listings_version,
             rows_signature: self.rows_signature,
             ..Self::default()
@@ -1197,6 +1218,10 @@ impl BackendService {
         // Per track, the listed copy it shows at when its own file isn't
         // listed: the first by path.
         let mut listed_copies = HashMap::<i64, (&str, &String)>::new();
+        // Every listed recorded copy, and the files found to be copies here:
+        // all but the copies a track shows at are left out of the list.
+        let mut recorded_copies = Vec::<(&str, LibraryCopy)>::new();
+        let mut copies_left_out = Vec::<LibraryCopy>::new();
 
         // A file not in the library that is a copy of one that is stays
         // hidden, as the scan never adds it. A cloud-only file is never
@@ -1261,6 +1286,14 @@ impl BackendService {
                         }
                     })
                     .or_insert((scanned_key, path));
+                recorded_copies.push((
+                    scanned_key,
+                    LibraryCopy {
+                        path: path.clone(),
+                        kept_path: copy.track_path.clone(),
+                        size_bytes: file.len,
+                    },
+                ));
                 continue;
             }
             // A folder removed while it was being listed: its files' tags
@@ -1282,9 +1315,11 @@ impl BackendService {
             // Progress counts only files actually opened: a listing that
             // reads nothing new never shows a job, however long it takes.
             let mut compared = false;
-            let is_copy = !file.cloud_only
-                && indexed_files_by_size.get(&file.len).is_some_and(|kept| {
-                    kept.iter().any(|kept| {
+            let copy_of = indexed_files_by_size
+                .get(&file.len)
+                .filter(|_| !file.cloud_only)
+                .and_then(|kept| {
+                    kept.iter().copied().find(|kept| {
                         kept.path != file.path
                             && self.library_scan_cache.same_bytes(file, kept, |a, b| {
                                 compared = true;
@@ -1292,13 +1327,24 @@ impl BackendService {
                             })
                     })
                 });
-            if compared || !(is_copy || self.library_scan_cache.is_scanned(file)) {
+            let is_copy = copy_of.is_some();
+            if compared {
+                progress.step(ListingStep::Comparing {
+                    done,
+                    total: not_indexed,
+                });
+            } else if !(is_copy || self.library_scan_cache.is_scanned(file)) {
                 progress.step(ListingStep::ReadingTags {
                     done,
                     total: not_indexed,
                 });
             }
-            if is_copy {
+            if let Some(kept) = copy_of {
+                copies_left_out.push(LibraryCopy {
+                    path: file.path.to_string_lossy().into_owned(),
+                    kept_path: kept.path.to_string_lossy().into_owned(),
+                    size_bytes: file.len,
+                });
                 continue;
             }
             let track = listed_file_track(self.library_scan_cache.scan(file)?);
@@ -1310,11 +1356,20 @@ impl BackendService {
         // whose own file is listed was taken above and shows there.
         let mut listed_copies = listed_copies.into_iter().collect::<Vec<_>>();
         listed_copies.sort_unstable();
+        let mut shown_copies = HashSet::<&str>::new();
         for (rowid, (key, path)) in listed_copies {
             if let Some((track, text)) = library_row(&mut library_rows, rowid, Some(path)) {
                 items.push((key, Some(rowid), track, text, Some(path.clone())));
+                shown_copies.insert(key);
             }
         }
+        copies_left_out.extend(
+            recorded_copies
+                .into_iter()
+                .filter(|(key, _)| !shown_copies.contains(key))
+                .map(|(_, copy)| copy),
+        );
+        copies_left_out.sort_by(|a, b| a.path.cmp(&b.path));
 
         // The enabled libraries' tracks outside the listed folders. A track
         // whose own file is a source folder's (one not shown) shows at the
@@ -1357,6 +1412,7 @@ impl BackendService {
         self.library_scan_cache.save_new_reads();
 
         let mut built = BuiltLibrary {
+            copies: copies_left_out,
             listings_version,
             rows_signature: shown.signature,
             ..BuiltLibrary::default()
@@ -1464,6 +1520,7 @@ impl BackendService {
                 list_track_count: 0,
                 list_size_bytes: 0,
                 list_summary_text: track_list_summary(0, 0),
+                list_copies_text: None,
                 duration_text: crate::utils::track_list_total_time(
                     0,
                     0,
@@ -1549,12 +1606,27 @@ impl BackendService {
             list_track_count,
             list_size_bytes,
             list_summary_text: track_list_summary(list_track_count, list_size_bytes),
+            list_copies_text: built.copies_text(),
             duration_text: crate::utils::track_list_total_time(
                 total_duration_ms,
                 duration_unknown_count,
                 crate::utils::LeftOut::NotAnalyzed,
             ),
         })
+    }
+
+    /// Writes each identical copy the library list leaves out to the Event
+    /// Log, with the file the library uses ("Same file in two places"), from
+    /// the list as built: no file is read. Returns how many there were.
+    pub fn log_library_copies(&self) -> BackendResult<usize> {
+        let conn = self.db.connect()?;
+        let sources = LibrarySources::load(&conn)?;
+        let built =
+            self.compute_all_library_tracks(&conn, &sources.listed_roots(), sources.external())?;
+        for copy in &built.copies {
+            duplicate_file_warning("library", &copy.path, &copy.kept_path);
+        }
+        Ok(built.copies.len())
     }
 
     pub fn materialize_source_track(
