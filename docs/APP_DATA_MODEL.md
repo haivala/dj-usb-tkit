@@ -15,6 +15,14 @@ Represents a local library track. Core fields include identity, display metadata
 
 `rekordboxDbSource` / `mixxxDbSource` are stored flags (`tracks.rekordbox_db_source`, `tracks.mixxx_db_source`) recording that the track was imported from a rekordbox or Mixxx library; a track in both carries both. The library filter uses them to show or hide those tracks (see `docs/EXTERNAL_LIBRARIES.md`).
 
+#### A track is its audio, not one path
+
+The same bytes at two paths are one track. `tracks.file_path` is where the track's own file is; every other place the folder scan or a library import found the same bytes is a row of `track_file_copies` (`service::track_copies`): the copy's path, the track it belongs to, the size, modification time and content hash it was compared at, and which imported libraries list that path (`rekordbox_db_source` / `mixxx_db_source`, per path, beside the track-level flags above). A copy's path is never also a track's `file_path`. The track's id, analysis, cues, edits, playlist places, USB links and library flags are shared by all its places.
+
+- **Which path a row carries.** A library row names the file in what is shown: the track's own path when its folder is shown, else a shown folder's copy (the first by path), else, for a track whose own file is a source folder's and that shows only through an imported library, the copy that library lists. Playlist, history and other rows carry the track's own path. Show in folder and playback (`resolve_playback_source`, which plays a row's copy when the request's `filePath` is one) use the row's path.
+- **When the track's own file goes.** Removing its source folder, or a scan no longer finding the file, first tries the copies (`promote_copy`): a copy in a source folder first, then one an imported library lists, then by path. A copy not on disk is passed over; one whose content hash no longer matches is forgotten. The first good copy becomes the track's `file_path`, and the track keeps everything. With no copy, a track that rekordbox or Mixxx holds stays, whether its folder was removed or a scan no longer finds its file, as an import keeps one whose file it can't find; any other is deleted, as before.
+- **Staying true.** A copy whose size or modification time changed is forgotten and compared again when next met; so are the copies of a track whose own file changed. A folder's copies go with the folder when it is removed, and move with it when it is relocated or spelled another way.
+
 `formatExt` is always populated on the wire, never inferred by the frontend. The scanner sets it from the file extension at index time; `row_to_track` falls back to `audio_format::format_ext_from_path(file_path)` for rows whose column is `NULL` (legacy rows, master.db import, USB placeholder merge). `UsbTrack` carries the same field, derived from the PDB track path. This replaced a frontend `describeTrackFormat` path-inference branch.
 
 ### Playlist and PlaylistTrack
@@ -133,6 +141,7 @@ These are intentionally app-owned and persisted locally rather than copied from 
 
 - `PlaylistTrack.playlistId -> Playlist.id`
 - `PlaylistTrack.trackId -> Track.id`
+- `TrackFileCopy.trackId -> Track.id` (`track_file_copies`; a merge moves a track's copies to the track kept)
 - `UsbPlaylist.usbDeviceId -> UsbDevice.id`
 - `UsbTrack.usbDeviceId -> UsbDevice.id`
 - `UsbHistory.usbDeviceId -> UsbDevice.id`

@@ -1969,7 +1969,7 @@ ui-library-remove-folder-confirm = Retirer le dossier source ?
 
     { $path }
 
-    Tous les morceaux de ce dossier seront retirés de la bibliothèque. Les morceaux qui sont dans une playlist locale seront aussi retirés de ces playlists. Les morceaux qui se trouvent aussi dans un autre dossier source restent dans la bibliothèque.
+    Tous les morceaux de ce dossier seront retirés de la bibliothèque. Les morceaux qui sont dans une playlist locale seront aussi retirés de ces playlists. Les morceaux qui se trouvent aussi dans un autre dossier source, qui ont une copie identique ailleurs dans la bibliothèque, ou que votre bibliothèque rekordbox ou Mixxx contient restent dans la bibliothèque.
 ui-library-import-rekordbox-starting = Importation depuis la bibliothèque de bureau...
 ui-library-import-rekordbox-failed = Échec de l'importation de la bibliothèque de bureau : { $error }
 ui-library-import-mixxx-starting = Importation depuis la bibliothèque Mixxx...

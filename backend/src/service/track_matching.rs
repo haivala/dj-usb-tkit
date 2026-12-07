@@ -6,6 +6,7 @@
 
 use crate::audio_format::same_format_extension;
 use crate::service::usb::text::canonicalize_playlist_name;
+use sha2::{Digest, Sha256};
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Read};
 use std::path::Path;
@@ -159,6 +160,44 @@ pub(crate) fn placeholder_merge_candidate(
 /// `-1` suffix, are irrelevant; an edited tag or different encoding changes
 /// the bytes and therefore does not count as an identical file.
 pub(crate) fn same_file_bytes(a: &Path, b: &Path) -> bool {
+    compare_file_bytes(a, b, |_| {})
+}
+
+/// [`same_file_bytes`], with the files' [`file_content_hash`] when they are
+/// identical, taken in the same read.
+pub(crate) fn same_file_bytes_hash(a: &Path, b: &Path) -> Option<String> {
+    let mut hasher = Sha256::new();
+    compare_file_bytes(a, b, |chunk| hasher.update(chunk)).then(|| hex_digest(hasher))
+}
+
+/// A hash of a file's whole content, `None` when it can't be read. Kept with
+/// a recorded copy of a track's file, so the copy is known to be unchanged
+/// before it takes the track's place (service::track_copies).
+pub(crate) fn file_content_hash(path: &Path) -> Option<String> {
+    let mut reader = BufReader::new(std::fs::File::open(path).ok()?);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => return Some(hex_digest(hasher)),
+            Ok(len) => hasher.update(&buf[..len]),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+fn hex_digest(hasher: Sha256) -> String {
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Whether `a` and `b` hold the same bytes; each of `a`'s chunks goes to
+/// `on_chunk` as it is compared.
+fn compare_file_bytes(a: &Path, b: &Path, mut on_chunk: impl FnMut(&[u8])) -> bool {
     let (Ok(a_file), Ok(b_file)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
         return false;
     };
@@ -184,6 +223,7 @@ pub(crate) fn same_file_bytes(a: &Path, b: &Path) -> bool {
         if a_buf[..len] != b_buf[..len] {
             return false;
         }
+        on_chunk(&a_buf[..len]);
         remaining -= len as u64;
     }
     let mut a_tail = [0u8; 1];

@@ -288,6 +288,22 @@ impl BackendService {
             if let Some(track) = track
                 && !is_usb_rooted(&track.file_path)
             {
+                // A row showing the track at a copy of its file (its folder
+                // is the one shown) plays that copy.
+                if let Some(copy) = req
+                    .file_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|path| *path != track.file_path)
+                    .filter(|path| stored_file_path(path).is_file())
+                    && super::track_copies::is_copy_of(&conn, copy, &track.id)?
+                {
+                    return Ok(ResolvePlaybackSourceData {
+                        resolved_path: Some(copy.to_string()),
+                        matched_by: TrackMatch::SelfId,
+                        track_id: Some(track.id),
+                    });
+                }
                 let data = ResolvePlaybackSourceData {
                     resolved_path: Some(track.file_path.clone()),
                     matched_by: TrackMatch::SelfId,
@@ -310,13 +326,7 @@ impl BackendService {
             .filter(|path| !path.is_empty() && !is_usb_rooted(path))
             .filter(|path| stored_file_path(path).is_file())
         {
-            let track_id = conn
-                .query_row(
-                    "SELECT id FROM tracks WHERE file_path = ?1",
-                    params![path],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?;
+            let track_id = super::track_copies::track_for_path(&conn, path)?;
             return Ok(ResolvePlaybackSourceData {
                 resolved_path: Some(path.to_string()),
                 matched_by: if track_id.is_some() {

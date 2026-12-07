@@ -156,7 +156,9 @@ aren't lost.
 - `scan_rekordbox_db`
 - `scan_mixxx_db`
 - `browse_source_files` — lists the library as its sources are set (below);
-  the request carries no folder or library filter. The page's rows carry
+  the request carries no folder or library filter. A track shows once, at a
+  shown file: its own, else a recorded copy in a shown folder, else the copy
+  a shown library lists (`track_file_copies`, see `docs/APP_DATA_MODEL.md`). The page's rows carry
   their waveforms (`waveformPreview`: entries of height, low, mid, high,
   read from each bundle's `PWV4`), for that page only, as a USB page's are.
 - `get_library_sources` → `{ folders, rekordboxDbEnabled, mixxxDbEnabled,
@@ -182,7 +184,9 @@ aren't lost.
   so; the next scan indexes them.
 - `remove_source_folder` — `{ path }` → `{ sources, removed, statusText }`;
   removes the folder and its tracks, keeping tracks inside another source
-  folder.
+  folder. A track with an identical copy elsewhere in the library moves to
+  the copy instead of being removed, and a track rekordbox or Mixxx holds
+  stays; the folder's copies of other tracks' files are forgotten.
 - `set_source_folder_enabled` — `{ path, enabled }` → the sources.
 - `set_external_library_enabled` — `{ library: "rekordbox" | "mixxx",
   enabled }` → the sources.

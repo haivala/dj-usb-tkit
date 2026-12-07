@@ -10,6 +10,12 @@ After indexing, analysis runs in batches and progressively fills waveform, BPM, 
 
 If analysis encounters unsupported files or decode failures, the app reports command/job errors and continues processing the rest of the queue.
 
+### Copies of a file
+
+The same file in two places is one track (see "A track is its audio, not one path" in `docs/APP_DATA_MODEL.md`). Indexing compares a new file with the library's files of the same size, byte for byte; an identical one isn't added. It is recorded as a copy of the track (`track_file_copies`, with the content hash taken during the compare), and the Event Log names it on every scan (`scan.duplicate-file`). Tracks the library already holds for identical files are merged into one (the one with cues, then the one in more playlists, then the oldest), the merged file staying as a copy. A recorded copy whose size and modification time are unchanged isn't read again; a changed one, or any copy of a track whose own file changed, is compared again.
+
+A folder filter finds a track through any of its files: with only a copy's folder shown, the library shows the track (with its analysis, cues and playlists) at the copy's path, and Show in folder and playback use that file.
+
 Scanning also flags a WAV-specific hardware compatibility issue: some Pioneer CDJs reject WAV files whose `fmt ` chunk uses the `WAVE_FORMAT_EXTENSIBLE` tag, even when the wrapped audio (sample rate/bit depth) is otherwise within spec. `scan_library` detects this per-file (cheap header parse, no decode) and the UI shows it as a format-badge tooltip on the track row. When the extensible header wraps plain PCM/IEEE-float data, export automatically rewrites it to a standard header — see `docs/USB_EXPORT.md`. When it wraps some other subformat, it's shown as a hard warning instead, since there's nothing safe to rewrite.
 
 The BPM engine and the key engine are chosen apart in Settings, so either can be `essentia` while the other stays `stratum`. Both default to `stratum`. The optional `essentia` engine can be chosen after its runtime assets are installed; its install row shows while either engine is `essentia`.
@@ -279,6 +285,15 @@ Scanning also treats missing folders as non-destructive. `scan_library` logs
 missing roots as a warning, scans only usable roots, and only prunes stale
 tracks for roots that currently exist. If every enabled source folder is
 missing, scan returns zero indexed/updated/removed rows with a warning.
+
+A track whose file a scan no longer finds, or whose folder is removed, moves
+to a copy of its file when one is still there (see "Copies of a file"): a
+copy in a source folder first, then one rekordbox or Mixxx lists. The copy's
+content hash is checked first, so a copy edited since it was found isn't
+used. The track keeps its id, analysis, cues, edits and playlist places; only
+a track with no usable copy is removed. A track rekordbox or Mixxx holds
+stays even then, as an import keeps one whose file it can't find; the next
+import updates it when the library points at the file again.
 
 Relocation uses `relocate_source_root`: the backend rewrites `tracks.file_path`
 from `oldRoot/relative/path` to `newRoot/relative/path` only when the target

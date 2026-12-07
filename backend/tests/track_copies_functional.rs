@@ -1,0 +1,341 @@
+//! A track is its audio, not one path: byte-identical copies of its file in
+//! other source folders are recorded as its copies, show the track when only
+//! their folder is shown, and take the track's place when its own file goes.
+//! Driven through the commands the library UI calls.
+
+mod library_sources;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use backend::models::{
+    AddLibrarySelectionToPlaylistRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
+    RelocateSourceRootRequest, RemoveSourceFolderRequest, ResolvePlaybackSourceRequest,
+    SaveTrackAnalysisEditsRequest, ScanLibraryRequest,
+};
+use backend::service::BackendService;
+use tempfile::{TempDir, tempdir};
+
+/// A library with source folders `A` and `B` holding the same file:
+/// `A/Artist - Song.mp3` (the track's own, first by path) and its copy
+/// `B/Artist - Song.mp3`.
+struct Library {
+    root: TempDir,
+    svc: BackendService,
+}
+
+impl Library {
+    fn new() -> Self {
+        let root = tempdir().expect("temp root");
+        for folder in ["A", "B"] {
+            let file = root.path().join(folder).join("Artist - Song.mp3");
+            fs::create_dir_all(file.parent().unwrap()).expect("create folder");
+            fs::write(&file, b"identical audio bytes").expect("write track");
+        }
+        let svc = BackendService::new(root.path().join("data")).expect("create service");
+        let library = Self { root, svc };
+        library_sources::show_only(&library.svc, library.folders(&["A", "B"]), false, false);
+        library
+    }
+
+    fn folder(&self, name: &str) -> String {
+        self.root.path().join(name).to_string_lossy().to_string()
+    }
+
+    fn folders(&self, names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| self.folder(name)).collect()
+    }
+
+    fn file(&self, folder: &str) -> PathBuf {
+        self.root.path().join(folder).join("Artist - Song.mp3")
+    }
+
+    fn path(&self, folder: &str) -> String {
+        self.file(folder).to_string_lossy().to_string()
+    }
+
+    fn scan(&self) {
+        self.svc
+            .scan_library(ScanLibraryRequest {
+                source_roots: Vec::new(),
+                incremental: true,
+            })
+            .expect("scan");
+    }
+
+    /// (id, file path) of every row the library shows with only `folders`.
+    fn shown(&self, folders: &[&str]) -> Vec<(String, String)> {
+        library_sources::show_only(&self.svc, self.folders(folders), false, false);
+        let mut rows = self
+            .svc
+            .browse_source_files(BrowseSourceFilesRequest {
+                query: String::new(),
+                limit: 50,
+                cursor: None,
+                ..Default::default()
+            })
+            .expect("browse")
+            .items
+            .into_iter()
+            .map(|track| (track.id, track.file_path))
+            .collect::<Vec<_>>();
+        rows.sort();
+        rows
+    }
+
+    /// (id, file path) of every track in the library.
+    fn tracks(&self) -> Vec<(String, String)> {
+        let conn = self.svc.db.connect().expect("connect");
+        let mut stmt = conn
+            .prepare("SELECT id, file_path FROM tracks ORDER BY file_path")
+            .unwrap();
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    /// (copy path, track id) of every recorded copy.
+    fn copies(&self) -> Vec<(String, String)> {
+        let conn = self.svc.db.connect().expect("connect");
+        let mut stmt = conn
+            .prepare("SELECT file_path, track_id FROM track_file_copies ORDER BY file_path")
+            .unwrap();
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    fn only_track(&self) -> String {
+        let tracks = self.tracks();
+        assert_eq!(tracks.len(), 1, "one track for the two files: {tracks:?}");
+        tracks[0].0.clone()
+    }
+
+    /// The track gets a BPM of its own and a place in a playlist: what must
+    /// survive its file moving to a copy.
+    fn give_it_data(&self, track_id: &str) -> String {
+        let saved = self
+            .svc
+            .save_track_analysis_edits(SaveTrackAnalysisEditsRequest {
+                track_id: track_id.to_string(),
+                first_beat_ms: None,
+                cues: None,
+                bpm: Some(128.0),
+                key: None,
+            })
+            .expect("save bpm");
+        assert_eq!(saved.bpm, Some(128.0));
+        let playlist_id = self
+            .svc
+            .create_playlist(CreatePlaylistRequest {
+                name: "Set".to_string(),
+                folder_id: None,
+            })
+            .expect("create playlist")
+            .playlist_id;
+        self.svc
+            .add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
+                playlist_id: playlist_id.clone(),
+                track_ids: vec![track_id.to_string()],
+                ..Default::default()
+            })
+            .expect("add to playlist");
+        playlist_id
+    }
+
+    fn bpm_and_playlist(&self, track_id: &str, playlist_id: &str) -> (Option<f64>, bool) {
+        let conn = self.svc.db.connect().expect("connect");
+        conn.query_row(
+            "SELECT bpm, EXISTS(SELECT 1 FROM playlist_tracks
+                                WHERE playlist_id = ?2 AND track_id = tracks.id)
+             FROM tracks WHERE id = ?1",
+            [track_id, playlist_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("track row")
+    }
+
+    fn remove_folder(&self, name: &str) -> usize {
+        self.svc
+            .remove_source_folder(RemoveSourceFolderRequest {
+                path: self.folder(name),
+            })
+            .expect("remove folder")
+            .removed
+    }
+}
+
+/// Rewrites a file's bytes keeping its size and modification time, as a tag
+/// editor that pads in place and keeps the time can.
+fn edit_in_place(path: &Path) {
+    let modified = fs::metadata(path).unwrap().modified().unwrap();
+    fs::write(path, b"different audio bytes").expect("rewrite");
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+}
+
+#[test]
+fn the_scan_records_a_copy_and_either_folder_shows_the_track() {
+    let lib = Library::new();
+    let id = lib.only_track();
+    assert_eq!(lib.tracks(), vec![(id.clone(), lib.path("A"))]);
+    assert_eq!(lib.copies(), vec![(lib.path("B"), id.clone())]);
+
+    assert_eq!(lib.shown(&["A"]), vec![(id.clone(), lib.path("A"))]);
+    assert_eq!(
+        lib.shown(&["B"]),
+        vec![(id.clone(), lib.path("B"))],
+        "only the copy's folder shown: the track, at the copy"
+    );
+    assert_eq!(lib.shown(&["A", "B"]), vec![(id.clone(), lib.path("A"))]);
+
+    // A rescan knows the copy; still one track.
+    lib.scan();
+    assert_eq!(lib.only_track(), id);
+    assert_eq!(lib.copies(), vec![(lib.path("B"), id)]);
+}
+
+#[test]
+fn a_row_shown_at_a_copy_plays_the_copy() {
+    let lib = Library::new();
+    let id = lib.only_track();
+    let resolve = |file_path: String| {
+        lib.svc
+            .resolve_playback_source(ResolvePlaybackSourceRequest {
+                title: "Song".to_string(),
+                artist: "Artist".to_string(),
+                album: None,
+                bpm: None,
+                file_path: Some(file_path),
+                file_size_bytes: None,
+                track_id: Some(id.clone()),
+            })
+            .expect("resolve")
+    };
+    let copy = resolve(lib.path("B"));
+    assert_eq!(copy.resolved_path, Some(lib.path("B")));
+    assert_eq!(copy.track_id.as_deref(), Some(id.as_str()));
+    assert_eq!(resolve(lib.path("A")).resolved_path, Some(lib.path("A")));
+}
+
+#[test]
+fn removing_the_tracks_folder_moves_the_track_to_its_copy() {
+    let lib = Library::new();
+    let id = lib.only_track();
+    let playlist = lib.give_it_data(&id);
+
+    assert_eq!(lib.remove_folder("A"), 0, "nothing removed");
+    assert_eq!(lib.tracks(), vec![(id.clone(), lib.path("B"))]);
+    assert_eq!(lib.bpm_and_playlist(&id, &playlist), (Some(128.0), true));
+    assert!(
+        lib.copies().is_empty(),
+        "the copy is the track's own file now"
+    );
+}
+
+#[test]
+fn a_deleted_track_file_moves_the_track_to_its_copy_on_the_next_scan() {
+    let lib = Library::new();
+    let id = lib.only_track();
+    let playlist = lib.give_it_data(&id);
+
+    fs::remove_file(lib.file("A")).expect("delete the track's file");
+    lib.scan();
+    assert_eq!(lib.tracks(), vec![(id.clone(), lib.path("B"))]);
+    assert_eq!(lib.bpm_and_playlist(&id, &playlist), (Some(128.0), true));
+}
+
+#[test]
+fn a_copy_edited_in_place_does_not_take_the_tracks_place() {
+    let lib = Library::new();
+    let id = lib.only_track();
+    edit_in_place(&lib.file("B"));
+
+    assert_eq!(lib.remove_folder("A"), 1, "no copy to move to: removed");
+    assert!(!lib.tracks().iter().any(|(track, _)| *track == id));
+    assert!(lib.copies().is_empty());
+}
+
+#[test]
+fn a_changed_track_file_drops_its_copies() {
+    let lib = Library::new();
+    let id = lib.only_track();
+    // The track's own file is retagged: a new modification time, other bytes.
+    let file = lib.file("A");
+    fs::write(&file, b"retagged audio bytes!").expect("retag");
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(5))
+        .unwrap();
+
+    lib.scan();
+    let tracks = lib.tracks();
+    assert_eq!(tracks.len(), 2, "different files now: {tracks:?}");
+    assert!(tracks.contains(&(id, lib.path("A"))));
+    assert!(lib.copies().is_empty());
+}
+
+#[test]
+fn relocating_a_copys_folder_moves_the_copy() {
+    let lib = Library::new();
+    let id = lib.only_track();
+    fs::rename(lib.root.path().join("B"), lib.root.path().join("C")).expect("move folder");
+
+    lib.svc
+        .relocate_source_root(RelocateSourceRootRequest {
+            old_root: lib.folder("B"),
+            new_root: lib.folder("C"),
+        })
+        .expect("relocate");
+    assert_eq!(lib.copies(), vec![(lib.path("C"), id.clone())]);
+    assert_eq!(lib.shown(&["C"]), vec![(id, lib.path("C"))]);
+}
+
+#[test]
+fn merged_identical_tracks_leave_the_merged_file_as_a_copy() {
+    let root = tempdir().expect("temp root");
+    let (a, b) = (root.path().join("A/x.mp3"), root.path().join("B/x.mp3"));
+    for (path, bytes) in [(&a, b"audio bytes one"), (&b, b"audio bytes two")] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let svc = BackendService::new(root.path().join("data")).expect("create service");
+    let folders = ["A", "B"].map(|name| root.path().join(name).to_string_lossy().to_string());
+    library_sources::show_only(&svc, folders.to_vec(), false, false);
+
+    // Made identical after both became tracks: the next scan merges them.
+    fs::write(&a, b"audio bytes two").unwrap();
+    svc.scan_library(ScanLibraryRequest {
+        source_roots: Vec::new(),
+        incremental: true,
+    })
+    .expect("scan");
+    let conn = svc.db.connect().unwrap();
+    let kept: (String, String) = conn
+        .query_row("SELECT id, file_path FROM tracks", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("one track");
+    let copy: (String, String) = conn
+        .query_row(
+            "SELECT file_path, track_id FROM track_file_copies",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("one copy");
+    let other = if kept.1 == a.to_string_lossy() {
+        &b
+    } else {
+        &a
+    };
+    assert_eq!(copy, (other.to_string_lossy().to_string(), kept.0));
+}

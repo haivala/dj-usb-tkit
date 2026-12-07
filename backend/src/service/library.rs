@@ -3,6 +3,7 @@
 use crate::utils::track_list_summary;
 use std::collections::{HashMap, HashSet};
 
+use super::track_copies;
 use super::*;
 use crate::i18n::{Text, tr};
 use crate::scanner::{ListedAudioFile, ListingStep, ScannedTrack};
@@ -74,16 +75,17 @@ impl LibraryFilesBySize {
         Ok(files)
     }
 
-    /// The library file `path` (of `size` bytes) is a byte-identical copy of.
-    pub(super) fn identical_to(&self, path: &str, size: Option<i64>) -> Option<String> {
-        self.0
-            .get(&size?)?
-            .iter()
-            .find(|other| {
-                other.as_str() != path
-                    && track_matching::same_file_bytes(Path::new(path), Path::new(other.as_str()))
-            })
-            .cloned()
+    /// The library file `path` (of `size` bytes) is a byte-identical copy of,
+    /// with the files' content hash.
+    pub(super) fn identical_to(&self, path: &str, size: Option<i64>) -> Option<(String, String)> {
+        self.0.get(&size?)?.iter().find_map(|other| {
+            (other.as_str() != path)
+                .then(|| {
+                    track_matching::same_file_bytes_hash(Path::new(path), Path::new(other.as_str()))
+                })
+                .flatten()
+                .map(|hash| (other.clone(), hash))
+        })
     }
 
     pub(super) fn add(&mut self, path: &str, size: Option<i64>) {
@@ -117,8 +119,10 @@ pub(super) struct MergedDuplicateTrack {
 
 /// Folds library tracks whose files (same-size groups of `files`) are
 /// byte-identical into one track. The kept track is the one with cues, then
-/// the one in more playlists, then the oldest. With `only`, just the groups
-/// holding one of those files (an import's). Returns the removed tracks.
+/// the one in more playlists, then the oldest. A folded track's file is
+/// recorded as a copy of the kept track's (`track_copies`), and the kept
+/// track takes its library flags. With `only`, just the groups holding one
+/// of those files (an import's). Returns the removed tracks.
 pub(super) fn merge_identical_library_tracks(
     tx: &rusqlite::Transaction<'_>,
     files: &LibraryFilesBySize,
@@ -131,11 +135,13 @@ pub(super) fn merge_identical_library_tracks(
         has_cues: bool,
         playlists: i64,
         created_at: String,
+        origin: track_copies::CopyOrigin,
     }
     let mut stmt = tx.prepare(
         "SELECT t.id, t.waveform_peaks_path, t.created_at,
                 EXISTS(SELECT 1 FROM track_cues c WHERE c.track_id = t.id),
-                (SELECT COUNT(*) FROM playlist_tracks p WHERE p.track_id = t.id)
+                (SELECT COUNT(*) FROM playlist_tracks p WHERE p.track_id = t.id),
+                t.rekordbox_db_source, t.mixxx_db_source
          FROM tracks t WHERE t.file_path = ?1",
     )?;
 
@@ -155,6 +161,10 @@ pub(super) fn merge_identical_library_tracks(
                         created_at: row.get(2)?,
                         has_cues: row.get(3)?,
                         playlists: row.get(4)?,
+                        origin: track_copies::CopyOrigin {
+                            rekordbox: row.get(5)?,
+                            mixxx: row.get(6)?,
+                        },
                     })
                 })
                 .optional()?;
@@ -171,11 +181,27 @@ pub(super) fn merge_identical_library_tracks(
         // what's left are files that differ from it.
         while !group.is_empty() {
             let kept = group.remove(0);
-            let (copies, rest): (Vec<Row>, Vec<Row>) = group.into_iter().partition(|row| {
-                track_matching::same_file_bytes(Path::new(&kept.path), Path::new(&row.path))
-            });
-            for copy in copies {
+            let mut copies = Vec::new();
+            let mut rest = Vec::new();
+            for row in group {
+                match track_matching::same_file_bytes_hash(
+                    Path::new(&kept.path),
+                    Path::new(&row.path),
+                ) {
+                    Some(hash) => copies.push((row, hash)),
+                    None => rest.push(row),
+                }
+            }
+            for (copy, hash) in copies {
                 merge_track_into(tx, &copy.id, &kept.id)?;
+                // The kept track is in the folded one's libraries too.
+                tx.execute(
+                    "UPDATE tracks SET rekordbox_db_source = MAX(rekordbox_db_source, ?2),
+                            mixxx_db_source = MAX(mixxx_db_source, ?3)
+                     WHERE id = ?1",
+                    params![kept.id, copy.origin.rekordbox, copy.origin.mixxx],
+                )?;
+                track_copies::record_copy(tx, &copy.path, &kept.id, Some(hash), copy.origin)?;
                 merged.push(MergedDuplicateTrack {
                     id: copy.id,
                     file_path: copy.path,
@@ -232,29 +258,46 @@ impl ImportedFileCopies {
 
     /// For a file new to the library: the library track whose file it is a
     /// byte-identical copy of, which then stands in for it (flagged as from
-    /// this library), with the warning logged. `None`: add it as a track,
-    /// then call [`Self::added`].
+    /// this library; the path is recorded as the track's copy, listed by this
+    /// library), with the warning logged. `None`: add it as a track, then call
+    /// [`Self::added`].
     pub fn kept_track_for(
         &mut self,
         tx: &rusqlite::Connection,
         path: &str,
     ) -> BackendResult<Option<String>> {
-        if self.files.is_none() {
-            self.files = Some(LibraryFilesBySize::from_tracks(tx)?);
-        }
-        let files = self.files.as_ref().expect("just built");
-        let Some(kept_path) = files.identical_to(path, file_size(path)) else {
-            return Ok(None);
-        };
-        let Some(kept_id) = tx
-            .query_row(
-                "SELECT id FROM tracks WHERE file_path = ?1",
-                params![kept_path],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        else {
-            return Ok(None);
+        let origin = track_copies::CopyOrigin::of_library(self.source_flag_column);
+        let (kept_id, kept_path) = match track_copies::copy_track_id(tx, path)? {
+            Some(kept_id) => {
+                track_copies::mark_copy_origin(tx, path, origin)?;
+                let kept_path = tx.query_row(
+                    "SELECT file_path FROM tracks WHERE id = ?1",
+                    params![kept_id],
+                    |row| row.get::<_, String>(0),
+                )?;
+                (kept_id, kept_path)
+            }
+            None => {
+                if self.files.is_none() {
+                    self.files = Some(LibraryFilesBySize::from_tracks(tx)?);
+                }
+                let files = self.files.as_ref().expect("just built");
+                let Some((kept_path, hash)) = files.identical_to(path, file_size(path)) else {
+                    return Ok(None);
+                };
+                let Some(kept_id) = tx
+                    .query_row(
+                        "SELECT id FROM tracks WHERE file_path = ?1",
+                        params![kept_path],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                else {
+                    return Ok(None);
+                };
+                track_copies::record_copy(tx, path, &kept_id, Some(hash), origin)?;
+                (kept_id, kept_path)
+            }
         };
         tx.execute(
             &format!(
@@ -368,8 +411,8 @@ pub(super) fn forget_removed_tracks(
     Ok(())
 }
 
-/// Moves `from_id`'s playlist entries and USB links to `into_id`, then
-/// deletes `from_id` (its cues go with it). A playlist already holding
+/// Moves `from_id`'s playlist entries, USB links and recorded file copies to
+/// `into_id`, then deletes `from_id` (its cues go with it). A playlist already holding
 /// `into_id` keeps a single entry.
 pub(crate) fn merge_track_into(
     tx: &rusqlite::Transaction<'_>,
@@ -394,6 +437,7 @@ pub(crate) fn merge_track_into(
         params![into_id, from_id],
     )?;
     super::transcode::move_transcodes(tx, from_id, into_id)?;
+    track_copies::move_copies(tx, from_id, into_id)?;
     tx.execute("DELETE FROM tracks WHERE id = ?1", params![from_id])?;
     Ok(())
 }
@@ -425,6 +469,9 @@ pub(crate) struct BuiltLibrary {
     search_texts: Vec<Arc<str>>,
     /// Each row's library rowid; None for a listed file's row.
     rowids: Vec<Option<i64>>,
+    /// The path a library row shows when it isn't the track's own: a copy of
+    /// its file in what is shown (`track_copies`).
+    shown_paths: Vec<Option<String>>,
     /// The folder listings' version and the library rows shown
     /// (`LibraryRows::signature`) this was built from.
     listings_version: u64,
@@ -441,10 +488,17 @@ impl BuiltLibrary {
             .map(|(track, _)| &**track)
     }
 
-    fn push(&mut self, rowid: Option<i64>, track: Arc<Track>, search_text: Arc<str>) {
+    fn push(
+        &mut self,
+        rowid: Option<i64>,
+        track: Arc<Track>,
+        search_text: Arc<str>,
+        shown_path: Option<String>,
+    ) {
         self.tracks.push(track);
         self.search_texts.push(search_text);
         self.rowids.push(rowid);
+        self.shown_paths.push(shown_path);
     }
 
     /// The same list with its library rows read again (taken from `rows`,
@@ -464,18 +518,34 @@ impl BuiltLibrary {
             rows_signature: self.rows_signature,
             ..Self::default()
         };
-        for ((track, text), rowid) in self.tracks.iter().zip(&self.search_texts).zip(&self.rowids) {
+        for (((track, text), rowid), shown_path) in self
+            .tracks
+            .iter()
+            .zip(&self.search_texts)
+            .zip(&self.rowids)
+            .zip(&self.shown_paths)
+        {
             match rowid {
                 Some(rowid) => {
-                    let track = rows.remove(rowid)?;
+                    let track = shown_at(rows.remove(rowid)?, shown_path.clone());
                     let text = TrackQuery::search_text(&track).into();
-                    built.push(Some(*rowid), Arc::new(track), text);
+                    built.push(Some(*rowid), Arc::new(track), text, shown_path.clone());
                 }
-                None => built.push(None, Arc::clone(track), Arc::clone(text)),
+                None => built.push(None, Arc::clone(track), Arc::clone(text), None),
             }
         }
         Some(built)
     }
+}
+
+/// A library row showing the track at `shown_path`, a copy of its file in
+/// what is shown, when that isn't its own path. Show in folder, playback and
+/// the path column then name that file.
+fn shown_at(mut track: Track, shown_path: Option<String>) -> Track {
+    if let Some(path) = shown_path {
+        track.file_path = path;
+    }
+    track
 }
 
 /// The library rows a list shows: their rowids and a signature of which rows
@@ -691,6 +761,15 @@ impl BackendService {
 
         let mut indexed = 0usize;
         let mut updated = 0usize;
+        // A track whose own file changed no longer has the bytes its copies
+        // were compared with: they are compared again when met.
+        for item in &scanned {
+            if let Some(existing) = existing_tracks.get(&item.path)
+                && existing.1 != item.file_modified_at
+            {
+                track_copies::forget_track_copies(&tx, &existing.0)?;
+            }
+        }
         let mut library_files = LibraryFilesBySize::from_scan(&scanned, &existing_tracks);
         // Identical files the library already holds as separate tracks (added
         // before the scan skipped copies) are folded into one; the scan then
@@ -700,14 +779,41 @@ impl BackendService {
             library_files.remove(&duplicate.file_path);
             existing_tracks.remove(&duplicate.file_path);
         }
+        // Copies recorded earlier (and just now, by the merge) are known
+        // without comparing their bytes again.
+        let known_copies = track_copies::KnownCopies::load(&tx)?;
 
         for item in &scanned {
             let existing = existing_tracks.get(&item.path).cloned();
 
             match existing {
                 None => {
-                    if let Some(kept) = library_files.identical_to(&item.path, item.file_size_bytes)
+                    if let Some(copy) = known_copies.get(&item.path) {
+                        if copy.unchanged(item.file_size_bytes, item.file_modified_at) {
+                            warnings.push(duplicate_file_warning(
+                                "library-scan",
+                                &item.path,
+                                &copy.track_path,
+                            ));
+                            continue;
+                        }
+                        track_copies::forget_copy(&tx, &item.path)?;
+                    }
+                    if let Some((kept, hash)) =
+                        library_files.identical_to(&item.path, item.file_size_bytes)
                     {
+                        let kept_id = tx.query_row(
+                            "SELECT id FROM tracks WHERE file_path = ?1",
+                            params![kept],
+                            |row| row.get::<_, String>(0),
+                        )?;
+                        track_copies::record_copy(
+                            &tx,
+                            &item.path,
+                            &kept_id,
+                            Some(hash),
+                            track_copies::CopyOrigin::default(),
+                        )?;
                         warnings.push(duplicate_file_warning("library-scan", &item.path, &kept));
                         continue;
                     }
@@ -884,6 +990,11 @@ impl BackendService {
         let scanned_paths = unique_paths(&scanned);
         let mut removed_tracks = Vec::<(String, Option<String>)>::new();
         let waveform_dir = self.db.data_dir().join("analysis").join("waveforms");
+        let configured_roots = LibrarySources::load(&tx)?.roots;
+        for root in &existing_roots {
+            // Copies whose file the folder no longer has are forgotten.
+            track_copies::forget_copies_under(&tx, root, |path| scanned_paths.contains(path))?;
+        }
         for root in &existing_roots {
             let escaped_root = root
                 .replace('\\', "\\\\")
@@ -892,22 +1003,36 @@ impl BackendService {
             let slash_like = format!("{escaped_root}/%");
             let backslash_like = format!("{escaped_root}\\\\%");
             let mut stmt = tx.prepare(
-                "SELECT id, file_path, waveform_peaks_path FROM tracks WHERE file_path = ?1 OR file_path LIKE ?2 ESCAPE '\\' OR file_path LIKE ?3 ESCAPE '\\'",
+                "SELECT id, file_path, waveform_peaks_path, rekordbox_db_source OR mixxx_db_source FROM tracks WHERE file_path = ?1 OR file_path LIKE ?2 ESCAPE '\\' OR file_path LIKE ?3 ESCAPE '\\'",
             )?;
-            let rows = stmt.query_map(params![root, slash_like, backslash_like], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            })?;
+            let rows = stmt
+                .query_map(params![root, slash_like, backslash_like], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, bool>(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
 
-            for row in rows {
-                let (id, path, waveform_peaks_path) = row?;
-                if !scanned_paths.contains(path.as_str()) {
-                    tx.execute("DELETE FROM tracks WHERE id = ?1", params![id])?;
-                    removed_tracks.push((id, waveform_peaks_path));
+            for (id, path, waveform_peaks_path, in_library) in rows {
+                if scanned_paths.contains(path.as_str()) {
+                    continue;
                 }
+                // The file is gone; a copy of it, if one is still there,
+                // takes its place and the track stays.
+                if track_copies::promote_copy(&tx, &id, &configured_roots)?.is_some() {
+                    continue;
+                }
+                // A track rekordbox or Mixxx holds stays, as an import keeps
+                // one whose file it can't find: its next import updates it
+                // when the library points at the file again.
+                if in_library {
+                    continue;
+                }
+                tx.execute("DELETE FROM tracks WHERE id = ?1", params![id])?;
+                removed_tracks.push((id, waveform_peaks_path));
             }
         }
         removed_tracks.extend(
@@ -1080,7 +1205,8 @@ impl BackendService {
             .map(|file| (browse_path_key(&file.path.to_string_lossy()), file))
             .collect::<Vec<_>>();
 
-        let shown = self.library_rows_shown(conn, &listed, libraries)?;
+        let copies = track_copies::KnownCopies::load(conn)?;
+        let shown = self.library_rows_shown(conn, &listed, libraries, &copies)?;
         let mut library_rows = read_library_rows(conn, &shown.rowids)?;
         if let Some(previous) = previous.filter(|previous| {
             previous.listings_version == listings_version
@@ -1093,6 +1219,15 @@ impl BackendService {
             .iter()
             .map(|(rowid, track)| (browse_path_key(&track.file_path), *rowid))
             .collect::<HashMap<_, _>>();
+        // A listed file that is a recorded copy of a track's file shows that
+        // track: a folder filter finds a track through any of its files.
+        let copies_by_key = copies
+            .iter()
+            .map(|(path, copy)| (browse_path_key(path), (path, copy)))
+            .collect::<HashMap<_, _>>();
+        // Per track, the listed copy it shows at when its own file isn't
+        // listed: the first by path.
+        let mut listed_copies = HashMap::<i64, (&str, &String)>::new();
 
         // A file not in the library that is a copy of one that is stays
         // hidden, as the scan never adds it. A cloud-only file is never
@@ -1117,24 +1252,46 @@ impl BackendService {
             .len();
         let mut tags_read = 0;
         let mut seen_paths = HashSet::<&str>::new();
-        // (path key, library rowid, row, search text)
+        // (path key, library rowid, row, search text, path shown when not
+        // the track's own)
         let mut items =
-            Vec::<(&str, Option<i64>, Arc<Track>, Arc<str>)>::with_capacity(listed.len());
-        let library_row = |rows: &mut HashMap<i64, Track>, rowid: i64| {
-            rows.remove(&rowid).map(|track| {
-                let text = TrackQuery::search_text(&track).into();
-                (Arc::new(track), text)
-            })
-        };
+            Vec::<(&str, Option<i64>, Arc<Track>, Arc<str>, Option<String>)>::with_capacity(
+                listed.len(),
+            );
+        let library_row =
+            |rows: &mut HashMap<i64, Track>, rowid: i64, shown_path: Option<&String>| {
+                rows.remove(&rowid).map(|track| {
+                    let track = shown_at(track, shown_path.cloned());
+                    let text = TrackQuery::search_text(&track).into();
+                    (Arc::new(track), text)
+                })
+            };
         for (scanned_key, file) in &listed {
             // A folder inside another switched-on one lists its files again.
             if !seen_paths.insert(scanned_key) {
                 continue;
             }
             if let Some(rowid) = indexed_by_path.get(scanned_key) {
-                if let Some((track, text)) = library_row(&mut library_rows, *rowid) {
-                    items.push((scanned_key, Some(*rowid), track, text));
+                if let Some((track, text)) = library_row(&mut library_rows, *rowid, None) {
+                    items.push((scanned_key, Some(*rowid), track, text, None));
                 }
+                continue;
+            }
+            if let Some(&(path, copy)) = copies_by_key.get(scanned_key)
+                && copy.unchanged(
+                    i64::try_from(file.len).ok(),
+                    file.modified
+                        .and_then(|time| crate::scanner::file_time_secs(Ok(time))),
+                )
+            {
+                listed_copies
+                    .entry(copy.track_rowid)
+                    .and_modify(|first| {
+                        if scanned_key.as_str() < first.0 {
+                            *first = (scanned_key, path);
+                        }
+                    })
+                    .or_insert((scanned_key, path));
                 continue;
             }
             // A folder removed while it was being listed: its files' tags
@@ -1177,23 +1334,52 @@ impl BackendService {
             }
             let track = listed_file_track(self.library_scan_cache.scan(file)?);
             let text = TrackQuery::search_text(&track).into();
-            items.push((scanned_key, None, Arc::new(track), text));
+            items.push((scanned_key, None, Arc::new(track), text, None));
         }
 
-        // The enabled libraries' tracks outside the listed folders.
+        // Tracks whose own file isn't listed, at their listed copy. A track
+        // whose own file is listed was taken above and shows there.
+        let mut listed_copies = listed_copies.into_iter().collect::<Vec<_>>();
+        listed_copies.sort_unstable();
+        for (rowid, (key, path)) in listed_copies {
+            if let Some((track, text)) = library_row(&mut library_rows, rowid, Some(path)) {
+                items.push((key, Some(rowid), track, text, Some(path.clone())));
+            }
+        }
+
+        // The enabled libraries' tracks outside the listed folders. A track
+        // whose own file is a source folder's (one not shown) shows at the
+        // path its library lists, a copy of that file.
+        let configured_roots = LibrarySources::load(conn)?.roots;
+        let mut library_copies = HashMap::<i64, &String>::new();
+        for (path, copy) in copies.iter().filter(|(_, copy)| {
+            (copy.origin.rekordbox && libraries.rekordbox_db)
+                || (copy.origin.mixxx && libraries.mixxx_db)
+        }) {
+            library_copies
+                .entry(copy.track_rowid)
+                .and_modify(|first| *first = (*first).min(path))
+                .or_insert(path);
+        }
         let mut library_keys = Vec::new();
         for rowid in &shown.rowids {
             if let Some(track) = library_rows.get(rowid)
                 && libraries.includes(track)
             {
-                library_keys.push((browse_path_key(&track.file_path), *rowid));
+                let shown_path = library_copies.get(rowid).copied().filter(|_| {
+                    configured_roots
+                        .iter()
+                        .any(|root| browse_path_matches_root(&track.file_path, root))
+                });
+                let key = browse_path_key(shown_path.unwrap_or(&track.file_path));
+                library_keys.push((key, *rowid, shown_path));
             }
         }
-        for (key, rowid) in &library_keys {
+        for (key, rowid, shown_path) in &library_keys {
             if seen_paths.insert(key)
-                && let Some((track, text)) = library_row(&mut library_rows, *rowid)
+                && let Some((track, text)) = library_row(&mut library_rows, *rowid, *shown_path)
             {
-                items.push((key, Some(*rowid), track, text));
+                items.push((key, Some(*rowid), track, text, shown_path.cloned()));
             }
         }
 
@@ -1206,20 +1392,22 @@ impl BackendService {
             rows_signature: shown.signature,
             ..BuiltLibrary::default()
         };
-        for (_, rowid, track, text) in items {
-            built.push(rowid, track, text);
+        for (_, rowid, track, text, shown_path) in items {
+            built.push(rowid, track, text, shown_path);
         }
         Ok(built)
     }
 
     /// The library rows a list of `listed` files shows -- those at a listed
-    /// path, and the enabled libraries' -- reading only the `file_path`
-    /// index, and their signature: which rows, at which paths.
+    /// path or with a recorded copy at one, and the enabled libraries' --
+    /// reading only the `file_path` index, and their signature: which rows,
+    /// at which paths (copies included).
     fn library_rows_shown(
         &self,
         conn: &rusqlite::Connection,
         listed: &[(String, ListedAudioFile)],
         libraries: ExternalLibraries,
+        copies: &track_copies::KnownCopies,
     ) -> BackendResult<LibraryRows> {
         use std::hash::{Hash, Hasher};
         let listed_keys = listed
@@ -1236,6 +1424,14 @@ impl BackendService {
                 {
                     shown.push((row.get::<_, i64>(0)?, path.to_string()));
                 }
+            }
+        }
+        for (path, copy) in copies.iter() {
+            let listed_copy = listed_keys.contains(browse_path_key(path).as_str());
+            let library_copy = (copy.origin.rekordbox && libraries.rekordbox_db)
+                || (copy.origin.mixxx && libraries.mixxx_db);
+            if listed_copy || library_copy {
+                shown.push((copy.track_rowid, path.clone()));
             }
         }
         if libraries.any() {
@@ -1440,6 +1636,12 @@ impl BackendService {
         let existing_id = stmt
             .query_row(params![file_path], |row| row.get::<_, String>(0))
             .optional()?;
+        // A copy of a track's file is that track, never a second one.
+        if existing_id.is_none()
+            && let Some(track_id) = track_copies::copy_track_id(&conn, file_path)?
+        {
+            return Ok(MaterializeSourceTrackData { track_id });
+        }
 
         let track_id = if let Some(id) = existing_id {
             conn.execute(

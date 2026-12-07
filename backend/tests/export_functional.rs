@@ -827,6 +827,98 @@ fn playlist_of_fixture_wavs(
     (backend, playlist_id)
 }
 
+/// A track whose own file goes moves to an identical copy with another name
+/// (`track_copies`). Exporting it again is the same track on the stick: the
+/// file there and its row stay, nothing is copied again.
+#[test]
+fn re_export_after_the_track_moved_to_a_copy_keeps_its_usb_file() {
+    let root = tempdir().expect("temp root");
+    let (a, b) = (root.path().join("A"), root.path().join("B"));
+    let usb = root.path().join("usb");
+    for dir in [&a, &b, &usb] {
+        fs::create_dir_all(dir).expect("create dir");
+    }
+    copy_audio_fixture(&a, "formats/track_format_wav.wav", "Artist - Song.wav");
+    fs::copy(a.join("Artist - Song.wav"), b.join("Song (backup).wav")).expect("copy file");
+    let folders = [&a, &b].map(|dir| dir.to_string_lossy().to_string());
+
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    let initialized = backend.initialize_usb(InitializeUsbRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+    });
+    assert!(initialized.ok, "initialize usb failed: {initialized:?}");
+    library_sources::show_only(&backend, folders.to_vec(), false, false);
+    let tracks = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: String::new(),
+            limit: 50,
+            ..Default::default()
+        })
+        .data
+        .expect("browse data")
+        .items;
+    assert_eq!(tracks.len(), 1, "one track for the two files");
+    let track_id = tracks[0].id.clone();
+    seed_tracks_as_analyzed(&data_dir, std::slice::from_ref(&track_id));
+    let (playlist_id, _) = playlist_with_tracks(&backend, "Set", vec![track_id.clone()]);
+
+    let stick = || {
+        let parsed = parse_pdb(&common::pdb_path(&usb)).expect("parse PDB");
+        let rows = parsed
+            .tracks
+            .iter()
+            .map(|row| (row.track_file_path.clone(), row.master_content_id))
+            .collect::<Vec<_>>();
+        let audio = WalkDir::new(usb.join("Contents"))
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "wav"))
+            .map(|e| e.path().to_path_buf())
+            .collect::<Vec<_>>();
+        let edb_rows = load_query_rows(
+            &open_edb(&common::edb_path(&usb)),
+            "SELECT path, masterContentId FROM content ORDER BY path",
+        );
+        (rows, audio, edb_rows)
+    };
+    let export = || {
+        let exported = backend.export_to_usb(ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: playlist_id.clone(),
+            options: None,
+            sort: None,
+        });
+        assert!(exported.ok, "export failed: {exported:?}");
+    };
+    export();
+    let before = stick();
+    assert_eq!(before.0.len(), 1, "{before:?}");
+    assert_eq!(before.1.len(), 1, "{before:?}");
+    assert_eq!(before.2.len(), 1, "{before:?}");
+
+    let removed = backend.remove_source_folder(backend::models::RemoveSourceFolderRequest {
+        path: folders[0].clone(),
+    });
+    assert!(removed.ok, "remove folder: {removed:?}");
+    let moved: String = rusqlite::Connection::open(data_dir.join("backend.db"))
+        .expect("open library db")
+        .query_row(
+            "SELECT file_path FROM tracks WHERE id = ?1",
+            [&track_id],
+            |row| row.get(0),
+        )
+        .expect("the track stays");
+    assert_eq!(
+        moved,
+        b.join("Song (backup).wav").to_string_lossy(),
+        "the track moved to its copy"
+    );
+
+    export();
+    assert_eq!(stick(), before, "same rows, same file on the stick");
+}
+
 /// The `.2EX` is optional (no bundle without one has been seen): the export
 /// copies the `.DAT`/`.EXT` pair and its checks accept the bundle.
 #[test]

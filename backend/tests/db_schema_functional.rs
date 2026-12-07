@@ -79,7 +79,16 @@ fn db_migration_is_idempotent_and_adds_expected_columns() {
             |row| row.get(0),
         )
         .expect("schema_version value");
-    assert_eq!(schema_version, 6);
+    assert_eq!(schema_version, 7);
+
+    let copies_table: i64 = conn
+        .query_row(
+            "SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = 'track_file_copies'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("track_file_copies table");
+    assert_eq!(copies_table, 1, "track_file_copies table should exist");
 
     let transcodes_table: i64 = conn
         .query_row(

@@ -268,6 +268,11 @@ impl RekordboxLibrary {
         Some(self.master.to_string_lossy().to_string())
     }
 
+    /// The folder of the library's audio files.
+    fn media_dir(&self) -> String {
+        self._media.path().to_string_lossy().to_string()
+    }
+
     /// Like a Windows rekordbox library: Charlie's analysis at a
     /// `/PIONEER/...` virtual path resolving under `<share>`, with both `.DAT`
     /// (beat grid, first beat 437 ms) and `.EXT`. Returns the folder and the
@@ -1869,14 +1874,15 @@ fn a_rekordbox_import_uses_the_library_track_for_a_copy_of_its_file() {
     )
     .expect("import");
     // Alpha is the Mixxx track, now from rekordbox too; rekordbox's own path
-    // never became a track.
+    // never became a track, it is the track's copy, which renames nothing.
     let titles = playlist_titles(&data_dir, &imported.playlist_id);
     assert!(
         titles.iter().any(|title| title == "Alpha from Mixxx"),
         "{titles:?}"
     );
     assert!(!titles.iter().any(|title| title == "Alpha"), "{titles:?}");
-    let flags: (bool, bool) = library_db(&data_dir)
+    let db = library_db(&data_dir);
+    let flags: (bool, bool) = db
         .query_row(
             "SELECT mixxx_db_source, rekordbox_db_source FROM tracks WHERE file_path = ?1",
             [&copy_path],
@@ -1884,7 +1890,227 @@ fn a_rekordbox_import_uses_the_library_track_for_a_copy_of_its_file() {
         )
         .unwrap();
     assert_eq!(flags, (true, true));
+    let copy_origin: (bool, bool) = db
+        .query_row(
+            "SELECT c.rekordbox_db_source, c.mixxx_db_source FROM track_file_copies c
+             JOIN tracks t ON t.id = c.track_id WHERE t.file_path = ?1",
+            [&copy_path],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(copy_origin, (true, false), "rekordbox's path is the copy");
     assert_eq!(duplicate_warnings(&imported.warnings).len(), 1);
+}
+
+/// (id, file path) of every row the library shows with its sources as set.
+fn shown_rows(backend: &BackendCommands) -> Vec<(String, String)> {
+    backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: String::new(),
+            limit: 50,
+            cursor: None,
+            ..Default::default()
+        })
+        .data
+        .expect("browse data")
+        .items
+        .into_iter()
+        .map(|track| (track.id, track.file_path))
+        .collect()
+}
+
+#[test]
+fn a_library_listing_a_copy_of_a_folder_file_gives_the_track_its_values_and_its_path() {
+    let media_root = tempdir().expect("media root");
+    let (_app_dir, data_dir, backend) = app();
+    let library = RekordboxLibrary::new();
+    // A source folder's file, identical to rekordbox's Charlie (c.wav, with cues).
+    let own = media_root.path().join("charlie.wav");
+    fs::write(&own, "audio c.wav").unwrap();
+    let own_path = own.to_str().unwrap().to_string();
+    let folder = media_root.path().to_string_lossy().to_string();
+    library_sources::show_only(&backend, vec![folder.clone()], false, false);
+
+    import_rekordbox(
+        &backend,
+        &library.path(),
+        ExternalPlaylistKind::Playlist,
+        "11",
+    )
+    .expect("import");
+
+    let db = library_db(&data_dir);
+    let (track_id, title, flag): (String, String, bool) = db
+        .query_row(
+            "SELECT id, title, rekordbox_db_source FROM tracks WHERE file_path = ?1",
+            [&own_path],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert!(flag, "the folder track is rekordbox's too");
+    assert_ne!(title, "Charlie", "a copy renames nothing");
+    let cue_count = |db: &Connection| -> i64 {
+        db.query_row(
+            "SELECT COUNT(*) FROM track_cues WHERE track_id = ?1",
+            [&track_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(cue_count(&db), 3, "rekordbox's cues came through the copy");
+    let (rekordbox_path, copy_flag): (String, bool) = db
+        .query_row(
+            "SELECT file_path, rekordbox_db_source FROM track_file_copies WHERE track_id = ?1",
+            [&track_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(copy_flag);
+    assert!(rekordbox_path.ends_with("c.wav"), "{rekordbox_path}");
+
+    // Shown through rekordbox only, the row names rekordbox's file; through
+    // the folder, the folder's. One track either way.
+    library_sources::show_only(&backend, vec![], true, false);
+    let charlie = |rows: Vec<(String, String)>| -> Vec<(String, String)> {
+        rows.into_iter().filter(|(id, _)| *id == track_id).collect()
+    };
+    assert_eq!(
+        charlie(shown_rows(&backend)),
+        vec![(track_id.clone(), rekordbox_path.clone())]
+    );
+    library_sources::show_only(&backend, vec![folder.clone()], false, false);
+    assert_eq!(
+        charlie(shown_rows(&backend)),
+        vec![(track_id.clone(), own_path.clone())]
+    );
+
+    // Removing the folder keeps the track at rekordbox's file.
+    let removed = backend.remove_source_folder(backend::models::RemoveSourceFolderRequest {
+        path: folder.clone(),
+    });
+    assert!(removed.ok, "remove: {removed:?}");
+    let path: String = db
+        .query_row(
+            "SELECT file_path FROM tracks WHERE id = ?1",
+            [&track_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(path, rekordbox_path);
+    assert_eq!(cue_count(&db), 3);
+}
+
+#[test]
+fn removing_a_source_folder_keeps_the_tracks_rekordbox_holds() {
+    let (_app_dir, data_dir, backend) = app();
+    let library = RekordboxLibrary::new();
+    // rekordbox's own files are in a source folder too, beside one of the
+    // folder's own.
+    let folder = library.media_dir();
+    fs::write(Path::new(&folder).join("own.mp3"), "audio own").unwrap();
+    library_sources::show_only(&backend, vec![folder.clone()], false, false);
+    import_rekordbox(
+        &backend,
+        &library.path(),
+        ExternalPlaylistKind::Playlist,
+        "11",
+    )
+    .expect("import");
+    let db = library_db(&data_dir);
+    let flagged = |db: &Connection| -> Vec<(String, bool)> {
+        db.prepare("SELECT title, rekordbox_db_source FROM tracks ORDER BY title")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let before = flagged(&db);
+    assert!(before.iter().any(|(_, rb)| *rb), "{before:?}");
+    assert!(
+        before.iter().any(|(_, rb)| !*rb),
+        "a folder-only track too: {before:?}"
+    );
+
+    let removed =
+        backend.remove_source_folder(backend::models::RemoveSourceFolderRequest { path: folder });
+    assert!(removed.ok, "remove: {removed:?}");
+    let kept: Vec<(String, bool)> = before.into_iter().filter(|(_, rb)| *rb).collect();
+    assert_eq!(
+        flagged(&db),
+        kept,
+        "rekordbox's tracks stay, the folder's others go"
+    );
+}
+
+#[test]
+fn a_scan_keeps_a_track_rekordbox_holds_when_its_file_is_gone() {
+    let (_app_dir, data_dir, backend) = app();
+    let library = RekordboxLibrary::new();
+    let folder = library.media_dir();
+    fs::write(Path::new(&folder).join("own.mp3"), "audio own").unwrap();
+    library_sources::show_only(&backend, vec![folder.clone()], false, false);
+    let imported = import_rekordbox(
+        &backend,
+        &library.path(),
+        ExternalPlaylistKind::Playlist,
+        "11",
+    )
+    .expect("import");
+    let alpha_id = track_id_by_title(&data_dir, "Alpha");
+    let alpha_file = Path::new(&folder).join("a.mp3");
+    let alpha_bytes = fs::read(&alpha_file).unwrap();
+    let scan = || {
+        let scanned = backend.scan_library(backend::models::ScanLibraryRequest {
+            source_roots: Vec::new(),
+            incremental: true,
+        });
+        assert!(scanned.ok, "scan: {scanned:?}");
+    };
+
+    // Both files gone: the folder's own track goes, rekordbox's stays, in
+    // its playlist.
+    let own_before: i64 = library_db(&data_dir)
+        .query_row(
+            "SELECT COUNT(*) FROM tracks WHERE file_path LIKE '%own.mp3'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(own_before, 1);
+    fs::remove_file(&alpha_file).unwrap();
+    fs::remove_file(Path::new(&folder).join("own.mp3")).unwrap();
+    scan();
+    let db = library_db(&data_dir);
+    let own_tracks: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM tracks WHERE file_path LIKE '%own.mp3'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(own_tracks, 0, "the folder's own track goes");
+    assert_eq!(track_id_by_title(&data_dir, "Alpha"), alpha_id);
+    assert!(playlist_titles(&data_dir, &imported.playlist_id).contains(&"Alpha".to_string()));
+
+    // The file back: the next import updates the same track.
+    fs::write(&alpha_file, alpha_bytes).unwrap();
+    import_rekordbox(
+        &backend,
+        &library.path(),
+        ExternalPlaylistKind::Playlist,
+        "11",
+    )
+    .expect("import again");
+    assert_eq!(track_id_by_title(&data_dir, "Alpha"), alpha_id);
+    let alphas: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM tracks WHERE title = 'Alpha'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(alphas, 1);
 }
 
 #[test]

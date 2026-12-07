@@ -42,6 +42,7 @@ mod source_roots;
 #[cfg(test)]
 mod tests;
 mod track_columns;
+mod track_copies;
 mod track_list;
 mod track_matching;
 mod track_metadata;

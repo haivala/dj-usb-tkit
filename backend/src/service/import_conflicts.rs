@@ -85,6 +85,12 @@ pub(crate) fn track_file_paths(
         {
             paths.insert(PathBuf::from(path));
         }
+        // A library may list the track at a copy of its file.
+        paths.extend(
+            super::track_copies::copy_paths(conn, id)?
+                .into_iter()
+                .map(PathBuf::from),
+        );
     }
     Ok(paths)
 }

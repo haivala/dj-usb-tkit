@@ -181,21 +181,40 @@ impl<S: ExternalSource> TrackImporter<S> {
             t.artist,
             Some(t.album).filter(|s| !s.is_empty()),
         );
-        let existing_id = self.existing.get(t.file_path).cloned();
-        match existing_id {
-            Some(_) => self.copies.met(&file_path),
-            // A copy of a library track's file: that track stands in for it.
-            None => {
-                if let Some(kept_id) = self.copies.kept_track_for(tx, &file_path)? {
-                    return Ok(Some(kept_id));
-                }
-            }
+        let own = self.existing.get(t.file_path).cloned();
+        if own.is_some() {
+            self.copies.met(&file_path);
         }
+        // A copy of a library track's file: that track stands in for it. The
+        // entry is just another place the track is found: it renames
+        // nothing, and its BPM, key, grid, cues, cover and analysis only fill
+        // what the track lacks, a differing value going to the user as for
+        // the track's own file.
+        let (existing_id, via_copy) = match own {
+            Some(id) => (Some(id), false),
+            None => {
+                let kept = self.copies.kept_track_for(tx, &file_path)?;
+                let via_copy = kept.is_some();
+                (kept, via_copy)
+            }
+        };
         let track_id = existing_id
             .clone()
             .unwrap_or_else(|| Uuid::now_v7().to_string());
 
-        let extras = self.source.extras(track, &mut self.warnings)?;
+        let mut extras = self.source.extras(track, &mut self.warnings)?;
+        // Through a copy, a cover only goes to a track without one (copying
+        // it would replace the track's cover file).
+        if via_copy {
+            let has_cover: bool = tx.query_row(
+                "SELECT artwork_path IS NOT NULL FROM tracks WHERE id = ?1",
+                params![track_id],
+                |row| row.get(0),
+            )?;
+            if has_cover {
+                extras.artwork = SourceArtwork::None;
+            }
+        }
         let artwork_path = self.copy_artwork(extras.artwork, &track_id);
         let album = Some(t.album).filter(|a| !a.is_empty());
         let format_ext = crate::audio_format::format_ext_of(t.file_path);
@@ -216,10 +235,20 @@ impl<S: ExternalSource> TrackImporter<S> {
             differing_fields(&local, &external, S::LIBRARY)
         };
         if differing.any() {
+            // Named as the track is: a copy's entry renames nothing.
+            let (title, artist) = if via_copy {
+                tx.query_row(
+                    "SELECT title, artist FROM tracks WHERE id = ?1",
+                    params![track_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )?
+            } else {
+                (t.title.to_string(), t.artist.to_string())
+            };
             self.conflicts.push(ConflictedTrack {
                 track_id: track_id.clone(),
-                title: t.title.to_string(),
-                artist: t.artist.to_string(),
+                title,
+                artist,
                 fields: differing,
             });
         }
@@ -236,12 +265,15 @@ impl<S: ExternalSource> TrackImporter<S> {
                 // that differs from the track's own is left out above (the
                 // user is asked). A value taken is marked as the library's
                 // (?17), so the first analysis keeps it (see
-                // `kept_analysis_values`).
+                // `kept_analysis_values`). Reached through a copy (?19), the
+                // track keeps its names, cover and analysis file.
                 // SET expressions see the row's old values.
                 &format!(
                     r#"UPDATE tracks SET
-                    title = ?1, artist = ?2, album = ?3,
-                    genre = CASE WHEN genre_source = 'user' THEN genre ELSE COALESCE(?14, genre) END,
+                    title = CASE WHEN ?19 THEN title ELSE ?1 END,
+                    artist = CASE WHEN ?19 THEN artist ELSE ?2 END,
+                    album = CASE WHEN ?19 THEN album ELSE ?3 END,
+                    genre = CASE WHEN genre_source = 'user' OR ?19 THEN genre ELSE COALESCE(?14, genre) END,
                     bpm_analyzer = CASE WHEN ?4 IS NOT NULL
                                          AND (?13 OR bpm IS NULL OR bpm_analyzer = ?17)
                                         THEN ?17 ELSE bpm_analyzer END,
@@ -262,10 +294,12 @@ impl<S: ExternalSource> TrackImporter<S> {
                                          THEN ?15 ELSE first_beat_ms END,
                     duration_ms = COALESCE(duration_ms, ?6),
                     sample_rate_hz = COALESCE(sample_rate_hz, ?7),
-                    waveform_peaks_path = COALESCE(?18, waveform_peaks_path),
-                    artwork_path = COALESCE(?8, artwork_path),
+                    waveform_peaks_path = CASE WHEN ?19 THEN COALESCE(waveform_peaks_path, ?18)
+                                               ELSE COALESCE(?18, waveform_peaks_path) END,
+                    artwork_path = CASE WHEN ?19 THEN COALESCE(artwork_path, ?8)
+                                        ELSE COALESCE(?8, artwork_path) END,
                     format_ext = COALESCE(format_ext, ?9),
-                    match_fingerprint = ?10,
+                    match_fingerprint = CASE WHEN ?19 THEN match_fingerprint ELSE ?10 END,
                     file_size_bytes = COALESCE(file_size_bytes, ?16),
                     {flag} = 1,
                     updated_at = ?11
@@ -291,6 +325,7 @@ impl<S: ExternalSource> TrackImporter<S> {
                     file_size(&file_path),
                     S::LIBRARY,
                     extras.waveform_path,
+                    via_copy,
                 ],
             )?;
             self.updated += 1;

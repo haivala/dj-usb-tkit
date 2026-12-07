@@ -89,16 +89,21 @@ Some tracks are skipped, with the reason in the Event Log:
 
 - the file isn't found, for example because its drive is unplugged. A track
   imported earlier is kept, with its cues, edits and playlist places; the
-  import just doesn't update it
+  import just doesn't update it. A folder scan that no longer finds the file,
+  or removing its source folder, keeps it too
 - the file isn't one the library takes, such as a video or a tracker module
   (`.it`, `.xm`, …), the same rule the folder scan uses
 - the track was deleted in rekordbox / Mixxx
 - the file is a byte-identical copy of a file already in the library (the
-  same file in two folders), as with the folder scan: the library keeps one
-  track, which a playlist import places instead, and the Event Log names the
-  extra copy to delete. Copies the library already holds as separate tracks
-  are merged into the one with cues, then the one in more playlists, then
-  the oldest
+  same file in two folders), as with the folder scan: it isn't added as a
+  track of its own. It is recorded as the library track's copy, listed by
+  this library, a playlist import places that track, and the Event Log names
+  the copy. The entry is just another place the track is found: it renames
+  nothing, and its BPM, key, grid, cues, cover and analysis file only fill
+  what the track lacks, a differing value going to the conflict dialog as
+  for the track's own file. Copies the library already holds as separate
+  tracks are merged into the one with cues, then the one in more playlists,
+  then the oldest (see "Copies of a file" in `docs/LIBRARY_ANALYSIS.md`)
 
 ### Source chips
 
@@ -170,9 +175,12 @@ cues from the app's values.
 ### When both libraries have the same file
 
 Tracks are matched by file path, so a file in both libraries is one track in
-the app (and so is an identical copy at another path, see above):
+the app. (An identical copy at another path is the same track too, but only
+fills in, see above.)
 
-- it carries both source flags and shows when either chip is on
+- it carries both source flags and shows when either chip is on. A track
+  whose own file is a source folder's, and that a library lists only at a
+  copy, shows at that copy's path when only the library shows it
 - title, artist and album: whichever import ran last
 - BPM, key, grid and cues: the first import fills them in; the other library's
   import asks when its values differ

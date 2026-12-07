@@ -90,6 +90,7 @@ fn respell_source_tracks(
         .collect::<Result<Vec<(Row, String)>, _>>()?;
     let timestamp = now();
     let mut removed = Vec::new();
+    super::track_copies::respell_copies(tx, old_root, new_root)?;
     for (track, file_path) in tracks {
         let Some(relative) = relative_path_under_source_root(&file_path, old_root) else {
             continue;
@@ -116,6 +117,7 @@ fn respell_source_tracks(
             merge_track_into(tx, &twin.0, &track.0)?;
             removed.push((twin.0, twin.1));
         }
+        super::track_copies::forget_copy(tx, &new_path)?;
         tx.execute(
             "UPDATE tracks SET file_path = ?1, updated_at = ?2 WHERE id = ?3",
             params![&new_path, &timestamp, &track.0],
@@ -672,12 +674,16 @@ impl BackendService {
                 continue;
             }
 
+            super::track_copies::forget_copy(&tx, &new_file_path_string)?;
             tx.execute(
                 "UPDATE tracks SET file_path = ?1, updated_at = ?2 WHERE id = ?3",
                 params![&new_file_path_string, &timestamp, &track_id],
             )?;
             updated += 1;
         }
+        // The folder's copies of tracks' files move with it; one not found
+        // there is forgotten by the indexing below.
+        super::track_copies::respell_copies(&tx, &old_root, &new_root)?;
 
         let mut sources = LibrarySources::load(&tx)?;
         sources.relocate(&old_root, &new_root, missing_at_new_root + conflicts == 0);
@@ -753,23 +759,42 @@ impl BackendService {
         let rows = tx
             .prepare(
                 r#"
-                SELECT id, file_path FROM tracks
+                SELECT id, file_path, rekordbox_db_source OR mixxx_db_source FROM tracks
                 WHERE file_path = ?1
                    OR file_path LIKE ?2 ESCAPE '\'
                    OR file_path LIKE ?3 ESCAPE '\'
                 "#,
             )?
             .query_map(params![root, slash_like, backslash_like], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        let mut removed = 0usize;
-        for (id, file_path) in rows {
-            if sources
+        let in_remaining = |path: &str| {
+            sources
                 .roots
                 .iter()
-                .any(|remaining| browse_path_matches_root(&file_path, remaining))
-            {
+                .any(|remaining| browse_path_matches_root(path, remaining))
+        };
+        // The folder's copies of other tracks' files go with it.
+        super::track_copies::forget_copies_under(&tx, &root, in_remaining)?;
+        let mut removed = 0usize;
+        for (id, file_path, in_library) in rows {
+            if in_remaining(&file_path) {
+                continue;
+            }
+            // A copy of the file elsewhere in the library takes its place:
+            // the track keeps its cues, analysis and playlist places.
+            if super::track_copies::promote_copy(&tx, &id, &sources.roots)?.is_some() {
+                continue;
+            }
+            // rekordbox or Mixxx lists the file itself: the track is still
+            // found there, as `delete_unreferenced_tracks` never removes a
+            // library track either.
+            if in_library {
                 continue;
             }
             removed += tx.execute("DELETE FROM tracks WHERE id = ?1", params![id])?;

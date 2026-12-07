@@ -204,7 +204,7 @@
     "ui-library-import-rekordbox-starting": "Importing from desktop library...",
     "ui-library-libraries": "Libraries",
     "ui-library-relocate-starting": "Relocate source folder: {path}",
-    "ui-library-remove-folder-confirm": "Remove source folder?\n\n{path}\n\nAll tracks from this folder will be removed from the library. Tracks that are in a local playlist will also be removed from those playlists. Tracks that are also inside another source folder stay in the library.",
+    "ui-library-remove-folder-confirm": "Remove source folder?\n\n{path}\n\nAll tracks from this folder will be removed from the library. Tracks that are in a local playlist will also be removed from those playlists. Tracks that are also inside another source folder, that have an identical copy elsewhere in the library, or that your rekordbox or Mixxx library holds stay in the library.",
     "ui-library-remove-folder-title": "Remove Source Folder",
     "ui-library-search-placeholder": "Search title, artist, album, genre, year",
     "ui-library-source-filter-indicator": "Filtered",

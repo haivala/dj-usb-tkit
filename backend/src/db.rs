@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{BackendError, BackendResult};
 
-const CURRENT_SCHEMA_VERSION: i64 = 6;
+const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 #[derive(Debug, Clone)]
 pub struct Db {
@@ -314,6 +314,36 @@ impl Db {
             CREATE TRIGGER IF NOT EXISTS tracks_revision_update AFTER UPDATE ON tracks
               BEGIN UPDATE tracks_revision SET revision = revision + 1; END;
             CREATE TRIGGER IF NOT EXISTS tracks_revision_delete AFTER DELETE ON tracks
+              BEGIN UPDATE tracks_revision SET revision = revision + 1; END;
+            "#,
+        )?;
+        // The other places a track's file is found: byte-identical copies
+        // (service::track_copies). A track is its audio, not one path.
+        // `file_path` is never also a `tracks.file_path`. A copy changes
+        // where the library shows a track, so it moves the revision too.
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS track_file_copies (
+              file_path TEXT PRIMARY KEY,
+              track_id TEXT NOT NULL,
+              file_size_bytes INTEGER NOT NULL,
+              file_modified_at INTEGER,
+              content_hash TEXT NOT NULL,
+              rekordbox_db_source INTEGER NOT NULL DEFAULT 0,
+              mixxx_db_source INTEGER NOT NULL DEFAULT 0,
+              found_at TEXT NOT NULL,
+              FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_track_file_copies_track
+              ON track_file_copies (track_id);
+            CREATE TRIGGER IF NOT EXISTS track_file_copies_revision_insert
+              AFTER INSERT ON track_file_copies
+              BEGIN UPDATE tracks_revision SET revision = revision + 1; END;
+            CREATE TRIGGER IF NOT EXISTS track_file_copies_revision_update
+              AFTER UPDATE ON track_file_copies
+              BEGIN UPDATE tracks_revision SET revision = revision + 1; END;
+            CREATE TRIGGER IF NOT EXISTS track_file_copies_revision_delete
+              AFTER DELETE ON track_file_copies
               BEGIN UPDATE tracks_revision SET revision = revision + 1; END;
             "#,
         )?;

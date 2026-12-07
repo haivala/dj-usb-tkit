@@ -174,7 +174,7 @@ Playback architecture is backend-owned so transport behavior stays consistent ac
 Playback resolution is source-aware:
 
 1. The app starts playback with `play_resolved_track`, passing the originating `trackId` whenever possible.
-2. The backend uses `resolve_playback_source`; if that id belongs to a non-USB-rooted local track, it resolves directly to that row.
+2. The backend uses `resolve_playback_source`; if that id belongs to a non-USB-rooted local track, it resolves directly to that row. A library row showing the track at a recorded copy of its file (only the copy's folder shown, see `docs/APP_DATA_MODEL.md`) sends that path, and the copy plays.
 3. If the id is missing or points at a stale USB placeholder, the backend falls through to fingerprint/title matching.
 4. USB-rooted candidate rows are excluded from local substitution, so placeholder rows do not masquerade as real local media.
 5. If no verified local candidate exists, the backend can fall back to USB path playback when the path is under the selected USB root.
