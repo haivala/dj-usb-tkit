@@ -399,6 +399,16 @@ body.library-onboarding {
   border-color: var(--accent);
 }
 
+/* Open, the button goes back to the previous page: a back arrow. */
+.event-log-btn .event-log-icon-open,
+.event-log-btn.active .event-log-icon-closed {
+  display: none;
+}
+
+.event-log-btn.active .event-log-icon-open {
+  display: inline;
+}
+
 /* Linked log details are file lists and warnings, not errors: warn colour. */
 #eventLogDot {
   background: var(--diag-warn);
