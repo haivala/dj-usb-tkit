@@ -7,6 +7,7 @@
 
 use super::anlz::read_first_beat_from_anlz;
 use super::cues::{DEFAULT_HOTCUE_COLOR_ID, MAX_HOT_CUES, is_valid_color_id};
+use super::dropbox_paths::{dropbox_roots, resolve_in_dropbox};
 use super::external_import::{ExternalSource, SourceArtwork, SourceExtras, SourceTrack};
 use super::usb::vendor_compat::DEFAULT_MASTER_DB_KEY;
 use super::wine_paths::{translate_wine_path, wine_prefix_of};
@@ -98,7 +99,11 @@ fn load_rekordbox_db_tracks(conn: &Connection, master_path: &Path) -> BackendRes
     // (/PIONEER/...) and resolve under the share directory.
     // Genre is a FK into djmdGenre; read it only where the schema has both.
     // Under Wine, FolderPath is a Windows path into the prefix's drives.
+    // With Cloud Library Sync, FolderPath can be relative to the Dropbox
+    // folder (`/Music/Track.mp3`): rekordbox puts this computer's Dropbox
+    // folder in front, and so does the import when the path isn't a file.
     let wine_prefix = wine_prefix_of(master_path);
+    let dropbox_roots = dropbox_roots();
     let has_genre = table_exists(conn, "djmdGenre")
         && crate::edb::load_table_columns(conn, "djmdContent")?
             .iter()
@@ -163,6 +168,8 @@ fn load_rekordbox_db_tracks(conn: &Connection, master_path: &Path) -> BackendRes
         .filter(|t| !t.file_path.to_string_lossy().trim().is_empty())
         .map(|mut t| {
             if let Some(path) = wine_prefix.and_then(|p| translate_wine_path(p, &t.file_path)) {
+                t.file_path = path;
+            } else if let Some(path) = resolve_in_dropbox(&t.file_path, &dropbox_roots) {
                 t.file_path = path;
             }
             t

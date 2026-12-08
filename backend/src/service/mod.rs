@@ -12,6 +12,7 @@ pub(crate) mod bpm_key;
 mod bpm_reference_eval;
 pub mod cues;
 mod diagnostics;
+mod dropbox_paths;
 mod engine_export;
 mod export;
 pub mod export_helpers;
