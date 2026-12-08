@@ -39,6 +39,8 @@
 
 ## Unreleased
 
+## 0.7.8
+
 - **Improvement:** On the Export playlists page, Purge stands apart from the other options with its label in red, and while it's ticked the export button reads "Purge and export" in red. The note that exporting every playlist takes long is gone.
 - **Improvement:** With the Event Log open, its header button takes you back to the page you opened the log from.
 - **Improvement:** Settings is easier to scan: each section is its own card, language and key notation come first under General, the colour settings are part of Theme, the controls line up in one column, and corners, key notation and the BPM and key engines are buttons like the theme instead of dropdowns. Dropdowns everywhere look like the buttons next to them.
