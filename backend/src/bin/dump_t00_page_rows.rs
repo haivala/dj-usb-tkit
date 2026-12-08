@@ -1,9 +1,6 @@
 use std::env;
 
 use backend::pdb;
-use backend::utils::{read_u16_le_at as read_u16_le, read_u32_le_at as read_u32_le};
-
-const PAGE_SIZE: usize = 4096;
 
 fn main() {
     let args = env::args().collect::<Vec<_>>();
@@ -12,7 +9,7 @@ fn main() {
         std::process::exit(2);
     }
     let pdb = backend::pdb::reader::pdb_file_at(std::path::Path::new(&args[1]));
-    let page_idx: usize = match args[2].parse() {
+    let page_idx: u32 = match args[2].parse() {
         Ok(v) => v,
         Err(_) => {
             eprintln!("page_idx must be a non-negative integer");
@@ -26,41 +23,37 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let off = page_idx * PAGE_SIZE;
-    if off + PAGE_SIZE > bytes.len() {
+    let Some(page) = pdb::file::file_page_size(&bytes)
+        .and_then(|page_size| pdb::file::page(&bytes, page_size, page_idx))
+    else {
         eprintln!("page_idx out of range for {}", pdb.display());
         std::process::exit(1);
-    }
-    let page = &bytes[off..off + PAGE_SIZE];
+    };
 
-    let nrs = page[24];
-    let used_s = read_u16_le(page, 30).unwrap_or(0);
-    let u5 = read_u16_le(page, 32).unwrap_or(0);
-    let num_rl = read_u16_le(page, 34).unwrap_or(0);
+    let [nrs, _, _] = pdb::page::slot_count_bytes(page).unwrap_or_default();
+    let (u5, num_rl) = pdb::page::read_transaction_header(page);
+    let group0 = pdb::page::footer_groups(page.len(), pdb::page::GROUP_SLOTS).next();
     println!(
         "page={} nrs={} used_s={} u5={} num_rl={} rowpf0=0x{:04x} tranrf0=0x{:04x}",
         page_idx,
         nrs,
-        used_s,
+        pdb::page::used_size(page).unwrap_or(0),
         u5,
         num_rl,
-        read_u16_le(page, PAGE_SIZE - 4).unwrap_or(0),
-        read_u16_le(page, PAGE_SIZE - 2).unwrap_or(0)
+        group0.map_or(0, |group| group.rowpf(page)),
+        group0.map_or(0, |group| group.tranrf(page)),
     );
 
     for s in pdb::page::row_slots(page) {
         let row = &page[s.range()];
-        let track_id = read_u32_le(row, 72).unwrap_or(0);
-        let rowpf = s.footer.group.rowpf(page);
-        let tranrf = s.footer.group.tranrf(page);
         println!(
             "row={} present={} len={} track_id={} rowpf=0x{:04x} tranrf=0x{:04x} bit=0x{:04x}",
             s.footer.index,
             s.footer.present,
             row.len(),
-            track_id,
-            rowpf,
-            tranrf,
+            pdb::row::track_id(row).unwrap_or(0),
+            s.footer.group.rowpf(page),
+            s.footer.group.tranrf(page),
             s.footer.bit
         );
     }

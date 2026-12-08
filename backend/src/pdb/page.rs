@@ -57,6 +57,12 @@ pub const U5_AT: usize = 0x20;
 pub const NUM_RL_AT: usize = 0x22;
 
 /// Set the page's own index.
+/// The page index a page's header names: its own position on every page a
+/// writer touched, 0 on a page never written.
+pub fn page_index(page: &[u8]) -> Option<u32> {
+    read_u32_le_at(page, PAGE_INDEX_AT)
+}
+
 pub fn set_page_index(page: &mut [u8], index: u32) {
     write_u32_le_at(page, PAGE_INDEX_AT, index);
 }
@@ -99,6 +105,21 @@ pub fn used_size(page: &[u8]) -> Option<u16> {
 }
 
 /// Set the row heap's used bytes and the free bytes after it.
+/// Free bytes in the row heap, as the header says.
+pub fn free_size(page: &[u8]) -> Option<u16> {
+    read_u16_le_at(page, FREE_SIZE_AT)
+}
+
+/// The two `u16`s after `num_rl` (Deep Symmetry's `u6`, `u7`): 0 on data
+/// pages; an index page keeps its `0x03ec` marker and B-tree write pointer
+/// there ([`super::sentinel`]).
+pub fn reserved_fields(page: &[u8]) -> (u16, u16) {
+    (
+        read_u16_le_at(page, NUM_RL_AT + 2).unwrap_or(0),
+        read_u16_le_at(page, NUM_RL_AT + 4).unwrap_or(0),
+    )
+}
+
 pub fn set_heap_sizes(page: &mut [u8], used: u16, free: u16) {
     write_u16_le_at(page, USED_SIZE_AT, used);
     write_u16_le_at(page, FREE_SIZE_AT, free);

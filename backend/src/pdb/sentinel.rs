@@ -10,9 +10,9 @@ use crate::utils::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le
 pub(crate) const SENTINEL_UNKNOWNA: u16 = 0x1fff;
 pub(crate) const SENTINEL_UNKNOWNB: u16 = 0x1fff;
 pub(crate) const SENTINEL_MAGIC_03EC: u16 = 0x03ec;
-pub(crate) const SENTINEL_MAGIC_03FFFFFF: u32 = 0x03ff_ffff;
+pub const SENTINEL_MAGIC_03FFFFFF: u32 = 0x03ff_ffff;
 pub(crate) const SENTINEL_FIRST_EMPTY: u16 = 0x1fff;
-pub(crate) const SENTINEL_EMPTY_ENTRY: u32 = 0x1fff_fff8;
+pub const SENTINEL_EMPTY_ENTRY: u32 = 0x1fff_fff8;
 pub(crate) const SENTINEL_TAIL_ZERO_BYTES: usize = 20;
 
 /// Index page offset of the first `0x1fff` header field ([`SENTINEL_UNKNOWNA`]).
@@ -43,6 +43,23 @@ pub const ENTRIES_AT: usize = 0x3c;
 /// An index page's B-tree entry count.
 pub fn entry_count(page: &[u8]) -> Option<u16> {
     read_u16_le_at(page, ENTRY_COUNT_AT)
+}
+
+/// An index page's copy of its next-page field ([`SENTINEL_MAGIC_03FFFFFF`]
+/// while the table has no data).
+pub fn next_page_copy(page: &[u8]) -> Option<u32> {
+    read_u32_le_at(page, NEXT_PAGE_COPY_AT)
+}
+
+/// An index page's B-tree free-list head.
+pub fn free_head(page: &[u8]) -> Option<u16> {
+    read_u16_le_at(page, FREE_HEAD_AT)
+}
+
+/// B-tree entry `slot` of an index page as stored, free slots
+/// ([`SENTINEL_EMPTY_ENTRY`]) included.
+pub fn btree_slot(page: &[u8], slot: usize) -> Option<u32> {
+    read_u32_le_at(page, ENTRIES_AT + slot * 4)
 }
 
 /// An index page's B-tree write pointer.

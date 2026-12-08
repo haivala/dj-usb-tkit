@@ -15,27 +15,7 @@ use std::fs;
 use std::path::Path;
 
 use backend::pdb;
-use backend::utils::{read_u8_at as ru8, read_u16_le_at as ru16, read_u32_le_at as ru32};
-
-fn table_name(tt: u32) -> &'static str {
-    match tt {
-        0 => "tracks",
-        1 => "genres",
-        2 => "artists",
-        3 => "albums",
-        4 => "labels",
-        5 => "keys",
-        6 => "colors",
-        7 => "playlist_tree",
-        8 => "playlist_entries",
-        13 => "artwork",
-        16 => "columns",
-        17 => "history_playlists",
-        18 => "history_entries",
-        19 => "history_runtime",
-        _ => "other",
-    }
-}
+use backend::pdb::page::{INDEX_PAGE_FLAGS, page_index};
 
 fn main() {
     let args: Vec<_> = env::args().collect();
@@ -56,18 +36,14 @@ fn main() {
         }
     };
 
-    let Some(page_size) = ru32(&bytes, 4).map(|v| v as usize) else {
-        eprintln!("invalid PDB: cannot read page_size");
+    let Some(page_size) = pdb::file::file_page_size(&bytes) else {
+        eprintln!("invalid PDB: no page size, or too small");
         std::process::exit(1);
     };
-    if page_size == 0 || bytes.len() < page_size * 2 {
-        eprintln!("invalid PDB: too small");
-        std::process::exit(1);
-    }
     let total_pages = bytes.len() / page_size;
-    let num_tables = ru32(&bytes, 8).unwrap_or(0) as usize;
-    let next_unused = ru32(&bytes, 0x0c).unwrap_or(0);
-    let seqdb = ru32(&bytes, 0x14).unwrap_or(0);
+    let num_tables = pdb::file::table_count(&bytes);
+    let next_unused = pdb::file::next_unused_page(&bytes).unwrap_or(0);
+    let seqdb = pdb::file::seqdb(&bytes).unwrap_or(0);
 
     println!("pdb={}", pdb_path.display());
     println!(
@@ -75,91 +51,71 @@ fn main() {
     );
     println!();
 
-    // Page 0: file header
-    {
-        // Table pointer array
-        for i in 0..num_tables {
-            let off = 0x1c + i * 16;
-            if off + 16 > bytes.len() {
-                break;
-            }
-            let tt = ru32(&bytes, off).unwrap_or(0);
-            let ec = ru32(&bytes, off + 4).unwrap_or(0);
-            let first = ru32(&bytes, off + 8).unwrap_or(0);
-            let last = ru32(&bytes, off + 12).unwrap_or(0);
-            println!(
-                "table[{i:02}] tt={tt:2}({}) first={first} last={last} empty_candidate={ec}",
-                table_name(tt)
-            );
-        }
-        println!();
+    // Page 0: the file header's table pointers.
+    for (i, pointer) in pdb::file::table_pointers(&bytes) {
+        let tt = pointer.table_type;
+        println!(
+            "table[{i:02}] tt={tt:2}({}) first={} last={} empty_candidate={}",
+            pdb::table::name(tt),
+            pointer.first_page,
+            pointer.last_page,
+            pointer.empty_candidate
+        );
     }
+    println!();
+
+    // Written pages (a header page index other than 0), damaged ones included.
+    let written =
+        || pdb::page::pages(&bytes).filter(|(_, page)| page_index(page).unwrap_or(0) != 0);
 
     // Count data pages per table type for stale B-tree detection.
     let mut data_pages_per_tt: std::collections::HashMap<u32, usize> =
         std::collections::HashMap::new();
-    for i in 1..total_pages {
-        let off = i * page_size;
-        let idx = ru32(&bytes, off + 4).unwrap_or(0);
-        if idx == 0 {
+    for (_, page) in written() {
+        if pdb::page::page_flags(page) == INDEX_PAGE_FLAGS
+            || pdb::page::used_size(page).unwrap_or(0) == 0
+        {
             continue;
         }
-        let flags = ru8(&bytes, off + 0x1b).unwrap_or(0);
-        if flags == 0x64 {
-            continue;
-        }
-        let used_s = ru16(&bytes, off + 0x1e).unwrap_or(0);
-        if used_s == 0 {
-            continue;
-        }
-        let tt = ru32(&bytes, off + 8).unwrap_or(9999);
+        let tt = pdb::page::table_type(page).unwrap_or(9999);
         *data_pages_per_tt.entry(tt).or_insert(0) += 1;
     }
 
     // Pages 1..N
-    for i in 1..total_pages {
-        let off = i * page_size;
-        let idx = ru32(&bytes, off + 4).unwrap_or(0);
-        if idx == 0 {
+    for (i, page) in pdb::page::pages(&bytes) {
+        if page_index(page).unwrap_or(0) == 0 {
             println!("page[{i:3}]  (blank/unused)");
             continue;
         }
-        let tt = ru32(&bytes, off + 8).unwrap_or(0);
-        let next = ru32(&bytes, off + 0x0c).unwrap_or(0);
-        let seq = ru32(&bytes, off + 0x10).unwrap_or(0);
-        let nrs = ru8(&bytes, off + 0x18).unwrap_or(0);
-        let u3 = ru8(&bytes, off + 0x19).unwrap_or(0);
-        let flags = ru8(&bytes, off + 0x1b).unwrap_or(0);
-        let free_s = ru16(&bytes, off + 0x1c).unwrap_or(0);
-        let used_s = ru16(&bytes, off + 0x1e).unwrap_or(0);
-        let u5 = ru16(&bytes, off + 0x20).unwrap_or(0);
-        let num_rl = ru16(&bytes, off + 0x22).unwrap_or(0);
-        let u6 = ru16(&bytes, off + 0x24).unwrap_or(0);
-        let u7 = ru16(&bytes, off + 0x26).unwrap_or(0);
+        let tt = pdb::page::table_type(page).unwrap_or(0);
+        let next = pdb::page::next_page(page).unwrap_or(0);
+        let seq = pdb::page::seqpage(page).unwrap_or(0);
+        let [nrs, u3, _] = pdb::page::slot_count_bytes(page).unwrap_or_default();
+        let flags = pdb::page::page_flags(page);
+        let free_s = pdb::page::free_size(page).unwrap_or(0);
+        let used_s = pdb::page::used_size(page).unwrap_or(0);
+        let (u5, num_rl) = pdb::page::read_transaction_header(page);
+        let (u6, u7) = pdb::page::reserved_fields(page);
 
-        if flags == 0x64 {
-            // Sentinel / index page
-            let sent_next = ru32(&bytes, off + 0x0c).unwrap_or(0);
-            let dup_next = ru32(&bytes, off + 0x2c).unwrap_or(0);
-            let ne = ru16(&bytes, off + 0x38).unwrap_or(0);
-            let fe = ru16(&bytes, off + 0x3a).unwrap_or(0);
+        if flags == INDEX_PAGE_FLAGS {
+            let dup_next = pdb::sentinel::next_page_copy(page).unwrap_or(0);
+            let ne = pdb::sentinel::entry_count(page).unwrap_or(0);
+            let fe = pdb::sentinel::free_head(page).unwrap_or(0);
             // Determine if B-tree is stale: has entries but doesn't cover all data pages.
             let actual = *data_pages_per_tt.get(&tt).unwrap_or(&0);
             let mut stale = ne > 0 && actual > ne as usize;
             let mut entry_strs: Vec<String> = Vec::new();
             for slot in 0..ne as usize {
-                let ev = ru32(&bytes, off + 0x3c + slot * 4).unwrap_or(0xffff_ffff);
-                if ev == 0x1fff_fff8 {
+                let ev = pdb::sentinel::btree_slot(page, slot).unwrap_or(0xffff_ffff);
+                if ev == pdb::sentinel::SENTINEL_EMPTY_ENTRY {
                     stale = true;
                     entry_strs.push(format!("s{slot}=EMPTY"));
                 } else {
-                    let pi = (ev / 8) as usize;
-                    let poff = pi * page_size;
-                    let valid = poff + page_size <= bytes.len() && {
-                        let ptt = ru32(&bytes, poff + 8).unwrap_or(9999);
-                        let pfl = ru8(&bytes, poff + 0x1b).unwrap_or(0);
-                        ptt == tt && pfl != 0x64
-                    };
+                    let pi = ev / 8;
+                    let valid = pdb::file::page(&bytes, page_size, pi).is_some_and(|target| {
+                        pdb::page::table_type(target).unwrap_or(9999) == tt
+                            && pdb::page::page_flags(target) != INDEX_PAGE_FLAGS
+                    });
                     if !valid {
                         stale = true;
                     }
@@ -173,39 +129,37 @@ fn main() {
                 format!(" entries=[{}]", entry_strs.join(", "))
             };
             println!(
-                "page[{i:3}]  sentinel  tt={tt:2}({}) next={sent_next} seq={seq} \
+                "page[{i:3}]  sentinel  tt={tt:2}({}) next={next} seq={seq} \
                  dup_next=0x{dup_next:08x} ne={ne} fe=0x{fe:04x} u7={u7}{stale_tag}{entries_str}",
-                table_name(tt)
+                pdb::table::name(tt)
             );
         } else {
             // Data page
             let page_type = match flags {
-                0x34 => "data(track)",
-                0x24 => "data",
+                pdb::page::ACTIVE_PAGE_FLAGS => "data(track)",
+                pdb::page::SEALED_PAGE_FLAGS => "data",
                 0x44 => "data(deleted)",
                 0x54 => "data(track,del)",
                 _ => "data(?)",
             };
             // Count active rows from rowpf (first group only for brevity)
-            let row_slots = if num_rl == 0x1FFF {
+            let row_slots = if num_rl == pdb::page::PLACEHOLDER_FIELD {
                 nrs as usize
             } else {
                 (nrs as usize).max(num_rl as usize)
             };
             let mut rowpf_active = 0u32;
             let mut tranrf_bits = 0u32;
-            if let Some(page) = bytes.get(off..off + page_size) {
-                for group in pdb::page::footer_groups(page_size, row_slots) {
-                    rowpf_active += (group.rowpf(page) & group.mask()).count_ones();
-                    tranrf_bits += (group.tranrf(page) & group.mask()).count_ones();
-                }
+            for group in pdb::page::footer_groups(page_size, row_slots) {
+                rowpf_active += (group.rowpf(page) & group.mask()).count_ones();
+                tranrf_bits += (group.tranrf(page) & group.mask()).count_ones();
             }
             println!(
                 "page[{i:3}]  {page_type}  tt={tt:2}({}) next={next} seq={seq} \
                  nrs={nrs} u3=0x{u3:02x} flags=0x{flags:02x} free={free_s} used={used_s} \
                  u5={u5} num_rl={num_rl} u6={u6} u7={u7} \
                  rowpf_active={rowpf_active} tranrf_bits={tranrf_bits}",
-                table_name(tt)
+                pdb::table::name(tt)
             );
         }
     }

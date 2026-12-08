@@ -39,5 +39,28 @@ pub const SORT_MENU: u32 = 18;
 /// colour), kept in a ring.
 pub const HISTORY: u32 = 19;
 
+/// A table type's name, for dumps and messages.
+pub fn name(table_type: u32) -> &'static str {
+    match table_type {
+        TRACKS => "tracks",
+        GENRES => "genres",
+        ARTISTS => "artists",
+        ALBUMS => "albums",
+        LABELS => "labels",
+        KEYS => "keys",
+        COLORS => "colors",
+        PLAYLIST_TREE => "playlist_tree",
+        PLAYLIST_ENTRIES => "playlist_entries",
+        HISTORY_PLAYLISTS => "history_playlists",
+        HISTORY_ENTRIES => "history_entries",
+        ARTWORK => "artwork",
+        COLUMNS => "columns",
+        CATEGORY_MENU => "category_menu",
+        SORT_MENU => "sort_menu",
+        HISTORY => "history",
+        _ => "other",
+    }
+}
+
 /// How many tables the file header lists.
 pub const COUNT: u32 = 20;

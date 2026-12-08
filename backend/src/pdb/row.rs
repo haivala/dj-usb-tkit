@@ -394,6 +394,11 @@ pub fn playlist_tree_fields(row: &[u8]) -> Option<PlaylistTreeFields> {
     })
 }
 
+/// A playlist-tree row's name.
+pub fn playlist_tree_name(row: &[u8]) -> Option<String> {
+    get_string_from_pdb(row, PLAYLIST_TREE_NAME_AT)
+}
+
 /// A playlist-tree row's id.
 pub fn playlist_tree_id(row: &[u8]) -> Option<u32> {
     read_u32_le_at(row, PLAYLIST_TREE_ID_AT)

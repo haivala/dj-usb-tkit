@@ -466,7 +466,7 @@ fn parse_playlist_tree_row(row: &[u8]) -> Option<PdbPlaylistTreeRow> {
         sort_order: fields.sort_order,
         id: fields.id,
         is_folder: fields.is_folder,
-        name: get_string_from_pdb(row, crate::pdb::row::PLAYLIST_TREE_NAME_AT).unwrap_or_default(),
+        name: crate::pdb::row::playlist_tree_name(row).unwrap_or_default(),
     })
 }
 

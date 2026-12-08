@@ -18,12 +18,8 @@ fn main() {
         std::process::exit(1);
     });
 
-    let page_size: usize = if a.len() >= 8 {
-        let v = u32::from_le_bytes(a[4..8].try_into().unwrap()) as usize;
-        if v == 4096 { v } else { 4096 }
-    } else {
-        4096
-    };
+    let page_size =
+        backend::pdb::file::file_page_size(&a).unwrap_or(backend::pdb::convention::PAGE_SIZE);
 
     let total = a.len().max(b.len());
     let mut diffs: Vec<(usize, u8, u8)> = Vec::new();

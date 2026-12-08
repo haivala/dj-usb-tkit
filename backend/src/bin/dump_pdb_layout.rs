@@ -3,9 +3,7 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
-use backend::utils::{
-    read_u8_at as read_u8, read_u16_le_at as read_u16_le, read_u32_le_at as read_u32_le,
-};
+use backend::pdb;
 
 #[derive(Debug, Default)]
 struct TableLayoutStats {
@@ -34,34 +32,22 @@ fn main() {
         }
     };
 
-    if bytes.len() < 8 {
-        eprintln!("invalid PDB: file too short");
+    let Some(len_page) = pdb::file::file_page_size(&bytes) else {
+        eprintln!("invalid PDB: no page size, or no page after the header");
         std::process::exit(1);
-    }
-    let len_page = read_u32_le(&bytes, 4).unwrap_or(0) as usize;
-    if len_page == 0 {
-        eprintln!("invalid PDB: len_page=0");
-        std::process::exit(1);
-    }
+    };
 
-    let max_page = bytes.len() / len_page;
     let mut by_type = BTreeMap::<u32, TableLayoutStats>::new();
     let mut total_pages = 0usize;
     let mut total_sentinel = 0usize;
     let mut total_nrs_wrap = 0usize;
 
-    for page_idx in 1..max_page {
-        let offset = page_idx * len_page;
-        if offset + 40 > bytes.len() {
-            break;
-        }
+    for (_, page) in pdb::page::pages(&bytes) {
         total_pages += 1;
-        let page = &bytes[offset..offset + len_page];
-
-        let table_type = read_u32_le(page, 8).unwrap_or(0);
-        let nrs = read_u8(page, 24).unwrap_or(0);
-        let num_rl = read_u16_le(page, 34).unwrap_or(0);
-        let rows = parse_row_count(page).unwrap_or(0);
+        let table_type = pdb::page::table_type(page).unwrap_or(0);
+        let [nrs, _, _] = pdb::page::slot_count_bytes(page).unwrap_or_default();
+        let (_, num_rl) = pdb::page::read_transaction_header(page);
+        let rows = pdb::page::read_slot_counts(page).map_or(0, |(slots, _)| slots);
 
         let stats = by_type.entry(table_type).or_default();
         stats.pages += 1;
@@ -72,7 +58,7 @@ fn main() {
         }
         stats.max_rows_on_page = stats.max_rows_on_page.max(rows);
 
-        if num_rl == 8191 {
+        if num_rl == pdb::page::PLACEHOLDER_FIELD {
             stats.sentinel_8191_pages += 1;
             total_sentinel += 1;
         }
@@ -88,32 +74,21 @@ fn main() {
     println!("pages_with_num_rl_8191={}", total_sentinel);
     println!("nrs_wrapping_pages={}", total_nrs_wrap);
     println!("tables={}", by_type.len());
-    let num_tables = read_u32_le(&bytes, 8).unwrap_or(0) as usize;
-    println!("header_num_tables={}", num_tables);
-    for i in 0..num_tables {
-        let off = 28 + i * 16;
-        if off + 16 > bytes.len() {
-            break;
-        }
-        let table_type = read_u32_le(&bytes, off).unwrap_or(0);
-        let empty_candidate = read_u32_le(&bytes, off + 4).unwrap_or(0);
-        let first_page = read_u32_le(&bytes, off + 8).unwrap_or(0);
-        let last_page = read_u32_le(&bytes, off + 12).unwrap_or(0);
+    println!("header_num_tables={}", pdb::file::table_count(&bytes));
+    for (i, pointer) in pdb::file::table_pointers(&bytes) {
         // Verify empty_candidate == last_page.next_page (invariant from debug log)
-        let last_next = if last_page as usize * len_page + 16 <= bytes.len() {
-            read_u32_le(&bytes, last_page as usize * len_page + 12).unwrap_or(0)
-        } else {
-            u32::MAX
-        };
-        let ec_ok = empty_candidate == last_next;
+        let last_next = pdb::file::page(&bytes, len_page, pointer.last_page)
+            .and_then(pdb::page::next_page)
+            .unwrap_or(u32::MAX);
+        let ec_ok = pointer.empty_candidate == last_next;
         println!(
             "table_ptr[{}] type={} ({}) first={} last={} empty_candidate={}{ec_note}",
             i,
-            table_type,
-            table_type_name(table_type),
-            first_page,
-            last_page,
-            empty_candidate,
+            pointer.table_type,
+            pdb::table::name(pointer.table_type),
+            pointer.first_page,
+            pointer.last_page,
+            pointer.empty_candidate,
             ec_note = if ec_ok { "" } else { " MISMATCH(last.next)" },
         );
     }
@@ -122,7 +97,7 @@ fn main() {
         println!(
             "table_type={} ({}) pages={} rows_pages={} empty_pages={} sentinel_8191={} nrs_wrap={} max_rows={}",
             table_type,
-            table_type_name(table_type),
+            pdb::table::name(table_type),
             stats.pages,
             stats.pages_with_rows,
             stats.empty_pages,
@@ -132,67 +107,26 @@ fn main() {
         );
     }
 
-    for page_idx in 1..max_page {
-        let offset = page_idx * len_page;
-        if offset + 40 > bytes.len() {
-            break;
-        }
-        let page = &bytes[offset..offset + len_page];
-        let page_index = read_u32_le(page, 4).unwrap_or(0);
-        let table_type = read_u32_le(page, 8).unwrap_or(0);
-        let next_page = read_u32_le(page, 12).unwrap_or(0);
-        let seq = read_u32_le(page, 16).unwrap_or(0);
-        let nrs = read_u8(page, 24).unwrap_or(0);
-        let u3 = read_u8(page, 25).unwrap_or(0);
-        let pf = read_u8(page, 26).unwrap_or(0);
-        let u4 = read_u8(page, 27).unwrap_or(0);
-        let free_s = read_u16_le(page, 28).unwrap_or(0);
-        let used_s = read_u16_le(page, 30).unwrap_or(0);
-        let u5 = read_u16_le(page, 32).unwrap_or(0);
-        let num_rl = read_u16_le(page, 34).unwrap_or(0);
+    for (page_idx, page) in pdb::page::pages(&bytes) {
+        let table_type = pdb::page::table_type(page).unwrap_or(0);
+        let [nrs, u3, pf] = pdb::page::slot_count_bytes(page).unwrap_or_default();
+        let (u5, num_rl) = pdb::page::read_transaction_header(page);
         println!(
             "page[{}] idx={} tt={} ({}) next={} seq={} nrs={} u3={} pf={} u4={} free_s={} used_s={} u5={} num_rl={}",
             page_idx,
-            page_index,
+            pdb::page::page_index(page).unwrap_or(0),
             table_type,
-            table_type_name(table_type),
-            next_page,
-            seq,
+            pdb::table::name(table_type),
+            pdb::page::next_page(page).unwrap_or(0),
+            pdb::page::seqpage(page).unwrap_or(0),
             nrs,
             u3,
             pf,
-            u4,
-            free_s,
-            used_s,
+            pdb::page::page_flags(page),
+            pdb::page::free_size(page).unwrap_or(0),
+            pdb::page::used_size(page).unwrap_or(0),
             u5,
             num_rl
         );
     }
-}
-
-fn table_type_name(raw: u32) -> &'static str {
-    match raw {
-        0 => "tracks",
-        1 => "genres",
-        2 => "artists",
-        3 => "albums",
-        4 => "labels",
-        5 => "keys",
-        6 => "colors",
-        7 => "playlist_tree",
-        8 => "playlist_entries",
-        10 => "history_playlists",
-        11 => "history_playlists_alt",
-        12 => "history_entries_alt",
-        13 => "artwork",
-        16 => "columns",
-        17 => "history_playlists",
-        18 => "history_entries",
-        19 => "history",
-        _ => "other",
-    }
-}
-
-fn parse_row_count(page: &[u8]) -> Option<usize> {
-    backend::pdb::page::read_slot_counts(page).map(|(slots, _)| slots)
 }

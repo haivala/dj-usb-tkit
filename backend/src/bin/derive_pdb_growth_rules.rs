@@ -1,13 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::env;
 
-use backend::utils::read_u32_le_at as read_u32_le;
-
+use backend::pdb;
 use backend::pdb::file::collect_chain;
 use serde::Serialize;
-
-const PAGE_SIZE: usize = 4096;
-const TABLE_COUNT: u32 = 20;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,10 +59,10 @@ struct GrowthReport {
     summary: GrowthSummary,
 }
 
-fn header_fields(bytes: &[u8]) -> Option<HeaderFields> {
-    let total_pages = (bytes.len() / PAGE_SIZE).checked_sub(1).map(|v| v as u32)?;
-    let next_unused_page = read_u32_le(bytes, 0x0c)?;
-    let seqdb = read_u32_le(bytes, 0x14)?;
+fn header_fields(bytes: &[u8], page_size: usize) -> Option<HeaderFields> {
+    let total_pages = (bytes.len() / page_size).checked_sub(1).map(|v| v as u32)?;
+    let next_unused_page = pdb::file::next_unused_page(bytes)?;
+    let seqdb = pdb::file::seqdb(bytes)?;
     Some(HeaderFields {
         total_pages,
         next_unused_page,
@@ -75,11 +71,19 @@ fn header_fields(bytes: &[u8]) -> Option<HeaderFields> {
 }
 
 fn table_ptrs(bytes: &[u8], table_type: u32) -> Option<TablePtrs> {
-    let off = 0x1cusize + table_type as usize * 16;
+    let pointer = pdb::file::table_pointer(bytes, table_type as usize)?;
     Some(TablePtrs {
-        ec: read_u32_le(bytes, off + 4)?,
-        first: read_u32_le(bytes, off + 8)?,
-        last: read_u32_le(bytes, off + 12)?,
+        ec: pointer.empty_candidate,
+        first: pointer.first_page,
+        last: pointer.last_page,
+    })
+}
+
+/// The file's page size, or exit.
+fn page_size_of(bytes: &[u8], which: &str) -> usize {
+    pdb::file::file_page_size(bytes).unwrap_or_else(|| {
+        eprintln!("failed to read {which} page size");
+        std::process::exit(1);
     })
 }
 
@@ -116,11 +120,13 @@ fn main() {
         }
     };
 
-    let Some(old_header) = header_fields(&old_bytes) else {
+    let old_page_size = page_size_of(&old_bytes, "old");
+    let new_page_size = page_size_of(&new_bytes, "new");
+    let Some(old_header) = header_fields(&old_bytes, old_page_size) else {
         eprintln!("failed to read old header fields");
         std::process::exit(1);
     };
-    let Some(new_header) = header_fields(&new_bytes) else {
+    let Some(new_header) = header_fields(&new_bytes, new_page_size) else {
         eprintln!("failed to read new header fields");
         std::process::exit(1);
     };
@@ -128,11 +134,11 @@ fn main() {
     let mut table_rows = Vec::<TableGrowth>::new();
     let mut old_used_pages = BTreeSet::<u32>::new();
 
-    for tt in 0..TABLE_COUNT {
+    for tt in 0..pdb::table::COUNT {
         let Some(op) = table_ptrs(&old_bytes, tt) else {
             continue;
         };
-        if let Some(chain) = collect_chain(&old_bytes, PAGE_SIZE, op.first, op.last) {
+        if let Some(chain) = collect_chain(&old_bytes, old_page_size, op.first, op.last) {
             for page in chain {
                 old_used_pages.insert(page);
             }
@@ -146,15 +152,17 @@ fn main() {
     let mut appended_pages_total = 0usize;
     let mut appended_pages_from_virtual_ids = 0usize;
 
-    for tt in 0..TABLE_COUNT {
+    for tt in 0..pdb::table::COUNT {
         let Some(op) = table_ptrs(&old_bytes, tt) else {
             continue;
         };
         let Some(np) = table_ptrs(&new_bytes, tt) else {
             continue;
         };
-        let old_chain = collect_chain(&old_bytes, PAGE_SIZE, op.first, op.last).unwrap_or_default();
-        let new_chain = collect_chain(&new_bytes, PAGE_SIZE, np.first, np.last).unwrap_or_default();
+        let old_chain =
+            collect_chain(&old_bytes, old_page_size, op.first, op.last).unwrap_or_default();
+        let new_chain =
+            collect_chain(&new_bytes, new_page_size, np.first, np.last).unwrap_or_default();
 
         let first_preserved = op.first == np.first;
         let prefix = starts_with_chain(&new_chain, &old_chain);

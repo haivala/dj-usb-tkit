@@ -235,7 +235,9 @@ fn main() {
     eprintln!(
         "wrote {} bytes ({} pages) to {}",
         bytes.len(),
-        bytes.len() / 4096,
+        bytes.len()
+            / backend::pdb::file::file_page_size(&bytes)
+                .unwrap_or(backend::pdb::convention::PAGE_SIZE),
         dest.display()
     );
 }

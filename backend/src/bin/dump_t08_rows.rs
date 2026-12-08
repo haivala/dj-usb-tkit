@@ -1,28 +1,29 @@
 use backend::pdb;
-use backend::pdb::file::{collect_chain as collect_chain_pages, table_ptr_fields};
-use backend::utils::read_u32_le_at;
+use backend::pdb::file::{collect_chain, table_ptr_fields};
 
-fn parse_t08_rows_with_pages(pdb: &[u8]) -> Vec<(u32, u32, u32, u32)> {
-    let page_size = 4096usize;
-    let Some((_ec, first, last)) = table_ptr_fields(pdb, 8) else {
+fn parse_t08_rows_with_pages(bytes: &[u8]) -> Vec<(u32, u32, u32, u32)> {
+    let Some(page_size) = pdb::file::file_page_size(bytes) else {
         return Vec::new();
     };
-    let chain = collect_chain_pages(pdb, page_size, first, last).unwrap_or_default();
+    let Some((_ec, first, last)) = table_ptr_fields(bytes, pdb::table::PLAYLIST_ENTRIES) else {
+        return Vec::new();
+    };
+    let chain = collect_chain(bytes, page_size, first, last).unwrap_or_default();
     let mut out = Vec::<(u32, u32, u32, u32)>::new();
     for page_idx in chain.into_iter().skip(1) {
-        let off = page_idx as usize * page_size;
-        let Some(page) = pdb.get(off..off + page_size) else {
+        let Some(page) = pdb::file::page(bytes, page_size, page_idx) else {
             continue;
         };
         for row in pdb::page::present_rows(page) {
-            let (Some(entry_index), Some(track_id), Some(playlist_id)) = (
-                read_u32_le_at(&row, 0),
-                read_u32_le_at(&row, 4),
-                read_u32_le_at(&row, 8),
-            ) else {
+            let Some(entry) = pdb::row::playlist_entry(&row) else {
                 continue;
             };
-            out.push((page_idx, playlist_id, entry_index, track_id));
+            out.push((
+                page_idx,
+                entry.playlist_id,
+                entry.entry_index,
+                entry.track_id,
+            ));
         }
     }
     out.sort_by_key(|(page, playlist, entry, _track)| (*playlist, *entry, *page));
