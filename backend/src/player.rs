@@ -1,4 +1,3 @@
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -67,9 +66,11 @@ impl PlaybackController {
         self.send_command(
             |reply_tx| PlaybackCommand::Play {
                 path: path.to_string(),
-                start_offset_ms,
-                start_ratio,
-                start_paused,
+                start: PlayStart {
+                    offset_ms: start_offset_ms,
+                    ratio: start_ratio,
+                    paused: start_paused,
+                },
                 reply_tx,
             },
             "starting playback",
@@ -128,12 +129,26 @@ impl PlaybackController {
     }
 }
 
+/// Where a `Play` starts and whether it starts paused.
+#[derive(Debug, Clone, Copy)]
+struct PlayStart {
+    /// Wins over `ratio` unless 0.
+    offset_ms: Option<u64>,
+    /// A fraction of the track's length.
+    ratio: Option<f64>,
+    /// Load (or seek) the track and hold it there instead of starting the audio.
+    paused: bool,
+}
+
+type DecoderResult = Result<
+    crate::symphonia_decoder::SeekableSymphoniaSource,
+    crate::symphonia_decoder::DecoderError,
+>;
+
 enum PlaybackCommand {
     Play {
         path: String,
-        start_offset_ms: Option<u64>,
-        start_ratio: Option<f64>,
-        start_paused: bool,
+        start: PlayStart,
         reply_tx: mpsc::Sender<BackendResult<PlaybackStatusData>>,
     },
     Stop {
@@ -157,13 +172,8 @@ enum PlaybackCommand {
     DecoderReady {
         generation: u64,
         normalized_path: PathBuf,
-        start_offset_ms: Option<u64>,
-        start_ratio: Option<f64>,
-        start_paused: bool,
-        result: Result<
-            crate::symphonia_decoder::SeekableSymphoniaSource,
-            crate::symphonia_decoder::DecoderError,
-        >,
+        start: PlayStart,
+        result: DecoderResult,
     },
 }
 
@@ -220,55 +230,31 @@ fn playback_worker(
         match command {
             PlaybackCommand::Play {
                 path,
-                start_offset_ms,
-                start_ratio,
-                start_paused,
+                start,
                 reply_tx,
-            } => {
-                begin_play_in_worker(
-                    &mut state,
-                    &tx,
-                    path,
-                    start_offset_ms,
-                    start_ratio,
-                    start_paused,
-                    reply_tx,
-                );
-            }
+            } => begin_play_in_worker(&mut state, &tx, &path, start, reply_tx),
             PlaybackCommand::Stop { reply_tx } => {
                 supersede_pending_play(&mut state);
                 stop_in_worker(&mut state);
-                let _ = reply_tx.send(Ok(snapshot(&mut state)));
+                let _ = reply_tx.send(Ok(snapshot(&state)));
             }
             PlaybackCommand::Pause { reply_tx } => {
                 pause_in_worker(&mut state);
-                let _ = reply_tx.send(Ok(snapshot(&mut state)));
+                let _ = reply_tx.send(Ok(snapshot(&state)));
             }
             PlaybackCommand::Resume { reply_tx } => {
                 resume_in_worker(&mut state);
-                let _ = reply_tx.send(Ok(snapshot(&mut state)));
+                let _ = reply_tx.send(Ok(snapshot(&state)));
             }
             PlaybackCommand::Status { reply_tx } => {
-                let _ = reply_tx.send(Ok(snapshot(&mut state)));
+                let _ = reply_tx.send(Ok(snapshot(&state)));
             }
             PlaybackCommand::DecoderReady {
                 generation,
                 normalized_path,
-                start_offset_ms,
-                start_ratio,
-                start_paused,
+                start,
                 result,
-            } => {
-                finish_play_in_worker(
-                    &mut state,
-                    generation,
-                    normalized_path,
-                    start_offset_ms,
-                    start_ratio,
-                    start_paused,
-                    result,
-                );
-            }
+            } => finish_play_in_worker(&mut state, generation, normalized_path, start, result),
         }
     }
 }
@@ -306,13 +292,11 @@ fn check_natural_stop(state: &mut WorkerState, transitions: &mpsc::Sender<Playba
 fn begin_play_in_worker(
     state: &mut WorkerState,
     tx: &mpsc::Sender<PlaybackCommand>,
-    path: String,
-    start_offset_ms: Option<u64>,
-    start_ratio: Option<f64>,
-    start_paused: bool,
+    path: &str,
+    start: PlayStart,
     reply_tx: mpsc::Sender<BackendResult<PlaybackStatusData>>,
 ) {
-    let normalized = match normalize_and_validate_path(&path) {
+    let normalized = match normalize_and_validate_path(path) {
         Ok(normalized) => normalized,
         Err(err) => {
             let _ = reply_tx.send(Err(err));
@@ -329,11 +313,11 @@ fn begin_play_in_worker(
         && let Some(sink) = state.sink.as_ref()
         && !sink.empty()
     {
-        let offset_ms = compute_target_offset_ms(start_offset_ms, start_ratio, state.duration_ms);
+        let offset_ms = compute_target_offset_ms(start, state.duration_ms);
         // A paused sink is still pulled (it plays silence), so the seek lands
         // either way.
         if sink.try_seek(Duration::from_millis(offset_ms)).is_ok() {
-            if start_paused {
+            if start.paused {
                 sink.pause();
             } else {
                 sink.play();
@@ -369,9 +353,7 @@ fn begin_play_in_worker(
         let _ = decode_tx.send(PlaybackCommand::DecoderReady {
             generation,
             normalized_path: normalized,
-            start_offset_ms,
-            start_ratio,
-            start_paused,
+            start,
             result,
         });
     });
@@ -384,13 +366,8 @@ fn finish_play_in_worker(
     state: &mut WorkerState,
     generation: u64,
     normalized_path: PathBuf,
-    start_offset_ms: Option<u64>,
-    start_ratio: Option<f64>,
-    start_paused: bool,
-    result: Result<
-        crate::symphonia_decoder::SeekableSymphoniaSource,
-        crate::symphonia_decoder::DecoderError,
-    >,
+    start: PlayStart,
+    result: DecoderResult,
 ) {
     let is_current = state
         .pending_play
@@ -419,13 +396,11 @@ fn finish_play_in_worker(
     };
     let sink = Player::connect_new(stream.mixer());
 
-    let duration_ms = decoder
-        .total_duration()
-        .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64);
-    let offset_ms = compute_target_offset_ms(start_offset_ms, start_ratio, duration_ms);
+    let duration_ms = decoder.total_duration().map(millis);
+    let offset_ms = compute_target_offset_ms(start, duration_ms);
     let metronome = state.metronome.clone();
     // Paused before the source goes in: the sink applies it from the first sample.
-    if start_paused {
+    if start.paused {
         sink.pause();
     }
     if offset_ms > 0 && decoder.try_seek(Duration::from_millis(offset_ms)).is_err() {
@@ -435,7 +410,7 @@ fn finish_play_in_worker(
     } else {
         sink.append(MetronomeSource::new(decoder, metronome, offset_ms));
     }
-    if !start_paused {
+    if !start.paused {
         sink.play();
     }
     let status = load_playback_state(state, sink, normalized_path, offset_ms, duration_ms);
@@ -457,27 +432,27 @@ fn load_playback_state(
     snapshot(state)
 }
 
-fn compute_target_offset_ms(
-    start_offset_ms: Option<u64>,
-    start_ratio: Option<f64>,
-    duration_ms: Option<u64>,
-) -> u64 {
-    let ratio = start_ratio.unwrap_or(0.0).clamp(0.0, 1.0);
-    let mut offset_ms = start_offset_ms.unwrap_or(0);
-    if offset_ms == 0
-        && let Some(total_ms) = duration_ms
-    {
-        offset_ms = ((total_ms as f64) * ratio).round() as u64;
+/// Where `start` lands in a track of `duration_ms`: the offset, else the
+/// ratio (clamped to 0..=1) of the length, never past the end. Without a
+/// length only the offset counts.
+fn compute_target_offset_ms(start: PlayStart, duration_ms: Option<u64>) -> u64 {
+    let offset_ms = start.offset_ms.unwrap_or(0);
+    let Some(total_ms) = duration_ms else {
+        return offset_ms;
+    };
+    if offset_ms > 0 {
+        return offset_ms.min(total_ms);
     }
-    if let Some(total_ms) = duration_ms {
-        offset_ms = offset_ms.min(total_ms);
-    }
-    offset_ms
+    let ratio = start.ratio.unwrap_or(0.0).clamp(0.0, 1.0);
+    (((total_ms as f64) * ratio).round() as u64).min(total_ms)
+}
+
+fn millis(duration: Duration) -> u64 {
+    duration.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
 fn open_output_stream() -> BackendResult<MixerDeviceSink> {
-    let _alsa_error_silencer = AlsaErrorSilencer::new();
-    let _stderr_probe_silencer = StderrProbeSilencer::new();
+    let _silencer = probe_silence::ProbeSilencer::new();
     let mut stream = DeviceSinkBuilder::open_default_sink().map_err(|err| {
         BackendError::Internal(format!(
             "audio output unavailable via system default device: {err}"
@@ -488,138 +463,107 @@ fn open_output_stream() -> BackendResult<MixerDeviceSink> {
     Ok(stream)
 }
 
+/// Quiets the output device's opening: ALSA's plugin probing (jack, oss,
+/// dmix fallbacks) prints to its error handler and to stderr. Only systems
+/// with ALSA probe this way; elsewhere it does nothing.
 #[cfg(any(
     target_os = "linux",
     target_os = "dragonfly",
     target_os = "freebsd",
     target_os = "netbsd"
 ))]
-struct StderrProbeSilencer {
-    old_stderr_fd: std::os::raw::c_int,
-    _devnull: Option<File>,
-}
+mod probe_silence {
+    use std::fs::File;
 
-#[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd"
-))]
-impl StderrProbeSilencer {
-    fn new() -> Self {
-        use std::os::fd::AsRawFd;
-
-        let Ok(devnull) = File::options().read(true).write(true).open("/dev/null") else {
-            return Self {
-                old_stderr_fd: -1,
-                _devnull: None,
-            };
-        };
-
-        // SAFETY: libc fd operations are used with valid fds; failures are handled.
-        let old_stderr_fd = unsafe { libc::dup(libc::STDERR_FILENO) };
-        if old_stderr_fd >= 0 {
-            // SAFETY: dup2 redirects STDERR to /dev/null for probe lifetime.
-            let _ = unsafe { libc::dup2(devnull.as_raw_fd(), libc::STDERR_FILENO) };
-        }
-
-        Self {
-            old_stderr_fd,
-            _devnull: Some(devnull),
-        }
+    /// Both silenced until dropped. Fields drop in order: stderr comes back
+    /// first, then ALSA's handler, the reverse of how they were set.
+    pub(super) struct ProbeSilencer {
+        _stderr: StderrSilencer,
+        _alsa: AlsaErrorSilencer,
     }
-}
 
-#[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd"
-))]
-impl Drop for StderrProbeSilencer {
-    fn drop(&mut self) {
-        if self.old_stderr_fd >= 0 {
-            // SAFETY: restore previously dup'd stderr fd, then close duplicate.
-            unsafe {
-                let _ = libc::dup2(self.old_stderr_fd, libc::STDERR_FILENO);
-                let _ = libc::close(self.old_stderr_fd);
+    impl ProbeSilencer {
+        pub(super) fn new() -> Self {
+            let alsa = AlsaErrorSilencer::new();
+            Self {
+                _stderr: StderrSilencer::new(),
+                _alsa: alsa,
             }
         }
     }
-}
 
-#[cfg(not(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd"
-)))]
-struct StderrProbeSilencer;
-
-#[cfg(not(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd"
-)))]
-impl StderrProbeSilencer {
-    fn new() -> Self {
-        Self
+    struct StderrSilencer {
+        old_stderr_fd: std::os::raw::c_int,
+        _devnull: Option<File>,
     }
-}
 
-#[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd"
-))]
-struct AlsaErrorSilencer {
-    previous: alsa_sys::snd_local_error_handler_t,
-}
+    impl StderrSilencer {
+        fn new() -> Self {
+            use std::os::fd::AsRawFd;
 
-#[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd"
-))]
-impl AlsaErrorSilencer {
-    fn new() -> Self {
-        // Silence ALSA plugin probe noise (jack/oss/dmix fallbacks) for this thread.
-        let previous = unsafe { alsa_sys::snd_lib_error_set_local(Some(alsa_noop_error_handler)) };
-        Self { previous }
-    }
-}
+            let Ok(devnull) = File::options().read(true).write(true).open("/dev/null") else {
+                return Self {
+                    old_stderr_fd: -1,
+                    _devnull: None,
+                };
+            };
 
-#[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd"
-))]
-impl Drop for AlsaErrorSilencer {
-    fn drop(&mut self) {
-        unsafe {
-            alsa_sys::snd_lib_error_set_local(self.previous);
+            // SAFETY: libc fd operations are used with valid fds; failures are handled.
+            let old_stderr_fd = unsafe { libc::dup(libc::STDERR_FILENO) };
+            if old_stderr_fd >= 0 {
+                // SAFETY: dup2 redirects STDERR to /dev/null for probe lifetime.
+                let _ = unsafe { libc::dup2(devnull.as_raw_fd(), libc::STDERR_FILENO) };
+            }
+
+            Self {
+                old_stderr_fd,
+                _devnull: Some(devnull),
+            }
         }
     }
-}
 
-#[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd"
-))]
-unsafe extern "C" fn alsa_noop_error_handler(
-    _file: *const std::os::raw::c_char,
-    _line: std::os::raw::c_int,
-    _func: *const std::os::raw::c_char,
-    _err: std::os::raw::c_int,
-    _fmt: *const std::os::raw::c_char,
-    _arg: *mut alsa_sys::__va_list_tag,
-) {
+    impl Drop for StderrSilencer {
+        fn drop(&mut self) {
+            if self.old_stderr_fd >= 0 {
+                // SAFETY: restore previously dup'd stderr fd, then close duplicate.
+                unsafe {
+                    let _ = libc::dup2(self.old_stderr_fd, libc::STDERR_FILENO);
+                    let _ = libc::close(self.old_stderr_fd);
+                }
+            }
+        }
+    }
+
+    struct AlsaErrorSilencer {
+        previous: alsa_sys::snd_local_error_handler_t,
+    }
+
+    impl AlsaErrorSilencer {
+        fn new() -> Self {
+            // For this thread only.
+            let previous =
+                unsafe { alsa_sys::snd_lib_error_set_local(Some(alsa_noop_error_handler)) };
+            Self { previous }
+        }
+    }
+
+    impl Drop for AlsaErrorSilencer {
+        fn drop(&mut self) {
+            unsafe {
+                alsa_sys::snd_lib_error_set_local(self.previous);
+            }
+        }
+    }
+
+    unsafe extern "C" fn alsa_noop_error_handler(
+        _file: *const std::os::raw::c_char,
+        _line: std::os::raw::c_int,
+        _func: *const std::os::raw::c_char,
+        _err: std::os::raw::c_int,
+        _fmt: *const std::os::raw::c_char,
+        _arg: *mut alsa_sys::__va_list_tag,
+    ) {
+    }
 }
 
 #[cfg(not(any(
@@ -628,17 +572,13 @@ unsafe extern "C" fn alsa_noop_error_handler(
     target_os = "freebsd",
     target_os = "netbsd"
 )))]
-struct AlsaErrorSilencer;
+mod probe_silence {
+    pub(super) struct ProbeSilencer;
 
-#[cfg(not(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd"
-)))]
-impl AlsaErrorSilencer {
-    fn new() -> Self {
-        Self
+    impl ProbeSilencer {
+        pub(super) fn new() -> Self {
+            Self
+        }
     }
 }
 
@@ -677,9 +617,7 @@ fn resume_in_worker(state: &mut WorkerState) {
 /// The playhead: the audio the sink has actually played, not wall-clock time, so it
 /// stays with the audio through pauses, seeks and output stalls.
 fn position_ms(state: &WorkerState) -> u64 {
-    let played_ms = state.sink.as_ref().map_or(0, |sink| {
-        sink.get_pos().as_millis().min(u128::from(u64::MAX)) as u64
-    });
+    let played_ms = state.sink.as_ref().map_or(0, |sink| millis(sink.get_pos()));
     let position_ms = state.position_base_ms.saturating_add(played_ms);
     match state.duration_ms {
         Some(total) => position_ms.min(total),
@@ -687,7 +625,7 @@ fn position_ms(state: &WorkerState) -> u64 {
     }
 }
 
-fn snapshot(state: &mut WorkerState) -> PlaybackStatusData {
+fn snapshot(state: &WorkerState) -> PlaybackStatusData {
     let loaded = state.sink.as_ref().is_some_and(|sink| !sink.empty());
     let paused = loaded && state.sink.as_ref().is_some_and(Player::is_paused);
     let playing = loaded && !paused;
@@ -825,41 +763,38 @@ mod tests {
         assert!(state.sink.is_some(), "sink should be left untouched");
     }
 
+    fn offset_for(offset_ms: Option<u64>, ratio: Option<f64>, duration_ms: Option<u64>) -> u64 {
+        let start = PlayStart {
+            offset_ms,
+            ratio,
+            paused: false,
+        };
+        compute_target_offset_ms(start, duration_ms)
+    }
+
     #[test]
     fn compute_target_offset_ms_prefers_explicit_offset_over_ratio() {
-        assert_eq!(
-            compute_target_offset_ms(Some(5_000), Some(0.5), Some(10_000)),
-            5_000
-        );
+        assert_eq!(offset_for(Some(5_000), Some(0.5), Some(10_000)), 5_000);
     }
 
     #[test]
     fn compute_target_offset_ms_falls_back_to_ratio_when_offset_is_zero() {
-        assert_eq!(
-            compute_target_offset_ms(None, Some(0.25), Some(8_000)),
-            2_000
-        );
+        assert_eq!(offset_for(None, Some(0.25), Some(8_000)), 2_000);
     }
 
     #[test]
     fn compute_target_offset_ms_clamps_ratio_outside_unit_range() {
-        assert_eq!(
-            compute_target_offset_ms(None, Some(1.5), Some(4_000)),
-            4_000
-        );
+        assert_eq!(offset_for(None, Some(1.5), Some(4_000)), 4_000);
     }
 
     #[test]
     fn compute_target_offset_ms_clamps_explicit_offset_to_duration() {
-        assert_eq!(
-            compute_target_offset_ms(Some(9_000), None, Some(4_000)),
-            4_000
-        );
+        assert_eq!(offset_for(Some(9_000), None, Some(4_000)), 4_000);
     }
 
     #[test]
     fn compute_target_offset_ms_defaults_to_zero_without_duration_or_offset() {
-        assert_eq!(compute_target_offset_ms(None, None, None), 0);
+        assert_eq!(offset_for(None, None, None), 0);
     }
 
     #[test]
@@ -890,8 +825,8 @@ mod tests {
 
     #[test]
     fn snapshot_reports_idle_state_when_no_sink_loaded() {
-        let mut state = WorkerState::default();
-        let status = snapshot(&mut state);
+        let state = WorkerState::default();
+        let status = snapshot(&state);
         assert!(!status.playing);
         assert_eq!(status.position_ms, 0);
         assert_eq!(status.path, None);
@@ -925,7 +860,7 @@ mod tests {
     #[test]
     fn snapshot_clamps_position_to_duration_and_reports_playing() {
         let (sink, mut output) = loaded_sink();
-        let mut state = WorkerState {
+        let state = WorkerState {
             sink: Some(sink),
             path: Some(PathBuf::from("fake/track.mp3")),
             duration_ms: Some(10),
@@ -933,7 +868,7 @@ mod tests {
         };
         play_audio(&mut output, 500);
 
-        let status = snapshot(&mut state);
+        let status = snapshot(&state);
 
         assert!(status.playing);
         assert_eq!(
@@ -945,7 +880,7 @@ mod tests {
     #[test]
     fn position_follows_the_played_audio_not_the_clock() {
         let (sink, mut output) = loaded_sink();
-        let mut state = WorkerState {
+        let state = WorkerState {
             sink: Some(sink),
             path: Some(PathBuf::from("fake/track.mp3")),
             duration_ms: Some(10_000),
@@ -954,10 +889,10 @@ mod tests {
         };
         // Time passes but the device plays nothing (a stall): the playhead stays put.
         thread::sleep(Duration::from_millis(50));
-        assert_eq!(snapshot(&mut state).position_ms, 2_000);
+        assert_eq!(snapshot(&state).position_ms, 2_000);
 
         play_audio(&mut output, 1_000);
-        assert_near(snapshot(&mut state).position_ms, 3_000);
+        assert_near(snapshot(&state).position_ms, 3_000);
     }
 
     /// "Playing" a 10 s track that was opened at 2 s, with 1 s of it played.
@@ -981,14 +916,14 @@ mod tests {
         pause_in_worker(&mut state);
         // The sink takes the pause at its next 5 ms report.
         play_audio(&mut output, 10);
-        let status = snapshot(&mut state);
+        let status = snapshot(&state);
 
         assert!(status.paused);
         assert!(!status.playing);
         assert_near(status.position_ms, 3_000);
         play_audio(&mut output, 500);
         assert_eq!(
-            snapshot(&mut state).position_ms,
+            snapshot(&state).position_ms,
             status.position_ms,
             "position must not advance while paused"
         );
@@ -999,11 +934,11 @@ mod tests {
         let (mut state, mut output) = loaded_state_playing_at_3s();
         pause_in_worker(&mut state);
         play_audio(&mut output, 500);
-        let paused_at = snapshot(&mut state).position_ms;
+        let paused_at = snapshot(&state).position_ms;
 
         resume_in_worker(&mut state);
         play_audio(&mut output, 250);
-        let status = snapshot(&mut state);
+        let status = snapshot(&state);
 
         assert!(status.playing);
         assert!(!status.paused);
@@ -1016,18 +951,18 @@ mod tests {
         let mut idle = WorkerState::default();
         pause_in_worker(&mut idle);
         resume_in_worker(&mut idle);
-        let status = snapshot(&mut idle);
+        let status = snapshot(&idle);
         assert!(!status.playing && !status.paused);
 
         // Resume while already playing keeps playing.
         let (mut state, _output) = loaded_state_playing_at_3s();
         resume_in_worker(&mut state);
-        assert!(snapshot(&mut state).playing);
+        assert!(snapshot(&state).playing);
 
         // A second pause leaves it paused.
         pause_in_worker(&mut state);
         pause_in_worker(&mut state);
-        assert!(snapshot(&mut state).paused);
+        assert!(snapshot(&state).paused);
     }
 
     #[test]
@@ -1071,10 +1006,12 @@ mod tests {
         begin_play_in_worker(
             &mut state,
             &tx,
-            path.to_string_lossy().into_owned(),
-            Some(5_000),
-            None,
-            false,
+            &path.to_string_lossy(),
+            PlayStart {
+                offset_ms: Some(5_000),
+                ratio: None,
+                paused: false,
+            },
             reply_tx,
         );
         let status = reply_rx.recv().unwrap().expect("seek succeeds");
@@ -1203,9 +1140,11 @@ mod tests {
             &mut state,
             3,
             PathBuf::from("fake/stale.mp3"),
-            None,
-            None,
-            false,
+            PlayStart {
+                offset_ms: None,
+                ratio: None,
+                paused: false,
+            },
             Err(crate::symphonia_decoder::DecoderError(
                 "should never be applied".to_string(),
             )),
@@ -1234,9 +1173,11 @@ mod tests {
             &mut state,
             7,
             PathBuf::from("fake/track.mp3"),
-            None,
-            None,
-            false,
+            PlayStart {
+                offset_ms: None,
+                ratio: None,
+                paused: false,
+            },
             Err(crate::symphonia_decoder::DecoderError("boom".to_string())),
         );
 
