@@ -6516,7 +6516,11 @@ fn repair_unindexed_audio_playlist_reuses_the_files_analysis_bundle() {
     let lost_dir = usb.join("Contents/Lost Artist/Lost Album");
     fs::create_dir_all(&lost_dir).expect("create lost dir");
     copy_audio_fixture(&lost_dir, "noart/track_no_art.mp3", "01 Lost Track.mp3");
-    let (dat, ext, twoex) = backend::service::anlz::canonical_analysis_bundle_paths(&usb, rel);
+    let backend::service::anlz::AnlzBundlePaths {
+        dat_path: dat,
+        ext_path: ext,
+        twoex_path: twoex,
+    } = backend::service::anlz::canonical_analysis_bundle_paths(&usb, rel);
     fs::create_dir_all(dat.parent().unwrap()).expect("create anlz dir");
     backend::service::anlz::write_generated_anlz_bundle(
         &backend::service::anlz::WaveformData::empty(),

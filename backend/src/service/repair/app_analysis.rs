@@ -916,13 +916,8 @@ impl BackendService {
                         continue;
                     }
                 };
-                let (dat, ext, twoex) =
-                    analysis_bundle_paths_for_track(usb_root, &update.track_path);
-                let paths = AnlzBundlePaths {
-                    dat_path: dat.clone(),
-                    ext_path: ext,
-                    twoex_path: twoex,
-                };
+                let paths = analysis_bundle_paths_for_track(usb_root, &update.track_path);
+                let dat = paths.dat_path.clone();
                 // The library's cues, timed on the stick's file: a transcode's
                 // audio starts its offset later.
                 let cues = match &update.library_track {

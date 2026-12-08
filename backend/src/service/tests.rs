@@ -779,7 +779,7 @@ fn add_tracks_to_playlist_rejects_unknown_track() {
 fn playlist_tracks_with_their_analysis_files_gone_or_damaged_need_analysis() {
     let (_dir, service) = test_service();
     let anlz = tempfile::tempdir().expect("anlz dir");
-    let empty_anlz = crate::service::anlz_read::empty_anlz_file();
+    let empty_anlz = crate::service::anlz::build_anlz_file_header();
     let present = anlz.path().join("ANLZ0000.DAT");
     for ext in ["DAT", "EXT"] {
         std::fs::write(present.with_extension(ext), &empty_anlz).expect("bundle");

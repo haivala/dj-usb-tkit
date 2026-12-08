@@ -704,11 +704,7 @@ impl BackendService {
         )?;
         for ((empty_path_text, source_audio, target), analysis) in draws.into_iter().zip(analyses) {
             let base_dir = &target.analysis_dir;
-            let paths = AnlzBundlePaths {
-                dat_path: base_dir.join("ANLZ0000.DAT"),
-                ext_path: base_dir.join("ANLZ0000.EXT"),
-                twoex_path: base_dir.join("ANLZ0000.2EX"),
-            };
+            let paths = AnlzBundlePaths::from_dat(base_dir.join("ANLZ0000.DAT"));
             let result = analysis.and_then(|analysis| {
                 write_stick_bundle(&analysis, &paths, &target.track_path, &source_audio, &[])
             });
@@ -915,7 +911,9 @@ impl BackendService {
                 }
             };
             // Its own bundle, when it has one: never another track's.
-            let has_bundle = analysis_bundle_paths_for_track(usb_root, &rel).0.is_file();
+            let has_bundle = analysis_bundle_paths_for_track(usb_root, &rel)
+                .dat_path
+                .is_file();
             found.push((rel, abs, scanned, has_bundle));
         }
 
@@ -948,26 +946,22 @@ impl BackendService {
             let rel = &rel;
             // Written one at a time: the next free `ANLZnnnn` depends on the
             // bundles written before it.
-            let (dat_path, ext_path, twoex_path) = analysis_bundle_paths_for_track(usb_root, rel);
+            let paths = analysis_bundle_paths_for_track(usb_root, rel);
+            let (dat_path, ext_path) = (&paths.dat_path, &paths.ext_path);
             let mut detected_key = None;
-            if let Some(analysis) = analyses.remove(&index) {
-                let paths = AnlzBundlePaths {
-                    dat_path: dat_path.clone(),
-                    ext_path: ext_path.clone(),
-                    twoex_path,
-                };
-                if write_stick_bundle(&analysis, &paths, rel, &abs, &[]).is_ok() {
-                    analysed += 1;
-                    detected_key = analysis.core.key;
-                }
+            if let Some(analysis) = analyses.remove(&index)
+                && write_stick_bundle(&analysis, &paths, rel, &abs, &[]).is_ok()
+            {
+                analysed += 1;
+                detected_key = analysis.core.key;
             }
             let duration_ms = detect_track_duration_ms(&abs);
             let key = scanned.tonality.clone().or(detected_key);
             let (waveform_path, bpm, first_beat_ms, cues) = if dat_path.is_file() {
-                let dat = std::fs::read(&dat_path).unwrap_or_default();
-                let cue_bytes = std::fs::read(&ext_path).unwrap_or_else(|_| dat.clone());
+                let dat = std::fs::read(dat_path).unwrap_or_default();
+                let cue_bytes = std::fs::read(ext_path).unwrap_or_else(|_| dat.clone());
                 (
-                    usb_relative_path(usb_root, &dat_path),
+                    usb_relative_path(usb_root, dat_path),
                     read_beatgrid_tempo_from_anlz(&dat).map(|t| f64::from(t) / 100.0),
                     read_first_beat_from_anlz(&dat),
                     collapse_anlz_cues(&cue_bytes),

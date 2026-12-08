@@ -1104,7 +1104,10 @@ fn export_to_usb_copies_anlz_bundle_for_fixture_mp3() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("content row with analysis path");
-    let (expected_dat, _, _) = canonical_analysis_bundle_paths(&usb, &content_path);
+    let backend::service::anlz::AnlzBundlePaths {
+        dat_path: expected_dat,
+        ..
+    } = canonical_analysis_bundle_paths(&usb, &content_path);
     let expected_analysis_path = expected_dat
         .strip_prefix(&usb)
         .expect("usb-relative anlz path")

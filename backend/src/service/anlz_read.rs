@@ -281,17 +281,6 @@ pub(crate) fn stream_anlz_chunks(
     Some((out, true))
 }
 
-/// An ANLZ file with no chunks: its 28-byte header, the file length in bytes
-/// 8..12. It walks cleanly, for tests that need a bundle but not its content.
-#[cfg(test)]
-pub(crate) fn empty_anlz_file() -> Vec<u8> {
-    let mut file = b"PMAI".to_vec();
-    file.extend_from_slice(&28u32.to_be_bytes());
-    file.extend_from_slice(&28u32.to_be_bytes());
-    file.resize(28, 0);
-    file
-}
-
 /// Whether the ANLZ file at `path` is there and walks to its end. Reads only
 /// the chunk headers, so it is cheap enough to run per listed track.
 pub(crate) fn anlz_file_walks_cleanly(path: &Path) -> bool {

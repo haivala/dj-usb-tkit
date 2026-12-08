@@ -47,7 +47,7 @@
 - **Fix:** Adding, removing or relocating a source folder no longer goes through every other source folder's files again, which was slow with a large folder on a network share. Only the folders that changed are read again. ([#16](https://github.com/haivala/dj-usb-tkit/issues/16))
 - **Fix:** When saving a USB track's cues or beat grid fails, the message starts with "Could not save cues:" as it does for a library track, instead of showing only the bare error.
 - **Fix:** When removing a USB playlist fails, the message starts with "Remove USB playlist failed:" instead of showing only the bare error.
-- **Chore:** Code cleanup before 1.0.0: functions, texts, exports and developer switches (an export dry run, two debug environment variables) nothing used are removed, tests go through the same export, USB save, check, repair, history, playlist-removal and playlist-order calls the app makes, and the export reads as its three steps (plan, copy and write, mirror removal).
+- **Chore:** Code cleanup before 1.0.0: functions, texts, exports and developer switches (an export dry run, two debug environment variables) nothing used are removed, tests go through the same export, USB save, check, repair, history, playlist-removal and playlist-order calls the app makes, the export reads as its three steps (plan, copy and write, mirror removal), and the analysis-file writer builds every chunk one way and works out a track's first beat once per file set instead of twice.
 
 ## 0.7.7
 

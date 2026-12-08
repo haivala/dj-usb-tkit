@@ -40,15 +40,6 @@ fn open_edb(path: &Path) -> rusqlite::Connection {
     conn
 }
 
-/// An analysis file with just its header.
-fn empty_anlz_file() -> Vec<u8> {
-    let mut file = b"PMAI".to_vec();
-    file.extend_from_slice(&28u32.to_be_bytes());
-    file.extend_from_slice(&28u32.to_be_bytes());
-    file.resize(28, 0);
-    file
-}
-
 /// The library shows exactly `roots` (added if new); the imported libraries
 /// are off.
 fn show_only(backend: &BackendCommands, roots: Vec<String>, rekordbox_db: bool, mixxx_db: bool) {
@@ -992,8 +983,11 @@ fn export_to_usb_fingerprint_fallback_reuses_foreign_scheme_track_instead_of_dup
     fs::create_dir_all(&local_analysis_dir).expect("create local analysis dir");
     let waveform_dat = local_analysis_dir.join("ANLZ0000.DAT");
     for ext in ["DAT", "EXT", "2EX"] {
-        fs::write(waveform_dat.with_extension(ext), empty_anlz_file())
-            .expect("write analysis file");
+        fs::write(
+            waveform_dat.with_extension(ext),
+            crate::service::anlz::build_anlz_file_header(),
+        )
+        .expect("write analysis file");
     }
 
     let conn = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open backend db");

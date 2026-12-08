@@ -90,11 +90,7 @@ pub(crate) fn transcode_bundle_dir(data_dir: &Path, transcode_path: &Path) -> Pa
 }
 
 fn bundle_paths(dir: &Path, stem: &str) -> AnlzBundlePaths {
-    AnlzBundlePaths {
-        dat_path: dir.join(format!("{stem}.DAT")),
-        ext_path: dir.join(format!("{stem}.EXT")),
-        twoex_path: dir.join(format!("{stem}.2EX")),
-    }
+    AnlzBundlePaths::from_dat(dir.join(format!("{stem}.DAT")))
 }
 
 pub(crate) fn transcode_waveform_bundle(dir: &Path) -> AnlzBundlePaths {

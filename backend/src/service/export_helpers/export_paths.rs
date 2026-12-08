@@ -411,7 +411,7 @@ pub fn plan_artwork_for_player(
 
 // Re-export analysis helpers so they're available via export_helpers::*
 use super::super::anlz::{
-    AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz, ensure_ppth_chunk,
+    AnlzAnalysisEdits, AnlzBundlePaths, AnlzCue, apply_analysis_edits_to_anlz, ensure_ppth_chunk,
 };
 pub use super::super::anlz::{
     analysis_bundle_claimable, analysis_bundle_paths_for_track, canonical_analysis_bundle_paths,
@@ -568,9 +568,7 @@ pub fn export_analysis_bundle_for_track(
 /// before anything is written.
 #[derive(Debug, Clone)]
 pub struct AnalysisBundlePlan {
-    dat_path: PathBuf,
-    ext_path: PathBuf,
-    twoex_path: PathBuf,
+    target: AnlzBundlePaths,
     local_dat: PathBuf,
     local_ext: PathBuf,
     local_twoex: Option<PathBuf>,
@@ -579,8 +577,8 @@ pub struct AnalysisBundlePlan {
 impl AnalysisBundlePlan {
     /// The bundle's `.DAT`, as the databases name it.
     pub fn relative(&self, usb_root: &Path) -> String {
-        usb_relative_path(usb_root, &self.dat_path)
-            .unwrap_or_else(|| self.dat_path.to_string_lossy().to_string())
+        usb_relative_path(usb_root, &self.target.dat_path)
+            .unwrap_or_else(|| self.target.dat_path.to_string_lossy().to_string())
     }
 
     /// How many files the bundle writes.
@@ -625,12 +623,8 @@ pub fn plan_analysis_bundle_for_track(
     }
     // Never another track's bundle: on a hash-folder collision this is the
     // next free `ANLZnnnn`, as rekordbox does.
-    let (dat_path, ext_path, twoex_path) =
-        planned_analysis_bundle_paths_for_track(usb_root, track_path, planned);
     Some(AnalysisBundlePlan {
-        dat_path,
-        ext_path,
-        twoex_path,
+        target: planned_analysis_bundle_paths_for_track(usb_root, track_path, planned),
         local_dat,
         local_ext,
         local_twoex: local_twoex.is_file().then_some(local_twoex),
@@ -644,7 +638,7 @@ pub fn write_analysis_bundle(
     track_path: &str,
     closer: &FileCloser,
 ) -> BackendResult<()> {
-    if let Some(parent) = plan.dat_path.parent() {
+    if let Some(parent) = plan.target.dat_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     // Reconcile to the local master unconditionally — same builder the retain
@@ -654,23 +648,29 @@ pub fn write_analysis_bundle(
     let edits = anlz_edits_from_export_track(track, cues.as_slice());
     write_anlz_with_export_path(
         &plan.local_dat,
-        &plan.dat_path,
+        &plan.target.dat_path,
         track_path,
         Some(&edits),
         closer,
     )?;
     write_anlz_with_export_path(
         &plan.local_ext,
-        &plan.ext_path,
+        &plan.target.ext_path,
         track_path,
         Some(&edits),
         closer,
     )?;
     if let Some(local_twoex) = &plan.local_twoex {
-        write_anlz_with_export_path(local_twoex, &plan.twoex_path, track_path, None, closer)?;
-    } else if plan.twoex_path.is_file() {
+        write_anlz_with_export_path(
+            local_twoex,
+            &plan.target.twoex_path,
+            track_path,
+            None,
+            closer,
+        )?;
+    } else if plan.target.twoex_path.is_file() {
         // Left by an earlier export of a different bundle for this path.
-        std::fs::remove_file(&plan.twoex_path)?;
+        std::fs::remove_file(&plan.target.twoex_path)?;
     }
     Ok(())
 }

@@ -1642,11 +1642,7 @@ pub(crate) fn local_analysis_bundle_paths(
         format!("src:{normalized}")
     };
     let base = format!("{:08X}", stable_u32_hash(&seed));
-    AnlzBundlePaths {
-        dat_path: waveform_dir.join(format!("{base}.DAT")),
-        ext_path: waveform_dir.join(format!("{base}.EXT")),
-        twoex_path: waveform_dir.join(format!("{base}.2EX")),
-    }
+    AnlzBundlePaths::from_dat(waveform_dir.join(format!("{base}.DAT")))
 }
 
 pub(crate) fn normalize_text(value: &str) -> String {
@@ -2658,7 +2654,7 @@ mod tests {
             for ext in ["DAT", "EXT"] {
                 std::fs::write(
                     anlz.path().join(format!("{name}.{ext}")),
-                    crate::service::anlz_read::empty_anlz_file(),
+                    crate::service::anlz::build_anlz_file_header(),
                 )
                 .expect("bundle");
             }

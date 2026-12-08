@@ -105,10 +105,26 @@ impl WaveformData {
 // Path helpers
 // ---------------------------------------------------------------------------
 
-pub fn canonical_analysis_bundle_paths(
-    usb_root: &Path,
-    track_path: &str,
-) -> (PathBuf, PathBuf, PathBuf) {
+/// The files of one analysis bundle (DAT/EXT/2EX), side by side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnlzBundlePaths {
+    pub dat_path: PathBuf,
+    pub ext_path: PathBuf,
+    pub twoex_path: PathBuf,
+}
+
+impl AnlzBundlePaths {
+    /// The bundle whose `.DAT` is `dat`.
+    pub fn from_dat(dat: PathBuf) -> Self {
+        Self {
+            ext_path: dat.with_extension("EXT"),
+            twoex_path: dat.with_extension("2EX"),
+            dat_path: dat,
+        }
+    }
+}
+
+pub fn canonical_analysis_bundle_paths(usb_root: &Path, track_path: &str) -> AnlzBundlePaths {
     let hash = usb_analysis_path_hash(track_path);
     let dir_group = format!("P{:03X}", usb_analysis_bucket_from_hash(hash));
     let dir_leaf = format!("{hash:08X}");
@@ -116,11 +132,7 @@ pub fn canonical_analysis_bundle_paths(
         .join(USB_ANALYSIS_DIR)
         .join(dir_group)
         .join(dir_leaf);
-    (
-        root.join("ANLZ0000.DAT"),
-        root.join("ANLZ0000.EXT"),
-        root.join("ANLZ0000.2EX"),
-    )
+    AnlzBundlePaths::from_dat(root.join("ANLZ0000.DAT"))
 }
 
 /// The bundle `track_path` gets: the first `ANLZnnnn` in its hash folder
@@ -129,10 +141,7 @@ pub fn canonical_analysis_bundle_paths(
 /// track's bundle `ANLZ0001`, and players tell them apart by `PPTH`. A file
 /// is this track's when its `PPTH` names the track; one without `PPTH` may be
 /// another track's, so it is never taken over.
-pub fn analysis_bundle_paths_for_track(
-    usb_root: &Path,
-    track_path: &str,
-) -> (PathBuf, PathBuf, PathBuf) {
+pub fn analysis_bundle_paths_for_track(usb_root: &Path, track_path: &str) -> AnlzBundlePaths {
     planned_analysis_bundle_paths_for_track(usb_root, track_path, &mut HashMap::new())
 }
 
@@ -144,9 +153,9 @@ pub fn planned_analysis_bundle_paths_for_track(
     usb_root: &Path,
     track_path: &str,
     planned: &mut HashMap<PathBuf, String>,
-) -> (PathBuf, PathBuf, PathBuf) {
+) -> AnlzBundlePaths {
     let canonical = canonical_analysis_bundle_paths(usb_root, track_path);
-    let Some(dir) = canonical.0.parent() else {
+    let Some(dir) = canonical.dat_path.parent() else {
         return canonical;
     };
     let key = super::diagnostics::audio_path_key(track_path);
@@ -160,14 +169,8 @@ pub fn planned_analysis_bundle_paths_for_track(
                         .is_some_and(|ppth| super::diagnostics::audio_path_key(&ppth) == key)
             }
         })
-        .map_or(canonical, |dat| {
-            (
-                dat.with_extension("DAT"),
-                dat.with_extension("EXT"),
-                dat.with_extension("2EX"),
-            )
-        });
-    planned.insert(paths.0.clone(), key);
+        .map_or(canonical, AnlzBundlePaths::from_dat);
+    planned.insert(paths.dat_path.clone(), key);
     paths
 }
 
@@ -208,13 +211,9 @@ pub(crate) fn usb_analysis_bucket_from_hash(hash: u32) -> u16 {
 // Bundle writer
 // ---------------------------------------------------------------------------
 
-/// Output file paths for a generated ANLZ bundle (DAT/EXT/2EX).
-pub struct AnlzBundlePaths {
-    pub dat_path: PathBuf,
-    pub ext_path: PathBuf,
-    pub twoex_path: PathBuf,
-}
-
+/// Writes a new bundle to `paths`. Without `first_beat_ms_override` the
+/// first beat is estimated from the waveform, once for both files that hold
+/// the grid.
 pub fn write_generated_anlz_bundle(
     waveform: &WaveformData,
     paths: &AnlzBundlePaths,
@@ -224,26 +223,13 @@ pub fn write_generated_anlz_bundle(
     first_beat_ms_override: Option<u32>,
     cues: &[AnlzCue],
 ) -> BackendResult<()> {
-    let dat = build_anlz_dat_file(
-        waveform,
-        track_path,
-        bpm,
-        duration_ms,
-        first_beat_ms_override,
-        cues,
+    let first_beat_ms = Some(
+        first_beat_ms_override
+            .unwrap_or_else(|| estimate_first_beat_ms(waveform, bpm, duration_ms)),
     );
-    let ext = build_anlz_ext_file(
-        waveform,
-        track_path,
-        bpm,
-        duration_ms,
-        first_beat_ms_override,
-        cues,
-    );
+    let dat = build_anlz_dat_file(waveform, track_path, bpm, duration_ms, first_beat_ms, cues);
+    let ext = build_anlz_ext_file(waveform, track_path, bpm, duration_ms, first_beat_ms, cues);
     let twoex = build_anlz_2ex_file(waveform, track_path, duration_ms);
-    if let Some(parent) = paths.dat_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     atomic_write_bytes(&paths.dat_path, &dat)?;
     atomic_write_bytes(&paths.ext_path, &ext)?;
     atomic_write_bytes(&paths.twoex_path, &twoex)?;
@@ -283,17 +269,10 @@ pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> BackendResult<()>
 //
 // Before 0.3.7 the app wrote the checksum as 0 and `(i % 4, 0)` as the body.
 
-fn append_pqt2_chunk(file: &mut Vec<u8>, bpm: Option<f64>, duration_ms: u64, first_beat_ms: u32) {
-    if let Some(grid) = BeatGrid::from_tempo(bpm, duration_ms, first_beat_ms) {
-        append_pqt2_grid(file, &grid);
-    }
-}
-
-fn append_pqt2_grid(file: &mut Vec<u8>, grid: &BeatGrid) {
+/// The `PQT2` chunk of `grid`; `None` for a grid without beats.
+fn pqt2_chunk(grid: &BeatGrid) -> Option<Vec<u8>> {
     let beats: Vec<GridBeat> = grid.beats().collect();
-    let (Some(first), Some(last)) = (beats.first(), beats.last()) else {
-        return;
-    };
+    let (first, last) = (beats.first()?, beats.last()?);
     let mut header = Vec::<u8>::with_capacity(44);
     header.extend_from_slice(&0u32.to_be_bytes());
     header.extend_from_slice(&0x01000002u32.to_be_bytes());
@@ -302,14 +281,14 @@ fn append_pqt2_grid(file: &mut Vec<u8>, grid: &BeatGrid) {
         header.extend_from_slice(&beat.entry());
     }
     header.extend_from_slice(&grid.num_beats.to_be_bytes());
-    header.extend_from_slice(&beat_grid_checksum(&beats).to_be_bytes());
+    header.extend_from_slice(&beat_grid_checksum(beats.iter().map(GridBeat::fields)).to_be_bytes());
     header.extend_from_slice(&[0u8; 8]);
 
-    let mut payload = Vec::<u8>::with_capacity(beats.len() * 2);
-    for beat in &beats {
-        payload.extend_from_slice(&beat.micros.to_be_bytes());
-    }
-    append_anlz_chunk(file, b"PQT2", &header, &payload);
+    let payload: Vec<u8> = beats
+        .iter()
+        .flat_map(|beat| beat.micros.to_be_bytes())
+        .collect();
+    Some(anlz_chunk(b"PQT2", &header, &payload))
 }
 
 /// A constant-tempo beat grid: the one source of the `PQTZ` and `PQT2`
@@ -334,6 +313,11 @@ struct GridBeat {
 }
 
 impl GridBeat {
+    /// (beat number, tempo, time ms), as [`pqtz_beats`] reads them.
+    fn fields(&self) -> (u16, u16, u32) {
+        (self.number, self.tempo_x100, self.time_ms)
+    }
+
     /// The 8-byte `PQTZ` entry (also `PQT2`'s first/last beat).
     fn entry(&self) -> [u8; 8] {
         let mut entry = [0u8; 8];
@@ -373,11 +357,12 @@ impl BeatGrid {
     }
 }
 
-fn beat_grid_checksum(beats: &[GridBeat]) -> u32 {
-    beats.iter().fold(0u32, |sum, beat| {
-        sum.wrapping_add(u32::from(beat.number))
-            .wrapping_add(u32::from(beat.tempo_x100))
-            .wrapping_add(beat.time_ms)
+/// `PQT2`'s checksum: the sum of every beat's number, tempo and time.
+fn beat_grid_checksum(beats: impl IntoIterator<Item = (u16, u16, u32)>) -> u32 {
+    beats.into_iter().fold(0u32, |sum, (number, tempo, time)| {
+        sum.wrapping_add(u32::from(number))
+            .wrapping_add(u32::from(tempo))
+            .wrapping_add(time)
     })
 }
 
@@ -411,12 +396,7 @@ pub(crate) fn pqt2_checksum_ok(dat: &[u8], ext: &[u8]) -> Option<bool> {
     let (_, range) = anlz_chunk_ranges(ext)?
         .into_iter()
         .find(|(tag, range)| tag == b"PQT2" && range.len() >= 56)?;
-    let sum = beats.iter().fold(0u32, |sum, (number, tempo, time)| {
-        sum.wrapping_add(u32::from(*number))
-            .wrapping_add(u32::from(*tempo))
-            .wrapping_add(*time)
-    });
-    Some(read_u32_be_at(ext, range.start + 44)? == sum)
+    Some(read_u32_be_at(ext, range.start + 44)? == beat_grid_checksum(beats))
 }
 
 /// The constant-tempo grid a `.DAT`'s `PQTZ` describes, to rewrite it (and
@@ -511,13 +491,12 @@ pub(crate) fn with_beat_grid(data: &[u8], grid: &BeatGrid) -> Option<Vec<u8>> {
     let mut out = data[..28].to_vec();
     for (tag, range) in chunks {
         match &tag {
-            b"PQTZ" => append_pqtz_grid(&mut out, grid),
-            b"PQT2" => append_pqt2_grid(&mut out, grid),
+            b"PQTZ" => out.extend_from_slice(&pqtz_chunk(grid)),
+            b"PQT2" => out.extend(pqt2_chunk(grid).unwrap_or_default()),
             _ => out.extend_from_slice(&data[range]),
         }
     }
-    let file_len = out.len() as u32;
-    out[8..12].copy_from_slice(&file_len.to_be_bytes());
+    set_file_len(&mut out);
     Some(out)
 }
 
@@ -573,8 +552,7 @@ pub(crate) fn transcode_bundle_file(
             transcode_seek.iter().for_each(|c| out.extend_from_slice(c));
         }
     }
-    let file_len = u32::try_from(out.len()).ok()?;
-    out[8..12].copy_from_slice(&file_len.to_be_bytes());
+    set_file_len(&mut out);
     Some(out)
 }
 
@@ -594,8 +572,7 @@ pub(crate) fn with_waveform_chunks(file: &[u8], source: &[u8]) -> Option<Vec<u8>
             .map(|(_, r)| &source[r.clone()]);
         out.extend_from_slice(replacement.unwrap_or(&file[range]));
     }
-    let file_len = u32::try_from(out.len()).ok()?;
-    out[8..12].copy_from_slice(&file_len.to_be_bytes());
+    set_file_len(&mut out);
     Some(out)
 }
 
@@ -772,6 +749,8 @@ fn normalize_first_beat_ms(first_beat_ms: u32, bpm: Option<f64>) -> u32 {
 // 20-23   unknown     4     0x00010000
 // 24-27   unknown     4     0x00000000
 
+/// The 28-byte header; on its own, an ANLZ file with no chunks that walks
+/// cleanly.
 pub(crate) fn build_anlz_file_header() -> Vec<u8> {
     let mut out = vec![0u8; 28];
     out[0..4].copy_from_slice(b"PMAI");
@@ -794,7 +773,9 @@ pub(crate) fn build_anlz_file_header() -> Vec<u8> {
 //   8-11: len_tag     (total tag length = header + payload)
 //   12+:  header-specific content + payload
 
-pub(crate) fn append_anlz_chunk(file: &mut Vec<u8>, tag: &[u8; 4], header: &[u8], payload: &[u8]) {
+/// One chunk (or a cue list's entry, which has the same envelope) with its
+/// tag and both lengths.
+fn anlz_chunk(tag: &[u8; 4], header: &[u8], payload: &[u8]) -> Vec<u8> {
     let total_len = (12 + header.len() + payload.len()) as u32;
     let header_len = (12 + header.len()) as u32;
     let mut chunk = Vec::with_capacity(total_len as usize);
@@ -803,9 +784,23 @@ pub(crate) fn append_anlz_chunk(file: &mut Vec<u8>, tag: &[u8; 4], header: &[u8]
     chunk.extend_from_slice(&total_len.to_be_bytes());
     chunk.extend_from_slice(header);
     chunk.extend_from_slice(payload);
-    file.extend_from_slice(&chunk);
+    chunk
+}
+
+/// Sets the file length in the `PMAI` header (bytes 8..12) to `file`'s.
+fn set_file_len(file: &mut [u8]) {
     let file_len = file.len() as u32;
     file[8..12].copy_from_slice(&file_len.to_be_bytes());
+}
+
+/// Appends a whole chunk to `file` and updates the file length.
+fn append_chunk_bytes(file: &mut Vec<u8>, chunk: &[u8]) {
+    file.extend_from_slice(chunk);
+    set_file_len(file);
+}
+
+fn append_anlz_chunk(file: &mut Vec<u8>, tag: &[u8; 4], header: &[u8], payload: &[u8]) {
+    append_chunk_bytes(file, &anlz_chunk(tag, header, payload));
 }
 
 // ===========================================================================
@@ -816,38 +811,25 @@ pub(crate) fn append_anlz_chunk(file: &mut Vec<u8>, tag: &[u8; 4], header: &[u8]
 // Offset 12-15: len_path (4 bytes, length of path data)
 // Offset 16+:   path in UTF-16BE with trailing NUL
 
-pub(crate) fn append_ppth_chunk(file: &mut Vec<u8>, path: &str) {
-    let Some(ppth_chunk) = build_ppth_chunk(path) else {
-        return;
-    };
-    file.extend_from_slice(&ppth_chunk);
-    let file_len = file.len() as u32;
-    file[8..12].copy_from_slice(&file_len.to_be_bytes());
-}
-
-fn build_ppth_chunk(path: &str) -> Option<Vec<u8>> {
+/// The `PPTH` chunk naming `path`; `None` for an empty path (the library's
+/// own bundles have none).
+fn ppth_chunk(path: &str) -> Option<Vec<u8>> {
     if path.is_empty() {
         return None;
     }
-    let utf16: Vec<u16> = path.encode_utf16().collect();
-    let path_byte_len = (utf16.len() + 1) * 2;
-    let mut header = Vec::with_capacity(4);
-    header.extend_from_slice(&(path_byte_len as u32).to_be_bytes());
-    let mut payload = Vec::with_capacity(path_byte_len);
-    for ch in &utf16 {
-        payload.extend_from_slice(&ch.to_be_bytes());
-    }
-    payload.extend_from_slice(&0u16.to_be_bytes());
+    let payload: Vec<u8> = path
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let header = (payload.len() as u32).to_be_bytes();
+    Some(anlz_chunk(b"PPTH", &header, &payload))
+}
 
-    let total_len = (12 + header.len() + payload.len()) as u32;
-    let header_len = (12 + header.len()) as u32;
-    let mut chunk = Vec::with_capacity(total_len as usize);
-    chunk.extend_from_slice(b"PPTH");
-    chunk.extend_from_slice(&header_len.to_be_bytes());
-    chunk.extend_from_slice(&total_len.to_be_bytes());
-    chunk.extend_from_slice(&header);
-    chunk.extend_from_slice(&payload);
-    Some(chunk)
+fn append_ppth_chunk(file: &mut Vec<u8>, path: &str) {
+    if let Some(chunk) = ppth_chunk(path) {
+        append_chunk_bytes(file, &chunk);
+    }
 }
 
 fn read_u32_be_at(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -865,7 +847,7 @@ pub fn ensure_ppth_chunk(data: &[u8], track_path: &str) -> Vec<u8> {
     if track_path.is_empty() || data.len() < 28 || data.get(0..4) != Some(b"PMAI") {
         return data.to_vec();
     }
-    let Some(ppth_chunk) = build_ppth_chunk(track_path) else {
+    let Some(ppth_chunk) = ppth_chunk(track_path) else {
         return data.to_vec();
     };
 
@@ -882,8 +864,7 @@ pub fn ensure_ppth_chunk(data: &[u8], track_path: &str) -> Vec<u8> {
     // A damaged tail is kept as it is.
     out.extend_from_slice(&data[chunks.end()..]);
 
-    let file_len = out.len() as u32;
-    out[8..12].copy_from_slice(&file_len.to_be_bytes());
+    set_file_len(&mut out);
     out
 }
 
@@ -926,72 +907,39 @@ pub fn apply_analysis_edits_to_anlz(data: &[u8], edits: &AnlzAnalysisEdits<'_>) 
     }
     // The grid is only rebuilt with a known tempo and length; without them
     // the existing grid chunks are kept as they are.
-    let beatgrid_duration_ms = edits
+    let grid = edits
         .duration_ms
-        .filter(|_| edits.bpm.is_some_and(|b| b > 0.0));
-    let beatgrid_anchor_ms = beatgrid_duration_ms.and_then(|_| {
-        edits
-            .first_beat_ms
-            .or_else(|| read_first_beat_from_anlz(data))
-    });
-    if beatgrid_anchor_ms.is_none() && edits.cues.is_none() {
+        .filter(|_| edits.bpm.is_some_and(|b| b > 0.0))
+        .and_then(|duration_ms| {
+            let anchor_ms = edits
+                .first_beat_ms
+                .or_else(|| read_first_beat_from_anlz(data))?;
+            let first_beat_ms = normalize_first_beat_ms(anchor_ms, edits.bpm);
+            BeatGrid::from_tempo(edits.bpm, duration_ms, first_beat_ms)
+        });
+    if grid.is_none() && edits.cues.is_none() {
         return data.to_vec();
     }
-
-    let rebuilt_first_beat = beatgrid_anchor_ms.map(|raw| normalize_first_beat_ms(raw, edits.bpm));
 
     let mut out = Vec::with_capacity(data.len());
     out.extend_from_slice(&data[..28]);
 
     let mut chunks = anlz_chunks(data);
     for chunk in chunks.by_ref() {
-        let pos = chunk.range.start;
-        let fourcc = &chunk.tag;
-        let original = &data[chunk.range];
-        let mut replacement: Option<Vec<u8>> = None;
-
-        if let (Some(first_beat_ms), Some(duration_ms)) = (rebuilt_first_beat, beatgrid_duration_ms)
-        {
-            if fourcc == b"PQTZ" {
-                let mut chunk = Vec::new();
-                append_pqtz_chunk(&mut chunk, edits.bpm, duration_ms, first_beat_ms);
-                if !chunk.is_empty() {
-                    replacement = Some(chunk);
-                }
-            } else if fourcc == b"PQT2" {
-                let mut chunk = Vec::new();
-                append_pqt2_chunk(&mut chunk, edits.bpm, duration_ms, first_beat_ms);
-                if !chunk.is_empty() {
-                    replacement = Some(chunk);
-                }
-            }
-        }
-
-        if let Some(cues) = edits.cues
-            && (fourcc == b"PCOB" || fourcc == b"PCO2")
-            && let Some(cue_type) = read_u32_be_at(data, pos + 12)
-        {
-            let mut chunk = Vec::new();
-            if fourcc == b"PCOB" {
-                append_pcob_chunk(&mut chunk, cue_type, cues);
-            } else {
-                append_pco2_chunk(&mut chunk, cue_type, cues);
-            }
-            if !chunk.is_empty() {
-                replacement = Some(chunk);
-            }
-        }
-
-        match replacement {
-            Some(chunk) => out.extend_from_slice(&chunk),
-            None => out.extend_from_slice(original),
-        }
+        let cue_list = || Some((edits.cues?, read_u32_be_at(data, chunk.range.start + 12)?));
+        let replacement = match &chunk.tag {
+            b"PQTZ" => grid.as_ref().map(pqtz_chunk),
+            b"PQT2" => grid.as_ref().and_then(pqt2_chunk),
+            b"PCOB" => cue_list().map(|(cues, cue_type)| pcob_chunk(cue_type, cues)),
+            b"PCO2" => cue_list().map(|(cues, cue_type)| pco2_chunk(cue_type, cues)),
+            _ => None,
+        };
+        out.extend_from_slice(replacement.as_deref().unwrap_or(&data[chunk.range]));
     }
     // A damaged tail is kept as it is.
     out.extend_from_slice(&data[chunks.end()..]);
 
-    let file_len = out.len() as u32;
-    out[8..12].copy_from_slice(&file_len.to_be_bytes());
+    set_file_len(&mut out);
     out
 }
 
@@ -1249,24 +1197,27 @@ pub(crate) fn read_anlz_chunks(path: &Path, tags: &[[u8; 4]]) -> Option<Vec<u8>>
     Some(out)
 }
 
-fn append_pqtz_chunk(file: &mut Vec<u8>, bpm: Option<f64>, duration_ms: u64, first_beat_ms: u32) {
-    if let Some(grid) = BeatGrid::from_tempo(bpm, duration_ms, first_beat_ms) {
-        append_pqtz_grid(file, &grid);
-    }
-}
-
-fn append_pqtz_grid(file: &mut Vec<u8>, grid: &BeatGrid) {
+fn pqtz_chunk(grid: &BeatGrid) -> Vec<u8> {
     // Header content: 12 bytes (offsets 12-23 in chunk)
     let mut header = vec![0u8; 12];
     // [0..4] = unknown1 = 0
     header[4..8].copy_from_slice(&PQTZ_UNKNOWN2.to_be_bytes());
     header[8..12].copy_from_slice(&grid.num_beats.to_be_bytes());
 
-    let mut payload = Vec::with_capacity(grid.num_beats as usize * 8);
-    for beat in grid.beats() {
-        payload.extend_from_slice(&beat.entry());
-    }
-    append_anlz_chunk(file, b"PQTZ", &header, &payload);
+    let payload: Vec<u8> = grid.beats().flat_map(|beat| beat.entry()).collect();
+    anlz_chunk(b"PQTZ", &header, &payload)
+}
+
+/// The grid a new bundle gets: from `first_beat_ms`, else from one estimated
+/// from the waveform; `None` without a tempo.
+fn new_bundle_grid(
+    waveform: &WaveformData,
+    bpm: Option<f64>,
+    duration_ms: u64,
+    first_beat_ms: Option<u32>,
+) -> Option<BeatGrid> {
+    let raw = first_beat_ms.unwrap_or_else(|| estimate_first_beat_ms(waveform, bpm, duration_ms));
+    BeatGrid::from_tempo(bpm, duration_ms, normalize_first_beat_ms(raw, bpm))
 }
 
 fn estimate_first_beat_ms(waveform: &WaveformData, bpm: Option<f64>, duration_ms: u64) -> u32 {
@@ -1284,27 +1235,20 @@ fn estimate_first_beat_ms(waveform: &WaveformData, bpm: Option<f64>, duration_ms
     let bins = waveform.peaks.len();
     let step = (interval / 96.0).max(1.0);
     let tol = interval * 0.22;
-    let series_full: Vec<f64> = waveform.peaks.iter().map(|&v| v as f64).collect();
-    let series_low: Vec<f64> = if waveform.low_energy.len() == bins {
-        waveform.low_energy.iter().map(|&v| v as f64).collect()
-    } else {
-        Vec::new()
-    };
-    let series_mid: Vec<f64> = if waveform.mid_energy.len() == bins {
-        waveform.mid_energy.iter().map(|&v| v as f64).collect()
-    } else {
-        Vec::new()
-    };
-    let series_high: Vec<f64> = if waveform.high_energy.len() == bins {
-        waveform.high_energy.iter().map(|&v| v as f64).collect()
-    } else {
-        Vec::new()
-    };
+    // The amplitude, and each band drawn over the same bins.
+    let series: Vec<Vec<f64>> = [
+        &waveform.peaks,
+        &waveform.low_energy,
+        &waveform.mid_energy,
+        &waveform.high_energy,
+    ]
+    .into_iter()
+    .filter(|values| values.len() == bins)
+    .map(|values| values.iter().map(|&v| v as f64).collect())
+    .collect();
 
+    // Each series weighs by its spread.
     let salience = |series: &[f64]| -> f64 {
-        if series.is_empty() {
-            return 0.0;
-        }
         let mean = series.iter().sum::<f64>() / series.len() as f64;
         let var = series
             .iter()
@@ -1317,16 +1261,10 @@ fn estimate_first_beat_ms(waveform: &WaveformData, bpm: Option<f64>, duration_ms
         var.sqrt()
     };
 
-    let mut weights: Vec<(&[f64], f64)> = vec![(&series_full, salience(&series_full))];
-    if !series_low.is_empty() {
-        weights.push((&series_low, salience(&series_low)));
-    }
-    if !series_mid.is_empty() {
-        weights.push((&series_mid, salience(&series_mid)));
-    }
-    if !series_high.is_empty() {
-        weights.push((&series_high, salience(&series_high)));
-    }
+    let mut weights: Vec<(&[f64], f64)> = series
+        .iter()
+        .map(|values| (values.as_slice(), salience(values)))
+        .collect();
     let total_w = weights.iter().map(|(_, w)| *w).sum::<f64>().max(1.0);
     for (_, w) in &mut weights {
         *w /= total_w;
@@ -1362,23 +1300,20 @@ fn estimate_first_beat_ms(waveform: &WaveformData, bpm: Option<f64>, duration_ms
         scored.push((phase, combined));
         phase += step;
     }
-    // Bias to the earliest near-optimal phase so we do not pick a later equivalent beat.
+    // Bias to the earliest near-optimal phase so we do not pick a later
+    // equivalent beat (phases are scored in rising order).
     let near_best = best_score * 0.98;
     let min_first_phase = (interval * 0.08).max(step);
-    let mut chosen = scored
+    let near_best_phases: Vec<f64> = scored
         .iter()
         .filter(|(_, score)| *score >= near_best)
         .map(|(phase, _)| *phase)
-        .filter(|phase| *phase >= min_first_phase)
-        .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-        .or_else(|| {
-            scored
-                .iter()
-                .filter(|(_, score)| *score >= near_best)
-                .map(|(phase, _)| *phase)
-                .filter(|phase| *phase > 0.0)
-                .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-        })
+        .collect();
+    let mut chosen = near_best_phases
+        .iter()
+        .find(|phase| **phase >= min_first_phase)
+        .or_else(|| near_best_phases.iter().find(|phase| **phase > 0.0))
+        .copied()
         .unwrap_or(0.0);
     if chosen > 0.0 && chosen < interval {
         chosen = chosen.min(interval - chosen);
@@ -1487,7 +1422,7 @@ fn cues_for_type(cues: &[AnlzCue], hot: bool) -> Vec<&AnlzCue> {
     out
 }
 
-fn build_pcpt_entry(cue: &AnlzCue, hot: bool, ordinal: u16) -> Vec<u8> {
+fn pcpt_entry(cue: &AnlzCue, hot: bool, ordinal: u16) -> Vec<u8> {
     let mut header = Vec::with_capacity(16);
     header.extend_from_slice(&cue.hot_cue.to_be_bytes()); // hot_cue
     header.extend_from_slice(&0u32.to_be_bytes()); // status (always 0, hot and memory alike)
@@ -1502,12 +1437,10 @@ fn build_pcpt_entry(cue: &AnlzCue, hot: bool, ordinal: u16) -> Vec<u8> {
     payload[4..8].copy_from_slice(&cue.position_ms.to_be_bytes());
     payload[8..12].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes()); // loop_time
 
-    let mut entry = Vec::new();
-    append_anlz_chunk(&mut entry, b"PCPT", &header, &payload);
-    entry
+    anlz_chunk(b"PCPT", &header, &payload)
 }
 
-fn build_pcp2_entry(cue: &AnlzCue) -> Vec<u8> {
+fn pcp2_entry(cue: &AnlzCue) -> Vec<u8> {
     let header = cue.hot_cue.to_be_bytes().to_vec(); // hot_cue
 
     let comment_utf16: Vec<u16> = cue.comment.encode_utf16().collect();
@@ -1546,9 +1479,7 @@ fn build_pcp2_entry(cue: &AnlzCue) -> Vec<u8> {
         payload.push(0);
     }
 
-    let mut entry = Vec::new();
-    append_anlz_chunk(&mut entry, b"PCP2", &header, &payload);
-    entry
+    anlz_chunk(b"PCP2", &header, &payload)
 }
 
 /// Decode every cue point from an ANLZ file (`.DAT` or `.EXT`).
@@ -1588,29 +1519,26 @@ pub fn read_cues_from_anlz(data: &[u8]) -> Vec<AnlzCue> {
 /// Read the beat-grid anchor (time of the first beat, ms) from an ANLZ file's
 /// `PQTZ` (or `PQT2`) chunk. Used on USB re-import to seed `tracks.first_beat_ms`.
 pub fn read_first_beat_from_anlz(data: &[u8]) -> Option<u32> {
-    for chunk in anlz_chunks(data) {
-        if &chunk.tag == b"PQTZ" {
-            // payload: 8-byte beat entries (beat_num u16, tempo u16, time u32)
-            let body = &data[chunk.body.clone()];
-            if body.len() >= 8 {
-                return read_u32_be_at(body, 4);
-            }
-        }
-        if &chunk.tag == b"PQT2"
-            && let Some(header) = pqt2_header(data, &chunk)
-        {
-            return read_u32_be_at(header, 28);
-        }
-    }
-    None
+    first_grid_beat(data).map(|(_, time_ms)| time_ms)
 }
 
-/// A `PQT2` chunk's header (from its tag), when it is long enough to hold
-/// `first_beat_num`(u16) `tempo`(u16) `first_time_ms`(u32) at chunk offsets
-/// 24..32. Shorter, and those fields would be read from the chunk's payload.
-fn pqt2_header<'a>(data: &'a [u8], chunk: &super::anlz_read::AnlzChunk) -> Option<&'a [u8]> {
-    let header = &data[chunk.range.start..chunk.body.start];
-    (header.len() >= 32).then_some(header)
+/// The first beat's (tempo × 100, time ms) in the file's first `PQTZ` (its
+/// first entry) or `PQT2` (the first beat in its header, chunk offsets
+/// 24..32), whichever has one first.
+fn first_grid_beat(data: &[u8]) -> Option<(u16, u32)> {
+    anlz_chunks(data).find_map(|chunk| {
+        let entry = match &chunk.tag {
+            b"PQTZ" => data[chunk.body].get(..8)?,
+            // A header too short for the first beat would have it read from
+            // the payload.
+            b"PQT2" => data[chunk.range.start..chunk.body.start].get(24..32)?,
+            _ => return None,
+        };
+        Some((
+            u16::from_be_bytes([entry[2], entry[3]]),
+            read_u32_be_at(entry, 4)?,
+        ))
+    })
 }
 
 /// Read the beat-grid tempo (BPM × 100) actually baked into an ANLZ `PQTZ`
@@ -1619,21 +1547,7 @@ fn pqt2_header<'a>(data: &'a [u8], chunk: &super::anlz_read::AnlzChunk) -> Optio
 /// left behind by an earlier degenerate analysis or repair pass — see
 /// `docs/DIAGNOSTICS_REPAIRS.md`).
 pub fn read_beatgrid_tempo_from_anlz(data: &[u8]) -> Option<u16> {
-    for chunk in anlz_chunks(data) {
-        if &chunk.tag == b"PQTZ" {
-            // payload: 8-byte beat entries (beat_num u16, tempo u16, time u32)
-            let body = &data[chunk.body.clone()];
-            if body.len() >= 4 {
-                return Some(u16::from_be_bytes([body[2], body[3]]));
-            }
-        }
-        if &chunk.tag == b"PQT2"
-            && let Some(header) = pqt2_header(data, &chunk)
-        {
-            return Some(u16::from_be_bytes([header[26], header[27]]));
-        }
-    }
-    None
+    first_grid_beat(data).map(|(tempo_x100, _)| tempo_x100)
 }
 
 fn parse_pcpt_entry(entry: &[u8]) -> Option<AnlzCue> {
@@ -1680,7 +1594,7 @@ fn parse_pcp2_entry(entry: &[u8]) -> Option<AnlzCue> {
     })
 }
 
-fn append_pcob_chunk(file: &mut Vec<u8>, cue_type: u32, cues: &[AnlzCue]) {
+fn pcob_chunk(cue_type: u32, cues: &[AnlzCue]) -> Vec<u8> {
     let hot = cue_type == 1;
     let entries = cues_for_type(cues, hot);
 
@@ -1689,8 +1603,7 @@ fn append_pcob_chunk(file: &mut Vec<u8>, cue_type: u32, cues: &[AnlzCue]) {
     if entries.is_empty() {
         // Preserve the historical empty-placeholder bytes exactly.
         header[8..12].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes()); // memory_count
-        append_anlz_chunk(file, b"PCOB", &header, &[]);
-        return;
+        return anlz_chunk(b"PCOB", &header, &[]);
     }
     let count = entries.len() as u32;
     header[6..8].copy_from_slice(&(count as u16).to_be_bytes()); // len_cues
@@ -1701,30 +1614,22 @@ fn append_pcob_chunk(file: &mut Vec<u8>, cue_type: u32, cues: &[AnlzCue]) {
     let memory_count = if hot { 0xFFFF_FFFFu32 } else { count - 1 };
     header[8..12].copy_from_slice(&memory_count.to_be_bytes());
 
-    let mut payload = Vec::new();
-    for (i, cue) in entries.iter().enumerate() {
-        payload.extend_from_slice(&build_pcpt_entry(cue, hot, (i + 1) as u16));
-    }
-    append_anlz_chunk(file, b"PCOB", &header, &payload);
+    let payload: Vec<u8> = entries
+        .iter()
+        .enumerate()
+        .flat_map(|(i, cue)| pcpt_entry(cue, hot, (i + 1) as u16))
+        .collect();
+    anlz_chunk(b"PCOB", &header, &payload)
 }
 
-fn append_pco2_chunk(file: &mut Vec<u8>, cue_type: u32, cues: &[AnlzCue]) {
-    let hot = cue_type == 1;
-    let entries = cues_for_type(cues, hot);
+fn pco2_chunk(cue_type: u32, cues: &[AnlzCue]) -> Vec<u8> {
+    let entries = cues_for_type(cues, cue_type == 1);
 
     let mut header = vec![0u8; 8];
     header[0..4].copy_from_slice(&cue_type.to_be_bytes()); // type
-    if entries.is_empty() {
-        append_anlz_chunk(file, b"PCO2", &header, &[]);
-        return;
-    }
     header[4..6].copy_from_slice(&(entries.len() as u16).to_be_bytes()); // len_cues
-
-    let mut payload = Vec::new();
-    for cue in &entries {
-        payload.extend_from_slice(&build_pcp2_entry(cue));
-    }
-    append_anlz_chunk(file, b"PCO2", &header, &payload);
+    let payload: Vec<u8> = entries.iter().flat_map(|cue| pcp2_entry(cue)).collect();
+    anlz_chunk(b"PCO2", &header, &payload)
 }
 
 // ===========================================================================
@@ -1746,14 +1651,14 @@ fn append_pwvc_chunk(file: &mut Vec<u8>) {
 // Resampling helpers
 // ===========================================================================
 
-/// `PWV4` entries: rekordbox's colour preview has 1,200.
-const PWV4_ENTRIES: usize = 1200;
+/// Entries of rekordbox's colour previews, `PWV4` and `PWV6`.
+const PREVIEW_1200_ENTRIES: usize = 1200;
 
 /// The `PWV4` payload the `.EXT` writer writes for `waveform`: 1,200 entries
 /// of six lanes. Also what the track tables' waveform is read from, so the
 /// one drawn during analysis is the one the file holds.
 pub(crate) fn pwv4_payload(waveform: &WaveformData) -> Vec<u8> {
-    let preview_count = PWV4_ENTRIES;
+    let preview_count = PREVIEW_1200_ENTRIES;
     let preview_levels =
         peaks_to_absolute_levels(&waveform.peaks, preview_count, waveform.peak_level, 127);
     // Use independently-scaled full-range band data for PWV4.
@@ -1781,7 +1686,7 @@ pub(crate) fn pwv4_payload(waveform: &WaveformData) -> Vec<u8> {
 }
 
 /// Resample peaks (0-100) to height values (0-31) at target count.
-pub(crate) fn peaks_to_levels(peaks: &[u8], count: usize) -> Vec<u8> {
+fn peaks_to_levels(peaks: &[u8], count: usize) -> Vec<u8> {
     if peaks.is_empty() || count == 0 {
         return vec![0u8; count];
     }
@@ -1819,8 +1724,10 @@ fn peaks_to_absolute_levels(
         .collect::<Vec<_>>()
 }
 
-/// Resample frequency bands to target count (nearest-neighbor).
-pub(crate) fn bands_to_levels(bands: &[u8], count: usize) -> Vec<u8> {
+/// Resample frequency bands to target count (nearest-neighbor), 0-5. The
+/// band is the "whiteness" of a `PWAV` / `PWV3` entry (bits 5-7): bass less
+/// white, treble whiter, as reference data has it.
+fn bands_to_levels(bands: &[u8], count: usize) -> Vec<u8> {
     if bands.is_empty() || count == 0 {
         return vec![3u8; count]; // default mid band
     }
@@ -1878,13 +1785,6 @@ fn detail_entry_count(duration_ms: u64) -> u32 {
         .max(400)
 }
 
-/// Map frequency band (0-5) to a "whiteness" value (0-7) for PWAV encoding.
-/// Reference data shows whiteness values distributed 0-5 matching band values,
-/// where lower bands (bass) = less white, higher bands (treble) = whiter.
-fn band_to_whiteness(band: u8) -> u8 {
-    band.min(5)
-}
-
 // ===========================================================================
 // .DAT — PPTH + PVBR + PQTZ + PWAV + PWV2 + PCOB(hot) + PCOB(mem)
 // ===========================================================================
@@ -1914,8 +1814,13 @@ const PWAV_OUTPUT_OFFSET: f32 = 0.0;
 /// Reference export profile: max height = 25, mean ≈ 18.4 (not full 31-range).
 const PWAV_OUTPUT_CAP: f32 = 25.0;
 
-fn preview_header_magic() -> u32 {
-    0x00010000
+/// The `PWAV` / `PWV2` header: entry count, then 0x00010000 as reference
+/// exports have it.
+fn preview_header(count: usize) -> Vec<u8> {
+    [count as u32, 0x0001_0000]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect()
 }
 
 pub fn build_anlz_dat_file(
@@ -1927,9 +1832,7 @@ pub fn build_anlz_dat_file(
     cues: &[AnlzCue],
 ) -> Vec<u8> {
     let mut file = build_anlz_file_header();
-    let first_beat_ms_raw = first_beat_ms_override
-        .unwrap_or_else(|| estimate_first_beat_ms(waveform, bpm, duration_ms));
-    let first_beat_ms = normalize_first_beat_ms(first_beat_ms_raw, bpm);
+    let grid = new_bundle_grid(waveform, bpm, duration_ms, first_beat_ms_override);
 
     // 1. PPTH
     append_ppth_chunk(&mut file, track_path);
@@ -1938,25 +1841,24 @@ pub fn build_anlz_dat_file(
     append_pvbr_chunk(&mut file);
 
     // 3. PQTZ — beat grid
-    append_pqtz_chunk(&mut file, bpm, duration_ms, first_beat_ms);
+    if let Some(grid) = &grid {
+        append_chunk_bytes(&mut file, &pqtz_chunk(grid));
+    }
 
     // 4. PWAV — 400-entry waveform preview (absolute scaling, full 5-bit headroom)
     {
-        let count = 400u32;
-        let mut header = Vec::<u8>::new();
-        header.extend_from_slice(&count.to_be_bytes()); // len_preview
-        header.extend_from_slice(&preview_header_magic().to_be_bytes()); // unknown (reference export)
-        let levels =
-            peaks_to_absolute_levels(&waveform.peaks, count as usize, waveform.peak_level, 31);
-        let low_preview = resample_energy(&waveform.low_energy, count as usize)
-            .into_iter()
-            .map(|v| ((v as f32) * 31.0 / 127.0).round().clamp(0.0, 31.0) as u8)
-            .collect::<Vec<_>>();
-        let mid_preview = resample_energy(&waveform.mid_energy, count as usize)
-            .into_iter()
-            .map(|v| ((v as f32) * 31.0 / 127.0).round().clamp(0.0, 31.0) as u8)
-            .collect::<Vec<_>>();
-        let freq_bands = bands_to_levels(&waveform.bands, count as usize);
+        let count = 400usize;
+        let header = preview_header(count);
+        let levels = peaks_to_absolute_levels(&waveform.peaks, count, waveform.peak_level, 31);
+        let to_height = |energy: &[u8]| -> Vec<u8> {
+            resample_energy(energy, count)
+                .into_iter()
+                .map(|v| ((v as f32) * 31.0 / 127.0).round().clamp(0.0, 31.0) as u8)
+                .collect()
+        };
+        let low_preview = to_height(&waveform.low_energy);
+        let mid_preview = to_height(&waveform.mid_energy);
+        let freq_bands = bands_to_levels(&waveform.bands, count);
         let payload: Vec<u8> = levels
             .iter()
             .zip(low_preview.iter())
@@ -1971,7 +1873,7 @@ pub fn build_anlz_dat_file(
                     .round()
                     .mul_add(PWAV_OUTPUT_GAIN, PWAV_OUTPUT_OFFSET)
                     .clamp(0.0, PWAV_OUTPUT_CAP) as u8;
-                (band_to_whiteness(band) << 5) | (h & 0x1F)
+                (band << 5) | (h & 0x1F)
             })
             .collect();
         append_anlz_chunk(&mut file, b"PWAV", &header, &payload);
@@ -1979,20 +1881,16 @@ pub fn build_anlz_dat_file(
 
     // 5. PWV2 — 100-entry tiny waveform preview (absolute scaling, cap 15)
     {
-        let count = 100u32;
-        let mut header = Vec::<u8>::new();
-        header.extend_from_slice(&count.to_be_bytes()); // len_preview
-        header.extend_from_slice(&preview_header_magic().to_be_bytes()); // unknown (reference export)
-        let payload =
-            peaks_to_absolute_levels(&waveform.peaks, count as usize, waveform.peak_level, 15);
-        append_anlz_chunk(&mut file, b"PWV2", &header, &payload);
+        let count = 100usize;
+        let payload = peaks_to_absolute_levels(&waveform.peaks, count, waveform.peak_level, 15);
+        append_anlz_chunk(&mut file, b"PWV2", &preview_header(count), &payload);
     }
 
     // 6. PCOB — hot cue list (type=1)
-    append_pcob_chunk(&mut file, 1, cues);
+    append_chunk_bytes(&mut file, &pcob_chunk(1, cues));
 
     // 7. PCOB — memory point list (type=0)
-    append_pcob_chunk(&mut file, 0, cues);
+    append_chunk_bytes(&mut file, &pcob_chunk(0, cues));
 
     file
 }
@@ -2032,59 +1930,51 @@ pub fn build_anlz_ext_file(
     cues: &[AnlzCue],
 ) -> Vec<u8> {
     let mut file = build_anlz_file_header();
-    let first_beat_ms_raw = first_beat_ms_override
-        .unwrap_or_else(|| estimate_first_beat_ms(waveform, bpm, duration_ms));
-    let first_beat_ms = normalize_first_beat_ms(first_beat_ms_raw, bpm);
+    let grid = new_bundle_grid(waveform, bpm, duration_ms, first_beat_ms_override);
 
     let detail_count = detail_entry_count(duration_ms);
+    let detail_header = |entry_bytes: u32, unknown: u32| {
+        [entry_bytes, detail_count, unknown]
+            .into_iter()
+            .flat_map(u32::to_be_bytes)
+            .collect::<Vec<u8>>()
+    };
+    let levels = peaks_to_levels(&waveform.peaks, detail_count as usize);
 
     // 1. PPTH
     append_ppth_chunk(&mut file, track_path);
 
     // 2. PWV3 — mono detail waveform (1 byte per entry)
     {
-        let mut header = Vec::<u8>::new();
-        header.extend_from_slice(&1u32.to_be_bytes()); // len_entry_bytes
-        header.extend_from_slice(&detail_count.to_be_bytes());
-        header.extend_from_slice(&0x00960000u32.to_be_bytes());
-        let levels = peaks_to_levels(&waveform.peaks, detail_count as usize);
         let freq_bands = bands_to_levels(&waveform.bands, detail_count as usize);
         let payload: Vec<u8> = levels
             .iter()
             .zip(freq_bands.iter())
-            .map(|(&height, &band)| {
-                let whiteness = band_to_whiteness(band) << 5;
-                whiteness | (height & 0x1F)
-            })
+            .map(|(&height, &band)| (band << 5) | (height & 0x1F))
             .collect();
-        append_anlz_chunk(&mut file, b"PWV3", &header, &payload);
+        append_anlz_chunk(&mut file, b"PWV3", &detail_header(1, 0x00960000), &payload);
     }
 
-    // 3. PCOB — hot cue list (type=1)
-    append_pcob_chunk(&mut file, 1, cues);
-
-    // 4. PCOB — memory point list (type=0)
-    append_pcob_chunk(&mut file, 0, cues);
-
-    // 5. PCO2 — extended hot cue list (type=1)
-    append_pco2_chunk(&mut file, 1, cues);
-
-    // 6. PCO2 — extended memory point list (type=0)
-    append_pco2_chunk(&mut file, 0, cues);
+    // 3-6. PCOB hot and memory lists, then PCO2 (extended) the same
+    for chunk in [
+        pcob_chunk(1, cues),
+        pcob_chunk(0, cues),
+        pco2_chunk(1, cues),
+        pco2_chunk(0, cues),
+    ] {
+        append_chunk_bytes(&mut file, &chunk);
+    }
 
     // 7. PQT2 — extended beat grid
-    append_pqt2_chunk(&mut file, bpm, duration_ms, first_beat_ms);
+    if let Some(chunk) = grid.as_ref().and_then(pqt2_chunk) {
+        append_chunk_bytes(&mut file, &chunk);
+    }
 
     // 8. PWV5 — color detail waveform (2 bytes per entry)
-    let levels = peaks_to_levels(&waveform.peaks, detail_count as usize);
-    let lows = resample_energy(&waveform.low_energy, detail_count as usize);
-    let mids = resample_energy(&waveform.mid_energy, detail_count as usize);
-    let highs = resample_energy(&waveform.high_energy, detail_count as usize);
     {
-        let mut header = Vec::<u8>::new();
-        header.extend_from_slice(&2u32.to_be_bytes()); // len_entry_bytes
-        header.extend_from_slice(&detail_count.to_be_bytes());
-        header.extend_from_slice(&0x00960305u32.to_be_bytes());
+        let lows = resample_energy(&waveform.low_energy, detail_count as usize);
+        let mids = resample_energy(&waveform.mid_energy, detail_count as usize);
+        let highs = resample_energy(&waveform.high_energy, detail_count as usize);
         let mut payload = Vec::<u8>::with_capacity((detail_count * 2) as usize);
         for (((&height, &low), &mid), &high) in levels
             .iter()
@@ -2102,7 +1992,7 @@ pub fn build_anlz_ext_file(
             let packed: u16 = (r3 << 13) | (g3 << 10) | (b3 << 7) | (h5 << 2);
             payload.extend_from_slice(&packed.to_be_bytes());
         }
-        append_anlz_chunk(&mut file, b"PWV5", &header, &payload);
+        append_anlz_chunk(&mut file, b"PWV5", &detail_header(2, 0x00960305), &payload);
     }
 
     // 9. PWV4 — color preview waveform (6 bytes per entry, 1200 entries)
@@ -2116,10 +2006,9 @@ pub fn build_anlz_ext_file(
     {
         let mut header = Vec::<u8>::new();
         header.extend_from_slice(&6u32.to_be_bytes()); // len_entry_bytes
-        header.extend_from_slice(&(PWV4_ENTRIES as u32).to_be_bytes());
+        header.extend_from_slice(&(PREVIEW_1200_ENTRIES as u32).to_be_bytes());
         header.extend_from_slice(&0u32.to_be_bytes());
-        let payload = pwv4_payload(waveform);
-        append_anlz_chunk(&mut file, b"PWV4", &header, &payload);
+        append_anlz_chunk(&mut file, b"PWV4", &header, &pwv4_payload(waveform));
     }
 
     file
@@ -2178,16 +2067,16 @@ pub fn build_anlz_2ex_file(waveform: &WaveformData, track_path: &str, duration_m
     //    Lane order: [mid, high, low]
     //    Note: PWV6 has len_header=0x14 (20), no unknown field at offset 20-23
     {
-        let preview_count = 1200u32;
-        let mids = resample_energy(&waveform.mid_energy, preview_count as usize);
-        let highs = resample_energy(&waveform.high_energy, preview_count as usize);
-        let lows = resample_energy(&waveform.low_energy, preview_count as usize);
+        let preview_count = PREVIEW_1200_ENTRIES;
+        let mids = resample_energy(&waveform.mid_energy, preview_count);
+        let highs = resample_energy(&waveform.high_energy, preview_count);
+        let lows = resample_energy(&waveform.low_energy, preview_count);
         let mut header = Vec::<u8>::new();
         header.extend_from_slice(&3u32.to_be_bytes()); // len_entry_bytes
-        header.extend_from_slice(&preview_count.to_be_bytes());
+        header.extend_from_slice(&(preview_count as u32).to_be_bytes());
         // No unknown field — header is only 8 bytes (total header_len = 20)
-        let mut payload = Vec::<u8>::with_capacity((preview_count * 3) as usize);
-        for i in 0..preview_count as usize {
+        let mut payload = Vec::<u8>::with_capacity(preview_count * 3);
+        for i in 0..preview_count {
             let low = (u16::from(lows[i]) / 2).saturating_sub(1).min(127) as u8;
             let mid = (((u16::from(mids[i]) * 11) + u16::from(highs[i])) / 32)
                 .saturating_add(4)
@@ -2224,9 +2113,10 @@ mod tests {
     fn analysis_bundle_paths_for_track_never_takes_another_tracks_file() {
         let usb = tempfile::tempdir().expect("tempdir");
         let track = "/Contents/Some Artist/Some Album/Track.mp3";
-        let (dat0, _, _) = canonical_analysis_bundle_paths(usb.path(), track);
+        let AnlzBundlePaths { dat_path: dat0, .. } =
+            canonical_analysis_bundle_paths(usb.path(), track);
         let slot = |n: &str| dat0.with_file_name(format!("ANLZ{n}.DAT"));
-        let pick = || analysis_bundle_paths_for_track(usb.path(), track).0;
+        let pick = || analysis_bundle_paths_for_track(usb.path(), track).dat_path;
         // Free folder: ANLZ0000, as before.
         assert_eq!(pick(), slot("0000"));
 
@@ -2250,12 +2140,14 @@ mod tests {
     fn planned_analysis_bundle_paths_skip_another_tracks_planned_bundle() {
         let usb = tempfile::tempdir().expect("tempdir");
         let track = "/Contents/Some Artist/Some Album/Track.mp3";
-        let (dat0, _, _) = canonical_analysis_bundle_paths(usb.path(), track);
+        let AnlzBundlePaths { dat_path: dat0, .. } =
+            canonical_analysis_bundle_paths(usb.path(), track);
         let slot = |n: &str| dat0.with_file_name(format!("ANLZ{n}.DAT"));
         let other = super::super::diagnostics::audio_path_key("/Contents/Other/Other.mp3");
 
         let mut planned = HashMap::from([(slot("0000"), other)]);
-        let pick = planned_analysis_bundle_paths_for_track(usb.path(), track, &mut planned).0;
+        let pick =
+            planned_analysis_bundle_paths_for_track(usb.path(), track, &mut planned).dat_path;
         assert_eq!(pick, slot("0001"));
         assert_eq!(
             planned.get(&slot("0001")),
@@ -2263,7 +2155,8 @@ mod tests {
             "the pick is planned too"
         );
         // The same track again (in a second playlist): its own planned bundle.
-        let again = planned_analysis_bundle_paths_for_track(usb.path(), track, &mut planned).0;
+        let again =
+            planned_analysis_bundle_paths_for_track(usb.path(), track, &mut planned).dat_path;
         assert_eq!(again, slot("0001"));
     }
 
@@ -2279,7 +2172,11 @@ mod tests {
     fn canonical_analysis_bundle_paths_match_known_usb_sample() {
         let usb = Path::new("/mnt/usb");
         let track_path = "/Contents/Artist/Album/track-001.mp3";
-        let (dat, ext, twoex) = canonical_analysis_bundle_paths(usb, track_path);
+        let AnlzBundlePaths {
+            dat_path: dat,
+            ext_path: ext,
+            twoex_path: twoex,
+        } = canonical_analysis_bundle_paths(usb, track_path);
         assert_eq!(
             dat,
             Path::new("/mnt/usb/PIONEER/USBANLZ/P02E/0002F0E4/ANLZ0000.DAT")
@@ -2532,7 +2429,7 @@ mod tests {
     #[test]
     fn a_short_pqt2_header_has_no_first_beat_or_tempo() {
         let file = |header: &[u8]| {
-            let mut file = crate::service::anlz_read::empty_anlz_file();
+            let mut file = crate::service::anlz::build_anlz_file_header();
             append_anlz_chunk(&mut file, b"PQT2", header, &[0xAA; 16]);
             file
         };
@@ -2676,8 +2573,7 @@ mod tests {
             interval_us: 600_000.0,
             num_beats: 398,
         };
-        let mut chunk = Vec::new();
-        append_pqt2_grid(&mut chunk, &grid);
+        let chunk = pqt2_chunk(&grid).unwrap();
         let body = &chunk[56..];
         assert!(body.as_chunks::<2>().0.iter().all(|e| e == &[0x00, 0x66]));
         assert_eq!(u32_at(&chunk, 24 + 4), 355);
@@ -3447,16 +3343,14 @@ mod tests {
     fn empty_cue_chunks_match_previous_placeholder_bytes() {
         // The historical empty placeholders: PCOB header type + memory_count
         // 0xFFFFFFFF, PCO2 header type only.
-        let mut pcob = Vec::new();
-        append_pcob_chunk(&mut pcob, 1, &[]);
+        let pcob = pcob_chunk(1, &[]);
         assert_eq!(&pcob[0..4], b"PCOB");
         assert_eq!(read_u32_be(&pcob, 4), 0x18); // len_header
         assert_eq!(read_u32_be(&pcob, 8), 0x18); // len_tag (no entries)
         assert_eq!(read_u32_be(&pcob, 12), 1); // type
         assert_eq!(read_u32_be(&pcob, 20), 0xFFFF_FFFF); // memory_count
 
-        let mut pco2 = Vec::new();
-        append_pco2_chunk(&mut pco2, 0, &[]);
+        let pco2 = pco2_chunk(0, &[]);
         assert_eq!(&pco2[0..4], b"PCO2");
         assert_eq!(read_u32_be(&pco2, 4), 0x14);
         assert_eq!(read_u32_be(&pco2, 8), 0x14);
@@ -3465,8 +3359,7 @@ mod tests {
 
     #[test]
     fn pcpt_entry_is_56_bytes_with_expected_fields() {
-        let mut pcob = Vec::new();
-        append_pcob_chunk(&mut pcob, 1, &sample_cues());
+        let pcob = pcob_chunk(1, &sample_cues());
         // sample_cues has two hot cues (slots 1 and 3), sorted by slot.
         assert_eq!(read_u32_be(&pcob, 12), 1); // type
         assert_eq!(u16::from_be_bytes([pcob[18], pcob[19]]), 2); // len_cues
@@ -3490,25 +3383,21 @@ mod tests {
     fn pcob_memory_count_matches_real_rekordbox_semantics() {
         // Memory list, 2 entries (sample_cues has two memory points):
         // real Rekordbox writes `count - 1` when non-empty.
-        let mut mem_pcob = Vec::new();
-        append_pcob_chunk(&mut mem_pcob, 0, &sample_cues());
+        let mem_pcob = pcob_chunk(0, &sample_cues());
         assert_eq!(read_u32_be(&mem_pcob, 20), 1); // memory_count = count - 1
 
         // Memory list, empty: sentinel, unchanged from before.
-        let mut empty_mem_pcob = Vec::new();
-        append_pcob_chunk(&mut empty_mem_pcob, 0, &[]);
+        let empty_mem_pcob = pcob_chunk(0, &[]);
         assert_eq!(read_u32_be(&empty_mem_pcob, 20), 0xFFFF_FFFF);
 
         // Hot list, empty: sentinel too.
-        let mut empty_hot_pcob = Vec::new();
-        append_pcob_chunk(&mut empty_hot_pcob, 1, &[]);
+        let empty_hot_pcob = pcob_chunk(1, &[]);
         assert_eq!(read_u32_be(&empty_hot_pcob, 20), 0xFFFF_FFFF);
     }
 
     #[test]
     fn pcp2_entry_encodes_comment_and_rgb() {
-        let mut pco2 = Vec::new();
-        append_pco2_chunk(&mut pco2, 1, &sample_cues());
+        let pco2 = pco2_chunk(1, &sample_cues());
         let body = &pco2[20..];
         assert_eq!(&body[0..4], b"PCP2");
         assert_eq!(read_u32_be(body, 4), 0x10); // len_header

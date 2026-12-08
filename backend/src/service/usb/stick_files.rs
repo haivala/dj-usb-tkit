@@ -432,7 +432,7 @@ mod tests {
             .join("ABCDEF01");
         std::fs::create_dir_all(&rb).unwrap();
         std::fs::create_dir_all(&anlz_dir).unwrap();
-        let empty = crate::service::anlz_read::empty_anlz_file();
+        let empty = crate::service::anlz::build_anlz_file_header();
         std::fs::write(anlz_dir.join("ANLZ0000.DAT"), &empty).unwrap();
         std::fs::write(anlz_dir.join("ANLZ0000.EXT"), &empty).unwrap();
         std::fs::write(anlz_dir.join("ANLZ0000.2EX"), &empty).unwrap();
