@@ -213,7 +213,8 @@ pub(in crate::service) struct DamagedPageHeader {
 pub(in crate::service) fn detect_pdb_damaged_page_headers(bytes: &[u8]) -> Vec<DamagedPageHeader> {
     let mut out = Vec::new();
     for (index, page) in pdb::page::data_pages(bytes) {
-        let flags = (!is_valid_page_flags(pdb::page::page_flags(page))).then_some(0x24);
+        let flags = (!is_valid_page_flags(pdb::page::page_flags(page)))
+            .then_some(pdb::page::SEALED_PAGE_FLAGS);
         let slot_counts = pdb::page::read_slot_counts(page)
             .filter(|&(slots, _)| pdb::page::footer_clear_of_heap(page, slots))
             .and_then(|(slots, live)| {
@@ -261,7 +262,7 @@ pub(super) fn apply_pdb_damaged_page_header_repair(
 /// every table. Anything else (rekordbox leaves 0x10 when it crashes
 /// mid-write) is damage.
 fn is_valid_page_flags(flags: u8) -> bool {
-    flags == 0x24 || flags == 0x34
+    flags == pdb::page::SEALED_PAGE_FLAGS || flags == pdb::page::ACTIVE_PAGE_FLAGS
 }
 
 /// A track/album/artist row whose long-form (UTF-16 `0x90` or long ASCII `0x40`) string slot
@@ -484,8 +485,6 @@ pub(in crate::service) struct TruncatedTableChain {
 pub(in crate::service) fn detect_pdb_truncated_table_chains(
     bytes: &[u8],
 ) -> Vec<TruncatedTableChain> {
-    use crate::pdb::file::collect_chain;
-
     let Some(page_size) = pdb::file::file_page_size(bytes) else {
         return Vec::new();
     };
@@ -498,9 +497,6 @@ pub(in crate::service) fn detect_pdb_truncated_table_chains(
         let last = pointer.last_page;
         if first == 0 || last < total_pages {
             continue; // empty table, or declared last already physically exists
-        }
-        if collect_chain(bytes, page_size, first, last).is_some() {
-            continue; // shouldn't happen (last >= total_pages), but stay safe
         }
         // Walk from `first` following `next` pointers, anchoring `real_last`
         // on the last page that both physically exists AND holds live rows
@@ -543,12 +539,6 @@ pub(in crate::service) fn detect_pdb_truncated_table_chains(
         let Some(page) = pdb::file::page(bytes, page_size, real_last) else {
             continue;
         };
-        let used_s = pdb::page::used_size(page).unwrap_or(0);
-        if used_s == 0 {
-            // Unreachable now that the walk only anchors on live pages; kept
-            // as a defensive guard against ever anchoring on a blank page.
-            continue;
-        }
         let real_next = pdb::page::next_page(page).unwrap_or(total_pages);
         let corrected_ec = if real_next > real_last {
             real_next
@@ -747,10 +737,6 @@ pub(super) fn apply_pdb_track_string_alignment_repair(
     Ok(patched)
 }
 
-/// Fix album rows whose UTF-16 name slot isn't 4-byte aligned (see
-/// `detect_pdb_string_misalignment`). Reads each affected row's existing `artist_id`/name
-/// directly off the raw bytes (nothing semantic changes, only the encoding) and re-encodes it via
-/// `encode_album_row` (already alignment-fixed).
 /// Re-encodes the misaligned track and album rows, in one pass.
 pub(super) fn apply_pdb_string_alignment_repair(
     bytes: &mut Vec<u8>,
@@ -761,6 +747,10 @@ pub(super) fn apply_pdb_string_alignment_repair(
         + apply_pdb_album_string_alignment_repair(bytes, album_ids)?)
 }
 
+/// Fix album rows whose UTF-16 name slot isn't 4-byte aligned (see
+/// `detect_pdb_string_misalignment`). Reads each affected row's existing `artist_id`/name
+/// directly off the raw bytes (nothing semantic changes, only the encoding) and re-encodes it via
+/// `encode_album_row` (already alignment-fixed).
 pub(super) fn apply_pdb_album_string_alignment_repair(
     bytes: &mut Vec<u8>,
     ids: &[u32],
@@ -769,7 +759,7 @@ pub(super) fn apply_pdb_album_string_alignment_repair(
         bytes,
         ids,
         pdb::table::ALBUMS,
-        12,
+        pdb::row::ALBUM_ID_AT,
         "Album string alignment",
         reencode_album_row,
     )
@@ -796,7 +786,7 @@ pub(super) fn apply_pdb_artist_name_layout_repair(
         bytes,
         ids,
         pdb::table::ARTISTS,
-        4,
+        pdb::row::ARTIST_ID_AT,
         "Artist name layout",
         reencode_artist_row,
     )
@@ -811,7 +801,7 @@ fn reencode_artist_row(row: &[u8], id: u32) -> Option<Vec<u8>> {
     Some(encode_artist_row(id, &name))
 }
 
-/// Re-encode the dictionary rows (`table_type` 2 or 3, id at `id_offset`) named by `ids` and
+/// Re-encode the dictionary rows (artists or albums, id at `id_offset`) named by `ids` and
 /// relocate them via `realign_dictionary_rows_in_place`. `encode` builds the replacement from the
 /// existing row's bytes.
 pub(super) fn reencode_pdb_dictionary_rows(
@@ -875,12 +865,13 @@ pub(super) fn reencode_pdb_dictionary_rows(
     Ok(patched)
 }
 
-// (table_type, id_field_offset_in_row) pairs for tables where the DJ software
-// validates uniqueness including tombstoned slots.
-// tt=0 (tracks): id at row byte 72
-// tt=7 (playlist_tree): id at row byte 12
+/// `(table type, row id offset)` of the tables whose ids DJ software checks
+/// for uniqueness, tombstoned slots included.
 #[cfg(test)]
-pub(super) const TOMBSTONE_ID_TABLES: &[(u32, usize)] = &[(0, 72), (7, 12)];
+const TOMBSTONE_ID_TABLES: &[(u32, usize)] = &[
+    (pdb::table::TRACKS, pdb::row::TRACK_ID_AT),
+    (pdb::table::PLAYLIST_TREE, pdb::row::PLAYLIST_TREE_ID_AT),
+];
 
 /// Detect tombstoned rows in tt=0 (tracks) and tt=7 (playlist_tree) whose id
 /// field duplicates an active row — indicating a stale slot left by a repair
