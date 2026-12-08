@@ -8,10 +8,11 @@
 //! template `content` column in neither list below.
 
 use super::{ExportManifestTrack, load_table_columns, table_exists};
+use crate::edb::{column_or_null, content_image_column};
 
 use crate::error::BackendResult;
 use crate::pdb::encoding::PdbTrackRowData;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// eDB `content` columns the writers sync from the manifest.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -236,57 +237,34 @@ pub(crate) fn read_edb_content_fields(
     if !table_exists(conn, "content") {
         return Ok(HashMap::new());
     }
-    let columns: HashSet<String> = load_table_columns(conn, "content")?.into_iter().collect();
-    let col = |name: &str| {
-        if columns.contains(name) {
-            format!("c.\"{name}\"")
-        } else {
-            "NULL".to_string()
-        }
-    };
+    let columns = load_table_columns(conn, "content")?;
+    let col = |name: &str| column_or_null(&columns, "c", name);
     let mut joins = Vec::<String>::new();
-    let mut name_of = |table: &str, alias: &str, fk: &str| {
-        if table_exists(conn, table) && columns.contains(fk) {
+    // The name in `table` the `fk` column points at.
+    let mut name_of = |table: &str, alias: &str, fk: &str| match col(fk).as_str() {
+        "NULL" => "NULL".to_string(),
+        _ if !table_exists(conn, table) => "NULL".to_string(),
+        fk => {
             joins.push(format!(
-                "LEFT JOIN \"{table}\" {alias} ON {alias}.{table}_id = c.\"{fk}\""
+                "LEFT JOIN \"{table}\" {alias} ON {alias}.{table}_id = {fk}"
             ));
             format!("{alias}.name")
-        } else {
-            "NULL".to_string()
         }
     };
     let artist = name_of("artist", "ar", "artist_id_artist");
-    let remixer = if table_exists(conn, "artist") && columns.contains("artist_id_remixer") {
-        joins.push("LEFT JOIN artist rx ON rx.artist_id = c.artist_id_remixer".to_string());
-        "rx.name".to_string()
-    } else {
-        "NULL".to_string()
-    };
-    let composer = if table_exists(conn, "artist") && columns.contains("artist_id_composer") {
-        joins.push("LEFT JOIN artist cp ON cp.artist_id = c.artist_id_composer".to_string());
-        "cp.name".to_string()
-    } else {
-        "NULL".to_string()
-    };
-    let mut name_of = |table: &str, alias: &str, fk: &str| {
-        if table_exists(conn, table) && columns.contains(fk) {
-            joins.push(format!(
-                "LEFT JOIN \"{table}\" {alias} ON {alias}.{table}_id = c.\"{fk}\""
-            ));
-            format!("{alias}.name")
-        } else {
-            "NULL".to_string()
-        }
-    };
+    let remixer = name_of("artist", "rx", "artist_id_remixer");
+    let composer = name_of("artist", "cp", "artist_id_composer");
     let album = name_of("album", "al", "album_id");
     let genre = name_of("genre", "ge", "genre_id");
     let label = name_of("label", "lb", "label_id");
     let key = name_of("key", "ky", "key_id");
-    let artwork = if table_exists(conn, "image") && columns.contains("image_id") {
-        joins.push("LEFT JOIN image im ON im.image_id = c.image_id".to_string());
-        "im.path".to_string()
-    } else {
-        "NULL".to_string()
+    // `imageFilePath_id`, else older eDBs' `image_id`.
+    let artwork = match content_image_column(conn).as_str() {
+        "NULL" => "NULL".to_string(),
+        image => {
+            joins.push(format!("LEFT JOIN image im ON im.image_id = {image}"));
+            "im.path".to_string()
+        }
     };
     let sql = format!(
         "SELECT c.content_id, {}, {}, {artist}, {album}, {genre}, {label}, {key}, {remixer}, \
@@ -492,6 +470,7 @@ pub(crate) fn note_field_differences(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn notes_skip_differences_the_writers_cannot_resolve() {

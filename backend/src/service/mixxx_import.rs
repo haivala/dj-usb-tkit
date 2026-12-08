@@ -8,7 +8,7 @@
 //! (they only need a position, not analysis), and the first beat of Mixxx's
 //! beat grid becomes the track's first beat, as rekordbox's does.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -20,7 +20,7 @@ use super::external_import::{
 };
 use super::key_notation::camelot_position;
 use super::{BackendService, annotate_imported_playlists, non_empty_db_value};
-use crate::edb::{load_table_columns, table_exists};
+use crate::edb::{column_or_null, load_table_columns, table_exists};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
@@ -45,14 +45,9 @@ const MIXXX_COVER_TYPE_FILE: i64 = 2;
 
 /// Where Mixxx keeps `mixxxdb.sqlite`, env override first.
 pub(crate) fn external_mixxx_db_candidates() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-
-    if let Ok(env_path) = std::env::var(MIXXX_DB_ENV_KEY) {
-        let trimmed = env_path.trim();
-        if !trimmed.is_empty() {
-            candidates.push(PathBuf::from(trimmed));
-        }
-    }
+    let mut candidates: Vec<PathBuf> = crate::utils::env_path(MIXXX_DB_ENV_KEY)
+        .into_iter()
+        .collect();
 
     if let Ok(home) = std::env::var("HOME") {
         let home = PathBuf::from(home);
@@ -311,16 +306,6 @@ fn resolve_mixxx_cover_file(track_path: &str, location: &str) -> Option<PathBuf>
     candidate.is_file().then_some(candidate)
 }
 
-/// `table.column` when the Mixxx schema has it, else `NULL` -- older Mixxx
-/// versions lack some of the optional columns this import reads.
-fn column_or_null(columns: &[String], table_alias: &str, column: &str) -> String {
-    if columns.iter().any(|c| c == column) {
-        format!("{table_alias}.{column}")
-    } else {
-        "NULL".to_string()
-    }
-}
-
 struct MixxxTrack {
     mixxx_id: i64,
     file_path: String,
@@ -336,6 +321,8 @@ struct MixxxTrack {
     first_beat_ms: Option<u32>,
 }
 
+/// Older Mixxx versions lack some of the optional columns this reads: they
+/// read as NULL ([`column_or_null`]).
 fn load_mixxx_tracks(conn: &Connection) -> BackendResult<Vec<MixxxTrack>> {
     let library_cols = load_table_columns(conn, "library")?;
     let location_cols = load_table_columns(conn, "track_locations")?;
@@ -567,12 +554,17 @@ impl<'a> MixxxSource<'a> {
 
 impl ExternalSource for MixxxSource<'_> {
     type Track = MixxxTrack;
+    type Id = i64;
     const LIBRARY: &'static str = MIXXX_LIBRARY;
     const NAME: &'static str = "Mixxx";
     const KIND: ExternalLibrary = ExternalLibrary::Mixxx;
     const SOURCE_FLAG: &'static str = "mixxx_db_source";
     const LOG_SOURCE: &'static str = "scan-mixxx-db";
     const CODE_PREFIX: &'static str = "scan.mixxx-db";
+
+    fn id(t: &MixxxTrack) -> i64 {
+        t.mixxx_id
+    }
 
     fn track(t: &MixxxTrack) -> SourceTrack<'_> {
         SourceTrack {
@@ -674,24 +666,14 @@ impl BackendService {
             BackendError::Internal(format!("invalid Mixxx playlist id: {:?}", req.id))
         })?;
         let mixxx = open_mixxx_db(req.path.as_deref())?;
-        let (mixxx_name, entry_ids) = load_mixxx_playlist_entries(&mixxx, req.kind, id)?;
-        let name = non_empty_db_value(&mixxx_name)
-            .map(str::to_string)
-            .unwrap_or_else(|| "Mixxx playlist".to_string());
-
-        let wanted: HashSet<i64> = entry_ids.iter().copied().collect();
-        let tracks_by_id: HashMap<i64, MixxxTrack> = load_mixxx_tracks(&mixxx)?
-            .into_iter()
-            .filter(|t| wanted.contains(&t.mixxx_id))
-            .map(|t| (t.mixxx_id, t))
-            .collect();
+        let (name, entry_ids) = load_mixxx_playlist_entries(&mixxx, req.kind, id)?;
         self.import_external_playlist(
             MixxxSource::new(&mixxx),
             &req,
             &name,
             &[],
             &entry_ids,
-            &tracks_by_id,
+            load_mixxx_tracks(&mixxx)?,
         )
     }
 

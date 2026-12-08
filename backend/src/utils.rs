@@ -1,10 +1,20 @@
-//! Shared helpers: counted and sized text, and the little-endian byte reads
-//! and writes of [`crate::pdb::bytes`].
+//! Shared helpers: counted and sized text, the little-endian byte reads
+//! and writes of [`crate::pdb::bytes`], and path overrides from the
+//! environment.
 
 // Byte reads and writes: the PDB's, shared with the rest of the app.
 pub use crate::pdb::bytes::{
     hex, read_u8_at, read_u16_le_at, read_u32_le_at, write_u8_at, write_u16_le_at, write_u32_le_at,
 };
+
+/// The path an environment variable names, trimmed; `None` when it is unset
+/// or blank. The override of where a library or the USB is.
+pub fn env_path(key: &str) -> Option<std::path::PathBuf> {
+    let value = std::env::var(key).ok()?;
+    Some(value.trim())
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+}
 
 // ---------------------------------------------------------------------------
 // Counted text

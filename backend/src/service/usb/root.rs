@@ -83,18 +83,14 @@ pub(crate) fn resolve_usb_root(requested_root: Option<&str>) -> BackendResult<Pa
         }
     }
 
-    if let Ok(override_path) = std::env::var(USB_ROOT_ENV_KEY) {
-        let trimmed = override_path.trim();
-        if !trimmed.is_empty() {
-            let candidate = PathBuf::from(trimmed);
-            if candidate.exists() {
-                return Ok(normalize_usb_root_path(canonicalize_or_self(candidate)));
-            }
-            return Err(BackendError::Internal(format!(
-                "{USB_ROOT_ENV_KEY} is set but path does not exist: {}",
-                candidate.display()
-            )));
+    if let Some(candidate) = crate::utils::env_path(USB_ROOT_ENV_KEY) {
+        if candidate.exists() {
+            return Ok(normalize_usb_root_path(canonicalize_or_self(candidate)));
         }
+        return Err(BackendError::Internal(format!(
+            "{USB_ROOT_ENV_KEY} is set but path does not exist: {}",
+            candidate.display()
+        )));
     }
 
     let cwd = std::env::current_dir()?;

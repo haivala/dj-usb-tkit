@@ -21,7 +21,8 @@ use super::import_conflicts::{
 use super::library::{ImportedFileCopies, file_size, import_status_with_copies};
 use super::{
     BackendService, build_track_match_fingerprint, external_playlist_key, has_tracks_flagged,
-    no_importable_tracks_error, now, save_imported_playlist, without_tracks_never_on_usb,
+    no_importable_tracks_error, non_empty_db_value, now, save_imported_playlist,
+    without_tracks_never_on_usb,
 };
 use crate::error::BackendResult;
 use crate::i18n::{Text, tr};
@@ -110,6 +111,8 @@ impl BackendService {
 
 pub(super) trait ExternalSource {
     type Track;
+    /// A track's id in the library, as its playlists list it.
+    type Id: Hash + Eq;
     /// The `bpm_analyzer` / `tonality_source` / `cue_source` value of what
     /// this library gave, and its playlists' `import_source` prefix.
     const LIBRARY: &'static str;
@@ -122,6 +125,8 @@ pub(super) trait ExternalSource {
     const LOG_SOURCE: &'static str;
     /// Event Log code prefix of the import's entries.
     const CODE_PREFIX: &'static str;
+
+    fn id(t: &Self::Track) -> Self::Id;
 
     fn track(t: &Self::Track) -> SourceTrack<'_>;
     /// Per-track warnings go to `warnings`.
@@ -556,25 +561,37 @@ impl BackendService {
 
     /// Imports one of a library's playlists as a local playlist, importing
     /// its tracks like the whole-library import does. `entry_ids`: the
-    /// playlist's entries in order, as the library's track ids;
-    /// `tracks_by_id`: those tracks (one the library deleted is missing).
+    /// playlist's entries in order, as the library's track ids; `tracks`:
+    /// the library's tracks, each with its [`ExternalSource::id`] (one the library
+    /// deleted is missing). `name`: the playlist's name in the library.
     /// Tracks the library leaves out (missing or unsupported files) are
     /// skipped, and a track listed twice is added once.
-    pub(super) fn import_external_playlist<S: ExternalSource, K: Hash + Eq>(
+    pub(super) fn import_external_playlist<S: ExternalSource>(
         &self,
         source: S,
         req: &ImportExternalPlaylistRequest,
         name: &str,
         folders: &[String],
-        entry_ids: &[K],
-        tracks_by_id: &HashMap<K, S::Track>,
+        entry_ids: &[S::Id],
+        tracks: Vec<S::Track>,
     ) -> BackendResult<ImportExternalPlaylistData> {
+        // A playlist with no name is called "<library> playlist".
+        let name = non_empty_db_value(name)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{} playlist", S::NAME));
+        let name = name.as_str();
+        let wanted: HashSet<&S::Id> = entry_ids.iter().collect();
+        let tracks_by_id: HashMap<S::Id, S::Track> = tracks
+            .into_iter()
+            .map(|t| (S::id(&t), t))
+            .filter(|(id, _)| wanted.contains(id))
+            .collect();
         let mut db_conn = self.db.connect()?;
         let tx = db_conn.transaction()?;
         let mut importer = TrackImporter::new(source, &tx, &self.db.data_dir())?;
 
         let mut local_ids: Vec<String> = Vec::new();
-        let mut seen: HashSet<&K> = HashSet::new();
+        let mut seen: HashSet<&S::Id> = HashSet::new();
         let mut duplicates = 0usize;
         let mut deleted_in_library = 0usize;
         for entry_id in entry_ids {

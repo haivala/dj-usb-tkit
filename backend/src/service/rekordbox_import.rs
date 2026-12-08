@@ -645,12 +645,17 @@ impl<'a> RekordboxSource<'a> {
 
 impl ExternalSource for RekordboxSource<'_> {
     type Track = RbTrack;
+    type Id = String;
     const LIBRARY: &'static str = REKORDBOX_LIBRARY;
     const NAME: &'static str = "rekordbox";
     const KIND: ExternalLibrary = ExternalLibrary::Rekordbox;
     const SOURCE_FLAG: &'static str = "rekordbox_db_source";
     const LOG_SOURCE: &'static str = "scan-rekordbox-db";
     const CODE_PREFIX: &'static str = "scan.rekordbox-db";
+
+    fn id(t: &RbTrack) -> String {
+        t.content_id.clone()
+    }
 
     fn track(t: &RbTrack) -> SourceTrack<'_> {
         SourceTrack {
@@ -768,24 +773,15 @@ impl BackendService {
         req: ImportExternalPlaylistRequest,
     ) -> BackendResult<ImportExternalPlaylistData> {
         let (master_path, conn) = open_rekordbox_db(req.path.as_deref())?;
-        let (rb_name, folders, entry_ids) = load_rb_list_entries(&conn, req.kind, req.id.trim())?;
-        let name = non_empty_db_value(&rb_name)
-            .map(str::to_string)
-            .unwrap_or_else(|| "rekordbox playlist".to_string());
-
-        let wanted: HashSet<&str> = entry_ids.iter().map(String::as_str).collect();
-        let tracks_by_id: HashMap<String, RbTrack> = load_rekordbox_db_tracks(&conn, &master_path)?
-            .into_iter()
-            .filter(|t| wanted.contains(t.content_id.as_str()))
-            .map(|t| (t.content_id.clone(), t))
-            .collect();
+        let (name, folders, entry_ids) = load_rb_list_entries(&conn, req.kind, req.id.trim())?;
+        let tracks = load_rekordbox_db_tracks(&conn, &master_path)?;
         self.import_external_playlist(
             RekordboxSource::new(&conn, master_path),
             &req,
             &name,
             &folders,
             &entry_ids,
-            &tracks_by_id,
+            tracks,
         )
     }
 
@@ -810,17 +806,11 @@ fn read_rekordbox_first_beat(path: &Path) -> Option<u32> {
 }
 
 pub(crate) fn external_rekordbox_db_candidates() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-
-    // Check env var overrides first
-    for key in [REKORDBOX_DB_ENV_KEY, LEGACY_REKORDBOX_DB_ENV_KEY] {
-        if let Ok(env_path) = std::env::var(key) {
-            let trimmed = env_path.trim();
-            if !trimmed.is_empty() {
-                candidates.push(PathBuf::from(trimmed));
-            }
-        }
-    }
+    // The env overrides first.
+    let mut candidates: Vec<PathBuf> = [REKORDBOX_DB_ENV_KEY, LEGACY_REKORDBOX_DB_ENV_KEY]
+        .into_iter()
+        .filter_map(crate::utils::env_path)
+        .collect();
 
     // HOME-based paths (macOS)
     if let Ok(home) = std::env::var("HOME") {

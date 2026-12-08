@@ -3962,6 +3962,40 @@ fn strict_parity_report_has_no_dictionary_id_issues_for_thin_manifest_fallback()
 }
 
 #[test]
+fn edb_content_fields_read_artwork_by_rekordbox_image_column() {
+    // rekordbox's eDBs point at the artwork with `imageFilePath_id`, the
+    // app's with `image_id`: both read the same artwork path.
+    let dir = tempdir().unwrap();
+    let usb_root = dir.path();
+    std::fs::create_dir_all(usb_root.join(USB_VENDOR_ROOT_DIR).join(USB_VENDOR_DB_DIR)).unwrap();
+    crate::service::usb::initialize::initialize_usb(usb_root).expect("initialize usb skeleton");
+    let mut conn = open_edb_rw(usb_root).expect("open eDB");
+
+    let mut track = mapping_test_track();
+    track.artwork_path = Some("/PIONEER/Artwork/00001/a1.jpg".to_string());
+    let tx = conn.transaction().expect("start eDB tx");
+    let content_id =
+        insert_content_from_template(&tx, &track, Some("2024-01-01")).expect("seed content row");
+    tx.commit().expect("commit eDB tx");
+    let artwork = |conn: &rusqlite::Connection| {
+        read_edb_content_fields(conn).expect("read content")[&content_id]
+            .artwork_path
+            .clone()
+    };
+    assert_eq!(
+        artwork(&conn).as_deref(),
+        Some("/PIONEER/Artwork/00001/a1.jpg")
+    );
+
+    conn.execute_batch("ALTER TABLE content RENAME COLUMN image_id TO imageFilePath_id")
+        .expect("rekordbox's image column");
+    assert_eq!(
+        artwork(&conn).as_deref(),
+        Some("/PIONEER/Artwork/00001/a1.jpg")
+    );
+}
+
+#[test]
 fn strict_parity_report_has_no_dictionary_id_issues_when_edb_is_thin_but_manifest_is_rich() {
     let dir = tempdir().unwrap();
     let usb_root = dir.path();

@@ -165,13 +165,7 @@ pub(crate) fn read_edb_content_tracks(
     if !has("path") {
         return Ok(Vec::new());
     }
-    let column = |name: &str| {
-        if has(name) {
-            format!("c.{name}")
-        } else {
-            "NULL".to_string()
-        }
-    };
+    let column = |name: &str| crate::edb::column_or_null(&columns, "c", name);
     let (artist, artist_join) =
         if has("artist_id_artist") && crate::edb::table_exists(conn, "artist") {
             (

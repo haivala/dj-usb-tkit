@@ -566,11 +566,7 @@ impl ContentColumns {
 
     /// `c.<column>` when the table has `column`, else `NULL`.
     fn or_null(&self, column: &str) -> String {
-        if self.0.iter().any(|c| c == column) {
-            format!("c.{column}")
-        } else {
-            "NULL".to_string()
-        }
+        column_or_null(&self.0, "c", column)
     }
 
     /// The artwork reference: `imageFilePath_id`, else (older eDBs)
@@ -1006,6 +1002,17 @@ pub fn table_exists(conn: &rusqlite::Connection, table: &str) -> bool {
 // -----------------------------------------------------------------------------
 // eDB generic SQL helpers
 // -----------------------------------------------------------------------------
+
+/// `<alias>.<column>` when `columns` (a table's, from [`load_table_columns`])
+/// has `column`, else `NULL`: the one way a read selects a column some
+/// schema versions lack (eDB, Mixxx).
+pub(crate) fn column_or_null(columns: &[String], alias: &str, column: &str) -> String {
+    if columns.iter().any(|c| c == column) {
+        format!("{alias}.{column}")
+    } else {
+        "NULL".to_string()
+    }
+}
 
 pub fn load_table_columns(conn: &rusqlite::Connection, table: &str) -> BackendResult<Vec<String>> {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
