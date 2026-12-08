@@ -759,29 +759,7 @@ impl BackendService {
         let removed_root = sources.roots.remove(index);
         sources.save(&tx)?;
 
-        let escaped = root
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
-        let slash_like = format!("{escaped}/%");
-        let backslash_like = format!("{escaped}\\\\%");
-        let rows = tx
-            .prepare(
-                r#"
-                SELECT id, file_path, rekordbox_db_source OR mixxx_db_source FROM tracks
-                WHERE file_path = ?1
-                   OR file_path LIKE ?2 ESCAPE '\'
-                   OR file_path LIKE ?3 ESCAPE '\'
-                "#,
-            )?
-            .query_map(params![root, slash_like, backslash_like], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, bool>(2)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let tracks = super::library::tracks_under_root(&tx, &root)?;
         let in_remaining = |path: &str| {
             sources
                 .roots
@@ -791,22 +769,22 @@ impl BackendService {
         // The folder's copies of other tracks' files go with it.
         super::track_copies::forget_copies_under(&tx, &root, in_remaining)?;
         let mut removed = 0usize;
-        for (id, file_path, in_library) in rows {
-            if in_remaining(&file_path) {
+        for track in tracks {
+            if in_remaining(&track.file_path) {
                 continue;
             }
             // A copy of the file elsewhere in the library takes its place:
             // the track keeps its cues, analysis and playlist places.
-            if super::track_copies::promote_copy(&tx, &id, &sources.roots)?.is_some() {
+            if super::track_copies::promote_copy(&tx, &track.id, &sources.roots)?.is_some() {
                 continue;
             }
             // rekordbox or Mixxx lists the file itself: the track is still
             // found there, as `delete_unreferenced_tracks` never removes a
             // library track either.
-            if in_library {
+            if track.in_library {
                 continue;
             }
-            removed += tx.execute("DELETE FROM tracks WHERE id = ?1", params![id])?;
+            removed += tx.execute("DELETE FROM tracks WHERE id = ?1", params![track.id])?;
         }
         super::transcode::sweep_orphan_transcodes(&tx)?;
         tx.commit()?;

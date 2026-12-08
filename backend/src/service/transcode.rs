@@ -872,7 +872,7 @@ pub(crate) fn fill_track_transcodes(
 mod tests {
     use super::*;
     use crate::models::{
-        AddSourceFoldersRequest, MaterializeSourceTrackRequest, ReplacedTrackRow,
+        AddSourceFoldersRequest, ReplacedTrackRow, ResolveTrackIdentityRequest,
         ScanLibraryRequest,
     };
 
@@ -963,13 +963,13 @@ mod tests {
         }
     }
 
-    fn scan(service: &BackendService) {
+    fn scan(service: &BackendService) -> crate::models::ScanLibraryData {
         service
             .scan_library(ScanLibraryRequest {
                 source_roots: Vec::new(),
                 incremental: true,
             })
-            .expect("scan");
+            .expect("scan")
     }
 
     fn track_id_for(service: &BackendService, path: &Path) -> String {
@@ -1048,6 +1048,20 @@ mod tests {
         // its path.
         let path = s.music.join("new.flac");
         std::fs::copy(fixture("formats/track_format_flac.flac"), &path).expect("copy");
+        {
+            use lofty::config::WriteOptions;
+            use lofty::prelude::Accessor;
+            use lofty::tag::{ItemKey, Tag, TagExt, TagType};
+            let mut tag = Tag::new(TagType::VorbisComments);
+            tag.set_title("Listed Title".into());
+            tag.set_artist("Listed Artist".into());
+            tag.set_genre("Listed Genre".into());
+            tag.set_disk(2);
+            tag.set_comment("Listed comment".into());
+            tag.insert_text(ItemKey::ReleaseDate, "2009-10-18".into());
+            tag.save_to_path(&path, WriteOptions::default())
+                .expect("write tags");
+        }
         let listed_id = path.to_string_lossy().to_string();
 
         let data = convert(&s.service, std::slice::from_ref(&listed_id), "mp3");
@@ -1063,6 +1077,29 @@ mod tests {
         );
         assert_eq!(data.tracks.len(), 1);
         assert_eq!(data.tracks[0].id, id);
+
+        // Stored as a folder scan stores it: every tag, so a scan of the
+        // folder then finds nothing to update.
+        let conn = s.service.db.connect().expect("connect");
+        let stored: (String, Option<String>, Option<u32>, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT title, genre, disc_number, comment, release_date FROM tracks WHERE id = ?1",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .expect("row");
+        assert_eq!(
+            stored,
+            (
+                "Listed Title".to_string(),
+                Some("Listed Genre".to_string()),
+                Some(2),
+                Some("Listed comment".to_string()),
+                Some("2009-10-18".to_string()),
+            )
+        );
+        let rescan = scan(&s.service);
+        assert_eq!((rescan.indexed, rescan.updated), (0, 0));
     }
 
     #[test]
@@ -1175,21 +1212,15 @@ mod tests {
         std::fs::copy(fixture("formats/track_format_flac.flac"), &source).expect("copy");
         let id = s
             .service
-            .materialize_source_track(MaterializeSourceTrackRequest {
-                file_path: source.to_string_lossy().to_string(),
+            .resolve_track_identity(ResolveTrackIdentityRequest {
+                file_path: Some(source.to_string_lossy().to_string()),
                 title: "Loose".into(),
                 artist: "Nobody".into(),
-                album: None,
-                track_number: None,
-                key: None,
-                file_size_bytes: None,
-                format_ext: None,
-                sample_rate_hz: None,
-                bit_depth: None,
-                bitrate_kbps: None,
+                ..Default::default()
             })
-            .expect("materialize")
-            .track_id;
+            .expect("resolve")
+            .track_id
+            .expect("indexed");
         convert(&s.service, std::slice::from_ref(&id), "aiff");
         let path = PathBuf::from(&track(&s.service, &id).transcodes[0].file_path);
         assert_eq!(path.parent(), Some(s.out.join(OTHER_DIR_NAME).as_path()));

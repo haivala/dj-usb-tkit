@@ -193,36 +193,6 @@ pub struct SetExternalLibraryEnabledRequest {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MaterializeSourceTrackRequest {
-    pub file_path: String,
-    pub title: String,
-    pub artist: String,
-    #[serde(default)]
-    pub album: Option<String>,
-    #[serde(default)]
-    pub track_number: Option<u32>,
-    #[serde(default)]
-    pub key: Option<String>,
-    #[serde(default)]
-    pub file_size_bytes: Option<i64>,
-    #[serde(default)]
-    pub format_ext: Option<String>,
-    #[serde(default)]
-    pub sample_rate_hz: Option<u32>,
-    #[serde(default)]
-    pub bit_depth: Option<u8>,
-    #[serde(default)]
-    pub bitrate_kbps: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MaterializeSourceTrackData {
-    pub track_id: String,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolveTrackIdentityRequest {
@@ -240,18 +210,6 @@ pub struct ResolveTrackIdentityRequest {
     pub file_path: Option<String>,
     #[serde(default)]
     pub file_size_bytes: Option<i64>,
-    #[serde(default)]
-    pub track_number: Option<u32>,
-    #[serde(default)]
-    pub key: Option<String>,
-    #[serde(default)]
-    pub format_ext: Option<String>,
-    #[serde(default)]
-    pub sample_rate_hz: Option<u32>,
-    #[serde(default)]
-    pub bit_depth: Option<u8>,
-    #[serde(default)]
-    pub bitrate_kbps: Option<u32>,
     #[serde(default)]
     pub usb_root: Option<String>,
     #[serde(default)]

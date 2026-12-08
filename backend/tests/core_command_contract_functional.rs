@@ -148,24 +148,7 @@ fn command_surface_covers_usb_name_backup_identity_refresh_and_preflight_wrapper
     let usb_root_string = usb_root.to_string_lossy().to_string();
     let backend = BackendCommands::new(root.path().join("data")).expect("create backend");
 
-    let identity = backend.resolve_track_identity(ResolveTrackIdentityRequest {
-        track_id: None,
-        title: String::new(),
-        artist: String::new(),
-        album: None,
-        bpm: None,
-        key: None,
-        file_path: None,
-        file_size_bytes: None,
-        track_number: None,
-        format_ext: None,
-        sample_rate_hz: None,
-        bit_depth: None,
-        bitrate_kbps: None,
-        usb_root: None,
-        usb_root_valid: false,
-        usb_analysis_path: None,
-    });
+    let identity = backend.resolve_track_identity(ResolveTrackIdentityRequest::default());
     assert!(identity.ok, "identity wrapper failed: {identity:?}");
     let identity = identity.data.expect("identity data");
     assert_eq!(identity.track_id, None);

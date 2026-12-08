@@ -303,12 +303,6 @@ export async function resolveLocalTrackIdAsync(ctx, track) {
       bpm: toNumberOrNull(track.bpm),
       filePath: track.filePath || null,
       fileSizeBytes: toNumberOrNull(track.fileSizeBytes),
-      trackNumber: toNumberOrNull(track.trackNumber),
-      key: track.key || null,
-      formatExt: track.formatExt || null,
-      sampleRateHz: toNumberOrNull(track.sampleRateHz),
-      bitDepth: toNumberOrNull(track.bitDepth),
-      bitrateKbps: toNumberOrNull(track.bitrateKbps),
       usbRoot: state.usbRoot || null,
       usbRootValid: !!state.usbRootValid,
       usbAnalysisPath: track.usbAnalysisPath || null

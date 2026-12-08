@@ -94,7 +94,7 @@ use crate::models::{
     GetSelectionDurationRequest, ImportExternalPlaylistOutcome, ImportExternalPlaylistsData,
     ImportExternalPlaylistsRequest, ImportedPlaylistRef, InitializeUsbData, InitializeUsbRequest,
     LibrarySourcesData, ListMatchingTrackIdsData, ListMatchingTrackIdsRequest, ListPlaylistsData,
-    MaterializeSourceTrackData, MaterializeSourceTrackRequest, PlayResolvedTrackData,
+    PlayResolvedTrackData,
     PlayResolvedTrackRequest, PlaybackMetronomeData, PlaybackSource, PlaybackStatusData, Playlist,
     PlaylistMembership, PlaylistMembershipState, RelocateSourceRootData, RelocateSourceRootRequest,
     RemoveSourceFolderData, RemoveSourceFolderRequest, RemoveTracksFromPlaylistData,
@@ -167,33 +167,6 @@ pub(crate) const TRACK_COLS: &str = "id, title, artist, album, track_number, bpm
     artwork_path, waveform_peaks_path, bpm_analyzer, created_at, updated_at, \
     COALESCE(rekordbox_db_source, 0) AS rekordbox_db_source, wav_extensible_kind, tonality_source, \
     COALESCE(mixxx_db_source, 0) AS mixxx_db_source, release_year, genre, loudness_lufs, peak_dbfs";
-
-type ExistingTrackSnapshot = (
-    String,
-    Option<i64>, // file_modified_at, Unix seconds
-    String,
-    String,
-    Option<String>,
-    Option<u32>,
-    Option<String>,
-    Option<String>,
-    Option<u32>,
-    Option<u8>,
-    Option<u32>,
-    Option<u32>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<u32>,
-    Option<String>,
-    Option<String>,
-    Option<String>, // genre
-    Option<String>, // wav_extensible_kind
-    bool,           // genre edited in the app (`genre_source = 'user'`)
-    Option<i64>,    // file_created_at, Unix seconds
-    bool,           // release date edited in the app (`release_date_source = 'user'`)
-);
-type ExistingTracksByPath = std::collections::HashMap<String, ExistingTrackSnapshot>;
 
 fn trimmed_string(value: Option<&str>) -> Option<String> {
     value

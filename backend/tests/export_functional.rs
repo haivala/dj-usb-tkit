@@ -3571,8 +3571,6 @@ fn export_to_usb_reuses_existing_usb_assets_for_usb_origin_tracks() {
         artist: "USB Artist".to_string(),
         album: Some("USB Album".to_string()),
         file_path: Some(usb_track),
-        track_number: Some(1),
-        format_ext: Some("aif".to_string()),
         ..Default::default()
     });
     assert!(resolved.ok, "resolve failed: {resolved:?}");

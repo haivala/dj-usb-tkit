@@ -655,6 +655,290 @@ fn listed_file_track(scanned: ScannedTrack) -> Track {
     }
 }
 
+/// A library row as the folder scan compares it with its file's tags.
+struct ExistingTrack {
+    id: String,
+    file_modified_at: Option<i64>,
+    file_created_at: Option<i64>,
+    title: String,
+    artist: String,
+    album: Option<String>,
+    track_number: Option<u32>,
+    tonality: Option<String>,
+    format_ext: Option<String>,
+    sample_rate_hz: Option<u32>,
+    bit_depth: Option<u8>,
+    bitrate_kbps: Option<u32>,
+    disc_number: Option<u32>,
+    subtitle: Option<String>,
+    comment: Option<String>,
+    isrc: Option<String>,
+    release_year: Option<u32>,
+    release_date: Option<String>,
+    recorded_date: Option<String>,
+    genre: Option<String>,
+    wav_extensible_kind: Option<String>,
+    /// `genre_source = 'user'`: a genre edited in the app wins over the tag.
+    genre_edited: bool,
+    /// `release_date_source = 'user'`: so does a release date (and its year).
+    release_date_edited: bool,
+}
+
+/// The library's rows by file path, read once for a scan.
+type ExistingTracksByPath = HashMap<String, ExistingTrack>;
+
+impl ExistingTrack {
+    fn load_all(conn: &rusqlite::Connection) -> BackendResult<ExistingTracksByPath> {
+        let mut stmt = conn.prepare(
+            "SELECT file_path, id, file_modified_at, file_created_at, title, artist, album,
+                    track_number, tonality, format_ext, sample_rate_hz, bit_depth, bitrate_kbps,
+                    disc_number, subtitle, comment, isrc, release_year, release_date,
+                    recorded_date, genre, wav_extensible_kind,
+                    COALESCE(genre_source = 'user', 0), COALESCE(release_date_source = 'user', 0)
+               FROM tracks",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Self {
+                    id: row.get(1)?,
+                    file_modified_at: row.get(2)?,
+                    file_created_at: row.get(3)?,
+                    title: row.get(4)?,
+                    artist: row.get(5)?,
+                    album: row.get(6)?,
+                    track_number: row.get(7)?,
+                    tonality: row.get(8)?,
+                    format_ext: row.get(9)?,
+                    sample_rate_hz: row.get(10)?,
+                    bit_depth: row.get(11)?,
+                    bitrate_kbps: row.get(12)?,
+                    disc_number: row.get(13)?,
+                    subtitle: row.get(14)?,
+                    comment: row.get(15)?,
+                    isrc: row.get(16)?,
+                    release_year: row.get(17)?,
+                    release_date: row.get(18)?,
+                    recorded_date: row.get(19)?,
+                    genre: row.get(20)?,
+                    wav_extensible_kind: row.get(21)?,
+                    genre_edited: row.get(22)?,
+                    release_date_edited: row.get(23)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Whether the file's tags say something the row doesn't hold. A key
+    /// only counts when the file has one; a genre or release date edited in
+    /// the app wins over the file's.
+    fn tags_differ(&self, item: &ScannedTrack) -> bool {
+        self.title != item.title
+            || self.artist != item.artist
+            || self.album != item.album
+            || self.track_number != item.track_number
+            || (item.tonality.is_some() && self.tonality != item.tonality)
+            || self.format_ext != item.format_ext
+            || self.sample_rate_hz != item.sample_rate_hz
+            || self.bit_depth != item.bit_depth
+            || self.bitrate_kbps != item.bitrate_kbps
+            || self.disc_number != item.disc_number
+            || self.subtitle != item.subtitle
+            || self.comment != item.comment
+            || self.isrc != item.isrc
+            || (!self.release_date_edited
+                && (self.release_year != item.release_year
+                    || self.release_date != item.release_date))
+            || self.recorded_date != item.recorded_date
+            || (!self.genre_edited && self.genre != item.genre)
+            || self.wav_extensible_kind.as_deref()
+                != item.wav_extensible_kind.map(WavFormatIssue::as_db_str)
+    }
+}
+
+/// A scanned file new to the library, as its own track. Returns its id.
+fn insert_scanned_track(
+    conn: &rusqlite::Connection,
+    item: &ScannedTrack,
+    now: &str,
+) -> BackendResult<String> {
+    let id = Uuid::now_v7().to_string();
+    conn.execute(
+        r#"
+        INSERT INTO tracks (
+          id, title, artist, album, track_number, bpm, tonality, file_path,
+          file_size_bytes, file_modified_at, format_ext, sample_rate_hz, bit_depth, bitrate_kbps,
+          disc_number, subtitle, comment, isrc, release_year, release_date, recorded_date,
+          genre, duration_ms, artwork_path, waveform_peaks_path, match_fingerprint,
+          created_at, updated_at, wav_extensible_kind, file_created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, NULL, NULL, NULL, ?22, ?23, ?23, ?24, ?25)
+        "#,
+        params![
+            id,
+            item.title,
+            item.artist,
+            item.album,
+            item.track_number,
+            item.tonality,
+            item.path,
+            item.file_size_bytes,
+            item.file_modified_at,
+            item.format_ext,
+            item.sample_rate_hz,
+            item.bit_depth,
+            item.bitrate_kbps,
+            item.disc_number,
+            item.subtitle,
+            item.comment,
+            item.isrc,
+            item.release_year,
+            item.release_date,
+            item.recorded_date,
+            item.genre,
+            build_track_match_fingerprint(&item.title, &item.artist, item.album.as_deref()),
+            now,
+            item.wav_extensible_kind.map(WavFormatIssue::as_db_str),
+            item.file_created_at
+        ],
+    )?;
+    Ok(id)
+}
+
+/// A library track's row with its rescanned file's tags and facts. A key
+/// the file lacks, and a genre or release date edited in the app, stay.
+fn update_scanned_track(
+    conn: &rusqlite::Connection,
+    id: &str,
+    item: &ScannedTrack,
+    now: &str,
+) -> BackendResult<()> {
+    conn.execute(
+        r#"
+        UPDATE tracks
+        SET title = ?1,
+            artist = ?2,
+            album = ?3,
+            track_number = ?4,
+            tonality = COALESCE(?5, tonality),
+            file_size_bytes = ?6,
+            file_modified_at = ?7,
+            format_ext = ?8,
+            sample_rate_hz = ?9,
+            bit_depth = ?10,
+            bitrate_kbps = ?11,
+            disc_number = ?12,
+            subtitle = ?13,
+            comment = ?14,
+            isrc = ?15,
+            release_year = CASE WHEN release_date_source = 'user' THEN release_year ELSE ?16 END,
+            release_date = CASE WHEN release_date_source = 'user' THEN release_date ELSE ?17 END,
+            recorded_date = ?18,
+            genre = CASE WHEN genre_source = 'user' THEN genre ELSE ?19 END,
+            match_fingerprint = ?20,
+            updated_at = ?21,
+            wav_extensible_kind = ?23,
+            file_created_at = ?24
+        WHERE id = ?22
+        "#,
+        params![
+            item.title,
+            item.artist,
+            item.album,
+            item.track_number,
+            item.tonality,
+            item.file_size_bytes,
+            item.file_modified_at,
+            item.format_ext,
+            item.sample_rate_hz,
+            item.bit_depth,
+            item.bitrate_kbps,
+            item.disc_number,
+            item.subtitle,
+            item.comment,
+            item.isrc,
+            item.release_year,
+            item.release_date,
+            item.recorded_date,
+            item.genre,
+            build_track_match_fingerprint(&item.title, &item.artist, item.album.as_deref()),
+            now,
+            id,
+            item.wav_extensible_kind.map(WavFormatIssue::as_db_str),
+            item.file_created_at
+        ],
+    )?;
+    Ok(())
+}
+
+/// A library track stored at a source folder or under it.
+pub(super) struct TrackUnderRoot {
+    pub id: String,
+    pub file_path: String,
+    pub waveform_peaks_path: Option<String>,
+    /// rekordbox or Mixxx holds it.
+    pub in_library: bool,
+}
+
+/// The library tracks whose `file_path` is `root` or lies under it, with
+/// either path separator.
+pub(super) fn tracks_under_root(
+    conn: &rusqlite::Connection,
+    root: &str,
+) -> BackendResult<Vec<TrackUnderRoot>> {
+    let escaped = root
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let slash_like = format!("{escaped}/%");
+    let backslash_like = format!("{escaped}\\\\%");
+    let mut stmt = conn.prepare(
+        "SELECT id, file_path, waveform_peaks_path, rekordbox_db_source OR mixxx_db_source
+           FROM tracks
+          WHERE file_path = ?1 OR file_path LIKE ?2 ESCAPE '\\' OR file_path LIKE ?3 ESCAPE '\\'",
+    )?;
+    let rows = stmt.query_map(params![root, slash_like, backslash_like], |row| {
+        Ok(TrackUnderRoot {
+            id: row.get(0)?,
+            file_path: row.get(1)?,
+            waveform_peaks_path: row.get(2)?,
+            in_library: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Deletes the tracks under the scanned `roots` whose file the scan didn't
+/// find, returning `(id, waveform_peaks_path)` of each. A copy of the file,
+/// if one is still there, takes its place and the track stays; so does a
+/// track rekordbox or Mixxx holds, as an import keeps one whose file it
+/// can't find (its next import updates it when the library points at the
+/// file again). Copies whose file a folder no longer has are forgotten.
+fn remove_gone_tracks(
+    tx: &rusqlite::Transaction<'_>,
+    roots: &[String],
+    scanned_paths: &HashSet<&str>,
+) -> BackendResult<Vec<(String, Option<String>)>> {
+    for root in roots {
+        track_copies::forget_copies_under(tx, root, |path| scanned_paths.contains(path))?;
+    }
+    let configured_roots = LibrarySources::load(tx)?.roots;
+    let mut removed = Vec::new();
+    for root in roots {
+        for track in tracks_under_root(tx, root)? {
+            if scanned_paths.contains(track.file_path.as_str())
+                || track_copies::promote_copy(tx, &track.id, &configured_roots)?.is_some()
+                || track.in_library
+            {
+                continue;
+            }
+            tx.execute("DELETE FROM tracks WHERE id = ?1", params![track.id])?;
+            removed.push((track.id, track.waveform_peaks_path));
+        }
+    }
+    Ok(removed)
+}
+
 /// Whether a library row's length counts toward a "Total time": an analyzed
 /// track's, or a rekordbox library track's own.
 pub(super) fn library_length_known(track: &Track) -> bool {
@@ -678,33 +962,7 @@ impl BackendService {
     }
 
     pub fn scan_library(&self, req: ScanLibraryRequest) -> BackendResult<ScanLibraryData> {
-        let mut source_roots = sanitize_source_roots(req.source_roots);
-        if source_roots.is_empty() {
-            // The library's switched-on folders; a missing one is reported in
-            // `not_found` below.
-            // With only an imported library switched on there's no folder to
-            // check: the scan is a no-op and the analysis that follows takes
-            // the library's tracks.
-            let sources = LibrarySources::load(&*self.db.connect()?)?;
-            let library_on = sources.rekordbox_db || sources.mixxx_db;
-            if sources.roots.is_empty() && !library_on {
-                return Err(BackendError::Validation(
-                    tr::library_error_no_source_folder(),
-                ));
-            }
-            source_roots = sources
-                .roots
-                .iter()
-                .filter(|root| sources.is_enabled(root))
-                .cloned()
-                .collect();
-            if source_roots.is_empty() && !library_on {
-                return Err(BackendError::Validation(
-                    tr::library_error_no_source_enabled(),
-                ));
-            }
-        }
-
+        let source_roots = self.roots_to_scan(req.source_roots)?;
         let mut existing_roots = Vec::<String>::new();
         let mut not_found = Vec::<String>::new();
         for root in source_roots {
@@ -747,57 +1005,16 @@ impl BackendService {
         let mut conn = self.db.connect()?;
         let tx = conn.transaction()?;
 
-        // Pre-load all existing tracks into a HashMap to avoid N+1 queries
-        let mut existing_tracks = ExistingTracksByPath::new();
-        {
-            let mut stmt = tx.prepare(
-                "SELECT id, file_modified_at, title, artist, album, track_number, tonality, format_ext, sample_rate_hz, bit_depth, bitrate_kbps, disc_number, subtitle, comment, isrc, release_year, release_date, recorded_date, genre, file_path, wav_extensible_kind, COALESCE(genre_source = 'user', 0), file_created_at, COALESCE(release_date_source = 'user', 0) FROM tracks",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(19)?, // file_path as key
-                    (
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<i64>>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, Option<u32>>(5)?,
-                        row.get::<_, Option<String>>(6)?,
-                        row.get::<_, Option<String>>(7)?,
-                        row.get::<_, Option<u32>>(8)?,
-                        row.get::<_, Option<u8>>(9)?,
-                        row.get::<_, Option<u32>>(10)?,
-                        row.get::<_, Option<u32>>(11)?,
-                        row.get::<_, Option<String>>(12)?,
-                        row.get::<_, Option<String>>(13)?,
-                        row.get::<_, Option<String>>(14)?,
-                        row.get::<_, Option<u32>>(15)?,
-                        row.get::<_, Option<String>>(16)?,
-                        row.get::<_, Option<String>>(17)?,
-                        row.get::<_, Option<String>>(18)?, // genre
-                        row.get::<_, Option<String>>(20)?, // wav_extensible_kind
-                        row.get::<_, bool>(21)?,           // genre edited in the app
-                        row.get::<_, Option<i64>>(22)?,    // file_created_at
-                        row.get::<_, bool>(23)?,           // release date edited in the app
-                    ),
-                ))
-            })?;
-            for row in rows {
-                let (path, data) = row?;
-                existing_tracks.insert(path, data);
-            }
-        }
-
+        let mut existing_tracks = ExistingTrack::load_all(&tx)?;
         let mut indexed = 0usize;
         let mut updated = 0usize;
         // A track whose own file changed no longer has the bytes its copies
         // were compared with: they are compared again when met.
         for item in &scanned {
             if let Some(existing) = existing_tracks.get(&item.path)
-                && existing.1 != item.file_modified_at
+                && existing.file_modified_at != item.file_modified_at
             {
-                track_copies::forget_track_copies(&tx, &existing.0)?;
+                track_copies::forget_track_copies(&tx, &existing.id)?;
             }
         }
         let mut library_files = LibraryFilesBySize::from_scan(&scanned, &existing_tracks);
@@ -814,259 +1031,57 @@ impl BackendService {
         let known_copies = track_copies::KnownCopies::load(&tx)?;
 
         for item in &scanned {
-            let existing = existing_tracks.get(&item.path).cloned();
-
-            match existing {
-                None => {
-                    if let Some(copy) = known_copies.get(&item.path) {
-                        if copy.unchanged(item.file_size_bytes, item.file_modified_at) {
-                            warnings.push(duplicate_file_warning(
-                                "library-scan",
-                                &item.path,
-                                &copy.track_path,
-                            ));
-                            continue;
-                        }
-                        track_copies::forget_copy(&tx, &item.path)?;
-                    }
-                    if let Some((kept, hash)) =
-                        library_files.identical_to(&item.path, item.file_size_bytes)
-                    {
-                        let kept_id = tx.query_row(
-                            "SELECT id FROM tracks WHERE file_path = ?1",
-                            params![kept],
-                            |row| row.get::<_, String>(0),
-                        )?;
-                        track_copies::record_copy(
-                            &tx,
-                            &item.path,
-                            &kept_id,
-                            Some(hash),
-                            track_copies::CopyOrigin::default(),
-                        )?;
-                        warnings.push(duplicate_file_warning("library-scan", &item.path, &kept));
-                        continue;
-                    }
-                    library_files.add(&item.path, item.file_size_bytes);
-                    let id = Uuid::now_v7().to_string();
-                    let fingerprint = build_track_match_fingerprint(
-                        &item.title,
-                        &item.artist,
-                        item.album.as_deref(),
-                    );
-                    let wav_extensible_kind =
-                        item.wav_extensible_kind.map(WavFormatIssue::as_db_str);
-                    tx.execute(
-                        r#"
-                        INSERT INTO tracks (
-                          id, title, artist, album, track_number, bpm, tonality, file_path,
-                          file_size_bytes, file_modified_at, format_ext, sample_rate_hz, bit_depth, bitrate_kbps,
-                          disc_number, subtitle, comment, isrc, release_year, release_date, recorded_date,
-                          genre, duration_ms, artwork_path, waveform_peaks_path, match_fingerprint,
-                          created_at, updated_at, wav_extensible_kind, file_created_at
-                        ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, NULL, NULL, NULL, ?22, ?23, ?23, ?24, ?25)
-                        "#,
-                        params![
-                            id,
-                            item.title,
-                            item.artist,
-                            item.album,
-                            item.track_number,
-                            item.tonality,
-                            item.path,
-                            item.file_size_bytes,
-                            item.file_modified_at,
-                            item.format_ext,
-                            item.sample_rate_hz,
-                            item.bit_depth,
-                            item.bitrate_kbps,
-                            item.disc_number,
-                            item.subtitle,
-                            item.comment,
-                            item.isrc,
-                            item.release_year,
-                            item.release_date,
-                            item.recorded_date,
-                            item.genre,
-                            fingerprint,
-                            now,
-                            wav_extensible_kind,
-                            item.file_created_at
-                        ],
-                    )?;
-                    indexed += 1;
-                }
-                Some((
-                    id,
-                    old_modified,
-                    old_title,
-                    old_artist,
-                    old_album,
-                    old_track_number,
-                    old_tonality,
-                    old_format_ext,
-                    old_sample_rate_hz,
-                    old_bit_depth,
-                    old_bitrate_kbps,
-                    old_disc_number,
-                    old_subtitle,
-                    old_comment,
-                    old_isrc,
-                    old_release_year,
-                    old_release_date,
-                    old_recorded_date,
-                    old_genre,
-                    old_wav_extensible_kind,
-                    genre_edited,
-                    old_created,
-                    date_edited,
-                )) => {
-                    let wav_extensible_kind =
-                        item.wav_extensible_kind.map(WavFormatIssue::as_db_str);
-                    let tonality_changed = item.tonality.is_some() && old_tonality != item.tonality;
-                    let metadata_changed = old_title != item.title
-                        || old_artist != item.artist
-                        || old_album != item.album
-                        || old_track_number != item.track_number
-                        || tonality_changed
-                        || old_format_ext != item.format_ext
-                        || old_sample_rate_hz != item.sample_rate_hz
-                        || old_bit_depth != item.bit_depth
-                        || old_bitrate_kbps != item.bitrate_kbps
-                        || old_disc_number != item.disc_number
-                        || old_subtitle != item.subtitle
-                        || old_comment != item.comment
-                        || old_isrc != item.isrc
-                        // So does a release date (and its year) edited in the app.
-                        || (!date_edited
-                            && (old_release_year != item.release_year
-                                || old_release_date != item.release_date))
-                        || old_recorded_date != item.recorded_date
-                        // A genre edited in the app wins over the file's tag.
-                        || (!genre_edited && old_genre != item.genre)
-                        || old_wav_extensible_kind.as_deref() != wav_extensible_kind;
-                    let file_changed = old_modified != item.file_modified_at || metadata_changed;
-                    // A creation time alone changing (first rescan after the
-                    // column was added) is stored but doesn't count as an update.
-                    if file_changed || old_created != item.file_created_at {
-                        let fingerprint = build_track_match_fingerprint(
-                            &item.title,
-                            &item.artist,
-                            item.album.as_deref(),
-                        );
-                        tx.execute(
-                            r#"
-                            UPDATE tracks
-                            SET title = ?1,
-                                artist = ?2,
-                                album = ?3,
-                                track_number = ?4,
-                                tonality = COALESCE(?5, tonality),
-                                file_size_bytes = ?6,
-                                file_modified_at = ?7,
-                                format_ext = ?8,
-                                sample_rate_hz = ?9,
-                                bit_depth = ?10,
-                                bitrate_kbps = ?11,
-                                disc_number = ?12,
-                                subtitle = ?13,
-                                comment = ?14,
-                                isrc = ?15,
-                                release_year = CASE WHEN release_date_source = 'user' THEN release_year ELSE ?16 END,
-                                release_date = CASE WHEN release_date_source = 'user' THEN release_date ELSE ?17 END,
-                                recorded_date = ?18,
-                                genre = CASE WHEN genre_source = 'user' THEN genre ELSE ?19 END,
-                                match_fingerprint = ?20,
-                                updated_at = ?21,
-                                wav_extensible_kind = ?23,
-                                file_created_at = ?24
-                            WHERE id = ?22
-                            "#,
-                            params![
-                                item.title,
-                                item.artist,
-                                item.album,
-                                item.track_number,
-                                item.tonality,
-                                item.file_size_bytes,
-                                item.file_modified_at,
-                                item.format_ext,
-                                item.sample_rate_hz,
-                                item.bit_depth,
-                                item.bitrate_kbps,
-                                item.disc_number,
-                                item.subtitle,
-                                item.comment,
-                                item.isrc,
-                                item.release_year,
-                                item.release_date,
-                                item.recorded_date,
-                                item.genre,
-                                fingerprint,
-                                now,
-                                id,
-                                wav_extensible_kind,
-                                item.file_created_at
-                            ],
-                        )?;
-                        if file_changed {
-                            updated += 1;
-                        }
+            if let Some(existing) = existing_tracks.get(&item.path) {
+                let file_changed = existing.file_modified_at != item.file_modified_at
+                    || existing.tags_differ(item);
+                // A creation time alone changing (first rescan after the
+                // column was added) is stored but doesn't count as an update.
+                if file_changed || existing.file_created_at != item.file_created_at {
+                    update_scanned_track(&tx, &existing.id, item, &now)?;
+                    if file_changed {
+                        updated += 1;
                     }
                 }
+                continue;
             }
+            if let Some(copy) = known_copies.get(&item.path) {
+                if copy.unchanged(item.file_size_bytes, item.file_modified_at) {
+                    warnings.push(duplicate_file_warning(
+                        "library-scan",
+                        &item.path,
+                        &copy.track_path,
+                    ));
+                    continue;
+                }
+                track_copies::forget_copy(&tx, &item.path)?;
+            }
+            if let Some((kept, hash)) = library_files.identical_to(&item.path, item.file_size_bytes)
+            {
+                let kept_id = tx.query_row(
+                    "SELECT id FROM tracks WHERE file_path = ?1",
+                    params![kept],
+                    |row| row.get::<_, String>(0),
+                )?;
+                track_copies::record_copy(
+                    &tx,
+                    &item.path,
+                    &kept_id,
+                    Some(hash),
+                    track_copies::CopyOrigin::default(),
+                )?;
+                warnings.push(duplicate_file_warning("library-scan", &item.path, &kept));
+                continue;
+            }
+            library_files.add(&item.path, item.file_size_bytes);
+            insert_scanned_track(&tx, item, &now)?;
+            indexed += 1;
         }
 
         let scanned_paths = scanned
             .iter()
             .map(|t| t.path.as_str())
             .collect::<HashSet<_>>();
-        let mut removed_tracks = Vec::<(String, Option<String>)>::new();
-        let configured_roots = LibrarySources::load(&tx)?.roots;
-        for root in &existing_roots {
-            // Copies whose file the folder no longer has are forgotten.
-            track_copies::forget_copies_under(&tx, root, |path| scanned_paths.contains(path))?;
-        }
-        for root in &existing_roots {
-            let escaped_root = root
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_");
-            let slash_like = format!("{escaped_root}/%");
-            let backslash_like = format!("{escaped_root}\\\\%");
-            let mut stmt = tx.prepare(
-                "SELECT id, file_path, waveform_peaks_path, rekordbox_db_source OR mixxx_db_source FROM tracks WHERE file_path = ?1 OR file_path LIKE ?2 ESCAPE '\\' OR file_path LIKE ?3 ESCAPE '\\'",
-            )?;
-            let rows = stmt
-                .query_map(params![root, slash_like, backslash_like], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, bool>(3)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            for (id, path, waveform_peaks_path, in_library) in rows {
-                if scanned_paths.contains(path.as_str()) {
-                    continue;
-                }
-                // The file is gone; a copy of it, if one is still there,
-                // takes its place and the track stays.
-                if track_copies::promote_copy(&tx, &id, &configured_roots)?.is_some() {
-                    continue;
-                }
-                // A track rekordbox or Mixxx holds stays, as an import keeps
-                // one whose file it can't find: its next import updates it
-                // when the library points at the file again.
-                if in_library {
-                    continue;
-                }
-                tx.execute("DELETE FROM tracks WHERE id = ?1", params![id])?;
-                removed_tracks.push((id, waveform_peaks_path));
-            }
-        }
+        let mut removed_tracks = remove_gone_tracks(&tx, &existing_roots, &scanned_paths)?;
         removed_tracks.extend(
             merged_duplicates
                 .into_iter()
@@ -1092,6 +1107,37 @@ impl BackendService {
         })
     }
 
+    /// The folders a scan walks: the requested ones, else the library's
+    /// switched-on folders (a missing one is reported by the scan). With
+    /// only an imported library switched on there's no folder to check: the
+    /// scan is a no-op and the analysis that follows takes the library's
+    /// tracks.
+    fn roots_to_scan(&self, requested: Vec<String>) -> BackendResult<Vec<String>> {
+        let requested = sanitize_source_roots(requested);
+        if !requested.is_empty() {
+            return Ok(requested);
+        }
+        let sources = LibrarySources::load(&*self.db.connect()?)?;
+        let library_on = sources.rekordbox_db || sources.mixxx_db;
+        if sources.roots.is_empty() && !library_on {
+            return Err(BackendError::Validation(
+                tr::library_error_no_source_folder(),
+            ));
+        }
+        let roots = sources
+            .roots
+            .iter()
+            .filter(|root| sources.is_enabled(root))
+            .cloned()
+            .collect::<Vec<_>>();
+        if roots.is_empty() && !library_on {
+            return Err(BackendError::Validation(
+                tr::library_error_no_source_enabled(),
+            ));
+        }
+        Ok(roots)
+    }
+
     /// A folder scan's status line: the library's folder count and the
     /// tracks the scan found new.
     fn folders_indexed_status(&self, indexed: usize) -> BackendResult<String> {
@@ -1113,13 +1159,8 @@ impl BackendService {
         source_roots: &[String],
         libraries: ExternalLibraries,
     ) -> BackendResult<Arc<BuiltLibrary>> {
-        let mut source_roots = source_roots
-            .iter()
-            .map(|root| root.trim().to_string())
-            .filter(|root| !root.is_empty())
-            .collect::<Vec<_>>();
+        let mut source_roots = sanitize_source_roots(source_roots.to_vec());
         source_roots.sort();
-        source_roots.dedup();
         if source_roots.is_empty() && !libraries.any() {
             return Ok(Arc::default());
         }
@@ -1582,19 +1623,9 @@ impl BackendService {
             duration_totals_where(items.iter().copied(), library_length_known);
 
         let total = items.len();
-        let start_idx = if let Some(offset) = req.offset {
-            offset.min(total)
-        } else if let Some(cursor) = cursor.as_ref() {
-            items
-                .iter()
-                .position(|track| {
-                    browse_path_key(&track.file_path) == browse_path_key(&cursor.file_path)
-                        && track.id == cursor.id
-                })
-                .map(|idx| idx + 1)
-                .unwrap_or(0)
-        } else {
-            0
+        let start_idx = match req.offset {
+            Some(offset) => offset.min(total),
+            None => cursor_start_index(&items, cursor.as_ref()),
         };
         let mut page_items = items
             .into_iter()
@@ -1639,137 +1670,6 @@ impl BackendService {
         Ok(built.copies.len())
     }
 
-    pub(crate) fn materialize_source_track(
-        &self,
-        req: MaterializeSourceTrackRequest,
-    ) -> BackendResult<MaterializeSourceTrackData> {
-        let file_path = req.file_path.trim();
-        if file_path.is_empty() {
-            return Err(BackendError::Internal(
-                "filePath must not be empty".to_string(),
-            ));
-        }
-        let path = std::path::Path::new(file_path);
-        if !path.is_file() {
-            return Err(BackendError::NotFound(
-                tr::library_error_source_file_missing(file_path),
-            ));
-        }
-
-        let metadata = std::fs::metadata(path)?;
-        let file_modified_at = crate::scanner::file_time_secs(metadata.modified());
-        let file_created_at = crate::scanner::file_time_secs(metadata.created());
-        let title = req.title.trim();
-        let artist = req.artist.trim();
-        let album = req.album.and_then(|value| {
-            let trimmed = value.trim().to_string();
-            (!trimmed.is_empty()).then_some(trimmed)
-        });
-        let format_ext = req
-            .format_ext
-            .and_then(|value| {
-                let trimmed = value.trim().to_string();
-                (!trimmed.is_empty()).then_some(trimmed)
-            })
-            .or_else(|| crate::audio_format::format_ext_from_path(file_path));
-        let key = req.key.and_then(|value| {
-            let trimmed = value.trim().to_string();
-            (!trimmed.is_empty()).then_some(trimmed)
-        });
-        let fingerprint = build_track_match_fingerprint(title, artist, album.as_deref());
-        let file_size_bytes = req
-            .file_size_bytes
-            .or_else(|| i64::try_from(metadata.len()).ok());
-        let now = now();
-
-        let conn = self.db.connect()?;
-        let mut stmt = conn.prepare("SELECT id FROM tracks WHERE file_path = ?1 LIMIT 1")?;
-        let existing_id = stmt
-            .query_row(params![file_path], |row| row.get::<_, String>(0))
-            .optional()?;
-        // A copy of a track's file is that track, never a second one.
-        if existing_id.is_none()
-            && let Some(track_id) = track_copies::copy_track_id(&conn, file_path)?
-        {
-            return Ok(MaterializeSourceTrackData { track_id });
-        }
-
-        let track_id = if let Some(id) = existing_id {
-            conn.execute(
-                r#"
-                UPDATE tracks
-                SET title = ?1,
-                    artist = ?2,
-                    album = ?3,
-                    track_number = ?4,
-                    tonality = COALESCE(?5, tonality),
-                    file_size_bytes = ?6,
-                    file_modified_at = ?7,
-                    format_ext = ?8,
-                    sample_rate_hz = ?9,
-                    bit_depth = ?10,
-                    bitrate_kbps = ?11,
-                    match_fingerprint = ?12,
-                    updated_at = ?13,
-                    file_created_at = ?15
-                WHERE id = ?14
-                "#,
-                params![
-                    title,
-                    artist,
-                    album,
-                    req.track_number,
-                    key,
-                    file_size_bytes,
-                    file_modified_at,
-                    format_ext,
-                    req.sample_rate_hz,
-                    req.bit_depth,
-                    req.bitrate_kbps,
-                    fingerprint,
-                    now,
-                    id,
-                    file_created_at
-                ],
-            )?;
-            id
-        } else {
-            let id = Uuid::now_v7().to_string();
-            conn.execute(
-                r#"
-                INSERT INTO tracks (
-                  id, title, artist, album, track_number, bpm, tonality, file_path,
-                  file_size_bytes, file_modified_at, format_ext, sample_rate_hz, bit_depth, bitrate_kbps,
-                  disc_number, subtitle, comment, isrc, release_year, release_date, recorded_date,
-                  duration_ms, artwork_path, waveform_peaks_path, match_fingerprint,
-                  created_at, updated_at, file_created_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?14, ?15, ?15, ?16)
-                "#,
-                params![
-                    id,
-                    title,
-                    artist,
-                    album,
-                    req.track_number,
-                    key,
-                    file_path,
-                    file_size_bytes,
-                    file_modified_at,
-                    format_ext,
-                    req.sample_rate_hz,
-                    req.bit_depth,
-                    req.bitrate_kbps,
-                    fingerprint,
-                    now,
-                    file_created_at
-                ],
-            )?;
-            id
-        };
-
-        Ok(MaterializeSourceTrackData { track_id })
-    }
-
     pub fn resolve_track_identity(
         &self,
         req: ResolveTrackIdentityRequest,
@@ -1802,26 +1702,14 @@ impl BackendService {
             });
         }
 
+        let conn = self.db.connect()?;
         if !file_path.is_empty()
             && !path_has_usb_marker
-            && let Ok(data) = self.materialize_source_track(MaterializeSourceTrackRequest {
-                file_path: file_path.to_string(),
-                title: req.title.clone(),
-                artist: req.artist.clone(),
-                album: req.album.clone(),
-                track_number: req.track_number,
-                key: req.key.clone(),
-                file_size_bytes: req.file_size_bytes,
-                format_ext: req.format_ext.clone(),
-                sample_rate_hz: req.sample_rate_hz,
-                bit_depth: req.bit_depth,
-                bitrate_kbps: req.bitrate_kbps,
-            })
+            && let Ok(track_id) = index_listed_file_at(&conn, file_path)
         {
-            let track =
-                track_rows(&*self.db.connect()?, std::slice::from_ref(&data.track_id))?.pop();
+            let track = track_rows(&conn, std::slice::from_ref(&track_id))?.pop();
             return Ok(ResolveTrackIdentityData {
-                track_id: Some(data.track_id),
+                track_id: Some(track_id),
                 resolved_by: ResolvedBy::Materialized,
                 materialized: true,
                 track,
@@ -1837,8 +1725,9 @@ impl BackendService {
     }
 
     /// The selected ids as `tracks` rows. A browse-only row (a file the
-    /// scan lists but hasn't indexed, `id == file_path`) is indexed first,
-    /// as adding it to a playlist does, and listed in `replaced`. An id that
+    /// scan lists but hasn't indexed, `id == file_path`) is indexed first
+    /// ([`index_listed_file_at`]), as adding it to a playlist does, and
+    /// listed in `replaced`. An id that
     /// is neither is left out. Used by Convert… and Reanalyze.
     pub(crate) fn index_listed_track_ids(
         &self,
@@ -1856,32 +1745,53 @@ impl BackendService {
                 out.push(id.to_string());
                 continue;
             }
-            let path = stored_file_path(id);
-            if !path.is_file() {
+            if !stored_file_path(id).is_file() {
                 continue;
             }
-            let scanned = crate::scanner::scan_audio_file(path)?;
-            let materialized = self.materialize_source_track(MaterializeSourceTrackRequest {
-                file_path: id.to_string(),
-                title: scanned.title,
-                artist: scanned.artist,
-                album: scanned.album,
-                track_number: scanned.track_number,
-                key: scanned.tonality,
-                file_size_bytes: scanned.file_size_bytes,
-                format_ext: scanned.format_ext,
-                sample_rate_hz: scanned.sample_rate_hz,
-                bit_depth: scanned.bit_depth,
-                bitrate_kbps: scanned.bitrate_kbps,
-            })?;
+            let track_id = index_listed_file_at(conn, id)?;
             replaced.push(crate::models::ReplacedTrackRow {
                 previous_id: id.to_string(),
-                track_id: materialized.track_id.clone(),
+                track_id: track_id.clone(),
             });
-            out.push(materialized.track_id);
+            out.push(track_id);
         }
         Ok(out)
     }
+}
+
+/// The library track of the audio file at `path`, read from the file and
+/// stored as a folder scan stores it: the track already at that path (its
+/// row read again from the file), the track whose recorded copy it is, else
+/// a new track. For a file the library lists but holds no track for yet
+/// (`id == file_path`), when it's added to a playlist, analyzed or
+/// converted.
+pub(crate) fn index_listed_file_at(
+    conn: &rusqlite::Connection,
+    path: &str,
+) -> BackendResult<String> {
+    let path = stored_file_path(path);
+    if !path.is_file() {
+        return Err(BackendError::NotFound(
+            tr::library_error_source_file_missing(path.to_string_lossy()),
+        ));
+    }
+    let item = crate::scanner::scan_audio_file(path)?;
+    let now = now();
+    let existing_id = conn
+        .query_row(
+            "SELECT id FROM tracks WHERE file_path = ?1 LIMIT 1",
+            params![item.path],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    if let Some(id) = existing_id {
+        update_scanned_track(conn, &id, &item, &now)?;
+        return Ok(id);
+    }
+    if let Some(track_id) = track_copies::copy_track_id(conn, &item.path)? {
+        return Ok(track_id);
+    }
+    insert_scanned_track(conn, &item, &now)
 }
 
 /// The library rows of `ids` (unknown ids are left out), sorted by id, whole
@@ -2074,9 +1984,9 @@ pub(crate) fn row_to_track(
     Ok(track)
 }
 
-/// The row's waveform for the track tables, read from its analysis file:
-/// Every track's small waveform, read from its bundle the same way whoever
-/// drew it (rekordbox or this app): see `load_waveform_preview_from_analysis_path`.
+/// The row's small waveform for the track tables, read from its analysis
+/// bundle the same way whoever drew it (rekordbox or this app): see
+/// `load_waveform_preview_from_analysis_path`.
 pub(crate) fn load_waveform_previews(track: &mut Track) {
     let Some(path) = track.waveform_peaks_path.as_deref().map(Path::new) else {
         return;
@@ -2087,11 +1997,14 @@ pub(crate) fn load_waveform_previews(track: &mut Track) {
 /// Resolve a decoded page cursor to the index the next page starts at, over an
 /// already-sorted+filtered `items` slice. `id` is unique, so it alone
 /// identifies the boundary row regardless of the active sort.
-pub(super) fn cursor_start_index(items: &[Track], cursor: Option<&TrackPageCursor>) -> usize {
+pub(super) fn cursor_start_index(
+    items: &[impl std::borrow::Borrow<Track>],
+    cursor: Option<&TrackPageCursor>,
+) -> usize {
     match cursor {
         Some(cursor) => items
             .iter()
-            .position(|track| track.id == cursor.id)
+            .position(|track| track.borrow().id == cursor.id)
             .map(|idx| idx + 1)
             .unwrap_or(0),
         None => 0,
@@ -2238,9 +2151,6 @@ impl BackendService {
             ))
         })?;
         let pending = rows.collect::<Result<Vec<_>, _>>()?;
-        if pending.is_empty() {
-            return Ok(());
-        }
         for (id, title, artist, album) in pending {
             let fp = build_track_match_fingerprint(&title, &artist, album.as_deref());
             conn.execute(

@@ -649,7 +649,7 @@ fn playlist_create_rename_delete_roundtrip() {
 fn add_track_candidates_to_playlist_materializes_local_source_rows() {
     let (_dir, service) = test_service();
     let source_dir = tempfile::tempdir().expect("source dir");
-    let file_path = source_dir.path().join("track.mp3");
+    let file_path = source_dir.path().join("Artist - Track.mp3");
     std::fs::write(&file_path, b"audio").expect("write source file");
     let playlist = service
         .create_playlist(CreatePlaylistRequest {
@@ -663,8 +663,9 @@ fn add_track_candidates_to_playlist_materializes_local_source_rows() {
             playlist_id: playlist.playlist_id.clone(),
             tracks: vec![AddTrackCandidate {
                 track_id: Some(file_path.to_string_lossy().to_string()),
-                title: "Track".to_string(),
-                artist: "Artist".to_string(),
+                // The row as the window had it: the track is read from the file.
+                title: "Shown Title".to_string(),
+                artist: "Shown Artist".to_string(),
                 file_path: Some(file_path.to_string_lossy().to_string()),
                 ..Default::default()
             }],
@@ -691,7 +692,11 @@ fn add_track_candidates_to_playlist_materializes_local_source_rows() {
         })
         .expect("get playlist tracks");
     assert_eq!(tracks.items.len(), 1);
-    assert_eq!(tracks.items[0].title, "Track");
+    // No tags: named from the file name, as a folder scan names it.
+    assert_eq!(
+        (tracks.items[0].artist.as_str(), tracks.items[0].title.as_str()),
+        ("Artist", "Track")
+    );
 }
 
 #[test]
@@ -2411,27 +2416,19 @@ fn resolve_track_identity_does_not_materialize_a_missing_file() {
 fn resolve_track_identity_materializes_safe_local_source_path() {
     let (_dir, service) = test_service();
     let dir = tempfile::tempdir().expect("tempdir");
-    let file_path = dir.path().join("song.mp3");
+    let file_path = dir.path().join("Artist - Song.mp3");
     std::fs::write(&file_path, b"data").expect("write file");
 
     let result = service
         .resolve_track_identity(ResolveTrackIdentityRequest {
             track_id: Some(file_path.to_string_lossy().to_string()),
-            title: "Song".to_string(),
-            artist: "Artist".to_string(),
-            album: None,
-            bpm: None,
+            // The row as the window had it: the track is read from the file.
+            title: "Shown Title".to_string(),
+            artist: "Shown Artist".to_string(),
             file_path: Some(file_path.to_string_lossy().to_string()),
-            file_size_bytes: None,
-            track_number: None,
-            key: Some("8A".to_string()),
-            format_ext: Some("mp3".to_string()),
-            sample_rate_hz: None,
-            bit_depth: None,
-            bitrate_kbps: None,
             usb_root: Some("/usb".to_string()),
             usb_root_valid: true,
-            usb_analysis_path: None,
+            ..Default::default()
         })
         .expect("resolve identity");
 
@@ -2444,7 +2441,8 @@ fn resolve_track_identity_materializes_safe_local_source_path() {
     // The new library row, shown in place of the file's row.
     let track = result.track.expect("materialized row");
     assert_eq!(Some(track.id), result.track_id);
-    assert_eq!(track.title, "Song");
+    // No tags: named from the file name, as a folder scan names it.
+    assert_eq!((track.artist.as_str(), track.title.as_str()), ("Artist", "Song"));
 }
 
 #[test]
@@ -2472,12 +2470,6 @@ fn resolve_track_identity_skips_usb_materialization_and_resolves_local_match() {
             bpm: None,
             file_path: Some("/usb/Contents/song.mp3".to_string()),
             file_size_bytes: Some(1234),
-            track_number: None,
-            key: None,
-            format_ext: Some("mp3".to_string()),
-            sample_rate_hz: None,
-            bit_depth: None,
-            bitrate_kbps: None,
             usb_root: Some("/usb".to_string()),
             usb_root_valid: true,
             usb_analysis_path: Some("/usb/PIONEER/USBANLZ/ANLZ0000.DAT".to_string()),

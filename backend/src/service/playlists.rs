@@ -917,7 +917,7 @@ impl BackendService {
     /// The ticked library rows (or every row, with `all_matching`) under the
     /// current filter, as local track ids. Every visible row is either a real
     /// `tracks` row or a browse-only file that isn't indexed yet (`id ==
-    /// file_path`); the latter are materialized so a playlist references a
+    /// file_path`); the latter are indexed so a playlist references a
     /// stable local id, matching what the single-row "+" does. Enumerating
     /// against the filter means a selection spanning pages the user scrolled
     /// past is never lost.
@@ -942,20 +942,7 @@ impl BackendService {
                 track_ids.push(track.id.clone());
                 continue;
             }
-            let materialized = self.materialize_source_track(MaterializeSourceTrackRequest {
-                file_path: track.file_path.clone(),
-                title: track.title.clone(),
-                artist: track.artist.clone(),
-                album: track.album.clone(),
-                track_number: track.track_number,
-                key: track.key.clone(),
-                file_size_bytes: track.file_size_bytes,
-                format_ext: track.format_ext.clone(),
-                sample_rate_hz: track.sample_rate_hz,
-                bit_depth: track.bit_depth,
-                bitrate_kbps: track.bitrate_kbps,
-            })?;
-            track_ids.push(materialized.track_id);
+            track_ids.push(super::library::index_listed_file_at(conn, &track.file_path)?);
         }
         Ok(track_ids)
     }
@@ -1268,12 +1255,6 @@ impl BackendService {
             bpm: candidate.bpm,
             file_path: candidate.file_path.clone(),
             file_size_bytes: candidate.file_size_bytes,
-            track_number: candidate.track_number,
-            key: candidate.key.clone(),
-            format_ext: candidate.format_ext.clone(),
-            sample_rate_hz: candidate.sample_rate_hz,
-            bit_depth: candidate.bit_depth,
-            bitrate_kbps: candidate.bitrate_kbps,
             usb_root: candidate
                 .usb_root
                 .clone()
