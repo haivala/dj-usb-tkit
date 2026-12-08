@@ -386,10 +386,7 @@ impl BackendService {
                 }
             }
 
-            conn.execute(
-                "DELETE FROM app_settings WHERE key = ?1",
-                params!["ui_usb_recent_roots_v1"],
-            )?;
+            delete_app_setting(&conn, "ui_usb_recent_roots_v1")?;
         }
 
         for root in roots {

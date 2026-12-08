@@ -433,7 +433,7 @@ impl BackendService {
                 .collect::<Result<Vec<_>, _>>()?
         };
         for key in keys.iter().filter(|key| !kept.contains(*key)) {
-            conn.execute("DELETE FROM app_settings WHERE key = ?1", [key])?;
+            crate::service::delete_app_setting(&conn, key)?;
         }
         Ok(())
     }

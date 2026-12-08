@@ -611,10 +611,7 @@ fn split_analysis_engine_setting(
             params![key, SETTING_UI_ANALYSIS_ENGINE],
         )?;
     }
-    tx.execute(
-        "DELETE FROM app_settings WHERE key = ?1",
-        params![SETTING_UI_ANALYSIS_ENGINE],
-    )?;
+    crate::service::delete_app_setting(&tx, SETTING_UI_ANALYSIS_ENGINE)?;
     tx.execute(
         "UPDATE tracks SET tonality_source = bpm_analyzer
          WHERE TRIM(COALESCE(tonality_source, '')) = ''

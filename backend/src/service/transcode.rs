@@ -51,6 +51,8 @@ struct Job {
     track: Track,
     format: TranscodeFormat,
     source: PathBuf,
+    /// The source's file name, for messages and progress.
+    name: String,
     output: PathBuf,
     tags: TranscodeTags,
     source_size: Option<i64>,
@@ -161,15 +163,10 @@ impl BackendService {
     /// the app data.
     fn transcode_dir(&self, conn: &rusqlite::Connection) -> BackendResult<(PathBuf, bool)> {
         let chosen: Option<String> = crate::service::app_setting(conn, SETTING_TRANSCODE_DIR)?;
-        Ok(
-            match chosen
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-            {
-                Some(path) => (PathBuf::from(path), false),
-                None => (self.db.data_dir().join(DEFAULT_DIR_NAME), true),
-            },
-        )
+        Ok(match super::trimmed_string(chosen.as_deref()) {
+            Some(path) => (PathBuf::from(path), false),
+            None => (self.db.data_dir().join(DEFAULT_DIR_NAME), true),
+        })
     }
 
     /// The formats Convert… offers: MP3 first and picked, as most players
@@ -227,12 +224,7 @@ impl BackendService {
                 }
                 crate::service::save_app_setting(&conn, SETTING_TRANSCODE_DIR, path)?;
             }
-            None => {
-                conn.execute(
-                    "DELETE FROM app_settings WHERE key = ?1",
-                    params![SETTING_TRANSCODE_DIR],
-                )?;
-            }
+            None => crate::service::delete_app_setting(&conn, SETTING_TRANSCODE_DIR)?,
         }
         drop(conn);
         self.transcode_folder()
@@ -263,22 +255,16 @@ impl BackendService {
         let mut data = TranscodeTracksData::default();
         let track_ids = self.index_listed_track_ids(&conn, &req.track_ids, &mut data.replaced)?;
         let tracks = track_rows(&conn, &track_ids)?;
-        let (out_dir, _) = self.transcode_dir(&conn)?;
-        let roots = LibrarySources::load(&conn)?.roots;
-
-        let mut reserved = HashSet::<PathBuf>::new();
+        let mut planner = JobPlanner::load(self, &conn)?;
         let mut jobs = Vec::<Job>::new();
         for track in tracks {
-            let source = stored_file_path(&track.file_path).to_path_buf();
-            let name = source
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| track.file_path.clone());
+            let source = stored_file_path(&track.file_path);
+            let name = source_name(&track, source);
             let skip = if !source.is_file() {
                 Some(tr::transcode_skipped_not_found(&name))
-            } else if source_is_format(&source, format) {
+            } else if source_is_format(source, format) {
                 Some(tr::transcode_skipped_already_format(&name))
-            } else if !is_transcode_source(&source) {
+            } else if !is_transcode_source(source) {
                 Some(tr::transcode_skipped_not_lossless(&name))
             } else if track
                 .transcodes
@@ -294,32 +280,14 @@ impl BackendService {
                 note(&mut data, Level::Info, &reason);
                 continue;
             }
-            jobs.push(plan_job(
-                &conn,
-                &out_dir,
-                &roots,
-                track,
-                source,
-                format,
-                &mut reserved,
-            )?);
+            jobs.push(planner.plan(&conn, track, format)?);
         }
         drop(conn);
 
         let total = jobs.len();
-        if total == 0 {
-            data.tracks = track_rows(&*self.db.connect()?, &track_ids)?;
-            data.summary = convert_summary(&data);
-            return Ok(data);
-        }
         let cancel = Arc::clone(&self.transcode_cancelled);
         let mut current = 0usize;
         self.run_transcode_jobs(jobs, &cancel, |job, result| {
-            let name = job
-                .source
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
             let failed = match result {
                 Ok(()) => {
                     data.transcoded += 1;
@@ -334,7 +302,7 @@ impl BackendService {
                     note(
                         &mut data,
                         Level::Warn,
-                        &tr::transcode_failed(&name, &message),
+                        &tr::transcode_failed(&job.name, &message),
                     );
                     true
                 }
@@ -423,9 +391,7 @@ impl BackendService {
             .into_iter()
             .map(|track| (track.id.clone(), track))
             .collect();
-        let (out_dir, _) = self.transcode_dir(&conn)?;
-        let roots = LibrarySources::load(&conn)?.roots;
-        let mut reserved = HashSet::<PathBuf>::new();
+        let mut planner = JobPlanner::load(self, &conn)?;
         let mut jobs = Vec::new();
         let mut failures = Vec::new();
         for (id, format) in wanted {
@@ -433,16 +399,7 @@ impl BackendService {
                 failures.push((id.clone(), "track not found".to_string()));
                 continue;
             };
-            let source = stored_file_path(&track.file_path).to_path_buf();
-            jobs.push(plan_job(
-                &conn,
-                &out_dir,
-                &roots,
-                track,
-                source,
-                *format,
-                &mut reserved,
-            )?);
+            jobs.push(planner.plan(&conn, track, *format)?);
         }
         drop(conn);
         let total = jobs.len();
@@ -453,12 +410,7 @@ impl BackendService {
             if let Err(err) = result {
                 failures.push((job.track.id.clone(), err.to_string()));
             }
-            let name = job
-                .source
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            on_progress(done, total, &name);
+            on_progress(done, total, &job.name);
         })?;
         Ok(failures)
     }
@@ -561,40 +513,65 @@ fn remove_transcode_files(conn: &rusqlite::Connection, path: &Path) {
     }
 }
 
-/// A transcode of `track` into `format`, at its own free output path.
-fn plan_job(
-    conn: &rusqlite::Connection,
-    out_dir: &Path,
-    roots: &[String],
-    track: Track,
-    source: PathBuf,
-    format: TranscodeFormat,
-    reserved: &mut HashSet<PathBuf>,
-) -> BackendResult<Job> {
-    let existing = existing_transcode_path(conn, &track.id, format)?;
-    let output = output_path(
-        out_dir,
-        roots,
-        &track,
-        &source,
-        format,
-        existing.as_deref(),
-        reserved,
-    );
-    reserved.insert(output.clone());
-    let (source_size, source_modified_at) = file_facts(&source);
-    let tags = tags_for(&track, &source);
-    let bundle_dir = data_dir_of(conn).map(|dir| transcode_bundle_dir(&dir, &output));
-    Ok(Job {
-        track,
-        format,
-        source,
-        output,
-        tags,
-        source_size,
-        source_modified_at,
-        bundle_dir,
-    })
+/// Plans one batch of transcodes: where they go, the source folders whose
+/// layout they mirror, and the output paths this batch has taken.
+struct JobPlanner {
+    out_dir: PathBuf,
+    roots: Vec<String>,
+    reserved: HashSet<PathBuf>,
+}
+
+impl JobPlanner {
+    fn load(service: &BackendService, conn: &rusqlite::Connection) -> BackendResult<Self> {
+        Ok(Self {
+            out_dir: service.transcode_dir(conn)?.0,
+            roots: LibrarySources::load(conn)?.roots,
+            reserved: HashSet::new(),
+        })
+    }
+
+    /// A transcode of `track` into `format`, at its own free output path.
+    fn plan(
+        &mut self,
+        conn: &rusqlite::Connection,
+        track: Track,
+        format: TranscodeFormat,
+    ) -> BackendResult<Job> {
+        let source = stored_file_path(&track.file_path).to_path_buf();
+        let existing = existing_transcode_path(conn, &track.id, format)?;
+        let output = output_path(
+            &self.out_dir,
+            &self.roots,
+            &track,
+            &source,
+            format,
+            existing.as_deref(),
+            &self.reserved,
+        );
+        self.reserved.insert(output.clone());
+        let (source_size, source_modified_at) = file_facts(&source);
+        let tags = tags_for(&track, &source);
+        let bundle_dir = data_dir_of(conn).map(|dir| transcode_bundle_dir(&dir, &output));
+        Ok(Job {
+            name: source_name(&track, &source),
+            track,
+            format,
+            source,
+            output,
+            tags,
+            source_size,
+            source_modified_at,
+            bundle_dir,
+        })
+    }
+}
+
+/// The source's file name, for messages; the stored path if it has none.
+fn source_name(track: &Track, source: &Path) -> String {
+    source
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| track.file_path.clone())
 }
 
 fn remove_file_if_present(path: &Path) {
@@ -708,10 +685,7 @@ fn record_transcode(
 ) -> BackendResult<()> {
     let format = job.format;
     let previous = existing_transcode_path(conn, &job.track.id, format)?;
-    let size = std::fs::metadata(&job.output)
-        .ok()
-        .and_then(|meta| i64::try_from(meta.len()).ok())
-        .unwrap_or(0);
+    let size = file_facts(&job.output).0.unwrap_or(0);
     conn.execute(
         "INSERT INTO track_transcodes (track_id, format, file_path, file_size_bytes,
            sample_rate_hz, bit_depth, bitrate_kbps, duration_ms, offset_ms,

@@ -36,10 +36,9 @@ impl BackendService {
             })?;
         }
         let conn = self.db.connect()?;
-        conn.execute(
-            "DELETE FROM app_settings WHERE key IN (?1, ?2)",
-            params![SETTING_UI_BPM_ENGINE, SETTING_UI_KEY_ENGINE],
-        )?;
+        for key in [SETTING_UI_BPM_ENGINE, SETTING_UI_KEY_ENGINE] {
+            delete_app_setting(&conn, key)?;
+        }
         Ok(())
     }
 
@@ -68,7 +67,7 @@ impl BackendService {
             }
             crate::service::save_app_setting(&conn, key, value)?;
         } else {
-            conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
+            delete_app_setting(&conn, key)?;
         }
         Ok(SetFrontendSettingData { saved: true })
     }
@@ -246,6 +245,11 @@ pub(crate) fn save_app_setting(
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         params![key, value, now()],
     )?;
+    Ok(())
+}
+
+pub(crate) fn delete_app_setting(conn: &rusqlite::Connection, key: &str) -> BackendResult<()> {
+    conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
     Ok(())
 }
 
