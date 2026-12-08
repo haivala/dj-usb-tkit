@@ -8,6 +8,11 @@ use crate::error::{BackendError, BackendResult};
 
 const CURRENT_SCHEMA_VERSION: i64 = 7;
 
+/// Set on every connection, pooled or dedicated.
+const CONNECTION_PRAGMAS: &str = "PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;";
+
 #[derive(Debug, Clone)]
 pub struct Db {
     db_path: PathBuf,
@@ -33,13 +38,7 @@ impl Db {
         let conn = self.pool.get().map_err(|err| {
             BackendError::Internal(format!("failed to get sqlite connection: {err}"))
         })?;
-        conn.execute_batch(
-            r#"
-            PRAGMA foreign_keys = ON;
-            PRAGMA journal_mode = WAL;
-            PRAGMA busy_timeout = 5000;
-            "#,
-        )?;
+        conn.execute_batch(CONNECTION_PRAGMAS)?;
         Ok(conn)
     }
 
@@ -47,13 +46,7 @@ impl Db {
     /// wait on the rest of the app (or make it wait).
     pub fn open_dedicated(&self) -> BackendResult<Connection> {
         let conn = Connection::open(&self.db_path)?;
-        conn.execute_batch(
-            r#"
-            PRAGMA foreign_keys = ON;
-            PRAGMA journal_mode = WAL;
-            PRAGMA busy_timeout = 5000;
-            "#,
-        )?;
+        conn.execute_batch(CONNECTION_PRAGMAS)?;
         Ok(conn)
     }
 
@@ -70,9 +63,6 @@ impl Db {
         ))?;
         conn.execute_batch(
             r#"
-            PRAGMA journal_mode = WAL;
-            PRAGMA foreign_keys = ON;
-
             CREATE TABLE IF NOT EXISTS tracks (
               id TEXT PRIMARY KEY,
               title TEXT NOT NULL,
@@ -254,48 +244,9 @@ impl Db {
         )?;
 
         rename_legacy_rekordbox_names(&conn)?;
-        ensure_tracks_column(&conn, "track_number", "INTEGER")?;
-        ensure_tracks_column(&conn, "waveform_peaks_path", "TEXT")?;
-        ensure_tracks_column(&conn, "match_fingerprint", "TEXT")?;
-        ensure_tracks_column(&conn, "format_ext", "TEXT")?;
-        ensure_tracks_column(&conn, "sample_rate_hz", "INTEGER")?;
-        ensure_tracks_column(&conn, "bit_depth", "INTEGER")?;
-        ensure_tracks_column(&conn, "bitrate_kbps", "INTEGER")?;
-        ensure_tracks_column(&conn, "duration_ms", "INTEGER")?;
-        ensure_tracks_column(&conn, "title_for_search", "TEXT")?;
-        ensure_tracks_column(&conn, "kuvo_delivery_comment", "TEXT")?;
-        ensure_tracks_column(&conn, "dj_play_count", "INTEGER")?;
-        ensure_tracks_column(&conn, "rating", "INTEGER")?;
-        ensure_tracks_column(&conn, "color_id", "INTEGER")?;
-        ensure_tracks_column(&conn, "artist_id_lyricist", "INTEGER")?;
-        ensure_tracks_column(&conn, "artist_id_original_artist", "INTEGER")?;
-        ensure_tracks_column(&conn, "artist_id_remixer", "INTEGER")?;
-        ensure_tracks_column(&conn, "artist_id_composer", "INTEGER")?;
-        ensure_tracks_column(&conn, "genre_id", "INTEGER")?;
-        ensure_tracks_column(&conn, "label_id", "INTEGER")?;
-        ensure_tracks_column(&conn, "bpm_analyzer", "TEXT")?;
-        ensure_tracks_column(&conn, "first_beat_ms", "INTEGER")?;
-        ensure_tracks_column(&conn, "first_beat_ms_source", "TEXT")?;
-        ensure_tracks_column(&conn, "genre", "TEXT")?;
-        ensure_tracks_column(&conn, "rekordbox_db_source", "INTEGER NOT NULL DEFAULT 0")?;
-        ensure_tracks_column(&conn, "mixxx_db_source", "INTEGER NOT NULL DEFAULT 0")?;
-        ensure_tracks_column(&conn, "wav_extensible_kind", "TEXT")?;
-        ensure_tracks_column(&conn, "tonality_source", "TEXT")?;
-        ensure_tracks_column(&conn, "genre_source", "TEXT")?;
-        ensure_tracks_column(&conn, "release_date_source", "TEXT")?;
-        ensure_tracks_column(&conn, "file_created_at", "INTEGER")?;
-        ensure_tracks_column(&conn, "cue_source", "TEXT")?;
-        ensure_tracks_column(&conn, "loudness_lufs", "REAL")?;
-        ensure_tracks_column(&conn, "peak_dbfs", "REAL")?;
-        ensure_playlists_column(&conn, "last_exported_at", "TEXT")?;
-        ensure_playlists_column(&conn, "last_exported_usb_root", "TEXT")?;
-        ensure_playlists_column(&conn, "last_exported_track_count", "INTEGER")?;
-        ensure_playlists_column(&conn, "last_exported_usb_name", "TEXT")?;
-        ensure_playlists_column(&conn, "import_source", "TEXT")?;
-        ensure_playlists_column(&conn, "sort_order", "INTEGER")?;
-        ensure_playlists_column(&conn, "folder_id", "TEXT")?;
-        ensure_track_cues_column(&conn, "is_playback_start", "INTEGER NOT NULL DEFAULT 0")?;
-        ensure_track_cues_column(&conn, "is_memory", "INTEGER NOT NULL DEFAULT 0")?;
+        for (table, column, definition) in ADDED_COLUMNS {
+            ensure_column(&conn, table, column, definition)?;
+        }
         conn.execute_batch(
             r#"
             CREATE INDEX IF NOT EXISTS idx_tracks_match_fingerprint
@@ -363,127 +314,69 @@ impl Db {
     }
 }
 
-/// Allowed column names for dynamic ALTER TABLE. Prevents SQL injection if
-/// callers ever pass user-controlled strings (currently all literal).
-const ALLOWED_TRACK_COLUMNS: &[&str] = &[
-    "track_number",
-    "match_fingerprint",
-    "waveform_peaks_path",
-    "format_ext",
-    "sample_rate_hz",
-    "bit_depth",
-    "bitrate_kbps",
-    "duration_ms",
-    "title_for_search",
-    "kuvo_delivery_comment",
-    "dj_play_count",
-    "rating",
-    "color_id",
-    "artist_id_lyricist",
-    "artist_id_original_artist",
-    "artist_id_remixer",
-    "artist_id_composer",
-    "genre_id",
-    "label_id",
-    "bpm_analyzer",
-    "first_beat_ms",
-    "first_beat_ms_source",
-    "genre",
-    "rekordbox_db_source",
-    "mixxx_db_source",
-    "wav_extensible_kind",
-    "tonality_source",
-    "genre_source",
-    "release_date_source",
-    "file_created_at",
-    "cue_source",
-    "loudness_lufs",
-    "peak_dbfs",
-];
-const ALLOWED_PLAYLIST_COLUMNS: &[&str] = &[
-    "last_exported_at",
-    "last_exported_usb_root",
-    "last_exported_track_count",
-    "last_exported_usb_name",
-    "import_source",
-    "sort_order",
-    "folder_id",
-];
-
-const ALLOWED_TRACK_CUES_COLUMNS: &[&str] = &["is_playback_start", "is_memory"];
-
-const ALLOWED_USB_DRIVE_NAMES_COLUMNS: &[&str] = &["last_export_at", "total_bytes"];
-
-fn ensure_tracks_column(
-    conn: &Connection,
-    column_name: &str,
-    definition: &str,
-) -> BackendResult<()> {
-    ensure_column(
-        conn,
+/// Columns added after their table's first release, for databases from
+/// before them: `(table, column, definition)`, added in this order.
+const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("tracks", "track_number", "INTEGER"),
+    ("tracks", "waveform_peaks_path", "TEXT"),
+    ("tracks", "match_fingerprint", "TEXT"),
+    ("tracks", "format_ext", "TEXT"),
+    ("tracks", "sample_rate_hz", "INTEGER"),
+    ("tracks", "bit_depth", "INTEGER"),
+    ("tracks", "bitrate_kbps", "INTEGER"),
+    ("tracks", "duration_ms", "INTEGER"),
+    ("tracks", "title_for_search", "TEXT"),
+    ("tracks", "kuvo_delivery_comment", "TEXT"),
+    ("tracks", "dj_play_count", "INTEGER"),
+    ("tracks", "rating", "INTEGER"),
+    ("tracks", "color_id", "INTEGER"),
+    ("tracks", "artist_id_lyricist", "INTEGER"),
+    ("tracks", "artist_id_original_artist", "INTEGER"),
+    ("tracks", "artist_id_remixer", "INTEGER"),
+    ("tracks", "artist_id_composer", "INTEGER"),
+    ("tracks", "genre_id", "INTEGER"),
+    ("tracks", "label_id", "INTEGER"),
+    ("tracks", "bpm_analyzer", "TEXT"),
+    ("tracks", "first_beat_ms", "INTEGER"),
+    ("tracks", "first_beat_ms_source", "TEXT"),
+    ("tracks", "genre", "TEXT"),
+    (
         "tracks",
-        ALLOWED_TRACK_COLUMNS,
-        column_name,
-        definition,
-    )
-}
-
-fn ensure_playlists_column(
-    conn: &Connection,
-    column_name: &str,
-    definition: &str,
-) -> BackendResult<()> {
-    ensure_column(
-        conn,
-        "playlists",
-        ALLOWED_PLAYLIST_COLUMNS,
-        column_name,
-        definition,
-    )
-}
-
-fn ensure_track_cues_column(
-    conn: &Connection,
-    column_name: &str,
-    definition: &str,
-) -> BackendResult<()> {
-    ensure_column(
-        conn,
+        "rekordbox_db_source",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("tracks", "mixxx_db_source", "INTEGER NOT NULL DEFAULT 0"),
+    ("tracks", "wav_extensible_kind", "TEXT"),
+    ("tracks", "tonality_source", "TEXT"),
+    ("tracks", "genre_source", "TEXT"),
+    ("tracks", "release_date_source", "TEXT"),
+    ("tracks", "file_created_at", "INTEGER"),
+    ("tracks", "cue_source", "TEXT"),
+    ("tracks", "loudness_lufs", "REAL"),
+    ("tracks", "peak_dbfs", "REAL"),
+    ("playlists", "last_exported_at", "TEXT"),
+    ("playlists", "last_exported_usb_root", "TEXT"),
+    ("playlists", "last_exported_track_count", "INTEGER"),
+    ("playlists", "last_exported_usb_name", "TEXT"),
+    ("playlists", "import_source", "TEXT"),
+    ("playlists", "sort_order", "INTEGER"),
+    ("playlists", "folder_id", "TEXT"),
+    (
         "track_cues",
-        ALLOWED_TRACK_CUES_COLUMNS,
-        column_name,
-        definition,
-    )
-}
+        "is_playback_start",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("track_cues", "is_memory", "INTEGER NOT NULL DEFAULT 0"),
+];
 
-fn ensure_usb_drive_names_column(
-    conn: &Connection,
-    column_name: &str,
-    definition: &str,
-) -> BackendResult<()> {
-    ensure_column(
-        conn,
-        "usb_drive_names",
-        ALLOWED_USB_DRIVE_NAMES_COLUMNS,
-        column_name,
-        definition,
-    )
-}
-
-/// Idempotent `ALTER TABLE {table} ADD COLUMN`, gated on `allowed`.
+/// Idempotent `ALTER TABLE {table} ADD COLUMN`. Names and definitions are
+/// this file's literals only.
 fn ensure_column(
     conn: &Connection,
     table: &str,
-    allowed: &[&str],
     column_name: &str,
     definition: &str,
 ) -> BackendResult<()> {
-    if !allowed.contains(&column_name) {
-        return Err(crate::error::BackendError::Internal(format!(
-            "ensure_{table}_column: column '{column_name}' not in allowlist"
-        )));
-    }
-
     if has_column(conn, table, column_name)? {
         return Ok(());
     }
@@ -497,12 +390,9 @@ fn ensure_column(
 /// `tracks.master_db_source` column and the chip's stored on/off setting.
 /// Both steps are no-ops once done, and on a fresh database.
 fn rename_legacy_rekordbox_names(conn: &Connection) -> BackendResult<()> {
-    let mut stmt = conn.prepare("PRAGMA table_info(tracks)")?;
-    let columns = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?;
-    let has = |name: &str| columns.iter().any(|c| c.eq_ignore_ascii_case(name));
-    if has("master_db_source") && !has("rekordbox_db_source") {
+    if has_column(conn, "tracks", "master_db_source")?
+        && !has_column(conn, "tracks", "rekordbox_db_source")?
+    {
         conn.execute_batch(
             "ALTER TABLE tracks RENAME COLUMN master_db_source TO rekordbox_db_source",
         )?;
@@ -555,11 +445,8 @@ fn store_file_modified_at_as_integer(conn: &Connection) -> BackendResult<()> {
         .collect::<Result<Vec<_>, _>>()?;
 
     // Dropping the old table would otherwise cascade-delete every cue,
-    // playlist entry and USB link pointing at it. This pragma is ignored
-    // inside a transaction, so it is set before and restored after.
-    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
-    let result = (|| -> BackendResult<()> {
-        let tx = conn.unchecked_transaction()?;
+    // playlist entry and USB link pointing at it.
+    rebuild_table("schema v4: tracks", conn, |tx| {
         tx.execute_batch(&new_table_sql)?;
         tx.execute_batch(
             "INSERT INTO tracks_v4 SELECT * FROM tracks;
@@ -571,13 +458,30 @@ fn store_file_modified_at_as_integer(conn: &Connection) -> BackendResult<()> {
         for sql in &index_sql {
             tx.execute_batch(sql)?;
         }
+        Ok(())
+    })
+}
+
+/// Rebuilds a table in one transaction (`rebuild` writes the new one and
+/// drops the old), with foreign keys off so dropping the old table cascades
+/// nothing; any key the rebuild would leave broken fails it. The pragma is
+/// ignored inside a transaction, so it is set before and restored after.
+fn rebuild_table(
+    what: &str,
+    conn: &Connection,
+    rebuild: impl FnOnce(&rusqlite::Transaction<'_>) -> BackendResult<()>,
+) -> BackendResult<()> {
+    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
+    let result = (|| -> BackendResult<()> {
+        let tx = conn.unchecked_transaction()?;
+        rebuild(&tx)?;
         let broken_links: i64 =
             tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
                 row.get(0)
             })?;
         if broken_links > 0 {
             return Err(BackendError::Internal(format!(
-                "schema v4: tracks rebuild would break {broken_links} foreign key(s)"
+                "{what} rebuild would break {broken_links} foreign key(s)"
             )));
         }
         tx.commit()?;
@@ -621,8 +525,8 @@ fn create_usb_drive_names(conn: &Connection) -> BackendResult<()> {
     let tx = conn.unchecked_transaction()?;
     let backfill_exports = if exists {
         let had_last_export = has_column(&tx, "usb_drive_names", "last_export_at")?;
-        ensure_usb_drive_names_column(&tx, "last_export_at", "TEXT")?;
-        ensure_usb_drive_names_column(&tx, "total_bytes", "INTEGER")?;
+        ensure_column(&tx, "usb_drive_names", "last_export_at", "TEXT")?;
+        ensure_column(&tx, "usb_drive_names", "total_bytes", "INTEGER")?;
         !had_last_export
     } else {
         tx.execute_batch(
@@ -725,10 +629,8 @@ fn key_usb_devices_by_drive_name(conn: &Connection) -> BackendResult<()> {
     create_usb_drive_names(conn)?;
 
     // Dropping the old table would otherwise cascade-delete every USB link
-    // and export record. Ignored inside a transaction, so set around it.
-    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
-    let result = (|| -> BackendResult<()> {
-        let tx = conn.unchecked_transaction()?;
+    // and export record.
+    rebuild_table("schema v6: usb_devices", conn, |tx| {
         tx.execute_batch(&format!(
             "CREATE TABLE usb_devices_v6 {USB_DEVICES_COLUMNS};
              INSERT INTO usb_devices_v6 (id, root_path, root_path_key, mounted, first_seen_at,
@@ -792,20 +694,8 @@ fn key_usb_devices_by_drive_name(conn: &Connection) -> BackendResult<()> {
              CREATE INDEX IF NOT EXISTS idx_usb_devices_last_seen
                ON usb_devices (last_seen_at DESC);",
         )?;
-        let broken_links: i64 =
-            tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
-                row.get(0)
-            })?;
-        if broken_links > 0 {
-            return Err(BackendError::Internal(format!(
-                "schema v6: usb_devices rebuild would break {broken_links} foreign key(s)"
-            )));
-        }
-        tx.commit()?;
         Ok(())
-    })();
-    conn.execute_batch("PRAGMA foreign_keys = ON")?;
-    result
+    })
 }
 
 fn has_column(conn: &Connection, table: &str, column_name: &str) -> BackendResult<bool> {
@@ -841,7 +731,7 @@ fn set_schema_version(conn: &Connection, version: i64) -> BackendResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CURRENT_SCHEMA_VERSION, Db, ensure_tracks_column};
+    use super::{CURRENT_SCHEMA_VERSION, Db};
     use rusqlite::Connection;
 
     #[test]
@@ -1327,32 +1217,6 @@ mod tests {
         assert_eq!(
             remaining, 0,
             "track_cues should cascade-delete with the track"
-        );
-    }
-
-    #[test]
-    fn ensure_tracks_column_rejects_unknown_column_name() {
-        let conn = Connection::open_in_memory().expect("in-memory db");
-        conn.execute_batch(
-            r#"
-            CREATE TABLE tracks (
-              id TEXT PRIMARY KEY,
-              title TEXT NOT NULL,
-              artist TEXT NOT NULL,
-              file_path TEXT NOT NULL UNIQUE,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL
-            );
-            "#,
-        )
-        .expect("create tracks table");
-
-        let err = ensure_tracks_column(&conn, "totally_unknown_column", "TEXT")
-            .expect_err("unknown column should be rejected");
-        let msg = err.english();
-        assert!(
-            msg.contains("not in allowlist"),
-            "unexpected error for disallowed ensure_tracks_column: {msg}"
         );
     }
 }
