@@ -338,7 +338,7 @@ impl<'a> ApplyProgress<'a> {
     }
 
     /// The backup's copy of one database file, by its bytes.
-    fn backup_copy(&mut self, copy: &crate::service::usb::vendor_compat::BackupCopy) {
+    fn backup_copy(&mut self, copy: &crate::service::usb::backups::BackupCopy) {
         let label = crate::progress::bytes_speed(
             tr::repair_progress_backup_file(copy.database).render(),
             copy.done_bytes,

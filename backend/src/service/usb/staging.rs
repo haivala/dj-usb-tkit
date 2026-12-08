@@ -1164,7 +1164,7 @@ impl crate::service::BackendService {
         usb_root: &Path,
         backup: SessionBackup<'_>,
         warnings: &mut Vec<crate::models::WarningEntry>,
-        on_copy: &mut dyn FnMut(crate::service::usb::vendor_compat::BackupCopy),
+        on_copy: &mut dyn FnMut(crate::service::usb::backups::BackupCopy),
     ) -> UsbWriteSession<'s> {
         match backup {
             SessionBackup::None => {}

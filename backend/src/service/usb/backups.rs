@@ -1,21 +1,19 @@
-//! Split storage + retention for USB DB backup snapshots created by
-//! `usb::vendor_compat::backup_usb_databases`: the single newest snapshot per
-//! file always stays on the USB (so at least one restore point travels with
-//! the physical drive to any computer), while older snapshots are archived
-//! off to the HDD-side staging cache (`usb::staging::backups_dir_for`) so
-//! they stop consuming space on the USB stick. A user-configurable
-//! retention count (`SETTING_UI_BACKUP_RETENTION_COUNT`) then caps the
-//! combined USB+cache count, pruning the oldest cache-side snapshots first.
+//! USB database backups: the timestamped PDB/eDB copies every change to a
+//! stick starts with, and where they are kept. The newest backup always
+//! stays on the USB (so at least one restore point travels with the drive to
+//! any computer); older ones are archived to this computer's cache for the
+//! drive (`usb::staging::backups_dir_for`) so they stop using space on the
+//! stick. A user-set retention count (`SETTING_UI_BACKUP_RETENTION_COUNT`)
+//! caps the combined count, pruning the oldest cached backups first.
 //!
-//! Archiving to the cache requires a named drive (`usb::identity`) -- an
-//! unnamed drive has no stable cache directory to archive into, so
-//! reconciliation just leaves everything on the USB in that case.
+//! Archiving needs a named drive (`usb::identity`): an unnamed drive has no
+//! stable cache folder, so its backups all stay on the USB.
 //!
-//! Also backs the "Backups" UI panel: list / restore / delete.
+//! Also backs the "Backups" panel: list, restore, delete.
 
 use super::root::resolve_usb_root;
 use super::staging::{DbKind, SessionBackup};
-use super::vendor_compat::{BackupCopy, BackupReason, backup_reason_path, vendor_db_dir};
+use super::vendor_compat::{vendor_db_dir, vendor_edb_path, vendor_pdb_path};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::models::{
@@ -25,11 +23,48 @@ use crate::models::{
 use crate::service::{
     BackendService, DEFAULT_BACKUP_RETENTION_COUNT, SETTING_UI_BACKUP_RETENTION_COUNT,
 };
+use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const STEMS: [(&str, &str); 2] = [("export", "pdb"), ("exportLibrary", "db")];
+/// The files of one backup: each database's copy is `{stem}_{timestamp}.{ext}`,
+/// the timestamp shared by the pair and fixed-width (`%Y-%m-%d_%H-%M-%S`), so
+/// name order is time order.
+const BACKUP_FILES: [(DbKind, &str, &str); 2] = [
+    (DbKind::Pdb, "export", "pdb"),
+    (DbKind::Edb, "exportLibrary", "db"),
+];
+
+fn backup_file_name(stem: &str, timestamp: &str, ext: &str) -> String {
+    format!("{stem}_{timestamp}.{ext}")
+}
+
+/// Sidecar recording why a backup was taken (e.g. "Before export"), written
+/// next to its database copies under the same timestamp.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct BackupReason {
+    pub reason: String,
+    /// Playlist count on the drive at backup time, or `None` for backups
+    /// predating this field. See `backup_usb_databases_with_retention` for
+    /// how this is resolved (fresh parse vs. carried forward).
+    #[serde(default)]
+    pub playlist_count: Option<usize>,
+}
+
+fn backup_reason_path(backup_dir: &Path, timestamp: &str) -> PathBuf {
+    backup_dir.join(format!("{timestamp}.reason.json"))
+}
+
+/// A database file being copied into a backup, as `backup_usb_databases`
+/// reports it: a slow USB stick can take minutes on one.
+pub(crate) struct BackupCopy {
+    /// The database: "PDB" or "eDB".
+    pub database: &'static str,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub mb_per_s: Option<f64>,
+}
 
 fn usb_backups_dir(usb_root: &Path) -> PathBuf {
     vendor_db_dir(usb_root).join("backups")
@@ -39,32 +74,149 @@ fn cache_backups_dir(usb_root: &Path) -> Option<PathBuf> {
     crate::service::usb::staging::backups_dir_for(usb_root)
 }
 
-/// Snapshot filenames are `{stem}_{timestamp}.{ext}` with a fixed-width
-/// `%Y-%m-%d_%H-%M-%S` timestamp, so plain filename sort order is also
-/// chronological order -- no need to parse the timestamp back out.
-fn list_stem_files(dir: &Path, stem: &str, ext: &str) -> Vec<PathBuf> {
-    let prefix = format!("{stem}_");
-    let suffix = format!(".{ext}");
-    let mut files = std::fs::read_dir(dir)
+/// Where `usb_root`'s backups are kept: on the USB, then in this computer's
+/// cache for the drive (a named drive only), each with its location label.
+fn backup_dirs(usb_root: &Path) -> Vec<(PathBuf, &'static str)> {
+    let mut dirs = vec![(usb_backups_dir(usb_root), "usb")];
+    dirs.extend(cache_backups_dir(usb_root).map(|dir| (dir, "cache")));
+    dirs
+}
+
+/// Copies the USB's databases into its backups folder under one new
+/// timestamp, with the reason sidecar. Each copy and failure is logged
+/// (Event Log and file) and returned for the command's warnings.
+fn backup_usb_databases(
+    usb_root: &Path,
+    reason: &str,
+    playlist_count: Option<usize>,
+    on_copy: &mut dyn FnMut(BackupCopy),
+) -> Vec<WarningEntry> {
+    use crate::logging::{self, Level};
+    let warn = |code: &str, text: crate::i18n::Text| {
+        logging::log_text(Level::Warn, "usb-backups", code, &text)
+    };
+    let timestamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    let backup_dir = usb_backups_dir(usb_root);
+    let mut notes = Vec::new();
+
+    if let Err(e) = std::fs::create_dir_all(&backup_dir) {
+        notes.push(warn(
+            "usb.backup.folder-failed",
+            tr::backups_warning_folder_failed(e),
+        ));
+        return notes;
+    }
+
+    // Each database the stick has, copied from the USB itself.
+    let databases = crate::service::usb::staging::UsbDatabases::present(usb_root)
+        .ok()
+        .flatten();
+    let mut any_copied = false;
+    for (kind, stem, ext) in BACKUP_FILES {
+        if !databases.as_ref().is_some_and(|dbs| dbs.has(kind)) {
+            continue;
+        }
+        let src = match kind {
+            DbKind::Pdb => vendor_pdb_path(usb_root),
+            DbKind::Edb => vendor_edb_path(usb_root),
+        };
+        let dest = backup_dir.join(backup_file_name(stem, &timestamp, ext));
+        match copy_reporting(&src, &dest, &mut |done_bytes, total_bytes, mb_per_s| {
+            on_copy(BackupCopy {
+                database: kind.label(),
+                done_bytes,
+                total_bytes,
+                mb_per_s,
+            })
+        }) {
+            Ok(_) => {
+                any_copied = true;
+                notes.push(logging::log_text(
+                    Level::Info,
+                    "usb-backups",
+                    "usb.backup.written",
+                    &tr::backups_note_written(
+                        dest.file_name().unwrap_or_default().to_string_lossy(),
+                    ),
+                ));
+            }
+            Err(e) => notes.push(warn(
+                "usb.backup.copy-failed",
+                tr::backups_warning_copy_failed(kind.label(), e),
+            )),
+        }
+    }
+
+    if any_copied {
+        let marker = BackupReason {
+            reason: reason.to_string(),
+            playlist_count,
+        };
+        if let Ok(encoded) = serde_json::to_string(&marker)
+            && let Err(e) = std::fs::write(backup_reason_path(&backup_dir, &timestamp), encoded)
+        {
+            logging::debug("usb-backups", format!("Backup reason not recorded: {e}"));
+        }
+    }
+    notes
+}
+
+/// `std::fs::copy` in 1 MiB chunks, reporting (bytes copied, file size, MB/s
+/// once measured) at the start, about twice a second and at the end.
+fn copy_reporting(
+    src: &Path,
+    dest: &Path,
+    on_progress: &mut dyn FnMut(u64, u64, Option<f64>),
+) -> std::io::Result<u64> {
+    let mut input = std::fs::File::open(src)?;
+    let total = input.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut output = std::fs::File::create(dest)?;
+    let mut meter = crate::progress::SpeedMeter::new();
+    let mut done = 0u64;
+    on_progress(0, total, None);
+    crate::progress::copy_counting(&mut input, &mut output, &mut |bytes| {
+        done += bytes;
+        if meter.bytes(bytes) {
+            on_progress(done, total.max(done), meter.mb_per_s());
+        }
+    })?;
+    on_progress(done, total.max(done), meter.mb_per_s());
+    Ok(done)
+}
+
+/// The files directly in `dir`: name and path.
+fn files_in(dir: &Path) -> impl Iterator<Item = (String, PathBuf)> {
+    std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            (name.starts_with(&prefix) && name.ends_with(&suffix)).then_some(e.path())
+        .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
+}
+
+/// The `stem`/`ext` backup copies in `dir`, oldest first: each one's
+/// timestamp and path.
+fn list_stem_files(dir: &Path, stem: &str, ext: &str) -> Vec<(String, PathBuf)> {
+    let prefix = format!("{stem}_");
+    let suffix = format!(".{ext}");
+    let mut files: Vec<_> = files_in(dir)
+        .filter_map(|(name, path)| {
+            let timestamp = name.strip_prefix(&prefix)?.strip_suffix(&suffix)?;
+            Some((timestamp.to_string(), path))
         })
-        .collect::<Vec<_>>();
-    files.sort();
+        .collect();
+    files.sort_by(|a, b| a.1.cmp(&b.1));
     files
 }
 
 /// The PDB backups of `usb_root`, on the stick and in the cache, newest first.
 pub(crate) fn backup_pdb_files(usb_root: &Path) -> Vec<PathBuf> {
-    let mut files = list_stem_files(&usb_backups_dir(usb_root), "export", "pdb");
-    if let Some(dir) = cache_backups_dir(usb_root) {
-        files.extend(list_stem_files(&dir, "export", "pdb"));
-    }
+    let (_, stem, ext) = BACKUP_FILES[0];
+    let mut files: Vec<PathBuf> = backup_dirs(usb_root)
+        .iter()
+        .flat_map(|(dir, _)| list_stem_files(dir, stem, ext))
+        .map(|(_, path)| path)
+        .collect();
     // Same fixed-width timestamped names in both folders.
     files.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
     files
@@ -72,23 +224,16 @@ pub(crate) fn backup_pdb_files(usb_root: &Path) -> Vec<PathBuf> {
 
 /// Timestamps with a `{timestamp}.reason.json` sidecar present in `dir`.
 fn list_reason_timestamps(dir: &Path) -> Vec<String> {
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name.strip_suffix(".reason.json").map(|s| s.to_string())
-        })
+    files_in(dir)
+        .filter_map(|(name, _)| name.strip_suffix(".reason.json").map(str::to_string))
         .collect()
 }
 
-/// Whether any PDB/eDB snapshot for `timestamp` still exists in `dir`.
+/// Whether any PDB/eDB copy for `timestamp` still exists in `dir`.
 fn any_stem_file_for_timestamp(dir: &Path, timestamp: &str) -> bool {
-    STEMS
+    BACKUP_FILES
         .iter()
-        .any(|(stem, ext)| dir.join(format!("{stem}_{timestamp}.{ext}")).is_file())
+        .any(|(_, stem, ext)| dir.join(backup_file_name(stem, timestamp, ext)).is_file())
 }
 
 /// Reads the sidecar marker recorded for `timestamp`, checking the USB dir
@@ -109,11 +254,7 @@ fn read_backup_marker(dirs: &[(PathBuf, &str)], timestamp: &str) -> Option<Backu
 /// action can't have changed it -- see call sites of
 /// `backup_usb_databases_with_retention`.
 fn most_recent_backup_playlist_count(usb_root: &Path) -> Option<usize> {
-    let mut dirs = vec![(usb_backups_dir(usb_root), "usb")];
-    if let Some(cache_dir) = cache_backups_dir(usb_root) {
-        dirs.push((cache_dir, "cache"));
-    }
-
+    let dirs = backup_dirs(usb_root);
     let mut timestamps: Vec<String> = dirs
         .iter()
         .flat_map(|(dir, _)| list_reason_timestamps(dir))
@@ -154,8 +295,11 @@ fn reconcile_backups(usb_root: &Path, retention_count: u32, protect_timestamp: O
     let cache_dir = cache_backups_dir(usb_root);
     let note = |message: String| crate::logging::debug("usb-backups", message);
 
-    for (stem, ext) in STEMS {
-        let mut usb_files = list_stem_files(&usb_dir, stem, ext);
+    for (_, stem, ext) in BACKUP_FILES {
+        let mut usb_files: Vec<PathBuf> = list_stem_files(&usb_dir, stem, ext)
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect();
         let newest = usb_files.pop();
 
         if let Some(cache_dir) = &cache_dir {
@@ -182,7 +326,10 @@ fn reconcile_backups(usb_root: &Path, retention_count: u32, protect_timestamp: O
             continue;
         };
 
-        let mut combined = list_stem_files(cache_dir, stem, ext);
+        let mut combined: Vec<PathBuf> = list_stem_files(cache_dir, stem, ext)
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect();
         // The single USB-side survivor always counts as the newest and is
         // never pruned; only cache-side entries are candidates for deletion.
         let total = combined.len() + newest.is_some() as usize;
@@ -253,18 +400,11 @@ fn read_backup_retention_count(conn: &rusqlite::Connection) -> u32 {
         .unwrap_or(DEFAULT_BACKUP_RETENTION_COUNT)
 }
 
-/// PDB and eDB are always backed up together under one shared timestamp (see
-/// `usb::vendor_compat::backup_usb_databases`), so entries are grouped by
-/// timestamp into a single bundle covering both files rather than one row
-/// per stem. `reconcile_backups` prunes/archives each stem independently,
-/// but since both stems are created (and thus retained/archived) on the same
-/// timestamp schedule, a pair's files normally share a location; a bundle is
-/// labeled "usb" if either half is still USB-side, "cache" otherwise.
 /// What a backup holds, eDB first, for its dialogs and status lines. PDB and
 /// eDB are always backed up together, but one file can be missing.
-fn backup_files_label<'a>(stems: impl Iterator<Item = &'a str> + Clone) -> String {
-    let has = |stem: &str| stems.clone().any(|file_stem| file_stem == stem);
-    match (has("exportLibrary"), has("export")) {
+fn backup_files_label(kinds: impl Iterator<Item = DbKind> + Clone) -> String {
+    let has = |kind: DbKind| kinds.clone().any(|k| k == kind);
+    match (has(DbKind::Edb), has(DbKind::Pdb)) {
         (true, true) => tr::backups_files_both(),
         (true, false) => tr::backups_files_edb(),
         (false, true) => tr::backups_files_pdb(),
@@ -323,23 +463,25 @@ pub(crate) fn snapshot_count(dir: &Path) -> usize {
     entries_by_timestamp(&[(dir.to_path_buf(), "cache")]).len()
 }
 
+/// The backups in `dirs`, newest first. PDB and eDB are always backed up
+/// together under one timestamp (`backup_usb_databases`), so a backup is one
+/// entry covering both files. `reconcile_backups` archives and prunes each
+/// file on its own, but on the same schedule, so a pair normally shares a
+/// location; an entry is "usb" while either half is still on the USB.
 fn entries_by_timestamp(dirs: &[(PathBuf, &str)]) -> Vec<UsbBackupEntry> {
-    let mut by_timestamp: BTreeMap<String, Vec<(UsbBackupFile, &str)>> = BTreeMap::new();
+    type Found<'a> = (DbKind, UsbBackupFile, &'a str);
+    let mut by_timestamp: BTreeMap<String, Vec<Found<'_>>> = BTreeMap::new();
     for (dir, location) in dirs {
-        for (stem, ext) in STEMS {
-            for path in list_stem_files(dir, stem, ext) {
+        for (kind, stem, ext) in BACKUP_FILES {
+            for (timestamp, path) in list_stem_files(dir, stem, ext) {
                 let filename = path
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .to_string();
-                let timestamp = filename
-                    .strip_prefix(&format!("{stem}_"))
-                    .and_then(|s| s.strip_suffix(&format!(".{ext}")))
-                    .unwrap_or(&filename)
-                    .to_string();
                 let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 by_timestamp.entry(timestamp).or_default().push((
+                    kind,
                     UsbBackupFile {
                         stem: stem.to_string(),
                         filename,
@@ -354,8 +496,8 @@ fn entries_by_timestamp(dirs: &[(PathBuf, &str)]) -> Vec<UsbBackupEntry> {
     let mut items: Vec<UsbBackupEntry> = by_timestamp
         .into_iter()
         .map(|(timestamp, entries)| {
-            let size_bytes = entries.iter().map(|(f, _)| f.size_bytes).sum();
-            let location = if entries.iter().any(|(_, loc)| *loc == "usb") {
+            let size_bytes = entries.iter().map(|(_, f, _)| f.size_bytes).sum();
+            let location = if entries.iter().any(|(_, _, loc)| *loc == "usb") {
                 "usb"
             } else {
                 "cache"
@@ -363,8 +505,8 @@ fn entries_by_timestamp(dirs: &[(PathBuf, &str)]) -> Vec<UsbBackupEntry> {
             let marker = read_backup_marker(dirs, &timestamp);
             let reason = marker.as_ref().map(|m| m.reason.clone());
             let playlist_count = marker.and_then(|m| m.playlist_count);
-            let files: Vec<UsbBackupFile> = entries.into_iter().map(|(f, _)| f).collect();
-            let label = backup_files_label(files.iter().map(|f| f.stem.as_str()));
+            let label = backup_files_label(entries.iter().map(|(kind, _, _)| *kind));
+            let files: Vec<UsbBackupFile> = entries.into_iter().map(|(_, f, _)| f).collect();
             let time_text = backup_time_text(&timestamp);
             UsbBackupEntry {
                 reason_text: reason
@@ -388,40 +530,33 @@ fn entries_by_timestamp(dirs: &[(PathBuf, &str)]) -> Vec<UsbBackupEntry> {
     items
 }
 
-/// Finds every backup file (PDB and/or eDB) sharing `timestamp`, checking
-/// the USB backups dir first, then the HDD cache backups dir, since a pair's
-/// two files aren't guaranteed to share a location after retention pruning.
-fn files_for_timestamp(usb_root: &Path, timestamp: &str) -> Vec<(String, PathBuf)> {
-    let mut dirs = vec![usb_backups_dir(usb_root)];
-    dirs.extend(cache_backups_dir(usb_root));
-
+/// Every backup file (PDB and/or eDB) of `timestamp`, on the USB first, then
+/// in the cache: after pruning a pair's two files may not share a location.
+fn files_for_timestamp(usb_root: &Path, timestamp: &str) -> Vec<(DbKind, PathBuf)> {
     let mut out = Vec::new();
-    for dir in dirs {
-        for (stem, ext) in STEMS {
-            let candidate = dir.join(format!("{stem}_{timestamp}.{ext}"));
+    for (dir, _) in backup_dirs(usb_root) {
+        for (kind, stem, ext) in BACKUP_FILES {
+            let candidate = dir.join(backup_file_name(stem, timestamp, ext));
             if candidate.is_file() {
-                out.push((stem.to_string(), candidate));
+                out.push((kind, candidate));
             }
         }
     }
     out
 }
 
-/// The database a backup file of `stem` holds.
-fn database_for_stem(stem: &str) -> Option<DbKind> {
-    match stem {
-        "export" => Some(DbKind::Pdb),
-        "exportLibrary" => Some(DbKind::Edb),
-        _ => None,
+/// Removes `timestamp`'s reason sidecar wherever it is (a backup older than
+/// sidecars has none).
+fn remove_backup_reason(usb_root: &Path, timestamp: &str) {
+    for (dir, _) in backup_dirs(usb_root) {
+        let _ = std::fs::remove_file(backup_reason_path(&dir, timestamp));
     }
 }
 
 impl BackendService {
-    /// Takes a fresh timestamped backup of `usb_root`'s live DB files (same
-    /// raw copy `usb::vendor_compat::backup_usb_databases` always did), then
-    /// reconciles storage per this module's split/retention policy. This is
-    /// the function every mutating USB command should call instead of
-    /// `usb::vendor_compat::backup_usb_databases` directly.
+    /// Takes a fresh timestamped backup of `usb_root`'s databases
+    /// (`backup_usb_databases`), then archives and prunes per this module's
+    /// retention. Every command that changes a USB starts with this.
     /// `playlist_count`: `Some(n)` when the caller has already computed a
     /// fresh count (its own operation could change how many playlists exist
     /// on the drive); `None` when the caller's operation can't change that
@@ -454,10 +589,7 @@ impl BackendService {
         reason: &str,
         on_copy: &mut dyn FnMut(BackupCopy),
     ) -> Vec<WarningEntry> {
-        let mut dirs = vec![(usb_backups_dir(usb_root), "usb")];
-        if let Some(cache_dir) = cache_backups_dir(usb_root) {
-            dirs.push((cache_dir, "cache"));
-        }
+        let dirs = backup_dirs(usb_root);
         let newest_timestamp = |dirs: &[(PathBuf, &str)]| {
             entries_by_timestamp(dirs)
                 .into_iter()
@@ -468,12 +600,7 @@ impl BackendService {
             .filter(|(_, newest_reason)| newest_reason.as_deref() == Some(reason))
             .map(|(timestamp, _)| timestamp);
         let playlist_count = most_recent_backup_playlist_count(usb_root);
-        let notes = crate::service::usb::vendor_compat::backup_usb_databases(
-            usb_root,
-            reason,
-            playlist_count,
-            on_copy,
-        );
+        let notes = backup_usb_databases(usb_root, reason, playlist_count, on_copy);
         if let Some(old) = replaced
             && newest_timestamp(&dirs).is_some_and(|(new, _)| new != old)
         {
@@ -481,17 +608,9 @@ impl BackendService {
             for (_, path) in files_for_timestamp(usb_root, &old) {
                 let _ = std::fs::remove_file(path);
             }
-            for (dir, _) in &dirs {
-                let _ = std::fs::remove_file(backup_reason_path(dir, &old));
-            }
+            remove_backup_reason(usb_root, &old);
         }
-        let retention_count = self
-            .db
-            .connect()
-            .ok()
-            .map(|conn| read_backup_retention_count(&conn))
-            .unwrap_or(DEFAULT_BACKUP_RETENTION_COUNT);
-        reconcile_backups(usb_root, retention_count, None);
+        reconcile_backups(usb_root, self.backup_retention_count(), None);
         notes
     }
 
@@ -509,20 +628,18 @@ impl BackendService {
         on_copy: &mut dyn FnMut(BackupCopy),
     ) -> Vec<WarningEntry> {
         let playlist_count = playlist_count.or_else(|| most_recent_backup_playlist_count(usb_root));
-        let notes = crate::service::usb::vendor_compat::backup_usb_databases(
-            usb_root,
-            reason,
-            playlist_count,
-            on_copy,
-        );
-        let retention_count = self
-            .db
+        let notes = backup_usb_databases(usb_root, reason, playlist_count, on_copy);
+        reconcile_backups(usb_root, self.backup_retention_count(), protect_timestamp);
+        notes
+    }
+
+    /// The retention setting, its default when unreadable.
+    fn backup_retention_count(&self) -> u32 {
+        self.db
             .connect()
             .ok()
             .map(|conn| read_backup_retention_count(&conn))
-            .unwrap_or(DEFAULT_BACKUP_RETENTION_COUNT);
-        reconcile_backups(usb_root, retention_count, protect_timestamp);
-        notes
+            .unwrap_or(DEFAULT_BACKUP_RETENTION_COUNT)
     }
 
     pub fn list_usb_backups(
@@ -530,11 +647,7 @@ impl BackendService {
         req: ListUsbBackupsRequest,
     ) -> BackendResult<ListUsbBackupsData> {
         let usb_root = resolve_usb_root(Some(&req.usb_root))?;
-        let mut dirs = vec![(usb_backups_dir(&usb_root), "usb")];
-        if let Some(cache_dir) = cache_backups_dir(&usb_root) {
-            dirs.push((cache_dir, "cache"));
-        }
-        let items = entries_by_timestamp(&dirs);
+        let items = entries_by_timestamp(&backup_dirs(&usb_root));
         Ok(ListUsbBackupsData {
             summary_text: tr::backups_summary(items.len()).render(),
             empty_text: tr::backups_empty().render(),
@@ -587,10 +700,8 @@ impl BackendService {
             SessionBackup::None,
             &mut Vec::new(),
         );
-        for (stem, snapshot) in &files {
-            if let Some(kind) = database_for_stem(stem) {
-                session.replace_database(kind, snapshot)?;
-            }
+        for (kind, snapshot) in &files {
+            session.replace_database(*kind, snapshot)?;
         }
         session.commit()?;
         // Other databases: Edit order waits for the check of them.
@@ -599,7 +710,7 @@ impl BackendService {
         // The response has no warnings; the log has them.
         self.refresh_engine_library(&usb_root);
 
-        let restored_label = backup_files_label(files.iter().map(|(stem, _)| stem.as_str()));
+        let restored_label = backup_files_label(files.iter().map(|(kind, _)| *kind));
         Ok(RestoreUsbBackupData {
             restored: true,
             status_text: tr::backups_restored(&restored_label).render(),
@@ -620,19 +731,11 @@ impl BackendService {
                 &req.timestamp,
             )));
         }
-        let label = backup_files_label(files.iter().map(|(stem, _)| stem.as_str()));
+        let label = backup_files_label(files.iter().map(|(kind, _)| *kind));
         for (_, snapshot) in &files {
             std::fs::remove_file(snapshot)?;
         }
-        // Best-effort: the reason sidecar may live in either dir (or not
-        // exist at all for backups predating this feature).
-        let _ = std::fs::remove_file(backup_reason_path(
-            &usb_backups_dir(&usb_root),
-            &req.timestamp,
-        ));
-        if let Some(cache_dir) = cache_backups_dir(&usb_root) {
-            let _ = std::fs::remove_file(backup_reason_path(&cache_dir, &req.timestamp));
-        }
+        remove_backup_reason(&usb_root, &req.timestamp);
         Ok(DeleteUsbBackupData {
             deleted: true,
             status_text: tr::backups_deleted(&label).render(),
@@ -646,8 +749,15 @@ impl BackendService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::service::usb::vendor_compat::{vendor_edb_path, vendor_pdb_path};
     use tempfile::tempdir;
+
+    /// The backup copies in `dir`, oldest first.
+    fn stem_paths(dir: &Path, stem: &str, ext: &str) -> Vec<PathBuf> {
+        list_stem_files(dir, stem, ext)
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect()
+    }
 
     fn test_service() -> (tempfile::TempDir, BackendService) {
         let dir = tempdir().expect("service data dir");
@@ -712,12 +822,12 @@ mod tests {
 
         reconcile_backups(usb_root, 10, None);
 
-        let remaining_usb = list_stem_files(&backups_dir, "export", "pdb");
+        let remaining_usb = stem_paths(&backups_dir, "export", "pdb");
         assert_eq!(remaining_usb.len(), 1);
         assert_eq!(std::fs::read(&remaining_usb[0]).unwrap(), b"newest");
 
         let cache_dir = cache_backups_dir(usb_root).expect("cache dir for named drive");
-        let archived = list_stem_files(&cache_dir, "export", "pdb");
+        let archived = stem_paths(&cache_dir, "export", "pdb");
         assert_eq!(archived.len(), 2);
     }
 
@@ -747,7 +857,7 @@ mod tests {
 
         reconcile_backups(usb_root, 10, None);
 
-        let remaining = list_stem_files(&backups_dir, "export", "pdb");
+        let remaining = stem_paths(&backups_dir, "export", "pdb");
         assert_eq!(
             remaining.len(),
             2,
@@ -777,12 +887,12 @@ mod tests {
 
         reconcile_backups(usb_root, 2, None);
 
-        let remaining_usb = list_stem_files(&backups_dir, "export", "pdb");
+        let remaining_usb = stem_paths(&backups_dir, "export", "pdb");
         assert_eq!(remaining_usb.len(), 1);
         assert_eq!(std::fs::read(&remaining_usb[0]).unwrap(), b"v5");
 
         let cache_dir = cache_backups_dir(usb_root).unwrap();
-        let archived = list_stem_files(&cache_dir, "export", "pdb");
+        let archived = stem_paths(&cache_dir, "export", "pdb");
         assert_eq!(
             archived.len(),
             1,
@@ -1150,14 +1260,14 @@ mod tests {
         assert_eq!(std::fs::read(&live_edb).unwrap(), b"edb-live-v1");
 
         // The pre-restore live state must itself have been backed up, for both files.
-        let remaining_pdb = list_stem_files(&backups_dir, "export", "pdb");
+        let remaining_pdb = stem_paths(&backups_dir, "export", "pdb");
         assert!(
             remaining_pdb.iter().any(|p| std::fs::read(p)
                 .map(|b| b == b"pdb-live-v2")
                 .unwrap_or(false)),
             "restore must back up the current live PDB before overwriting it"
         );
-        let remaining_edb = list_stem_files(&backups_dir, "exportLibrary", "db");
+        let remaining_edb = stem_paths(&backups_dir, "exportLibrary", "db");
         assert!(
             remaining_edb.iter().any(|p| std::fs::read(p)
                 .map(|b| b == b"edb-live-v2")
@@ -1461,5 +1571,77 @@ mod tests {
             backup_reason_path(&backups_dir, "2020-01-03_00-00-00").is_file(),
             "sidecar for the surviving newest pair must remain"
         );
+    }
+
+    #[test]
+    fn backup_usb_databases_writes_reason_sidecar_alongside_copied_files() {
+        let usb = tempdir().unwrap();
+        let usb_root = usb.path();
+        std::fs::create_dir_all(vendor_db_dir(usb_root)).unwrap();
+        std::fs::write(vendor_pdb_path(usb_root), b"pdb").unwrap();
+        std::fs::write(vendor_edb_path(usb_root), b"edb").unwrap();
+
+        backup_usb_databases(usb_root, "Before export", Some(7), &mut |_| {});
+
+        let backup_dir = usb_backups_dir(usb_root);
+        let sidecars: Vec<_> = std::fs::read_dir(&backup_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".reason.json"))
+            .collect();
+        assert_eq!(
+            sidecars.len(),
+            1,
+            "exactly one reason sidecar per backup event"
+        );
+
+        let bytes = std::fs::read(sidecars[0].path()).unwrap();
+        let marker: BackupReason = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(marker.reason, "Before export");
+        assert_eq!(marker.playlist_count, Some(7));
+    }
+
+    #[test]
+    fn backup_usb_databases_reads_back_a_missing_playlist_count_as_none() {
+        let usb = tempdir().unwrap();
+        let usb_root = usb.path();
+        std::fs::create_dir_all(vendor_db_dir(usb_root)).unwrap();
+        std::fs::write(vendor_pdb_path(usb_root), b"pdb").unwrap();
+
+        backup_usb_databases(usb_root, "Before playlist reorder", None, &mut |_| {});
+
+        let backup_dir = usb_backups_dir(usb_root);
+        let sidecar = std::fs::read_dir(&backup_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .find(|e| e.file_name().to_string_lossy().ends_with(".reason.json"))
+            .expect("sidecar written");
+        let bytes = std::fs::read(sidecar.path()).unwrap();
+        let marker: BackupReason = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(marker.playlist_count, None);
+    }
+
+    #[test]
+    fn backup_reason_deserializes_a_legacy_sidecar_missing_the_playlist_count_field() {
+        let marker: BackupReason = serde_json::from_str(r#"{"reason":"Before export"}"#).unwrap();
+        assert_eq!(marker.reason, "Before export");
+        assert_eq!(marker.playlist_count, None);
+    }
+
+    #[test]
+    fn backup_usb_databases_skips_sidecar_when_nothing_copied() {
+        let usb = tempdir().unwrap();
+        let usb_root = usb.path();
+        // No live PDB/eDB present -- nothing to back up, so no sidecar either.
+        backup_usb_databases(usb_root, "Before export", Some(3), &mut |_| {});
+
+        let backup_dir = usb_backups_dir(usb_root);
+        let sidecar_count = std::fs::read_dir(&backup_dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".reason.json"))
+            .count();
+        assert_eq!(sidecar_count, 0);
     }
 }
