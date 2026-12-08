@@ -200,32 +200,6 @@ impl ExternalLibraries {
     }
 }
 
-/// The name of the drive at `usb_root`: the on-drive marker when it's plugged
-/// in, else the name cached for it in `usb_devices`. None for a drive whose
-/// marker names another drive -- the cached name may well be that drive's.
-pub(crate) fn usb_drive_name(conn: &rusqlite::Connection, usb_root: &Path) -> Option<String> {
-    if usb::identity::has_name_conflict(usb_root) {
-        return None;
-    }
-    if let Some(name) = usb::identity::read_drive_name(usb_root) {
-        return Some(name);
-    }
-    // The drive last seen there with a name: other sticks may have used the path.
-    conn.query_row(
-        "SELECT label FROM usb_devices WHERE root_path_key = ?1 AND name_slug IS NOT NULL
-         ORDER BY last_seen_at DESC LIMIT 1",
-        params![normalize_source_root_for_matching(
-            &usb_root.to_string_lossy()
-        )],
-        |row| row.get::<_, Option<String>>(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
-    .flatten()
-    .filter(|name| !name.trim().is_empty())
-}
-
 /// Whether any track carries the import flag `column` (`rekordbox_db_source` /
 /// `mixxx_db_source`), i.e. that library has been imported.
 pub(crate) fn has_tracks_flagged(conn: &rusqlite::Connection, column: &str) -> BackendResult<bool> {

@@ -2889,7 +2889,7 @@ impl BackendService {
                 now(),
                 usb_root.to_string_lossy().to_string(),
                 manifest.tracks.len() as i64,
-                super::usb_drive_name(local_conn, usb_root),
+                super::usb::identity::usb_drive_name(local_conn, usb_root),
                 playlist.id,
                 run.updated_at
             ],

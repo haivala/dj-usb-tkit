@@ -12,6 +12,7 @@ pub(super) mod history_tracklist;
 pub(crate) mod identity;
 pub(crate) mod initialize;
 pub(crate) mod layout;
+pub(crate) mod mounts;
 pub(super) mod order_edit;
 #[cfg(feature = "dev-tools")]
 pub mod player_history;

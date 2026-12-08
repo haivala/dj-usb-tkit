@@ -130,7 +130,7 @@ pub(crate) fn read_drive_layout(usb_root: &Path) -> Option<DriveLayout> {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::{DriveLayout, PartitionTable, classify_fs};
-    use crate::service::usb::identity::{linux_device_is_usb, linux_mount_for_path};
+    use crate::service::usb::mounts::{linux_device_is_usb, linux_mount_for_path};
     use std::collections::HashMap;
     use std::path::Path;
 

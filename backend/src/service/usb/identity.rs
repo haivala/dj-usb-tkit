@@ -210,6 +210,30 @@ pub(crate) fn read_drive_name(root: &Path) -> Option<String> {
     }
 }
 
+/// The name of the drive at `usb_root`: the on-drive marker when it's plugged
+/// in, else the name cached for it in `usb_devices`. None for a drive whose
+/// marker names another drive -- the cached name may well be that drive's.
+pub(crate) fn usb_drive_name(conn: &rusqlite::Connection, usb_root: &Path) -> Option<String> {
+    if has_name_conflict(usb_root) {
+        return None;
+    }
+    if let Some(name) = read_drive_name(usb_root) {
+        return Some(name);
+    }
+    // The drive last seen there with a name: other sticks may have used the path.
+    conn.query_row(
+        "SELECT label FROM usb_devices WHERE root_path_key = ?1 AND name_slug IS NOT NULL
+         ORDER BY last_seen_at DESC LIMIT 1",
+        params![root_key(usb_root)],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .flatten()
+    .filter(|name| !name.trim().is_empty())
+}
+
 /// Validate and normalize a user-supplied drive name (trim, non-empty, length cap).
 pub(crate) fn validate_name(name: &str) -> Result<String, Text> {
     let trimmed = name.trim();
@@ -228,9 +252,7 @@ pub(crate) fn validate_name(name: &str) -> Result<String, Text> {
 pub(crate) fn write_drive_name(root: &Path, name: &str) -> std::io::Result<()> {
     let validated =
         validate_name(name).map_err(|text| std::io::Error::other(text.render_english()))?;
-    let mut marker = read_marker(root).unwrap_or_default();
-    marker.name = validated;
-    write_marker(root, &marker)
+    update_marker(root, |marker| marker.name = validated)
 }
 
 /// The stick's USB audio formats. A missing or unreadable `drive.json` reads as
@@ -246,9 +268,7 @@ pub(crate) fn write_usb_audio_formats(
     root: &Path,
     formats: &UsbAudioFormats,
 ) -> std::io::Result<()> {
-    let mut marker = read_marker(root).unwrap_or_default();
-    marker.formats = formats.to_marker();
-    write_marker(root, &marker)
+    update_marker(root, |marker| marker.formats = formats.to_marker())
 }
 
 /// Whether this app writes the stick's Engine DJ library (Denon Prime, Numark
@@ -262,9 +282,7 @@ pub(crate) fn read_usb_engine_library(root: &Path) -> bool {
 
 /// Write the stick's Engine DJ library setting, keeping the rest of `drive.json`.
 pub(crate) fn write_usb_engine_library(root: &Path, enabled: bool) -> std::io::Result<()> {
-    let mut marker = read_marker(root).unwrap_or_default();
-    marker.engine_library = Some(enabled);
-    write_marker(root, &marker)
+    update_marker(root, |marker| marker.engine_library = Some(enabled))
 }
 
 /// `None` for a missing or corrupt file.
@@ -273,9 +291,13 @@ fn read_marker(root: &Path) -> Option<DriveMarker> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn write_marker(root: &Path, marker: &DriveMarker) -> std::io::Result<()> {
+/// Change one field of `drive.json`, keeping the rest (a missing or corrupt
+/// file starts empty).
+fn update_marker(root: &Path, change: impl FnOnce(&mut DriveMarker)) -> std::io::Result<()> {
+    let mut marker = read_marker(root).unwrap_or_default();
+    change(&mut marker);
     std::fs::create_dir_all(app_marker_dir(root))?;
-    let bytes = serde_json::to_vec_pretty(marker)?;
+    let bytes = serde_json::to_vec_pretty(&marker)?;
     std::fs::write(marker_path(root), bytes)
 }
 
@@ -306,186 +328,6 @@ pub(crate) fn slug(name: &str) -> String {
     }
 }
 
-/// Best-effort guess at a name for `usb_root`, drawn from the OS's own
-/// filesystem label -- only offered when the root is actually on a
-/// removable USB device (never suggested for an arbitrary local directory).
-/// The user still confirms/edits it; a failed guess just means an empty
-/// field, never an error.
-#[cfg(target_os = "linux")]
-pub(crate) fn suggest_drive_name(usb_root: &Path) -> Option<String> {
-    let canon = std::fs::canonicalize(usb_root).ok()?;
-    let device = linux_mount_source_for_path(&canon)?;
-    if !linux_device_is_usb(&device) {
-        return None;
-    }
-    linux_fs_label_for_device(&device)
-}
-
-/// Windows/macOS: delegate to `sysinfo`'s disk enumeration (backed by
-/// `GetVolumeInformationW`/`GetDriveTypeW` on Windows, DiskArbitration on
-/// macOS) rather than hand-rolling the equivalent FFI ourselves -- unlike
-/// the Linux path above (plain files under `/proc` and `/dev`, easy to get
-/// right and to unit test), the Windows/macOS APIs are binary FFI that
-/// can't be exercised or verified from this Linux-only dev environment, so
-/// reusing an established, widely-used crate is the safer bet.
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn suggest_drive_name(usb_root: &Path) -> Option<String> {
-    let canon = std::fs::canonicalize(usb_root).ok()?;
-    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
-
-    // Same "longest matching mount point wins" rule as the Linux path.
-    let disk = disks
-        .iter()
-        .fold(None, |best: Option<&sysinfo::Disk>, disk| {
-            let mount = disk.mount_point();
-            if !canon.starts_with(mount) {
-                return best;
-            }
-            match best {
-                Some(b) if b.mount_point().as_os_str().len() >= mount.as_os_str().len() => best,
-                _ => Some(disk),
-            }
-        })?;
-
-    if !disk.is_removable() {
-        return None;
-    }
-    let name = disk.name().to_string_lossy().trim().to_string();
-    if name.is_empty() { None } else { Some(name) }
-}
-
-#[cfg(target_os = "linux")]
-fn linux_unescape_mount_field(raw: &str) -> String {
-    // /proc/mounts octal-escapes space/tab/newline/backslash in its fields
-    // (see proc(5)) -- undo that so paths compare correctly.
-    raw.replace("\\134", "\\")
-        .replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-}
-
-/// A `/proc/mounts` entry: what is mounted where, as which filesystem.
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LinuxMount {
-    /// The mount source, e.g. `/dev/sdb1`.
-    pub(crate) source: PathBuf,
-    pub(crate) mount_point: PathBuf,
-    /// The filesystem type as the kernel names it (`vfat`, `exfat`, `fuseblk`, ...).
-    pub(crate) fs_type: String,
-}
-
-/// The `/proc/mounts` entry covering `path`: the one whose mount point is the
-/// longest matching prefix of `path`, the same "most specific mount wins" rule
-/// `df`/`lsblk` use.
-#[cfg(target_os = "linux")]
-pub(crate) fn linux_mount_for_path(path: &Path) -> Option<LinuxMount> {
-    let content = std::fs::read_to_string("/proc/mounts").ok()?;
-    linux_mount_from_mounts_content(&content, path)
-}
-
-#[cfg(target_os = "linux")]
-fn linux_mount_source_for_path(path: &Path) -> Option<PathBuf> {
-    linux_mount_for_path(path).map(|mount| mount.source)
-}
-
-#[cfg(target_os = "linux")]
-fn linux_mount_from_mounts_content(content: &str, path: &Path) -> Option<LinuxMount> {
-    let mut best: Option<LinuxMount> = None;
-    for line in content.lines() {
-        let mut fields = line.split_whitespace();
-        let (Some(fs_spec), Some(fs_file), Some(fs_vfstype)) =
-            (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-        let mount_point = PathBuf::from(linux_unescape_mount_field(fs_file));
-        if !path.starts_with(&mount_point) {
-            continue;
-        }
-        let is_longer = best.as_ref().is_none_or(|current| {
-            mount_point.as_os_str().len() > current.mount_point.as_os_str().len()
-        });
-        if is_longer {
-            best = Some(LinuxMount {
-                source: PathBuf::from(linux_unescape_mount_field(fs_spec)),
-                mount_point,
-                fs_type: fs_vfstype.to_string(),
-            });
-        }
-    }
-    best
-}
-
-/// Whether `device` is backed by USB (has a `usb-*` entry under
-/// `/dev/disk/by-id/` resolving to it) -- the same technique the `sysinfo`
-/// crate uses for its own `Disk::is_removable()`, reimplemented here
-/// directly since enabling sysinfo's `disk` feature would pull in
-/// Windows/macOS-only dependencies this codebase has no other use for.
-#[cfg(target_os = "linux")]
-pub(crate) fn linux_device_is_usb(device: &Path) -> bool {
-    let Ok(device_canon) = device.canonicalize() else {
-        return false;
-    };
-    let Ok(entries) = std::fs::read_dir("/dev/disk/by-id/") else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.starts_with("usb-"))
-            && entry.path().canonicalize().is_ok_and(|p| p == device_canon)
-    })
-}
-
-/// Reads the filesystem label for `device` via `/dev/disk/by-label/`
-/// (populated by udev from the partition's own volume label).
-#[cfg(target_os = "linux")]
-fn linux_fs_label_for_device(device: &Path) -> Option<String> {
-    let device_canon = device.canonicalize().ok()?;
-    let entries = std::fs::read_dir("/dev/disk/by-label/").ok()?;
-    for entry in entries.flatten() {
-        let Ok(target) = entry.path().canonicalize() else {
-            continue;
-        };
-        if target != device_canon {
-            continue;
-        }
-        let raw = entry.file_name().to_string_lossy().to_string();
-        let label = linux_unescape_udev_label(&raw);
-        let trimmed = label.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
-    }
-    None
-}
-
-/// udev encodes non-alphanumeric bytes in `by-label` symlink names as
-/// `\xHH` hex escapes; undo that to recover the real label text.
-#[cfg(target_os = "linux")]
-fn linux_unescape_udev_label(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && bytes.get(i + 1) == Some(&b'x')
-            && i + 3 < bytes.len()
-            && let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 4])
-            && let Ok(byte) = u8::from_str_radix(hex, 16)
-        {
-            out.push(byte);
-            i += 4;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// The `usb_devices` id of the drive at `usb_root`, if this computer knows
 /// it: a named drive's row by its name, wherever it was seen; an unnamed
 /// drive's by its mount path (see `db::USB_DEVICES_COLUMNS`).
@@ -493,16 +335,21 @@ pub(crate) fn usb_device_id_for_root(
     conn: &rusqlite::Connection,
     usb_root: &Path,
 ) -> BackendResult<Option<String>> {
-    Ok(match drive_name(usb_root) {
-        Some(name) => conn
-            .query_row(
-                "SELECT id FROM usb_devices WHERE name_slug = ?1",
-                params![slug(&name)],
-                |row| row.get(0),
-            )
-            .optional()?,
-        None => unnamed_device_id(conn, &root_key(usb_root))?,
-    })
+    match drive_name(usb_root) {
+        Some(name) => named_device_id(conn, &name),
+        None => unnamed_device_id(conn, &root_key(usb_root)),
+    }
+}
+
+/// The row of the drive named `name`, a forgotten one included.
+fn named_device_id(conn: &rusqlite::Connection, name: &str) -> BackendResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM usb_devices WHERE name_slug = ?1",
+            params![slug(name)],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// Where the named drive meant by a selection is plugged in now, when that
@@ -705,7 +552,7 @@ impl BackendService {
         let conn = self.db.connect()?;
         let name_taken_by = self.check_drive_identity(&conn, &usb_root)?;
         if name_taken_by.is_none()
-            && let Some(name) = crate::service::usb::identity::read_drive_name(&usb_root)
+            && let Some(name) = read_drive_name(&usb_root)
         {
             return Ok(crate::models::GetUsbDeviceNameData {
                 name: Some(name),
@@ -716,13 +563,12 @@ impl BackendService {
 
         // The OS label is often the other drive's name: suggesting it would
         // have the two share it again.
-        let suggested_name = crate::service::usb::identity::suggest_drive_name(&usb_root)
+        let suggested_name = super::mounts::suggest_drive_name(&usb_root)
             .map(|suggested| suggested.trim().to_string())
             .filter(|suggested| {
-                name_taken_by.as_deref().is_none_or(|taken| {
-                    crate::service::usb::identity::slug(taken)
-                        != crate::service::usb::identity::slug(suggested)
-                })
+                name_taken_by
+                    .as_deref()
+                    .is_none_or(|taken| slug(taken) != slug(suggested))
             });
         Ok(crate::models::GetUsbDeviceNameData {
             name: None,
@@ -747,7 +593,7 @@ impl BackendService {
         conn: &rusqlite::Connection,
         usb_root: &Path,
     ) -> BackendResult<Option<String>> {
-        let marker = crate::service::usb::identity::read_drive_name(usb_root);
+        let marker = read_drive_name(usb_root);
         let registered = match &marker {
             Some(name) => find_registered_drive(conn, name)?,
             None => None,
@@ -763,8 +609,8 @@ impl BackendService {
             size_differs || export_missing
         });
 
-        if crate::service::usb::identity::has_name_conflict(usb_root) != conflict {
-            crate::service::usb::identity::set_name_conflict(usb_root, conflict);
+        if has_name_conflict(usb_root) != conflict {
+            set_name_conflict(usb_root, conflict);
             crate::service::usb::staging::forget_cache_key_for_root(usb_root);
             self.invalidate_usb_parse_cache();
         }
@@ -792,13 +638,10 @@ impl BackendService {
         req: crate::models::SetUsbDeviceNameRequest,
     ) -> BackendResult<crate::models::SetUsbDeviceNameData> {
         let usb_root = resolve_usb_root(Some(&req.usb_root))?;
-        let name = crate::service::usb::identity::validate_name(&req.name)
-            .map_err(BackendError::Validation)?;
-        let same_name = |other: &str| {
-            crate::service::usb::identity::slug(other) == crate::service::usb::identity::slug(&name)
-        };
-        let marker = crate::service::usb::identity::read_drive_name(&usb_root);
-        let conflicted = crate::service::usb::identity::has_name_conflict(&usb_root);
+        let name = validate_name(&req.name).map_err(BackendError::Validation)?;
+        let same_name = |other: &str| slug(other) == slug(&name);
+        let marker = read_drive_name(&usb_root);
+        let conflicted = has_name_conflict(&usb_root);
         // A carried name isn't this drive's: renaming away from it must not
         // take the other drive's cache or free its name.
         let current = marker.as_deref().filter(|_| !conflicted);
@@ -824,7 +667,7 @@ impl BackendService {
                 BackendError::Internal(format!("failed to move the drive's cache: {e}"))
             })?;
         }
-        if let Err(e) = crate::service::usb::identity::write_drive_name(&usb_root, &name) {
+        if let Err(e) = write_drive_name(&usb_root, &name) {
             if let Some(old_name) = renaming_away {
                 let _ = crate::service::usb::staging::rename_cache_dir(&name, old_name);
             }
@@ -832,7 +675,7 @@ impl BackendService {
                 "failed to write drive name marker: {e}"
             )));
         }
-        crate::service::usb::identity::set_name_conflict(&usb_root, false);
+        set_name_conflict(&usb_root, false);
         crate::service::usb::staging::forget_cache_key_for_root(&usb_root);
         let now_ts = now();
         if let Some(old_name) = renaming_away {
@@ -952,13 +795,7 @@ pub(crate) fn register_drive(
 ) -> BackendResult<String> {
     let root_path = root.to_string_lossy().to_string();
     let key = root_key(root);
-    let mut id: Option<String> = conn
-        .query_row(
-            "SELECT id FROM usb_devices WHERE name_slug = ?1",
-            rusqlite::params![slug(name)],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let mut id = named_device_id(conn, name)?;
     if id.is_none() && adopt_path_row {
         id = conn
             .query_row(
@@ -1000,7 +837,7 @@ pub(crate) fn find_registered_drive(
     conn: &rusqlite::Connection,
     name: &str,
 ) -> BackendResult<Option<RegisteredDrive>> {
-    let row = conn
+    Ok(conn
         .query_row(
             "SELECT label, last_export_at, total_bytes FROM usb_devices WHERE name_slug = ?1",
             rusqlite::params![slug(name)],
@@ -1012,8 +849,7 @@ pub(crate) fn find_registered_drive(
                 })
             },
         )
-        .optional()?;
-    Ok(row)
+        .optional()?)
 }
 
 /// Make the drive at hand the one holding `name`: from now on it's the
@@ -1278,11 +1114,9 @@ fn forget_confirm_texts(drive: &ForgottenDrive) -> crate::models::PreviewPruneUs
 pub(crate) fn all_usb_device_root_paths(conn: &rusqlite::Connection) -> BackendResult<Vec<String>> {
     // A drive back from the cache with no known folder has none to count.
     let mut stmt = conn.prepare("SELECT root_path FROM usb_devices WHERE root_path != ''")?;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-    let mut paths = Vec::new();
-    for row in rows {
-        paths.push(row?);
-    }
+    let paths = stmt
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<_, _>>()?;
     Ok(paths)
 }
 
@@ -1445,50 +1279,6 @@ mod tests {
         assert_eq!(slug("  leading/trailing  "), "leading-trailing");
         assert_eq!(slug("已经"), "drive");
         assert_eq!(slug(""), "drive");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_mount_from_mounts_content_picks_longest_matching_mount_point() {
-        let mounts = "/dev/sda1 / ext4 rw 0 0\n\
-             /dev/sdb1 /media/user/CLUBSTICK vfat rw 0 0\n\
-             tmpfs /tmp tmpfs rw 0 0\n";
-        let path = std::path::Path::new("/media/user/CLUBSTICK/PIONEER/rekordbox");
-        assert_eq!(
-            linux_mount_from_mounts_content(mounts, path),
-            Some(LinuxMount {
-                source: PathBuf::from("/dev/sdb1"),
-                mount_point: PathBuf::from("/media/user/CLUBSTICK"),
-                fs_type: "vfat".to_string(),
-            })
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_mount_from_mounts_content_unescapes_octal_sequences() {
-        let mounts = "/dev/sdb1 /media/user/My\\040Stick vfat rw 0 0\n";
-        let path = std::path::Path::new("/media/user/My Stick/PIONEER");
-        assert_eq!(
-            linux_mount_from_mounts_content(mounts, path).map(|m| m.source),
-            Some(PathBuf::from("/dev/sdb1"))
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_mount_from_mounts_content_returns_none_when_no_mount_covers_path() {
-        let mounts = "/dev/sda1 /home ext4 rw 0 0\n";
-        let path = std::path::Path::new("/media/user/CLUBSTICK");
-        assert_eq!(linux_mount_from_mounts_content(mounts, path), None);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_unescape_udev_label_decodes_hex_escapes() {
-        assert_eq!(linux_unescape_udev_label("CLUB\\x20STICK"), "CLUB STICK");
-        assert_eq!(linux_unescape_udev_label("PLAIN"), "PLAIN");
-        assert_eq!(linux_unescape_udev_label("trailing\\x2"), "trailing\\x2");
     }
 
     fn test_db() -> (tempfile::TempDir, crate::db::Db) {

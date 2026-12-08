@@ -1780,7 +1780,7 @@ fn a_drive_with_another_drives_name_and_a_different_size_counts_as_unnamed() {
     );
     let devices_conn = service.db.connect().expect("connect");
     assert_eq!(
-        crate::service::usb_drive_name(&devices_conn, &usb_root),
+        crate::service::usb::identity::usb_drive_name(&devices_conn, &usb_root),
         None
     );
     let devices = service.list_usb_devices().expect("list devices");
