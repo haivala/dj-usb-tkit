@@ -32,8 +32,9 @@ use super::analysis::{
 };
 use super::anlz::{read_beatgrid_tempo_from_anlz, read_first_beat_from_anlz};
 use super::bpm_key::{
-    AnalysisEngines, TEMPO_FAMILY, broad_tempo_candidate, find_tempo_peak, first_beat_secs,
-    refine_bpm, refine_near_estimate, stratum_config, tempo_family_alternative, tempo_family_leads,
+    AnalysisEngines, BROAD_WINDOW_SECS, FIRST_BEAT_WINDOW_SECS, Onsets, TEMPO_FAMILY,
+    broad_tempo_candidate, find_tempo_peak, first_beat_secs, refine_bpm, refine_bpm_samples,
+    refine_near_estimate, stratum_config, tempo_family_alternative, tempo_family_leads,
 };
 use crate::pdb::reader::parse_pdb;
 
@@ -212,35 +213,37 @@ fn analyze(
             .map(|r| (r.bpm, r.beat_grid.beats.first().map(|&t| f64::from(t))))
     });
     let raw = stratum.map(|s| s.0);
-    let refined = raw.map(|raw| refine_bpm(&samples, sample_rate, raw, bpm_min, bpm_max));
+    let onsets = Onsets::of(&samples, sample_rate);
+    let broad_start = Onsets::start_of(&samples, sample_rate, BROAD_WINDOW_SECS);
+    let refined = raw.map(|raw| refine_bpm(&onsets, &broad_start, raw, bpm_min, bpm_max));
     let peak = raw
-        .and_then(|raw| find_tempo_peak(&samples, sample_rate, raw, bpm_min, bpm_max))
+        .and_then(|raw| find_tempo_peak(&onsets, raw, bpm_min, bpm_max))
         .map(|p| (p.bpm, p.grid_coherence / p.coherence));
     let family = raw
-        .and_then(|raw| tempo_family_alternative(&samples, sample_rate, raw, bpm_min, bpm_max))
+        .and_then(|raw| tempo_family_alternative(&onsets, raw, bpm_min, bpm_max))
         .map(|(alternative, margin)| {
-            let refined =
-                refine_near_estimate(&samples, sample_rate, alternative, bpm_min, bpm_max);
+            let refined = refine_near_estimate(&onsets, alternative, bpm_min, bpm_max);
             (margin, refined)
         });
     // Empty when `refine_bpm` takes the broad search, which skips the family check.
     let broad = peak.is_none()
         && raw.is_some_and(|raw| {
-            broad_tempo_candidate(&samples, sample_rate, raw, bpm_min, bpm_max).is_some()
+            broad_tempo_candidate(&broad_start, raw, bpm_min, bpm_max).is_some()
         });
     let family_leads = raw
         .filter(|_| !broad)
-        .and_then(|raw| tempo_family_leads(&samples, sample_rate, raw, bpm_min, bpm_max))
+        .and_then(|raw| tempo_family_leads(&onsets, raw, bpm_min, bpm_max))
         .unwrap_or_default()
         .into_iter()
         .zip(TEMPO_FAMILY)
         .filter_map(|(l, (factor, required))| {
             let l = l?;
-            let refined = refine_near_estimate(&samples, sample_rate, l.bpm, bpm_min, bpm_max);
+            let refined = refine_near_estimate(&onsets, l.bpm, bpm_min, bpm_max);
             Some((factor, required, l.lead, refined))
         })
         .collect();
-    let own_first_beat = refined.and_then(|bpm| first_beat_secs(&samples, sample_rate, bpm));
+    let first_beat_start = Onsets::start_of(&samples, sample_rate, FIRST_BEAT_WINDOW_SECS);
+    let own_first_beat = refined.and_then(|bpm| first_beat_secs(&first_beat_start, bpm));
     outcome(stratum, refined, peak, family, family_leads, own_first_beat)
 }
 
@@ -541,8 +544,9 @@ fn analyze_span(reference: &Reference, bpm_min: u32, bpm_max: u32) -> Option<Spa
     let today = stratum_dsp::analyze_bpm(capped, rate, &stratum_config(bpm_min, bpm_max))
         .ok()
         .filter(|r| r.bpm > 0.0)
-        .map(|r| refine_bpm(capped, rate, r.bpm, bpm_min, bpm_max));
-    let today_first = today.and_then(|bpm| first_beat_secs(capped, rate, bpm));
+        .map(|r| refine_bpm_samples(capped, rate, r.bpm, bpm_min, bpm_max));
+    let first_beat_start = Onsets::start_of(capped, rate, FIRST_BEAT_WINDOW_SECS);
+    let today_first = today.and_then(|bpm| first_beat_secs(&first_beat_start, bpm));
     let app = analyze_audio_core(
         &reference.path,
         &CoreRequest {

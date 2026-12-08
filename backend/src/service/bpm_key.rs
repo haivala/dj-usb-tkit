@@ -67,14 +67,6 @@ pub(crate) struct BpmKeyResult {
     pub first_beat_ms: Option<u32>,
 }
 
-fn empty_bpm_key_result() -> BpmKeyResult {
-    BpmKeyResult {
-        bpm: None,
-        key: None,
-        first_beat_ms: None,
-    }
-}
-
 /// What to detect.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DetectRequest {
@@ -144,7 +136,7 @@ impl DetectionAudio {
     /// Refine an estimate and return the beat-grid coherence that supports it.
     fn refine_bpm_with_coherence(&self, raw: f32, bpm_min: u32, bpm_max: u32) -> (f64, f64) {
         let onsets = self.onsets(&self.beat_pieces);
-        let bpm = refine_bpm_onsets(
+        let bpm = refine_bpm(
             &onsets,
             &self.start(BROAD_WINDOW_SECS),
             raw,
@@ -161,10 +153,10 @@ impl DetectionAudio {
     pub(crate) fn place_first_beat(&self, bpm: f64) -> Option<f64> {
         let start = self.start(FIRST_BEAT_WINDOW_SECS);
         if has_clear_beat(&start, bpm) {
-            return first_beat_secs_onsets(&start, bpm);
+            return first_beat_secs(&start, bpm);
         }
         let early = self.onsets(&self.beat_pieces[..1]);
-        first_beat_secs_onsets(&early, bpm).or_else(|| first_beat_secs_onsets(&start, bpm))
+        first_beat_secs(&early, bpm).or_else(|| first_beat_secs(&start, bpm))
     }
 }
 
@@ -223,7 +215,7 @@ pub(crate) fn detect_bpm_key_stratum(
 ) -> BackendResult<BpmKeyResult> {
     let sample_rate = audio.sample_rate;
     if audio.window.is_empty() || sample_rate == 0 {
-        return Ok(empty_bpm_key_result());
+        return Ok(BpmKeyResult::default());
     }
     let failed = |e: stratum_dsp::AnalysisError| {
         BackendError::Internal(format!("stratum-dsp analysis failed: {e}"))
@@ -391,46 +383,30 @@ pub(super) const TEMPO_FAMILY: [(f64, f64); 6] = [
 /// stratum's octave is kept as is, but a tempo related to it by 3:2, 4:3 or
 /// 5:4 replaces it when that one clearly fits the track better
 /// (`TEMPO_FAMILY`).
-#[cfg(test)]
+///
+/// `onsets` are the stretches pinned on; `start` is the onset envelope of the
+/// track's first `BROAD_WINDOW_SECS`, for the broad search.
 pub(super) fn refine_bpm(
-    samples: &[f32],
-    sample_rate: u32,
-    raw: f32,
-    bpm_min: u32,
-    bpm_max: u32,
-) -> f64 {
-    refine_bpm_onsets(
-        &Onsets::of(samples, sample_rate),
-        &Onsets::of(broad_window(samples, sample_rate), sample_rate),
-        raw,
-        bpm_min,
-        bpm_max,
-    )
-}
-
-/// `refine_bpm` over `onsets`; `start` is the onset envelope of the track's
-/// first `BROAD_WINDOW_SECS`, for the broad search.
-pub(super) fn refine_bpm_onsets(
     onsets: &Onsets,
     start: &Onsets,
     raw: f32,
     bpm_min: u32,
     bpm_max: u32,
 ) -> f64 {
-    let local_peak = find_tempo_peak_onsets(onsets, raw, bpm_min, bpm_max);
+    let local_peak = find_tempo_peak(onsets, raw, bpm_min, bpm_max);
     if local_peak.is_none()
-        && let Some(candidate) = broad_tempo_candidate_onsets(start, raw, bpm_min, bpm_max)
+        && let Some(candidate) = broad_tempo_candidate(start, raw, bpm_min, bpm_max)
     {
-        return refine_near_estimate_onsets(onsets, candidate, bpm_min, bpm_max);
+        return refine_near_estimate(onsets, candidate, bpm_min, bpm_max);
     }
-    let estimate = match tempo_family_alternative_onsets(onsets, raw, bpm_min, bpm_max) {
+    let estimate = match tempo_family_alternative(onsets, raw, bpm_min, bpm_max) {
         Some((alternative, margin)) if margin >= 1.0 => alternative,
         _ => raw,
     };
     if estimate == raw {
         bpm_from_peak(local_peak, raw)
     } else {
-        refine_near_estimate_onsets(onsets, estimate, bpm_min, bpm_max)
+        refine_near_estimate(onsets, estimate, bpm_min, bpm_max)
     }
 }
 
@@ -453,6 +429,15 @@ impl Onsets {
             frame_secs: ONSET_HOP as f64 / f64::from(sample_rate),
             parts: vec![(0, onset_envelope(samples))],
         }
+    }
+
+    /// The first `secs` seconds of `samples`.
+    #[cfg(test)]
+    pub(super) fn start_of(samples: &[f32], sample_rate: u32, secs: usize) -> Self {
+        Self::of(
+            &samples[..samples.len().min(sample_rate as usize * secs)],
+            sample_rate,
+        )
     }
 
     /// The `ranges` (sample positions in the track) of a whole track's onset
@@ -493,26 +478,28 @@ impl Onsets {
 /// How much of the track's start the broad search looks at.
 pub(super) const BROAD_WINDOW_SECS: usize = 120;
 
-/// The first `BROAD_WINDOW_SECS` of `samples`.
+/// `refine_bpm` over all of `samples`, the start being their first
+/// `BROAD_WINDOW_SECS`.
 #[cfg(test)]
-pub(super) fn broad_window(samples: &[f32], sample_rate: u32) -> &[f32] {
-    &samples[..samples.len().min(sample_rate as usize * BROAD_WINDOW_SECS)]
-}
-
-/// `refine_bpm` without the tempo family check.
-#[cfg(test)]
-pub(super) fn refine_near_estimate(
+pub(super) fn refine_bpm_samples(
     samples: &[f32],
     sample_rate: u32,
     raw: f32,
     bpm_min: u32,
     bpm_max: u32,
 ) -> f64 {
-    refine_near_estimate_onsets(&Onsets::of(samples, sample_rate), raw, bpm_min, bpm_max)
+    refine_bpm(
+        &Onsets::of(samples, sample_rate),
+        &Onsets::start_of(samples, sample_rate, BROAD_WINDOW_SECS),
+        raw,
+        bpm_min,
+        bpm_max,
+    )
 }
 
-fn refine_near_estimate_onsets(onsets: &Onsets, raw: f32, bpm_min: u32, bpm_max: u32) -> f64 {
-    bpm_from_peak(find_tempo_peak_onsets(onsets, raw, bpm_min, bpm_max), raw)
+/// `refine_bpm` without the tempo family check.
+pub(super) fn refine_near_estimate(onsets: &Onsets, raw: f32, bpm_min: u32, bpm_max: u32) -> f64 {
+    bpm_from_peak(find_tempo_peak(onsets, raw, bpm_min, bpm_max), raw)
 }
 
 fn bpm_from_peak(peak: Option<TempoPeak>, raw: f32) -> f64 {
@@ -527,25 +514,8 @@ fn bpm_from_peak(peak: Option<TempoPeak>, raw: f32) -> f64 {
 /// estimate has no clear peak. A short window lets us search more broadly at
 /// 0.05 BPM resolution without slowing every successful local search. The
 /// full track is still used by `refine_near_estimate` for the final BPM.
-#[cfg(test)]
+/// `start` is the onsets of the track's first `BROAD_WINDOW_SECS`.
 pub(super) fn broad_tempo_candidate(
-    samples: &[f32],
-    sample_rate: u32,
-    raw: f32,
-    bpm_min: u32,
-    bpm_max: u32,
-) -> Option<f32> {
-    broad_tempo_candidate_onsets(
-        &Onsets::of(broad_window(samples, sample_rate), sample_rate),
-        raw,
-        bpm_min,
-        bpm_max,
-    )
-}
-
-/// `broad_tempo_candidate` over `start`, the onsets of the track's first
-/// `BROAD_WINDOW_SECS`.
-fn broad_tempo_candidate_onsets(
     start: &Onsets,
     raw: f32,
     bpm_min: u32,
@@ -597,24 +567,13 @@ fn broad_tempo_candidate_onsets(
 /// best whole or half BPM within the search radius, which is enough to
 /// tell tempo families apart. The winning BPM is passed to the fine search
 /// so it stays within that search's radius.
-#[cfg(test)]
 pub(super) fn tempo_family_alternative(
-    samples: &[f32],
-    sample_rate: u32,
-    raw: f32,
-    bpm_min: u32,
-    bpm_max: u32,
-) -> Option<(f32, f64)> {
-    tempo_family_alternative_onsets(&Onsets::of(samples, sample_rate), raw, bpm_min, bpm_max)
-}
-
-fn tempo_family_alternative_onsets(
     onsets: &Onsets,
     raw: f32,
     bpm_min: u32,
     bpm_max: u32,
 ) -> Option<(f32, f64)> {
-    tempo_family_leads_onsets(onsets, raw, bpm_min, bpm_max)?
+    tempo_family_leads(onsets, raw, bpm_min, bpm_max)?
         .into_iter()
         .zip(TEMPO_FAMILY)
         .filter_map(|(l, (_, required))| l.map(|l| (l.bpm, l.lead / required)))
@@ -633,18 +592,7 @@ pub(super) struct FamilyLead {
 /// order, compared with the estimate at their best whole or half BPM; a
 /// relative outside the analysis range is `None`. `None` altogether when
 /// the estimate has no coherence at all.
-#[cfg(test)]
 pub(super) fn tempo_family_leads(
-    samples: &[f32],
-    sample_rate: u32,
-    raw: f32,
-    bpm_min: u32,
-    bpm_max: u32,
-) -> Option<Vec<Option<FamilyLead>>> {
-    tempo_family_leads_onsets(&Onsets::of(samples, sample_rate), raw, bpm_min, bpm_max)
-}
-
-fn tempo_family_leads_onsets(
     onsets: &Onsets,
     raw: f32,
     bpm_min: u32,
@@ -689,18 +637,7 @@ pub(super) struct TempoPeak {
 }
 
 /// `None` when no tempo clearly wins, not even among whole and half BPMs.
-#[cfg(test)]
 pub(super) fn find_tempo_peak(
-    samples: &[f32],
-    sample_rate: u32,
-    raw: f32,
-    bpm_min: u32,
-    bpm_max: u32,
-) -> Option<TempoPeak> {
-    find_tempo_peak_onsets(&Onsets::of(samples, sample_rate), raw, bpm_min, bpm_max)
-}
-
-fn find_tempo_peak_onsets(
     onsets: &Onsets,
     raw: f32,
     bpm_min: u32,
@@ -818,18 +755,9 @@ pub(super) const FIRST_BEAT_WINDOW_SECS: usize = 60;
 /// Time of the first beat at `bpm`, within the first beat period: the phase
 /// the onsets share on the beat picks which beat it is, and the phase on the
 /// 2× and then 4× subdivisions, whose onsets are sharper and more frequent,
-/// then places it more precisely. `None` for a silent start.
-#[cfg(test)]
-pub(super) fn first_beat_secs(samples: &[f32], sample_rate: u32, bpm: f64) -> Option<f64> {
-    let window = &samples[..samples
-        .len()
-        .min(sample_rate as usize * FIRST_BEAT_WINDOW_SECS)];
-    first_beat_secs_onsets(&Onsets::of(window, sample_rate), bpm)
-}
-
-/// `first_beat_secs` over `start`, the onsets of the track's first
-/// `FIRST_BEAT_WINDOW_SECS`.
-pub(super) fn first_beat_secs_onsets(start: &Onsets, bpm: f64) -> Option<f64> {
+/// then places it more precisely. `None` for a silent start. `start` is the
+/// onsets of the track's first `FIRST_BEAT_WINDOW_SECS`.
+pub(super) fn first_beat_secs(start: &Onsets, bpm: f64) -> Option<f64> {
     let period = 60.0 / bpm;
     let mut first = None::<f64>;
     for multiple in [1.0, 2.0, 4.0] {
@@ -1062,17 +990,17 @@ mod tests {
     #[test]
     fn refine_bpm_keeps_a_half_bpm() {
         let samples = click_track(127.5, 44100);
-        assert_eq!(refine_bpm(&samples, 44100, 127.74, 70, 180), 127.5);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 127.74, 70, 180), 127.5);
         // The slow half of a drum & bass tempo (175).
         let samples = click_track(87.5, 44100);
-        assert_eq!(refine_bpm(&samples, 44100, 87.37, 70, 180), 87.5);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 87.37, 70, 180), 87.5);
     }
 
     #[test]
     fn refine_bpm_corrects_an_estimate_up_to_two_bpm_off() {
         let samples = click_track(128.0, 44100);
-        assert_eq!(refine_bpm(&samples, 44100, 128.2, 70, 180), 128.0);
-        assert_eq!(refine_bpm(&samples, 44100, 129.8, 70, 180), 128.0);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 128.2, 70, 180), 128.0);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 129.8, 70, 180), 128.0);
     }
 
     #[test]
@@ -1085,13 +1013,13 @@ mod tests {
                 (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
             })
             .collect::<Vec<_>>();
-        assert_eq!(refine_bpm(&samples, 44100, 127.6, 70, 180), 128.0);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 127.6, 70, 180), 128.0);
     }
 
     #[test]
     fn refine_bpm_stays_inside_the_analysis_range() {
         let samples = click_track(181.0, 44100);
-        assert!(refine_bpm(&samples, 44100, 179.6, 70, 180) <= 180.0);
+        assert!(refine_bpm_samples(&samples, 44100, 179.6, 70, 180) <= 180.0);
     }
 
     #[test]
@@ -1099,10 +1027,10 @@ mod tests {
         // Tracks as long as real ones: the closer a tempo is to a whole or
         // half BPM, the longer the track must be for the difference to show.
         let samples = click_track_secs(174.79, 44100, 300);
-        let bpm = refine_bpm(&samples, 44100, 175.3, 70, 180);
+        let bpm = refine_bpm_samples(&samples, 44100, 175.3, 70, 180);
         assert!((bpm - 174.79).abs() <= 0.02, "{bpm}");
         let samples = click_track_secs(86.88, 44100, 300);
-        let bpm = refine_bpm(&samples, 44100, 87.4, 70, 180);
+        let bpm = refine_bpm_samples(&samples, 44100, 87.4, 70, 180);
         assert!((bpm - 86.88).abs() <= 0.02, "{bpm}");
     }
 
@@ -1155,8 +1083,8 @@ mod tests {
         let envelope = onset_envelope(&samples);
         let onsets = Onsets::from_envelope(&envelope, rate, &[0..secs(180), secs(360)..secs(480)]);
         assert_eq!(onsets.parts.len(), 2);
-        let start = Onsets::of(broad_window(&samples, rate), rate);
-        let bpm = refine_bpm_onsets(&onsets, &start, 175.3, 70, 180);
+        let start = Onsets::start_of(&samples, rate, BROAD_WINDOW_SECS);
+        let bpm = refine_bpm(&onsets, &start, 175.3, 70, 180);
         assert!((bpm - 174.79).abs() <= 0.01, "{bpm}");
         // Overlapping stretches are one.
         let merged = Onsets::from_envelope(&envelope, rate, &[0..secs(200), secs(100)..secs(300)]);
@@ -1168,7 +1096,11 @@ mod tests {
         // Clicks every 0.5 s, starting 0.2 s in.
         let mut samples = vec![0f32; 8820];
         samples.extend(click_track(120.0, 44100));
-        let first = first_beat_secs(&samples, 44100, 120.0).unwrap();
+        let first = first_beat_secs(
+            &Onsets::start_of(&samples, 44100, FIRST_BEAT_WINDOW_SECS),
+            120.0,
+        )
+        .unwrap();
         assert!((first - 0.2).abs() <= 0.01, "{first}");
     }
 
@@ -1176,7 +1108,7 @@ mod tests {
     fn refine_bpm_corrects_a_tempo_two_thirds_off() {
         // stratum answering 83 for a 125 track.
         let samples = click_track(125.0, 44100);
-        assert_eq!(refine_bpm(&samples, 44100, 83.2, 70, 180), 125.0);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 83.2, 70, 180), 125.0);
     }
 
     #[test]
@@ -1184,7 +1116,7 @@ mod tests {
         // A raw 85 BPM estimate puts the 3:2 centre at 127.5, but the
         // strongest candidate is 124.5, outside a ±2 search from 127.5.
         let samples = click_track(124.5, 44100);
-        assert_eq!(refine_bpm(&samples, 44100, 85.0, 70, 180), 124.5);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 85.0, 70, 180), 124.5);
     }
 
     #[test]
@@ -1192,8 +1124,8 @@ mod tests {
         // A chunk's stratum answering 156.25 for a 125 track, and 100 the
         // other way.
         let samples = click_track(125.0, 44100);
-        assert_eq!(refine_bpm(&samples, 44100, 156.25, 70, 180), 125.0);
-        assert_eq!(refine_bpm(&samples, 44100, 100.0, 70, 180), 125.0);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 156.25, 70, 180), 125.0);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 100.0, 70, 180), 125.0);
     }
 
     /// A 128 track with quieter hits on a 160 grid: stratum answering 160
@@ -1209,11 +1141,11 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            refine_bpm(&with_hits_at_160(0.3), 44100, 160.0, 70, 180),
+            refine_bpm_samples(&with_hits_at_160(0.3), 44100, 160.0, 70, 180),
             128.0
         );
         assert_eq!(
-            refine_bpm(&with_hits_at_160(0.5), 44100, 160.0, 70, 180),
+            refine_bpm_samples(&with_hits_at_160(0.5), 44100, 160.0, 70, 180),
             160.0
         );
     }
@@ -1221,25 +1153,25 @@ mod tests {
     #[test]
     fn refine_bpm_checks_valid_family_tempo_near_range_limit() {
         let samples = click_track(179.0, 44100);
-        assert_eq!(refine_bpm(&samples, 44100, 120.5, 70, 180), 179.0);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 120.5, 70, 180), 179.0);
     }
 
     #[test]
     fn refine_bpm_recovers_a_strong_tempo_beyond_the_local_search() {
         let samples = click_track(173.71, 44100);
-        assert!((refine_bpm(&samples, 44100, 166.5, 70, 180) - 173.71).abs() <= 0.05);
+        assert!((refine_bpm_samples(&samples, 44100, 166.5, 70, 180) - 173.71).abs() <= 0.05);
     }
 
     #[test]
     fn refine_bpm_checks_off_grid_tempo_families() {
         let samples = click_track(158.22, 44100);
-        assert!((refine_bpm(&samples, 44100, 105.04, 70, 180) - 158.22).abs() <= 0.05);
+        assert!((refine_bpm_samples(&samples, 44100, 105.04, 70, 180) - 158.22).abs() <= 0.05);
     }
 
     #[test]
     fn refine_bpm_keeps_the_octave_of_the_estimate() {
         let samples = click_track(87.5, 44100);
-        assert_eq!(refine_bpm(&samples, 44100, 87.37, 70, 180), 87.5);
-        assert_eq!(refine_bpm(&samples, 44100, 175.2, 70, 180), 175.0);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 87.37, 70, 180), 87.5);
+        assert_eq!(refine_bpm_samples(&samples, 44100, 175.2, 70, 180), 175.0);
     }
 }

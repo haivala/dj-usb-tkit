@@ -42,7 +42,9 @@ use super::analysis::{
     BPM_KEY_MAX_SAMPLES, CoreRequest, analyze_audio_core, first_pass,
     waveform_detail_bins_for_duration,
 };
-use super::bpm_key::{AnalysisEngines, KEY_WINDOW_SECS, key_window, refine_bpm, stratum_config};
+use super::bpm_key::{
+    AnalysisEngines, KEY_WINDOW_SECS, key_window, refine_bpm_samples, stratum_config,
+};
 
 const BPM_MIN: u32 = 70;
 const BPM_MAX: u32 = 180;
@@ -94,7 +96,7 @@ fn chunk_ranges(len: usize, sample_rate: u32) -> Vec<Range<usize>> {
 /// Today's BPM: stratum over the capped input, refined.
 fn whole_bpm(samples: &[f32], rate: u32) -> Option<f64> {
     let r = stratum_dsp::analyze_bpm(samples, rate, &stratum_config(BPM_MIN, BPM_MAX)).ok()?;
-    (r.bpm > 0.0).then(|| refine_bpm(samples, rate, r.bpm, BPM_MIN, BPM_MAX))
+    (r.bpm > 0.0).then(|| refine_bpm_samples(samples, rate, r.bpm, BPM_MIN, BPM_MAX))
 }
 
 /// stratum's BPM per chunk, voted by its confidence in 0.5 BPM bins; the
@@ -115,7 +117,7 @@ fn chunked_bpm(samples: &[f32], rate: u32) -> Option<f64> {
         .into_iter()
         .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
         .map(|(bin, _)| bin as f32 / 2.0)?;
-    Some(refine_bpm(samples, rate, seed, BPM_MIN, BPM_MAX))
+    Some(refine_bpm_samples(samples, rate, seed, BPM_MIN, BPM_MAX))
 }
 
 fn key_of(samples: &[f32], rate: u32, config: &AnalysisConfig) -> Option<(Key, f32)> {
@@ -575,7 +577,7 @@ fn key_memory() {
             let r = stratum_dsp::analyze_audio(samples, rate, &stratum_config(BPM_MIN, BPM_MAX))
                 .expect("stratum");
             (
-                Some(refine_bpm(samples, rate, r.bpm, BPM_MIN, BPM_MAX)),
+                Some(refine_bpm_samples(samples, rate, r.bpm, BPM_MIN, BPM_MAX)),
                 r.key,
             )
         }
