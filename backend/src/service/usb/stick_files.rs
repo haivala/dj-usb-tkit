@@ -250,6 +250,12 @@ pub(crate) fn local_analysis_bundle_unusable(anlz_path: &str) -> bool {
     !usb_side && path.is_absolute() && !bundle_usable(path)
 }
 
+/// A library track's analysis bundle (`waveform_peaks_path`) when it has
+/// one it can use: set, and not [`local_analysis_bundle_unusable`].
+pub(crate) fn usable_library_bundle(waveform_peaks_path: Option<&str>) -> Option<&str> {
+    waveform_peaks_path.filter(|p| !p.trim().is_empty() && !local_analysis_bundle_unusable(p))
+}
+
 pub(crate) fn load_existing_analysis_paths_by_content_path(
     usb_root: &Path,
     warnings: &mut Vec<WarningEntry>,

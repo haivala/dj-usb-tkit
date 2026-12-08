@@ -767,10 +767,10 @@ const ANALYSIS_TRACK_COLS: &str = "id, title, file_path, bpm, bpm_analyzer, tona
 fn row_to_track_for_analysis(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalTrackForAnalysis> {
     // A waveform whose files are gone or damaged counts as none: analyzing that track
     // restores them, a first analysis that keeps edited and imported values.
-    let has_waveform = row.get::<_, Option<String>>(7)?.is_some_and(|p| {
-        !p.trim().is_empty()
-            && !crate::service::usb::stick_files::local_analysis_bundle_unusable(&p)
-    });
+    let has_waveform = crate::service::usb::stick_files::usable_library_bundle(
+        row.get::<_, Option<String>>(7)?.as_deref(),
+    )
+    .is_some();
     let existing_first_beat_ms = row
         .get::<_, Option<i64>>(8)?
         .and_then(|ms| u32::try_from(ms).ok());

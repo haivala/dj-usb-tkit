@@ -387,12 +387,9 @@ fn library_waveform_source(
         return None;
     }
     Some(
-        match track
-            .waveform_peaks_path
-            .as_deref()
-            .filter(|p| !p.trim().is_empty())
-            .filter(|p| !crate::service::usb::stick_files::local_analysis_bundle_unusable(p))
-        {
+        match crate::service::usb::stick_files::usable_library_bundle(
+            track.waveform_peaks_path.as_deref(),
+        ) {
             Some(dat) => WaveformSource::Library(PathBuf::from(dat)),
             None => WaveformSource::AnalyzeLibrary(track.id.clone()),
         },
@@ -474,8 +471,10 @@ impl<'a> WaveformCheck<'a> {
         if self.library.is_none() {
             self.library = Some(LibraryIndex::load(&self.library_conn)?);
         }
-        let audio =
-            crate::service::usb::root::resolve_usb_side_path(self.usb_root, &row.track_file_path);
+        let audio = crate::service::usb::root::resolve_usb_side_path_lexical(
+            self.usb_root,
+            &row.track_file_path,
+        );
         Ok(self
             .library
             .as_ref()
@@ -607,14 +606,15 @@ impl BackendService {
         }
 
         // Each other check is about a track's own bundle: a track that gets
-        // a new one is left out of them.
+        // a new one is left out of them. Resolved by name, as
+        // `detect_outdated_beat_grids` resolves its `.DAT`s.
         let resolve = |row: &crate::pdb::reader::PdbTrackRow| {
-            crate::service::usb::root::resolve_usb_side_path(usb_root, &row.anlz_path)
+            crate::service::usb::root::resolve_usb_side_path_lexical(usb_root, &row.anlz_path)
         };
         let outdated = findings
             .outdated_grids
             .iter()
-            .map(|dat| dat.to_string_lossy().to_ascii_lowercase())
+            .map(PathBuf::as_path)
             .collect::<HashSet<_>>();
         let mp3_missing = findings
             .mp3_missing_seek
@@ -633,7 +633,7 @@ impl BackendService {
             let Some(dat) = resolve(row) else {
                 continue;
             };
-            if outdated.contains(&dat.to_string_lossy().to_ascii_lowercase())
+            if outdated.contains(dat.as_path())
                 && let Some(update) = get(&mut updates, &rows, row.id, &dat)
             {
                 update.grid = true;
@@ -780,10 +780,7 @@ impl BackendService {
                     )
                     .ok()
                     .flatten();
-                match path.filter(|p| {
-                    !p.trim().is_empty()
-                        && !crate::service::usb::stick_files::local_analysis_bundle_unusable(p)
-                }) {
+                match crate::service::usb::stick_files::usable_library_bundle(path.as_deref()) {
                     Some(path) => {
                         update.waveform =
                             Some((*fault, WaveformSource::Library(PathBuf::from(path))));
@@ -881,55 +878,40 @@ impl BackendService {
                 file: &update.track_path,
                 mb_per_s: None,
             });
-            if failures.contains_key(&update.track_id) {
-                on_event(SeekApplyEvent::ItemDone {
-                    done: index + 1,
-                    total,
-                });
-                continue;
-            }
-            let Some(row) = row_by_id.get(&update.track_id) else {
-                on_event(SeekApplyEvent::ItemDone {
-                    done: index + 1,
-                    total,
-                });
-                continue;
-            };
-            if update.own_bundle {
-                // Written one at a time: the next free `ANLZnnnn` depends on
-                // the bundles written before it.
-                let Some((Some(audio), analysis)) = analyses.remove(&update.track_id) else {
-                    failures.insert(update.track_id, UpdateFailure::Unreadable);
+            // A track that failed earlier, or isn't in the databases, is
+            // left as it is.
+            let row = match row_by_id.get(&update.track_id) {
+                Some(row) if !failures.contains_key(&update.track_id) => *row,
+                _ => {
                     on_event(SeekApplyEvent::ItemDone {
                         done: index + 1,
                         total,
                     });
                     continue;
+                }
+            };
+            let separated = update.own_bundle.then(|| -> Result<(), UpdateFailure> {
+                // Written one at a time: the next free `ANLZnnnn` depends on
+                // the bundles written before it.
+                let Some((Some(audio), analysis)) = analyses.remove(&update.track_id) else {
+                    return Err(UpdateFailure::Unreadable);
                 };
-                let analysis = match analysis {
-                    Ok(analysis) => analysis,
-                    Err(err) => {
-                        failures.insert(update.track_id, err.into());
-                        on_event(SeekApplyEvent::ItemDone {
-                            done: index + 1,
-                            total,
-                        });
-                        continue;
-                    }
-                };
+                let analysis = analysis?;
                 let paths = analysis_bundle_paths_for_track(usb_root, &update.track_path);
                 let dat = paths.dat_path.clone();
                 // The library's cues, timed on the stick's file: a transcode's
                 // audio starts its offset later.
                 let cues = match &update.library_track {
                     Some(id) => {
-                        let conn = self.db.connect()?;
+                        let conn = self.db.connect().map_err(UpdateFailure::Write)?;
                         let offset =
                             crate::service::transcode_export::transcode_offset_for_usb_file(
                                 &conn, id, &audio,
-                            )?
+                            )
+                            .map_err(UpdateFailure::Write)?
                             .unwrap_or(0);
-                        crate::service::cues::anlz_cues_for_track(&conn, id)?
+                        crate::service::cues::anlz_cues_for_track(&conn, id)
+                            .map_err(UpdateFailure::Write)?
                             .into_iter()
                             .map(|mut cue| {
                                 cue.position_ms = cue.position_ms.saturating_add(offset);
@@ -939,26 +921,16 @@ impl BackendService {
                     }
                     None => Vec::new(),
                 };
-                if let Err(err) =
-                    write_stick_bundle(&analysis, &paths, &update.track_path, &audio, &cues)
-                {
-                    let err = match err {
-                        DrawError::Write(err) => err,
-                        _ => BackendError::Internal("bundle not written".to_string()),
-                    };
-                    failures.insert(update.track_id, UpdateFailure::Write(err));
-                    on_event(SeekApplyEvent::ItemDone {
-                        done: index + 1,
-                        total,
-                    });
-                    continue;
-                }
+                write_stick_bundle(&analysis, &paths, &update.track_path, &audio, &cues).map_err(
+                    |err| match err {
+                        DrawError::Write(err) => UpdateFailure::Write(err),
+                        _ => UpdateFailure::Write(BackendError::Internal(
+                            "bundle not written".to_string(),
+                        )),
+                    },
+                )?;
                 let Some(rel) = usb_relative_path(usb_root, &dat) else {
-                    on_event(SeekApplyEvent::ItemDone {
-                        done: index + 1,
-                        total,
-                    });
-                    continue;
+                    return Ok(());
                 };
                 let mut data = crate::pdb::encoding::PdbTrackRowData::from_reader_row(row);
                 data.anlz_path = rel.clone();
@@ -974,13 +946,8 @@ impl BackendService {
                 ));
                 moved.push((update.track_path.clone(), rel));
                 outcome.separated += 1;
-                on_event(SeekApplyEvent::ItemDone {
-                    done: index + 1,
-                    total,
-                });
-                continue;
-            }
-
+                Ok(())
+            });
             let mut written = || -> Result<(bool, SeekAdded), UpdateFailure> {
                 let mut changed = false;
                 if let Some((_, source)) = &update.waveform {
@@ -1036,8 +1003,9 @@ impl BackendService {
                 };
                 Ok((changed, seek))
             };
-            match written() {
-                Ok((changed, seek)) => {
+            let result = match separated {
+                Some(result) => result,
+                None => written().map(|(changed, seek)| {
                     if matches!(update.waveform, Some((WaveformFault::Stretched, _))) {
                         redrawn.push(update.track_path.clone());
                     }
@@ -1046,10 +1014,10 @@ impl BackendService {
                     } else if seek == SeekAdded::Skipped {
                         outcome.skipped += 1;
                     }
-                }
-                Err(failure) => {
-                    failures.insert(update.track_id, failure);
-                }
+                }),
+            };
+            if let Err(failure) = result {
+                failures.insert(update.track_id, failure);
             }
             on_event(SeekApplyEvent::ItemDone {
                 done: index + 1,
