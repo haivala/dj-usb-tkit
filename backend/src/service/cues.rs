@@ -333,7 +333,7 @@ pub(crate) fn build_pdb_tracks_patch(
     let mut next_key_id = parsed.keys.keys().copied().max().unwrap_or(0) + 1;
     let mut mutations = Vec::<crate::pdb::writer::PdbTrackRowMutation>::new();
     for (row, bpm, key) in rows {
-        let mut data = super::repair::track_row_data_from_reader_row(row);
+        let mut data = crate::pdb::encoding::PdbTrackRowData::from_reader_row(row);
         let mut changed_fields = Vec::<&'static str>::new();
 
         if let Some(bpm) = bpm {

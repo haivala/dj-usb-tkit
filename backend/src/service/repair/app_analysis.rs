@@ -959,7 +959,7 @@ impl BackendService {
                     });
                     continue;
                 };
-                let mut data = track_row_data_from_reader_row(row);
+                let mut data = crate::pdb::encoding::PdbTrackRowData::from_reader_row(row);
                 data.anlz_path = rel.clone();
                 mutations.push(crate::pdb::writer::PdbTrackRowMutation {
                     row: data,

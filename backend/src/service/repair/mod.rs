@@ -48,7 +48,7 @@ use crate::models::{
     UsbPlayerMenuItem, WarningEntry,
 };
 use crate::pdb;
-use crate::pdb::encoding::{PdbTrackRowData, encode_album_row, encode_artist_row};
+use crate::pdb::encoding::{encode_album_row, encode_artist_row};
 use crate::pdb::file::pdb_page_size;
 use crate::pdb::reader::{ParsedPdb, parse_pdb, parse_pdb_bytes};
 use crate::scanner::scan_audio_file;
@@ -83,7 +83,7 @@ use damaged_playlists::*;
 use damaged_tracks::*;
 use history::*;
 use overview::*;
-pub(crate) use pdb_fixes::*;
+pub(super) use pdb_fixes::*;
 pub(crate) use player_menu::{shown_player_menu_kinds, write_player_menu_kinds_in};
 use rebuild_tracks::*;
 pub(crate) use strict_parity::*;

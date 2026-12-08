@@ -829,7 +829,8 @@ pub(super) fn apply_pdb_track_rebuilds(
     let mutations: Vec<crate::pdb::writer::PdbTrackRowMutation> = rebuilds
         .iter()
         .filter_map(|rebuild| {
-            let mut row = track_row_data_from_reader_row(by_id.get(&rebuild.id)?);
+            let mut row =
+                crate::pdb::encoding::PdbTrackRowData::from_reader_row(by_id.get(&rebuild.id)?);
             let mut changed = Vec::new();
             for (&field, value) in &rebuild.values {
                 let Some(name) = REBUILT_STRINGS

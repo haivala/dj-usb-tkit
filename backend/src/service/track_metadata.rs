@@ -481,7 +481,7 @@ fn build_pdb_metadata_patch(
             release_dates.push(None);
             continue;
         };
-        let mut data = super::repair::track_row_data_from_reader_row(row);
+        let mut data = crate::pdb::encoding::PdbTrackRowData::from_reader_row(row);
         let mut changed_fields = Vec::<&'static str>::new();
         if let Some(genre_id) = genre_id
             && row.genre_id != genre_id

@@ -503,6 +503,9 @@ test("library selection and bulk add", async ({ page }) => {
     const request = await lastCall(page, "add_library_selection_to_playlists");
     expect(request.playlistIds).toEqual(["pl-3", "pl-1"]);
     expect(request.trackIds).toEqual(["t1", "t2"]);
+    const addCalls = async () => (await page.evaluate(() => window.__calls))
+      .filter((c) => c.command === "add_library_selection_to_playlists").length;
+    const addsBefore = await addCalls();
 
     // Both now hold the whole selection: shown ticked, and can't be ticked off.
     await addTo.click();
@@ -521,7 +524,8 @@ test("library selection and bulk add", async ({ page }) => {
       await expect(dialog).toBeHidden();
       await expect(addTo).toBeFocused();
     }
-    expect((await page.evaluate(() => window.__calls)).filter((c) => c.command === "add_library_selection_to_playlists")).toHaveLength(1);
+    // Closing the dialog adds nothing.
+    expect(await addCalls()).toBe(addsBefore);
 
     // Playlists in folders are listed under their folder's row, indented as
     // in the sidebar (Sets / Late, Sets / Inner / Peak); a folder's box

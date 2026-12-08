@@ -42,6 +42,7 @@
 - **Fix:** Importing from a rekordbox library that uses Cloud Library Sync no longer skips tracks as not found when rekordbox stores their path relative to the Dropbox folder; the import looks for them in the Dropbox folder the Dropbox app has set up on this computer.
 - **Fix:** A file in a source folder added to the library by adding it to a playlist, analyzing it or converting it before a folder scan now keeps all its tags (genre, disc number, comment, release and recording dates), as a folder scan stores them.
 - **Fix:** A playlist sorted by title or artist now keeps the order you saw once you leave it or export it: a track with no title or artist used to move to the top instead of staying where its "Unknown" row was.
+- **Fix:** Repair USB and editing a USB track's cues, BPM, key or tags no longer switch off the track's "publish track info" and "autoload hot cues" settings when the stick was written by software that stores them in another spelling.
 - **Chore:** Code cleanup before 1.0.0: the PDB, eDB, analysis file (ANLZ), Engine DJ library, audio decoding/encoding and BPM/key/loudness detection code each sit in their own module that the rest of the app goes through, and duplicated code across the app is merged into one shared way of doing each job.
 
 ## 0.7.8

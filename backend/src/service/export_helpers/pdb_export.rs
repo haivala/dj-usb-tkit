@@ -6,13 +6,6 @@ use crate::pdb;
 use crate::pdb::encoding::PdbTrackRowData;
 use crate::service::usb::staging::UsbWriteSession;
 
-/// Read PDB t16 row bytes from an existing PDB on disk, in their on-disk
-/// order. Returns `None` when the input bytes are not a valid PDB image or
-/// contain no t16 rows; callers should then fall back to the default seed.
-pub(super) fn preserve_existing_t16_rows(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
-    load_pdb_t16_rows_from_bytes(bytes)
-}
-
 /// Verify that `table_type`'s chain underwent, at most, a pure tail append
 /// between `before` and `after`: new pages chained after the existing last
 /// page, with every pre-existing page remaining at its same position in the
@@ -242,13 +235,19 @@ pub(crate) fn write_pdb(
     edb_sort_order: Option<u32>,
 ) -> BackendResult<WriteExportPdbResult> {
     let mut session = UsbWriteSession::without_service(usb_root);
-    let result = write_pdb_fresh_with_overrides(
-        playlist,
-        manifest,
-        mirror_playlist_entries,
-        edb_playlist_id,
-        edb_sort_order,
+    let result = write_pdb_playlists_in(
         &mut session,
+        &[PdbPlaylistWrite {
+            playlist,
+            manifest,
+            mirror_playlist_entries,
+            row_id: None,
+            playlist_id: edb_playlist_id,
+            sort_order: edb_sort_order,
+            placement: PlaylistPlacement::MoveToFront,
+            folders: None,
+            tracks_only: false,
+        }],
     )?;
     session.commit()?;
     Ok(result)
@@ -397,31 +396,6 @@ pub(super) fn resolve_key_id_by_name(
     key_lookup_variants(key_name)
         .into_iter()
         .find_map(|k| key_id_by_name.get(&k).copied())
-}
-
-#[cfg(test)]
-pub(super) fn write_pdb_fresh_with_overrides(
-    playlist: &ExportPlaylistData,
-    manifest: &ExportManifest,
-    mirror_playlist_entries: bool,
-    override_playlist_id: Option<u32>,
-    override_sort_order: Option<u32>,
-    session: &mut UsbWriteSession<'_>,
-) -> BackendResult<WriteExportPdbResult> {
-    write_pdb_playlists_in(
-        session,
-        &[PdbPlaylistWrite {
-            playlist,
-            manifest,
-            mirror_playlist_entries,
-            row_id: None,
-            playlist_id: override_playlist_id,
-            sort_order: override_sort_order,
-            placement: PlaylistPlacement::MoveToFront,
-            folders: None,
-            tracks_only: false,
-        }],
-    )
 }
 
 /// Writes every one of `writes` into the session's staged PDB, in their
@@ -641,16 +615,8 @@ fn read_edb_content_facts(
     let has_artist_table = table_exists(&conn, "artist");
     let has_album_table = table_exists(&conn, "album");
     let has_image_table = table_exists(&conn, "image");
-    let content_has_column = |column: &str| {
-        conn.query_row(
-            "SELECT COUNT(1) FROM pragma_table_info('content') WHERE name = ?1",
-            [column],
-            |row| row.get::<_, i64>(0),
-        )
-        .ok()
-        .unwrap_or(0)
-            > 0
-    };
+    let content_columns = crate::edb::load_table_columns(&conn, "content").unwrap_or_default();
+    let content_has_column = |column: &str| content_columns.iter().any(|c| c == column);
     let image_fk_col = if has_image_table && content_has_column("imageFilePath_id") {
         Some("c.imageFilePath_id")
     } else if has_image_table && content_has_column("image_id") {
@@ -862,10 +828,10 @@ impl PdbRows {
                 rows.track_id_by_path.insert(path_key, track.id);
             }
             rows.track_index_by_id.insert(track.id, rows.tracks.len());
-            rows.tracks.push(existing_track_row(
-                track,
-                header_flags_by_track_id.get(&track.id).copied(),
-            ));
+            rows.tracks.push(PdbTrackRowData {
+                header_flags_u32: header_flags_by_track_id.get(&track.id).copied(),
+                ..PdbTrackRowData::from_reader_row(track)
+            });
             let dictionaries = &mut rows.dictionaries;
             dictionaries.artists.reserve(track.artist_id);
             dictionaries.albums.reserve(track.album_id);
@@ -1080,55 +1046,6 @@ impl Dictionaries {
         if let Some(name) = given(track.composer.as_deref()) {
             row.composer_id = self.artists.name_id(row.composer_id, name, artist_row);
         }
-    }
-}
-
-/// An existing PDB track row as the writer takes it back.
-fn existing_track_row(
-    track: &crate::pdb::reader::PdbTrackRow,
-    header_flags_u32: Option<u32>,
-) -> PdbTrackRowData {
-    let on = |value: &Option<String>| {
-        value
-            .as_deref()
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("on"))
-    };
-    PdbTrackRowData {
-        composer_id: track.composer_id,
-        label_id: track.label_id,
-        remixer_id: track.remixer_id,
-        header_flags_u32,
-        content_link: track.content_link,
-        sample_rate_hz: track.sample_rate_hz,
-        file_size_bytes: track.file_size_bytes,
-        master_content_id: track.master_content_id,
-        master_db_id: track.master_db_id,
-        id: track.id,
-        artist_id: track.artist_id,
-        album_id: track.album_id,
-        artwork_id: track.artwork_id,
-        key_id: track.key_id,
-        genre_id: track.genre_id,
-        bitrate_kbps: track.bitrate_kbps,
-        track_number: Some(track.track_number),
-        bpm: track.tempo_x100.checked_sub(0).map(|t| t as f64 / 100.0),
-        release_year: track.release_year,
-        bit_depth: track.bit_depth,
-        duration_seconds: track.duration_seconds,
-        file_type: track.file_type,
-        isrc: track.isrc.clone(),
-        date_added: track.date_added.clone(),
-        analyze_date: track.analyze_date.clone(),
-        release_date: track.release_date.clone(),
-        dj_comment: track.dj_comment.clone(),
-        file_name: track.file_name.clone(),
-        publish_track_info_on: on(&track.publish_track_info),
-        autoload_hotcues_on: on(&track.autoload_hotcues),
-        color_id: Some(track.color_id),
-        rating: Some(track.rating),
-        title: track.title.clone(),
-        anlz_path: track.anlz_path.clone(),
-        file_path: track.track_file_path.clone(),
     }
 }
 
@@ -1378,7 +1295,6 @@ pub(crate) fn build_pdb_for_playlists(
             PlaylistPlacement::AsGiven,
         );
     }
-    let mut desired_manifest_track_rows = HashMap::<u32, PdbTrackRowData>::new();
     let mut written_playlist_ids = HashSet::<u32>::new();
     for write in writes {
         let export_date = normalize_export_date(Some(&write.manifest.generated_at))
@@ -1415,14 +1331,6 @@ pub(crate) fn build_pdb_for_playlists(
                 rows.track_id_by_path.insert(path_key, id);
                 id
             };
-            if let Some(row) = rows
-                .track_index_by_id
-                .get(&pdb_track_id)
-                .and_then(|&index| rows.tracks.get(index))
-            {
-                desired_manifest_track_rows.insert(pdb_track_id, row.clone());
-            }
-
             if write.tracks_only
                 || (!write.mirror_playlist_entries
                     && target.existed
@@ -1459,7 +1367,7 @@ pub(crate) fn build_pdb_for_playlists(
         // stick: overwriting it with our 10-row default broke newer players
         // on sticks that started with the standard 27-row t16. Menu Editor
         // edits patch t16 in place, so they survive here too.
-        columns_raw_rows: preserve_existing_t16_rows(&before)
+        columns_raw_rows: load_pdb_t16_rows_from_bytes(&before)
             .unwrap_or_else(crate::pdb::writer::standard_columns_raw),
         history_playlists: existing
             .iter()
@@ -1492,11 +1400,7 @@ pub(crate) fn build_pdb_for_playlists(
         .playlist_entries
         .iter()
         .filter(|e| written_playlist_ids.contains(&e.playlist_id))
-        .map(|e| PdbPlaylistEntryRow {
-            entry_index: e.entry_index,
-            track_id: e.track_id,
-            playlist_id: e.playlist_id,
-        })
+        .copied()
         .collect();
     let (mut bytes, summary) = crate::pdb::writer::try_write_pdb_additive_in_place(
         &before,
@@ -1518,28 +1422,4 @@ pub(crate) fn build_pdb_for_playlists(
         inserted_playlists: summary.new_playlist_tree,
         duplicate_entries_removed,
     })
-}
-
-/// Rewrite a single playlist in the PDB using the ground-up writer.
-/// Delegates to `write_pdb()` with `mirror_playlist_entries=true`.
-/// Overrides the playlist's PDB id and sort_order to match eDB values.
-#[cfg(test)]
-pub(crate) fn rewrite_pdb_playlist_from_manifest(
-    usb_root: &Path,
-    playlist: &ExportPlaylistData,
-    manifest: &ExportManifest,
-    playlist_pdb_id: u32,
-    sort_order: u32,
-) -> BackendResult<WriteExportPdbResult> {
-    let mut session = UsbWriteSession::without_service(usb_root);
-    let result = write_pdb_fresh_with_overrides(
-        playlist,
-        manifest,
-        true,
-        Some(playlist_pdb_id),
-        Some(sort_order),
-        &mut session,
-    )?;
-    session.commit()?;
-    Ok(result)
 }

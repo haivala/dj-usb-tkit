@@ -3120,8 +3120,7 @@ fn rewrite_pdb_playlist_rebuilds_resolvable_dictionary_rows_on_initialized_usb()
         "initial append should materialize resolvable artist dictionary rows"
     );
 
-    rewrite_pdb_playlist_from_manifest(usb_root, &playlist, &manifest, 1, 1)
-        .expect("rewrite playlist");
+    write_pdb(usb_root, &playlist, &manifest, true, Some(1), Some(1)).expect("rewrite playlist");
 
     let pdb_path = usb_root
         .join(USB_VENDOR_ROOT_DIR)
@@ -4315,7 +4314,7 @@ fn rewrite_pdb_playlist_keeps_f_sharp_and_f_minor_as_distinct_keys() {
         ],
     };
 
-    rewrite_pdb_playlist_from_manifest(usb_root, &playlist, &manifest, 1, 1)
+    write_pdb(usb_root, &playlist, &manifest, true, Some(1), Some(1))
         .expect("rewrite with distinct musical keys");
 
     let pdb_path = usb_root

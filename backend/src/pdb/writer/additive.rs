@@ -920,16 +920,14 @@ pub(crate) fn compute_additive_diff(
             let existing_publish = existing
                 .publish_track_info
                 .as_deref()
-                .map(|v| v == "1" || v.eq_ignore_ascii_case("on"))
-                .unwrap_or(false);
+                .is_some_and(crate::pdb::encoding::track_flag_on);
             if existing_publish != new_row.publish_track_info_on.unwrap_or(false) {
                 changed_fields.push("publish_track_info_on");
             }
             let existing_autoload = existing
                 .autoload_hotcues
                 .as_deref()
-                .map(|v| v == "1" || v.eq_ignore_ascii_case("on"))
-                .unwrap_or(false);
+                .is_some_and(crate::pdb::encoding::track_flag_on);
             if existing_autoload != new_row.autoload_hotcues_on.unwrap_or(false) {
                 changed_fields.push("autoload_hotcues_on");
             }

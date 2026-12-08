@@ -715,51 +715,6 @@ pub(super) fn apply_pdb_torn_growth_pages_repair(
     Ok(patched)
 }
 
-/// Round-trip an existing decoded track row into the writer's input struct, unchanged. Used
-/// only to force a re-encode via the current (alignment-fixed) `encode_track_row` —
-/// no dictionary lookups needed since nothing semantic changes, unlike `build_merged_pdb_track_row`.
-pub(crate) fn track_row_data_from_reader_row(
-    row: &crate::pdb::reader::PdbTrackRow,
-) -> PdbTrackRowData {
-    PdbTrackRowData {
-        composer_id: row.composer_id,
-        label_id: row.label_id,
-        remixer_id: row.remixer_id,
-        header_flags_u32: None,
-        content_link: row.content_link,
-        sample_rate_hz: row.sample_rate_hz,
-        file_size_bytes: row.file_size_bytes,
-        master_content_id: row.master_content_id,
-        master_db_id: row.master_db_id,
-        id: row.id,
-        artist_id: row.artist_id,
-        album_id: row.album_id,
-        artwork_id: row.artwork_id,
-        key_id: row.key_id,
-        genre_id: row.genre_id,
-        bitrate_kbps: row.bitrate_kbps,
-        track_number: (row.track_number != 0).then_some(row.track_number),
-        bpm: (row.tempo_x100 != 0).then_some(row.tempo_x100 as f64 / 100.0),
-        release_year: row.release_year,
-        bit_depth: row.bit_depth,
-        duration_seconds: row.duration_seconds,
-        file_type: row.file_type,
-        isrc: row.isrc.clone(),
-        date_added: row.date_added.clone(),
-        analyze_date: row.analyze_date.clone(),
-        release_date: row.release_date.clone(),
-        dj_comment: row.dj_comment.clone(),
-        file_name: row.file_name.clone(),
-        publish_track_info_on: Some(row.publish_track_info.as_deref() == Some("ON")),
-        autoload_hotcues_on: Some(row.autoload_hotcues.as_deref() == Some("ON")),
-        color_id: Some(row.color_id),
-        rating: Some(row.rating),
-        title: row.title.clone(),
-        anlz_path: row.anlz_path.clone(),
-        file_path: row.track_file_path.clone(),
-    }
-}
-
 /// Fix track rows whose title/filename/other UTF-16 string slot isn't 4-byte aligned (see
 /// `detect_pdb_string_misalignment`). Re-encodes each row's content unchanged through the
 /// current (already alignment-fixed) `encode_track_row` and relocates it via
@@ -781,7 +736,7 @@ pub(super) fn apply_pdb_track_string_alignment_repair(
         .iter()
         .filter_map(|id| by_id.get(id))
         .map(|row| crate::pdb::writer::PdbTrackRowMutation {
-            row: track_row_data_from_reader_row(row),
+            row: crate::pdb::encoding::PdbTrackRowData::from_reader_row(row),
             changed_fields: vec!["title", "file_name", "dj_comment", "isrc"],
         })
         .collect();

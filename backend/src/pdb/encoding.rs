@@ -49,6 +49,59 @@ pub struct PdbTrackRowData {
     pub file_path: String,
 }
 
+/// Whether a track row's on/off string slot (6, publish track info; 7,
+/// autoload hot cues) reads as on. The encoder writes "ON"; rows from other
+/// writers may carry "1" or another case.
+pub fn track_flag_on(text: &str) -> bool {
+    text == "1" || text.eq_ignore_ascii_case("on")
+}
+
+impl PdbTrackRowData {
+    /// A read track row as the writers take it back, to change some fields
+    /// and write it again: every field as read, its header flags left to
+    /// the caller (`None` writes the encoder's default).
+    pub fn from_reader_row(row: &crate::pdb::reader::PdbTrackRow) -> Self {
+        let on = |text: &Option<String>| text.as_deref().map(track_flag_on);
+        Self {
+            composer_id: row.composer_id,
+            label_id: row.label_id,
+            remixer_id: row.remixer_id,
+            header_flags_u32: None,
+            content_link: row.content_link,
+            sample_rate_hz: row.sample_rate_hz,
+            file_size_bytes: row.file_size_bytes,
+            master_content_id: row.master_content_id,
+            master_db_id: row.master_db_id,
+            id: row.id,
+            artist_id: row.artist_id,
+            album_id: row.album_id,
+            artwork_id: row.artwork_id,
+            key_id: row.key_id,
+            genre_id: row.genre_id,
+            bitrate_kbps: row.bitrate_kbps,
+            track_number: (row.track_number != 0).then_some(row.track_number),
+            bpm: (row.tempo_x100 != 0).then_some(row.tempo_x100 as f64 / 100.0),
+            release_year: row.release_year,
+            bit_depth: row.bit_depth,
+            duration_seconds: row.duration_seconds,
+            file_type: row.file_type,
+            isrc: row.isrc.clone(),
+            date_added: row.date_added.clone(),
+            analyze_date: row.analyze_date.clone(),
+            release_date: row.release_date.clone(),
+            dj_comment: row.dj_comment.clone(),
+            file_name: row.file_name.clone(),
+            publish_track_info_on: on(&row.publish_track_info),
+            autoload_hotcues_on: on(&row.autoload_hotcues),
+            color_id: Some(row.color_id),
+            rating: Some(row.rating),
+            title: row.title.clone(),
+            anlz_path: row.anlz_path.clone(),
+            file_path: row.track_file_path.clone(),
+        }
+    }
+}
+
 pub fn encode_pdb_string(value: &str) -> Vec<u8> {
     if !value.is_ascii() {
         return encode_utf16le(value, false);
@@ -490,6 +543,24 @@ pub fn encode_category_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A flag another writer stored as "1" or "on" stays on when the row is
+    /// taken back and written again; a missing one stays unset.
+    #[test]
+    fn from_reader_row_keeps_flags_in_any_on_spelling() {
+        let flags = |publish: Option<&str>, autoload: Option<&str>| {
+            let row = crate::pdb::reader::PdbTrackRow {
+                publish_track_info: publish.map(str::to_string),
+                autoload_hotcues: autoload.map(str::to_string),
+                ..Default::default()
+            };
+            let data = PdbTrackRowData::from_reader_row(&row);
+            (data.publish_track_info_on, data.autoload_hotcues_on)
+        };
+        assert_eq!(flags(Some("ON"), Some("1")), (Some(true), Some(true)));
+        assert_eq!(flags(Some("on"), Some("")), (Some(true), Some(false)));
+        assert_eq!(flags(None, Some("OFF")), (None, Some(false)));
+    }
 
     #[test]
     fn encode_artist_row_sanitizes_null_in_name() {

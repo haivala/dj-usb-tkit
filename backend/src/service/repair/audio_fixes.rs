@@ -774,7 +774,7 @@ impl BackendService {
                 continue;
             };
             let (rel, name, size) = file_facts(&relink.new_path);
-            let mut data = track_row_data_from_reader_row(row);
+            let mut data = crate::pdb::encoding::PdbTrackRowData::from_reader_row(row);
             data.file_path = rel.clone();
             data.file_name = Some(name);
             data.file_size_bytes = size.or(data.file_size_bytes);

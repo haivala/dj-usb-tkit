@@ -104,3 +104,34 @@ and its PDB import counter (`lastRekordBoxLibraryImportReadCounter` /
 player has read such a library yet. Next time an eDB-only stick is near the
 Mixstream Pro, check that it opens the library without importing anything
 and shows the tracks, playlists and cues.
+
+## Per-USB key notation
+
+Today the app writes a track's key as the track carries it, in whatever
+notation (classic, Camelot, Open Key, odd spellings like "9d (A♭)"). Export
+reuses a key row only for the same spelling: the PDB also merges sharp/flat
+spellings (`key_names_match` in `pdb_export.rs`), the eDB matches the name
+without case only (`find_key_id_by_name` in `edb.rs`), so an app-written eDB
+can hold `Dbm` and `C#m` while its PDB has one row. Cue/BPM/key edits on the
+USB follow the PDB rule. Diagnostics treat notation-only differences as equal
+(`same_key_any_notation`). The app's key notation setting only changes what
+the app shows.
+
+rekordbox keeps one key row per spelling too: sticks exported from several
+libraries carry the same key twice or more (one has all 24 keys in both
+Camelot and classic, another `Bm`/`10A`, `C`/`Cmaj`, `Bb`/`A#`). Key rows
+are what the CDJ's key browse menu lists, and it most likely doesn't combine
+them, so the menu shows one key under several names and browsing one misses
+the tracks filed under the others. Check on a CDJ: browse by key on a stick
+holding one key in two notations.
+
+Idea: a key notation setting per USB (classic or Camelot, kept in
+`drive.json` with its audio formats), what export writes. Export converts a
+parseable key to the stick's notation and reuses the row of that name, so
+each key has one row in both databases; an unparseable key is written as is.
+Default: classic for a stick the app initializes, else the notation most of
+its key rows use. Open: whether Repair USB merges a stick's existing doubles
+into its notation, whether changing the setting rewrites the key rows the
+stick has, and whether Open Key is a third choice. `parse_key_pitch_mode`
+(`pdb_export.rs`) repeats `key_notation::camelot_position`; fold them when
+this is built.

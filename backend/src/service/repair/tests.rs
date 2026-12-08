@@ -1,4 +1,5 @@
 use super::*;
+use crate::pdb::encoding::PdbTrackRowData;
 use crate::service::tests::{varied_waveform, write_sine_wav};
 
 fn fp(size: u32, title: &str) -> Option<ContentFingerprint> {
