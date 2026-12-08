@@ -91,6 +91,11 @@ pub fn sanitize_contents_file_name(value: &str) -> String {
     }
 }
 
+/// The `/Contents/` folders of a track with no artist / no album, as
+/// rekordbox names them. The databases leave both empty.
+pub const UNKNOWN_ARTIST_DIR: &str = "UnknownArtist";
+pub const UNKNOWN_ALBUM_DIR: &str = "UnknownAlbum";
+
 const CONTENT_COMPONENT_MAX_LEN: usize = 48;
 pub const CONTENT_FILENAME_MAX_LEN: usize = 48;
 
@@ -721,8 +726,12 @@ pub fn exported_media_target_path_with_ordinal(
         .map(|name| sanitize_contents_file_name(&crate::audio_format::export_file_name(name)))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| format!("{}.{}", sanitize_filename_component(title), extension));
-    let artist_clean = sanitize_contents_component(artist);
-    let album_clean = sanitize_contents_component(album.unwrap_or("UnknownAlbum"));
+    fn named(value: &str) -> Option<&str> {
+        (!value.trim().is_empty()).then_some(value)
+    }
+    let artist_clean = sanitize_contents_component(named(artist).unwrap_or(UNKNOWN_ARTIST_DIR));
+    let album_clean =
+        sanitize_contents_component(album.and_then(named).unwrap_or(UNKNOWN_ALBUM_DIR));
     let artist_dir = truncate_component(&artist_clean, CONTENT_COMPONENT_MAX_LEN);
     let album_dir = truncate_component(&album_clean, CONTENT_COMPONENT_MAX_LEN);
     let source_file_name = limit_contents_file_name_with_suffix(

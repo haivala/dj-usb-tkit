@@ -810,12 +810,29 @@ fn build_usb_track_index_falls_back_when_title_artist_missing() {
 
     let index = build_usb_track_index(&parsed, usb_root);
     let track = index.get(&2).expect("track present");
-    assert_eq!(track.title, "Unknown Title");
-    assert_eq!(track.artist, "Unknown Artist");
+    // Left empty: the page shows the user's language's placeholder.
+    assert_eq!(track.title, "");
+    assert_eq!(track.artist, "");
     assert_eq!(track.album, None);
     assert_eq!(track.track_number, None);
     assert_eq!(track.bpm, None);
     assert!(track.usb_analysis_path.is_none());
+
+    let mut shown = track.clone();
+    hydrate_usb_track_in_place(
+        &mut shown,
+        crate::service::key_notation::KeyNotation::default(),
+        &UsbAudioFormats::default(),
+        None,
+    );
+    assert_eq!(
+        shown.title,
+        crate::i18n::tr::track_row_unknown_title().render()
+    );
+    assert_eq!(
+        shown.artist,
+        crate::i18n::tr::track_row_unknown_artist().render()
+    );
 }
 
 // --- cleanup_empty_dirs_recursive ---

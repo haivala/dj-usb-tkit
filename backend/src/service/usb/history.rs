@@ -387,7 +387,7 @@ pub(super) fn unknown_history_track(track_id: u32) -> UsbTrack {
         id: track_id.to_string(),
         local_track_id: None,
         title: format!("Unknown Track #{track_id}"),
-        artist: "Unknown Artist".to_string(),
+        artist: String::new(),
         album: None,
         year: None,
         genre: None,

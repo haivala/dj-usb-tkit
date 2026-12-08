@@ -35,74 +35,65 @@ pub(super) fn build_usb_track_index(
     parsed
         .tracks
         .iter()
-        .map(|t| {
-            let artist = parsed
-                .artists
-                .get(&t.artist_id)
-                .cloned()
-                .unwrap_or_else(|| "Unknown Artist".to_string());
-            let album = parsed.albums.get(&t.album_id).cloned();
-            let key = parsed.keys.get(&t.key_id).cloned();
-            let artwork_path = parsed
-                .artworks
-                .get(&t.artwork_id)
-                .and_then(|p| resolve_usb_side_path_lexical_text(usb_root, p));
-            let resolved_file_path =
-                resolve_usb_side_path_lexical_text(usb_root, &t.track_file_path)
-                    .unwrap_or_else(|| t.track_file_path.clone());
-            let usb_analysis_path = resolve_usb_side_path_lexical_text(usb_root, &t.anlz_path);
-            let format_ext =
-                crate::audio_format::format_ext_from_path(&t.track_file_path).or_else(|| {
-                    t.file_name
-                        .as_deref()
-                        .and_then(crate::audio_format::format_ext_from_path)
-                });
-            (
-                t.id,
-                UsbTrack {
-                    id: t.id.to_string(),
-                    local_track_id: None,
-                    title: if t.title.is_empty() {
-                        "Unknown Title".to_string()
-                    } else {
-                        t.title.clone()
-                    },
-                    artist,
-                    album,
-                    year: t.release_year.map(u32::from),
-                    genre: parsed
-                        .genres
-                        .get(&t.genre_id)
-                        .map(|g| g.trim().to_string())
-                        .filter(|g| !g.is_empty()),
-                    track_number: (t.track_number > 0).then_some(t.track_number),
-                    bpm: if t.tempo_x100 > 0 {
-                        Some(t.tempo_x100 as f64 / 100.0)
-                    } else {
-                        None
-                    },
-                    key,
-                    key_display: None,
-                    key_color: None,
-                    file_path: resolved_file_path,
-                    needs_hydration: false,
-                    // Judged when the row is hydrated for a page.
-                    format_compat: Default::default(),
-                    format_ext,
-                    usb_media_path: Some(t.track_file_path.clone()),
-                    artwork_data_url: None,
-                    artwork_path,
-                    waveform_peaks_path: usb_analysis_path.clone(),
-                    usb_analysis_path,
-                    usb_analysis_path_raw: Some(t.anlz_path.clone()),
-                    waveform_preview: None,
-                    duration_ms: t.duration_seconds.map(|s| u64::from(s) * 1000),
-                    duration_text: None,
-                    file_size_bytes: t.file_size_bytes.map(i64::from),
-                },
-            )
-        })
+        .map(|t| (t.id, usb_track_from_pdb_row(parsed, t, usb_root)))
         .collect()
+}
+
+/// A PDB track row as a USB track row, its paths resolved under `usb_root`
+/// by name (no file read). A missing title or artist stays empty: the page
+/// shows it in the user's language ([`hydrate_usb_track_in_place`]), and
+/// what is saved from the row is the stick's own data.
+fn usb_track_from_pdb_row(
+    parsed: &ParsedPdb,
+    t: &crate::pdb::reader::PdbTrackRow,
+    usb_root: &Path,
+) -> UsbTrack {
+    let usb_analysis_path = resolve_usb_side_path_lexical_text(usb_root, &t.anlz_path);
+    UsbTrack {
+        id: t.id.to_string(),
+        local_track_id: None,
+        title: t.title.clone(),
+        artist: parsed
+            .artists
+            .get(&t.artist_id)
+            .cloned()
+            .unwrap_or_default(),
+        album: parsed.albums.get(&t.album_id).cloned(),
+        year: t.release_year.map(u32::from),
+        genre: parsed
+            .genres
+            .get(&t.genre_id)
+            .map(|g| g.trim().to_string())
+            .filter(|g| !g.is_empty()),
+        track_number: (t.track_number > 0).then_some(t.track_number),
+        bpm: (t.tempo_x100 > 0).then(|| f64::from(t.tempo_x100) / 100.0),
+        key: parsed.keys.get(&t.key_id).cloned(),
+        key_display: None,
+        key_color: None,
+        file_path: resolve_usb_side_path_lexical_text(usb_root, &t.track_file_path)
+            .unwrap_or_else(|| t.track_file_path.clone()),
+        needs_hydration: false,
+        // Judged when the row is hydrated for a page.
+        format_compat: Default::default(),
+        format_ext: crate::audio_format::format_ext_from_path(&t.track_file_path).or_else(|| {
+            t.file_name
+                .as_deref()
+                .and_then(crate::audio_format::format_ext_from_path)
+        }),
+        usb_media_path: Some(t.track_file_path.clone()),
+        artwork_data_url: None,
+        artwork_path: parsed
+            .artworks
+            .get(&t.artwork_id)
+            .and_then(|p| resolve_usb_side_path_lexical_text(usb_root, p)),
+        waveform_peaks_path: usb_analysis_path.clone(),
+        usb_analysis_path,
+        usb_analysis_path_raw: Some(t.anlz_path.clone()),
+        waveform_preview: None,
+        duration_ms: t.duration_seconds.map(|s| u64::from(s) * 1000),
+        duration_text: None,
+        file_size_bytes: t.file_size_bytes.map(i64::from),
+    }
 }
 
 /// Groups a parsed PDB's tracks by id so callers can look a track up in
@@ -324,6 +315,54 @@ pub(super) fn collect_usb_rows<'a>(
     }
 }
 
+/// The library track a USB row is the same song as ([`find_confident_fingerprint_match`]:
+/// title, artist and album, with length and size agreeing).
+fn confident_local_match(
+    conn: &rusqlite::Connection,
+    track: &UsbTrack,
+    file_path: &str,
+    usb_root_paths: &[String],
+) -> BackendResult<Option<String>> {
+    find_confident_fingerprint_match(
+        conn,
+        &build_track_match_fingerprint(&track.title, &track.artist, track.album.as_deref()),
+        file_path,
+        track.duration_ms.map(|v| v as i64),
+        track.file_size_bytes,
+        usb_root_paths,
+    )
+}
+
+/// The library track whose `file_path` is this file.
+fn local_track_at_path(
+    conn: &rusqlite::Connection,
+    file_path: &str,
+) -> BackendResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM tracks WHERE file_path = ?1 LIMIT 1",
+            params![file_path],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?)
+}
+
+/// The library track a USB file is, short of this device's link: the same
+/// song ([`confident_local_match`]), else the row at the file's path. The
+/// page's playback highlight asks it; adding the track to a playlist
+/// (`materialize_usb_track_row`) asks the same, in the same order.
+fn local_track_of_usb_file(
+    conn: &rusqlite::Connection,
+    track: &UsbTrack,
+    file_path: &str,
+    usb_root_paths: &[String],
+) -> BackendResult<Option<String>> {
+    match confident_local_match(conn, track, file_path, usb_root_paths)? {
+        Some(id) => Ok(Some(id)),
+        None => local_track_at_path(conn, file_path),
+    }
+}
+
 /// Hints used to disambiguate PDB rows that share a track id (rare, but the
 /// PDB doesn't enforce uniqueness). Bundled into one struct rather than
 /// three separate params to leave room on `resolve_usb_track_from_sources`
@@ -380,7 +419,7 @@ pub(super) fn resolve_usb_track_from_sources(
                 .artists
                 .get(&t.artist_id)
                 .cloned()
-                .unwrap_or_else(|| "Unknown Artist".to_string());
+                .unwrap_or_default();
             let resolved_file_path =
                 resolve_usb_side_path_lexical_text(usb_root, &t.track_file_path)
                     .unwrap_or_else(|| t.track_file_path.clone());
@@ -414,82 +453,21 @@ pub(super) fn resolve_usb_track_from_sources(
             if has_hints && score <= 0 {
                 // Keep searching via DB fallback when ID collides and hints don't match PDB row.
             } else {
-                let artist = parsed
-                    .artists
-                    .get(&t.artist_id)
-                    .cloned()
-                    .unwrap_or_else(|| "Unknown Artist".to_string());
-                let album = parsed.albums.get(&t.album_id).cloned();
-                let key = parsed.keys.get(&t.key_id).cloned();
-                let artwork_path = parsed
-                    .artworks
-                    .get(&t.artwork_id)
-                    .and_then(|p| resolve_usb_side_path_lexical_text(usb_root, p));
-                let resolved_file_path =
-                    resolve_usb_side_path_lexical_text(usb_root, &t.track_file_path)
-                        .unwrap_or_else(|| t.track_file_path.clone());
-                let usb_analysis_path = resolve_usb_side_path_lexical_text(usb_root, &t.anlz_path);
-                let waveform_preview = usb_analysis_path
+                let mut track = usb_track_from_pdb_row(parsed, t, usb_root);
+                track.id = track_id.to_string();
+                track.waveform_preview = track
+                    .usb_analysis_path
                     .as_deref()
                     .map(Path::new)
                     .and_then(load_waveform_preview_from_analysis_path);
-                let format_ext = crate::audio_format::format_ext_from_path(&t.track_file_path)
-                    .or_else(|| {
-                        t.file_name
-                            .as_deref()
-                            .and_then(crate::audio_format::format_ext_from_path)
-                    });
-                return Some((
-                    "pdb".to_string(),
-                    UsbTrack {
-                        id: track_id.to_string(),
-                        local_track_id: None,
-                        title: if t.title.is_empty() {
-                            "Unknown Title".to_string()
-                        } else {
-                            t.title.clone()
-                        },
-                        artist,
-                        album,
-                        year: t.release_year.map(u32::from),
-                        genre: parsed
-                            .genres
-                            .get(&t.genre_id)
-                            .map(|g| g.trim().to_string())
-                            .filter(|g| !g.is_empty()),
-                        track_number: (t.track_number > 0).then_some(t.track_number),
-                        bpm: if t.tempo_x100 > 0 {
-                            Some(t.tempo_x100 as f64 / 100.0)
-                        } else {
-                            None
-                        },
-                        key,
-                        key_display: None,
-                        key_color: None,
-                        file_path: resolved_file_path,
-                        needs_hydration: false,
-                        // Judged when the row is hydrated.
-                        format_compat: Default::default(),
-                        format_ext,
-                        usb_media_path: Some(t.track_file_path.clone()),
-                        artwork_data_url: include_artwork_data_url
-                            .then(|| {
-                                artwork_path
-                                    .as_deref()
-                                    .map(Path::new)
-                                    .and_then(artwork_path_to_data_url)
-                            })
-                            .flatten(),
-                        artwork_path,
-                        waveform_peaks_path: usb_analysis_path.clone(),
-                        usb_analysis_path,
-                        usb_analysis_path_raw: Some(t.anlz_path.clone()),
-                        waveform_preview,
-                        duration_ms: t.duration_seconds.map(|seconds| u64::from(seconds) * 1000),
-                        duration_text: None,
-                        file_size_bytes: t.file_size_bytes.map(i64::from),
-                    },
-                ));
+                if include_artwork_data_url {
+                    track.artwork_data_url = track
+                        .artwork_path
+                        .as_deref()
+                        .map(Path::new)
+                        .and_then(artwork_path_to_data_url);
+                }
+                return Some(("pdb".to_string(), track));
             }
         }
     }
@@ -556,30 +534,7 @@ impl BackendService {
             };
             let id = match linked {
                 Some(id) => Some(id),
-                None => {
-                    let fingerprint = build_track_match_fingerprint(
-                        &track.title,
-                        &track.artist,
-                        track.album.as_deref(),
-                    );
-                    match find_confident_fingerprint_match(
-                        &conn,
-                        &fingerprint,
-                        file_path,
-                        track.duration_ms.map(|v| v as i64),
-                        track.file_size_bytes,
-                        &usb_root_paths,
-                    )? {
-                        Some(id) => Some(id),
-                        None => conn
-                            .query_row(
-                                "SELECT id FROM tracks WHERE file_path = ?1 LIMIT 1",
-                                params![file_path],
-                                |row| row.get::<_, String>(0),
-                            )
-                            .optional()?,
-                    }
-                }
+                None => local_track_of_usb_file(&conn, track, file_path, &usb_root_paths)?,
             };
             track.local_track_id = id;
         }
@@ -626,12 +581,15 @@ impl BackendService {
         let usb_row = self.usb_row_of_file(&usb_root, &file_path);
         let usb_row = usb_row.as_ref();
 
+        // Title, artist and album as the stick has them: the candidate
+        // carries what the page showed, a missing one as the placeholder
+        // in the user's language.
         let mut track = UsbTrack {
             id: String::new(),
             local_track_id: None,
-            title: candidate.title.clone(),
-            artist: candidate.artist.clone(),
-            album: candidate.album.clone(),
+            title: usb_row.map_or_else(|| candidate.title.clone(), |row| row.title.clone()),
+            artist: usb_row.map_or_else(|| candidate.artist.clone(), |row| row.artist.clone()),
+            album: usb_row.map_or_else(|| candidate.album.clone(), |row| row.album.clone()),
             year: usb_row.and_then(|row| row.year),
             genre: usb_row.and_then(|row| row.genre.clone()),
             track_number: candidate.track_number,
@@ -732,28 +690,13 @@ impl BackendService {
         let fingerprint =
             build_track_match_fingerprint(&track.title, &track.artist, track.album.as_deref());
 
-        let matched_id = find_confident_fingerprint_match(
-            tx,
-            &fingerprint,
-            file_path,
-            track.duration_ms.map(|v| v as i64),
-            track.file_size_bytes,
-            usb_root_paths,
-        )?;
-
-        let id = if let Some(id) = matched_id {
+        let id = if let Some(id) = confident_local_match(tx, track, file_path, usb_root_paths)? {
             // Genuine local row: don't touch title/artist/album/file_path/
             // waveform_peaks_path -- just record that this device also has
             // a copy of it.
             id
         } else {
-            let existing_id = tx
-                .query_row(
-                    "SELECT id FROM tracks WHERE file_path = ?1 LIMIT 1",
-                    params![file_path],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?;
+            let existing_id = local_track_at_path(tx, file_path)?;
 
             let id = existing_id.unwrap_or_else(|| Uuid::now_v7().to_string());
             let track_number = track.track_number.map(|v| v.max(1));

@@ -557,9 +557,12 @@ fn export_preserves_full_20_table_family() {
         count_pdb_table_rows(&pdb_bytes, 0) >= 1,
         "exported PDB: tracks table should have rows"
     );
-    assert!(
-        count_pdb_table_rows(&pdb_bytes, 2) >= 1,
-        "exported PDB: artists table should have rows"
+    // The fixture has no artist tag: like rekordbox's export of it, the
+    // track has no artist and the artists table no row.
+    assert_eq!(
+        count_pdb_table_rows(&pdb_bytes, 2),
+        0,
+        "exported PDB: an untagged track adds no artist"
     );
     assert_eq!(
         count_pdb_table_rows(&pdb_bytes, 6),

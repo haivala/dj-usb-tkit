@@ -693,12 +693,14 @@ pub(super) fn merge_strict_parity_playlists(
         })
         .collect();
     // Tracks with an empty path, by title and artist, for an eDB track
-    // whose path key finds nothing.
+    // whose path key finds nothing. A track with neither has no such key:
+    // all of them would meet at `meta:|`, as Check USB's keys never do.
     let pdb_track_by_meta: HashMap<String, &crate::pdb::reader::PdbTrackRow> = parsed
         .tracks
         .iter()
         .filter(|t| t.track_file_path.trim().is_empty())
         .map(|t| (build_meta_key(&t.title, artist_name(t)), t))
+        .filter(|(key, _)| key != crate::service::diagnostics::EMPTY_META_KEY)
         .collect();
     let pdb_track_by_id: HashMap<u32, &crate::pdb::reader::PdbTrackRow> =
         parsed.tracks.iter().map(|t| (t.id, t)).collect();

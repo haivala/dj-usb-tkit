@@ -158,7 +158,7 @@ pub(crate) fn build_usb_parity_comparison(
         analysis_by_track_key: &mut HashMap<String, String>,
     ) {
         let meta = build_meta_key(title, artist);
-        if meta != "meta:|" {
+        if meta != super::paths::EMPTY_META_KEY {
             meta_by_track_key.insert(key.to_string(), meta);
         }
         let analysis = usb_path_key(analysis_path);

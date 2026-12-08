@@ -1095,7 +1095,9 @@ fn infer_artist_title(path: &Path) -> (String, String) {
         }
     }
 
-    ("Unknown Artist".to_string(), stem.trim().to_string())
+    // No artist, as rekordbox leaves an untagged file: the track lists show
+    // the placeholder in the user's language, export names the folder.
+    (String::new(), stem.trim().to_string())
 }
 
 fn is_audio_path(path: &Path) -> bool {
@@ -1579,7 +1581,7 @@ mod tests {
     #[test]
     fn infer_artist_title_no_dash_fallback() {
         let (artist, title) = infer_artist_title(Path::new("/music/just_a_track.mp3"));
-        assert_eq!(artist, "Unknown Artist");
+        assert_eq!(artist, "");
         assert_eq!(title, "just_a_track");
     }
 
@@ -1587,7 +1589,7 @@ mod tests {
     fn infer_artist_title_dash_but_empty_artist() {
         // " - Title" → split_once gives ("", "Title"), empty artist → fallback
         let (artist, title) = infer_artist_title(Path::new("/music/ - Title.mp3"));
-        assert_eq!(artist, "Unknown Artist");
+        assert_eq!(artist, "");
         // Fallback uses the full stem trimmed
         assert_eq!(title, "- Title");
     }

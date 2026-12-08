@@ -14,7 +14,7 @@ pub(crate) fn track_identity_key(
     }
 
     let meta = build_meta_key(title, artist);
-    if meta != "meta:|" {
+    if meta != EMPTY_META_KEY {
         return meta;
     }
 
@@ -54,6 +54,10 @@ pub(crate) fn edb_track_identity_key(track: &crate::models::UsbTrack) -> String 
 }
 
 /// Build a meta-key string from title and artist (same format as track_identity_key fallback).
+/// [`build_meta_key`] of a track with neither title nor artist: no key, as
+/// every such track has it.
+pub(crate) const EMPTY_META_KEY: &str = "meta:|";
+
 pub(crate) fn build_meta_key(title: &str, artist: &str) -> String {
     format!(
         "meta:{}|{}",

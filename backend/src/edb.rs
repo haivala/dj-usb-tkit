@@ -810,8 +810,10 @@ fn read_edb_content(conn: &rusqlite::Connection) -> Option<Vec<(u32, UsbTrack, O
         let track = UsbTrack {
             id: content_id.to_string(),
             local_track_id: None,
-            title: title.unwrap_or_else(|| "Unknown Title".to_string()),
-            artist: artist.unwrap_or_else(|| "Unknown Artist".to_string()),
+            // A missing one stays empty: the page shows it in the user's
+            // language.
+            title: title.unwrap_or_default(),
+            artist: artist.unwrap_or_default(),
             album,
             year: edb_release_year(release_year),
             genre: None,

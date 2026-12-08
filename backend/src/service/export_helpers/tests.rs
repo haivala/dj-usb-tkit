@@ -1863,6 +1863,24 @@ fn media_path_no_album_uses_unknown() {
 }
 
 #[test]
+fn media_path_without_artist_or_album_uses_rekordbox_folders() {
+    // rekordbox exports an untagged file to /Contents/UnknownArtist/UnknownAlbum/.
+    let media = Path::new("/mnt/usb/Contents");
+    let source = Path::new("/local/music/track.wav");
+    for (artist, album) in [("", None), ("  ", Some("")), ("", Some("  "))] {
+        let result = exported_media_target_path(media, source, artist, album, "track", "wav");
+        assert_eq!(
+            result,
+            media
+                .join("UnknownArtist")
+                .join("UnknownAlbum")
+                .join("track.wav"),
+            "{artist:?} {album:?}"
+        );
+    }
+}
+
+#[test]
 fn media_path_exports_wave_as_wav() {
     let media = Path::new("/mnt/usb/Contents");
     let source = Path::new("/local/music/Track.WAVE");
