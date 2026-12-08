@@ -188,7 +188,7 @@ fn pdb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
                 menu_item_id,
                 kind: u32::from(entry.kind),
                 name: normalize_player_menu_name(&entry.name),
-                visible: row[pdb::row::CATEGORY_FLAG_AT] != pdb::row::CATEGORY_HIDDEN,
+                visible: pdb::row::category_flag(row) != pdb::row::CATEGORY_HIDDEN,
                 sequence_no: u32::from(pdb::row::category_sequence(row)),
             })
         })
@@ -344,9 +344,7 @@ fn updated_t17_rows(
                 .iter()
                 .find(|(item, _)| *item == u32::from(pdb::row::category_item(&row)))
             {
-                // The flag and the order: they run to the row's end.
-                let flag_and_order = pdb::row::CATEGORY_FLAG_AT..;
-                row[flag_and_order.clone()].copy_from_slice(&new[flag_and_order]);
+                pdb::row::set_category_placement(&mut row, new);
             }
             row
         })

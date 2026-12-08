@@ -243,8 +243,7 @@ pub(super) fn apply_pdb_damaged_page_header_repair(
     let page_size = pdb_page_size(bytes)?;
     let mut patched = 0usize;
     for p in pages {
-        let off = p.page_index * page_size;
-        let Some(page) = bytes.get_mut(off..off + page_size) else {
+        let Some(page) = pdb::file::page_mut(bytes, page_size, p.page_index as u32) else {
             continue;
         };
         if let Some(flags) = p.flags {
@@ -443,8 +442,9 @@ pub(super) fn apply_pdb_ec_data_page_conflict_repair(
         pdb::file::set_table_pointer(bytes, position, &pointer);
 
         // Patch last data page's next_page to match the new ec.
-        let lp_off = (conflict.last_page as usize) * page_size;
-        crate::utils::write_u32_le_at(bytes, lp_off + pdb::page::NEXT_PAGE_AT, new_ec);
+        if let Some(page) = pdb::file::page_mut(bytes, page_size, conflict.last_page) {
+            pdb::page::set_next_page(page, new_ec);
+        }
 
         patched += 1;
     }
@@ -484,8 +484,8 @@ pub(in crate::service) struct TruncatedTableChain {
 pub(in crate::service) fn detect_pdb_truncated_table_chains(
     bytes: &[u8],
 ) -> Vec<TruncatedTableChain> {
-    use crate::pdb::file::{collect_chain, page_offset};
-    use crate::utils::read_u32_le_at;
+    use crate::pdb::file::collect_chain;
+
     let Some(page_size) = pdb::file::file_page_size(bytes) else {
         return Vec::new();
     };
@@ -518,20 +518,17 @@ pub(in crate::service) fn detect_pdb_truncated_table_chains(
             if cur >= total_pages || !seen.insert(cur) {
                 break;
             }
-            let Some(off) = page_offset(cur, page_size) else {
+            let Some(page) = pdb::file::page(bytes, page_size, cur) else {
                 break;
             };
-            let has_live_rows = bytes
-                .get(off..off + page_size)
-                .and_then(pdb::page::used_size)
-                .is_some_and(|used_s| used_s > 0);
+            let has_live_rows = pdb::page::used_size(page).is_some_and(|used_s| used_s > 0);
             if has_live_rows {
                 real_last = Some(cur);
             }
             if cur == last {
                 break;
             }
-            let Some(next) = read_u32_le_at(bytes, off + pdb::page::NEXT_PAGE_AT) else {
+            let Some(next) = pdb::page::next_page(page) else {
                 break;
             };
             if next == 0 {
@@ -543,10 +540,7 @@ pub(in crate::service) fn detect_pdb_truncated_table_chains(
         if real_last == last {
             continue;
         }
-        let Some(off) = page_offset(real_last, page_size) else {
-            continue;
-        };
-        let Some(page) = bytes.get(off..off + page_size) else {
+        let Some(page) = pdb::file::page(bytes, page_size, real_last) else {
             continue;
         };
         let used_s = pdb::page::used_size(page).unwrap_or(0);
@@ -555,7 +549,7 @@ pub(in crate::service) fn detect_pdb_truncated_table_chains(
             // as a defensive guard against ever anchoring on a blank page.
             continue;
         }
-        let real_next = read_u32_le_at(bytes, off + pdb::page::NEXT_PAGE_AT).unwrap_or(total_pages);
+        let real_next = pdb::page::next_page(page).unwrap_or(total_pages);
         let corrected_ec = if real_next > real_last {
             real_next
         } else {
@@ -637,7 +631,6 @@ impl PdbTornGrowthReport {
 /// Only pages outside every table's live-data set are ever proposed here;
 /// this never touches a page that is part of a real chain.
 pub(in crate::service) fn detect_pdb_torn_growth_pages(bytes: &[u8]) -> PdbTornGrowthReport {
-    use crate::pdb::file::page_offset;
     let Some(page_size) = pdb::file::file_page_size(bytes) else {
         return PdbTornGrowthReport::default();
     };
@@ -657,10 +650,7 @@ pub(in crate::service) fn detect_pdb_torn_growth_pages(bytes: &[u8]) -> PdbTornG
         if ec == 0 || live_data_pages.contains(&ec) {
             continue;
         }
-        let Some(off) = page_offset(ec, page_size) else {
-            continue;
-        };
-        let Some(page) = bytes.get(off..off + page_size) else {
+        let Some(page) = pdb::file::page(bytes, page_size, ec) else {
             continue;
         };
         if !page.iter().all(|b| *b == 0) {
@@ -695,7 +685,6 @@ pub(super) fn apply_pdb_torn_growth_pages_repair(
     bytes: &mut Vec<u8>,
     report: &PdbTornGrowthReport,
 ) -> BackendResult<usize> {
-    use crate::pdb::file::page_offset;
     if report.is_empty() {
         return Ok(0);
     }
@@ -703,13 +692,10 @@ pub(super) fn apply_pdb_torn_growth_pages_repair(
 
     let mut patched = 0usize;
     for &ec in &report.garbage_ec_pages {
-        let Some(off) = page_offset(ec, page_size) else {
+        let Some(page) = pdb::file::page_mut(bytes, page_size, ec) else {
             continue;
         };
-        if off + page_size > bytes.len() {
-            continue;
-        }
-        bytes[off..off + page_size].fill(0);
+        page.fill(0);
         patched += 1;
     }
 
@@ -836,11 +822,10 @@ pub(super) fn apply_pdb_album_string_alignment_repair(
 
 /// Album row `id` re-encoded by the current writer, artist and name unchanged.
 fn reencode_album_row(row: &[u8], id: u32) -> Option<Vec<u8>> {
-    use crate::utils::read_u32_le_at;
     if row.len() < 16 {
         return None;
     }
-    let artist_id = read_u32_le_at(row, pdb::row::ALBUM_ARTIST_ID_AT)?;
+    let artist_id = pdb::row::album_artist_id(row)?;
     let name =
         pdb::row::get_string_from_pdb(row, pdb::row::album_name_offset(row)).unwrap_or_default();
     Some(encode_album_row(id, &name, artist_id))
@@ -1029,7 +1014,7 @@ pub(in crate::service) fn detect_pdb_inconsistent_page_footers(
     let mut out = Vec::new();
     for mismatch in crate::pdb::convention::validate_pdb_page_conventions(bytes) {
         let i = mismatch.page_index as usize;
-        let Some(page) = bytes.get(i * page_size..(i + 1) * page_size) else {
+        let Some(page) = pdb::file::page(bytes, page_size, mismatch.page_index) else {
             continue;
         };
         let table_type = mismatch.table_type;
@@ -1098,8 +1083,7 @@ pub(super) fn apply_pdb_inconsistent_page_footer_repair(
     let page_size = pdb_page_size(bytes)?;
     let mut patched = 0usize;
     for p in pages {
-        let off = p.page_index * page_size;
-        let Some(page) = bytes.get_mut(off..off + page_size) else {
+        let Some(page) = pdb::file::page_mut(bytes, page_size, p.page_index as u32) else {
             continue;
         };
         pdb::page::write_transaction_header(page, p.u5, p.num_rl);
@@ -1135,7 +1119,6 @@ pub(in crate::service) struct StaleSentinelBtree {
 /// is NOT flagged. This means a freshly DJ-software-authored PDB with correct B-tree
 /// entries passes without error.
 pub(in crate::service) fn detect_pdb_stale_sentinel_btree(bytes: &[u8]) -> Vec<StaleSentinelBtree> {
-    use crate::utils::read_u16_le_at;
     use std::collections::HashMap;
     let Some(page_size) = pdb::file::file_page_size(bytes) else {
         return Vec::new();
@@ -1155,8 +1138,8 @@ pub(in crate::service) fn detect_pdb_stale_sentinel_btree(bytes: &[u8]) -> Vec<S
     let mut out = Vec::new();
     for (index, page) in pdb::page::index_pages(bytes) {
         let i = index as usize;
-        let ne = read_u16_le_at(page, pdb::sentinel::ENTRY_COUNT_AT).unwrap_or(0);
-        let u7 = read_u16_le_at(page, pdb::sentinel::WRITE_POINTER_AT).unwrap_or(0);
+        let ne = pdb::sentinel::entry_count(page).unwrap_or(0);
+        let u7 = pdb::sentinel::write_pointer(page).unwrap_or(0);
         let tt = pdb::page::table_type(page).unwrap_or(9999);
         let active = *active_pages_per_tt.get(&tt).unwrap_or(&0);
         // Quick-exit: clean sentinel — no active pages and no orphaned pointer.
@@ -1178,9 +1161,8 @@ pub(in crate::service) fn detect_pdb_stale_sentinel_btree(bytes: &[u8]) -> Vec<S
         let mut entries_valid = true;
         for entry in pdb::sentinel::btree_entries(page) {
             used_entries += 1;
-            let page_idx = (entry / 8) as usize;
-            let page_off = page_idx * page_size;
-            let target = bytes.get(page_off..page_off + page_size);
+            let page_idx = entry / 8;
+            let target = pdb::file::page(bytes, page_size, page_idx);
             if page_idx == 0
                 || !target.is_some_and(|target| {
                     pdb::page::table_type(target) == Some(tt)
@@ -1217,18 +1199,17 @@ pub(super) fn apply_pdb_stale_sentinel_btree_repair(
     let page_size = pdb_page_size(bytes)?;
     let mut patched = 0usize;
     for page in pages {
-        let off = page.page_index * page_size;
+        let page_index = page.page_index as u32;
         // The table's active pages, found by scanning the whole file:
         // next_page chain pointers are unreliable, since old pages may point
         // at pages since reused by another table.
-        let Some(tt) = bytes
-            .get(off..off + page_size)
-            .and_then(pdb::page::table_type)
+        let Some(tt) =
+            pdb::file::page(bytes, page_size, page_index).and_then(pdb::page::table_type)
         else {
             continue;
         };
         let active = pdb::page::active_data_pages(bytes, tt);
-        if crate::pdb::sentinel::fill_sentinel_btree(bytes, off, page_size, &active) {
+        if crate::pdb::sentinel::fill_sentinel_btree(bytes, page_size, page_index, &active) {
             patched += 1;
         }
     }

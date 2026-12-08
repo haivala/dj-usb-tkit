@@ -242,6 +242,11 @@ pub fn album_id(row: &[u8]) -> Option<u32> {
 /// [`ALBUM_NAME_OFFSET_AT`], else [`ALBUM_SHORT_ASCII_NAME_AT`]. Read from
 /// the row rather than assumed: the writer puts a long name at
 /// [`ALBUM_LONG_NAME_AT`] to keep it 4-byte aligned (see `encode_album_row`).
+/// An album (t03) row's artist id.
+pub fn album_artist_id(row: &[u8]) -> Option<u32> {
+    read_u32_le_at(row, ALBUM_ARTIST_ID_AT)
+}
+
 pub fn album_name_offset(row: &[u8]) -> usize {
     read_u8_at(row, ALBUM_NAME_OFFSET_AT).map_or(ALBUM_SHORT_ASCII_NAME_AT, usize::from)
 }
@@ -418,6 +423,16 @@ pub fn column_kind(row: &[u8]) -> Option<u16> {
     read_u16_le_at(row, COLUMN_KIND_AT)
 }
 
+/// A column (t16) row's name, without the `U+FFFA`/`U+FFFB` markers that
+/// wrap rekordbox's localizable labels and without NULs at either end.
+pub fn column_name(row: &[u8]) -> Option<String> {
+    let (raw, _) = raw_pdb_string(row, COLUMN_NAME_AT)?;
+    Some(
+        raw.trim_matches(|c: char| c == '\u{fffa}' || c == '\u{fffb}' || c == '\u{0000}')
+            .to_string(),
+    )
+}
+
 /// Length of a category menu (t17) row.
 pub const CATEGORY_ROW_LEN: usize = 8;
 /// Category menu (t17) row offset of its menu item id (a t16 row id).
@@ -447,6 +462,16 @@ pub fn category_item(row: &[u8; CATEGORY_ROW_LEN]) -> u16 {
 /// A category menu (t17) row's `sequenceNo`.
 pub fn category_sequence(row: &[u8; CATEGORY_ROW_LEN]) -> u16 {
     u16::from_le_bytes([row[CATEGORY_SEQUENCE_AT], row[CATEGORY_SEQUENCE_AT + 1]])
+}
+
+/// A category menu (t17) row's shown/hidden flag.
+pub fn category_flag(row: &[u8; CATEGORY_ROW_LEN]) -> u8 {
+    row[CATEGORY_FLAG_AT]
+}
+
+/// Give `row` the flag and `sequenceNo` of `from`: where the menu shows it.
+pub fn set_category_placement(row: &mut [u8; CATEGORY_ROW_LEN], from: &[u8; CATEGORY_ROW_LEN]) {
+    row[CATEGORY_FLAG_AT..].copy_from_slice(&from[CATEGORY_FLAG_AT..]);
 }
 
 /// Bytes in a playlist or history entry row.
@@ -523,6 +548,58 @@ pub fn playlist_entry_playlist_id(row: &[u8]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A column row with `name` as its raw string bytes.
+    fn column_row(name: &[u8]) -> Vec<u8> {
+        let mut row = vec![0u8; COLUMN_NAME_AT];
+        row.extend_from_slice(name);
+        row
+    }
+
+    #[test]
+    fn column_name_round_trips_the_writers_row() {
+        let row = crate::pdb::encoding::encode_column_row(1, 2, "GENRE");
+        assert_eq!(column_name(&row).as_deref(), Some("GENRE"));
+    }
+
+    #[test]
+    fn column_name_rejects_a_truncated_total_length() {
+        assert_eq!(column_name(&column_row(&[0x90, 0x02, 0x00])), None);
+    }
+
+    #[test]
+    fn column_name_drops_nul_padding_of_long_ascii() {
+        let body = b"HELLO\0\0\0";
+        let mut name = vec![0x40];
+        name.extend_from_slice(&((4 + body.len()) as u16).to_le_bytes());
+        name.push(0);
+        name.extend_from_slice(body);
+        assert_eq!(column_name(&column_row(&name)).as_deref(), Some("HELLO"));
+    }
+
+    #[test]
+    fn column_name_decodes_short_ascii() {
+        let mut name = vec![(2 * 2 + 3) as u8];
+        name.extend_from_slice(b"OK");
+        assert_eq!(column_name(&column_row(&name)).as_deref(), Some("OK"));
+    }
+
+    #[test]
+    fn column_name_strips_the_localizable_label_markers() {
+        let mut name = vec![0x90];
+        let units: Vec<u16> = "\u{fffa}GENRE\u{fffb}".encode_utf16().collect();
+        name.extend_from_slice(&((4 + units.len() * 2) as u16).to_le_bytes());
+        name.push(0);
+        for unit in units {
+            name.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(column_name(&column_row(&name)).as_deref(), Some("GENRE"));
+    }
+
+    #[test]
+    fn column_name_is_none_for_an_unknown_marker() {
+        assert_eq!(column_name(&column_row(&[0x02, b'A', b'B'])), None);
+    }
 
     #[test]
     fn short_ascii_length_counts_the_kind_byte() {

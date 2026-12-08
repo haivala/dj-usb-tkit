@@ -123,6 +123,14 @@ pub fn read_slot_counts(page: &[u8]) -> Option<(usize, usize)> {
     ))
 }
 
+/// The three packed slot-count bytes as stored. The player-counter
+/// diagnostics report them raw.
+pub fn slot_count_bytes(page: &[u8]) -> Option<[u8; 3]> {
+    page.get(SLOT_COUNTS_AT..SLOT_COUNTS_AT + 3)?
+        .try_into()
+        .ok()
+}
+
 /// Write the packed `(num_row_offsets, num_rows)` header field at `0x18..0x1b`.
 /// Values are masked to their 13/11-bit widths.
 pub fn write_slot_counts(page: &mut [u8], num_row_offsets: usize, num_rows: usize) {

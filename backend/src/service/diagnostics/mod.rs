@@ -14,7 +14,7 @@ use crate::models::{
     RunUsbDiagnosticsData, RunUsbDiagnosticsRequest, UsbParityPlaylistDetail, UsbTrack,
     WarningEntry,
 };
-use crate::pdb::file::{collect_chain_lenient as collect_chain, page_offset, table_ptr_fields};
+use crate::pdb::file::{collect_chain_lenient as collect_chain, table_ptr_fields};
 use crate::service::usb::history::is_named_history_playlist;
 use crate::service::usb::root::resolve_usb_root;
 use crate::service::usb::stick_files::collect_contents_files;

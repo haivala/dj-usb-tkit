@@ -89,7 +89,7 @@ pub fn pdb_shape_problems(bytes: &[u8]) -> Vec<String> {
 /// rekordbox writes has both.
 fn broken_table_pointers(bytes: &[u8], page_size: usize) -> Vec<String> {
     use crate::pdb::file::{table_count, table_pointer};
-    use crate::utils::read_u32_le_at;
+
     let mut problems = Vec::new();
     for i in 0..table_count(bytes) {
         let Some(pointer) = table_pointer(bytes, i) else {
@@ -108,11 +108,9 @@ fn broken_table_pointers(bytes: &[u8], page_size: usize) -> Vec<String> {
             ));
             continue;
         }
-        let next = read_u32_le_at(
-            bytes,
-            last as usize * page_size + crate::pdb::page::NEXT_PAGE_AT,
-        )
-        .unwrap_or(0);
+        let next = crate::pdb::file::page(bytes, page_size, last)
+            .and_then(crate::pdb::page::next_page)
+            .unwrap_or(0);
         if free != next {
             problems.push(format!(
                 "table {table}: next free page {free}, but its last page {last} points at {next}"

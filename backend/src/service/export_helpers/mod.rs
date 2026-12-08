@@ -63,7 +63,7 @@ pub use playlist_ops::{
 
 use crate::error::{BackendError, BackendResult};
 use crate::models::{ExportToUsbOptions, TrackCue, WarningEntry};
-use crate::pdb::file::{collect_chain as collect_chain_pages, page_offset, table_ptr_fields};
+use crate::pdb::file::{collect_chain as collect_chain_pages, table_ptr_fields};
 use crate::pdb::reader::parse_pdb;
 use crate::service::cues::split_cues;
 use rusqlite::{OptionalExtension, params};

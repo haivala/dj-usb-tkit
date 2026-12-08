@@ -10,17 +10,9 @@ pub(super) fn first_data_page_signal(
     chain: &[u32],
 ) -> Option<PlayerPageSignal> {
     let page = *chain.get(1)?;
-    let off = page_offset(page, page_size)?;
     // Fields past the file's end read as 0.
-    let bytes_of_page = bytes
-        .get(off..off.saturating_add(page_size))
-        .unwrap_or_default();
-    let slot_byte = |at: usize| {
-        bytes_of_page
-            .get(pdb::page::SLOT_COUNTS_AT + at)
-            .copied()
-            .unwrap_or(0)
-    };
+    let bytes_of_page = pdb::file::page(bytes, page_size, page).unwrap_or_default();
+    let slot_byte = |at: usize| pdb::page::slot_count_bytes(bytes_of_page).map_or(0, |b| b[at]);
     // The footer group at the page's end (slots 0-15).
     let group0 = pdb::page::footer_groups(bytes_of_page.len(), pdb::page::GROUP_SLOTS).next();
     Some(PlayerPageSignal {

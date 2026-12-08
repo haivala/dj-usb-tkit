@@ -618,7 +618,7 @@ fn finish_chain_growth(
         // one B-tree entry per table, pointing to the current write head.
         let sentinel_tt = read_u32_le_at(bytes, sent_off + 8).unwrap_or(9999);
         let data_pages = pdb::page::active_data_pages(bytes, sentinel_tt);
-        write_sentinel_btree(bytes, sent_off, page_size, &data_pages);
+        write_sentinel_btree(bytes, page_size, first, &data_pages);
     }
 
     // Bump the header's next unused page so it remains strictly greater

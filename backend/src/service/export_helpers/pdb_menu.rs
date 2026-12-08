@@ -19,17 +19,6 @@ fn live_table_rows(bytes: &[u8], table: u32) -> BackendResult<Vec<Vec<u8>>> {
     Ok(rows)
 }
 
-/// The PDB string at `offset` in `row` ([`crate::pdb::row::raw_pdb_string`])
-/// without the `U+FFFA`/`U+FFFB` markers that wrap localizable menu labels,
-/// and without NULs at either end.
-fn decode_pdb_row_string(row: &[u8], offset: usize) -> Option<String> {
-    let (raw, _) = crate::pdb::row::raw_pdb_string(row, offset)?;
-    Some(
-        raw.trim_matches(|c: char| c == '\u{fffa}' || c == '\u{fffb}' || c == '\u{0000}')
-            .to_string(),
-    )
-}
-
 /// Decoded PDB t16 (columns) row.
 #[derive(Debug, Clone)]
 pub struct PdbT16Row {
@@ -84,7 +73,7 @@ pub fn load_pdb_t16_decoded(usb_root: &Path) -> BackendResult<Vec<PdbT16Row>> {
         let Some(kind) = pdb::row::column_kind(&row) else {
             continue;
         };
-        let name = decode_pdb_row_string(&row, pdb::row::COLUMN_NAME_AT).unwrap_or_default();
+        let name = pdb::row::column_name(&row).unwrap_or_default();
         out.push(PdbT16Row { id, kind, name });
     }
     Ok(out)
@@ -175,48 +164,7 @@ mod tests {
         (td, usb_root)
     }
 
-    // --- decode_pdb_row_string / encode_column_row ---
-
-    #[test]
-    fn decode_pdb_row_string_round_trips_long_utf16_marker() {
-        let row = encode_column_row(1, 2, "GENRE");
-        assert_eq!(
-            decode_pdb_row_string(&row, pdb::row::COLUMN_NAME_AT).as_deref(),
-            Some("GENRE")
-        );
-    }
-
-    #[test]
-    fn decode_pdb_row_string_rejects_truncated_total_length() {
-        let row = vec![0x90, 0x02, 0x00];
-        assert_eq!(decode_pdb_row_string(&row, 0), None);
-    }
-
-    #[test]
-    fn decode_pdb_row_string_decodes_ascii_marker_with_nul_padding() {
-        let body = b"HELLO\0\0\0";
-        let total = 4 + body.len();
-        let mut row = vec![0x40];
-        row.extend_from_slice(&(total as u16).to_le_bytes());
-        row.push(0);
-        row.extend_from_slice(body);
-        assert_eq!(decode_pdb_row_string(&row, 0).as_deref(), Some("HELLO"));
-    }
-
-    #[test]
-    fn decode_pdb_row_string_decodes_short_ascii_marker() {
-        let text = "OK";
-        let marker = (text.len() * 2 + 3) as u8;
-        let mut row = vec![marker];
-        row.extend_from_slice(text.as_bytes());
-        assert_eq!(decode_pdb_row_string(&row, 0).as_deref(), Some("OK"));
-    }
-
-    #[test]
-    fn decode_pdb_row_string_returns_none_for_unrecognized_marker() {
-        let row = vec![0x02, b'A', b'B'];
-        assert_eq!(decode_pdb_row_string(&row, 0), None);
-    }
+    // --- encode_column_row ---
 
     #[test]
     fn encode_column_row_returns_empty_for_oversized_name() {

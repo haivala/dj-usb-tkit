@@ -319,7 +319,7 @@ pub(crate) fn build_fullshape_pdb_bytes(created_date: &str) -> Vec<u8> {
 fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
     use crate::pdb::convention::PAGE_SIZE;
     use crate::pdb::file::set_table_ptr_fields;
-    use crate::utils::write_u8_at;
+
     if bytes.len() < PAGE_SIZE * 40 {
         return;
     }
@@ -344,8 +344,7 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             next_page,
             seq,
         } = header;
-        let base = page_idx as usize * PAGE_SIZE;
-        let Some(page) = bytes.get_mut(base..base + PAGE_SIZE) else {
+        let Some(page) = pdb::file::page_mut(bytes, PAGE_SIZE, page_idx) else {
             return;
         };
         page.fill(0);
@@ -361,7 +360,9 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             return;
         }
         // rekordbox's own rowpf/tranrf bits for the template rows.
-        let page = &mut bytes[base..base + PAGE_SIZE];
+        let Some(page) = pdb::file::page_mut(bytes, PAGE_SIZE, page_idx) else {
+            return;
+        };
         for group in pdb::page::footer_groups(PAGE_SIZE, rows.len()) {
             group.set_rowpf(page, rowpf_words.get(group.index).copied().unwrap_or(0));
             group.set_tranrf(page, tranrf_words.get(group.index).copied().unwrap_or(0));
@@ -461,15 +462,12 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
 
     // Reference baseline increments seq/next on populated colors/columns pages.
     for (page_idx, next, seq) in [(14, 42, 2), (34, 43, 3)] {
-        let page = &mut bytes[page_idx * PAGE_SIZE..(page_idx + 1) * PAGE_SIZE];
+        let Some(page) = pdb::file::page_mut(bytes, PAGE_SIZE, page_idx) else {
+            continue;
+        };
         pdb::page::set_next_page(page, next);
         pdb::page::set_seqpage(page, seq);
     }
-
-    // Match the reference live-row counts on these two pages (the high
-    // byte of the packed slot counts).
-    write_u8_at(bytes, 14 * PAGE_SIZE + pdb::page::SLOT_COUNTS_AT + 1, 0x00);
-    write_u8_at(bytes, 34 * PAGE_SIZE + pdb::page::SLOT_COUNTS_AT + 1, 0x60);
 
     // Keep file-level next-unallocated-page pointer consistent with highest virtual EC.
     pdb::file::set_next_unused_page(bytes, 46);

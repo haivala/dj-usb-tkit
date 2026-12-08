@@ -43,16 +43,14 @@ pub(super) fn validate_table_pure_append_or_unchanged(
     if before_last == after_last {
         // Tail didn't move: its next_page must not have changed either, so
         // nothing was silently appended past a stale tail pointer.
-        if let Some(last_off) = page_offset(before_last, page_size) {
-            let next_at = last_off + pdb::page::NEXT_PAGE_AT;
-            let before_next = crate::utils::read_u32_le_at(before, next_at);
-            let after_next = crate::utils::read_u32_le_at(after, next_at);
-            if before_next != after_next {
-                issues.push(format!(
-                    "t{table_type:02} tail next_page changed {:?}->{:?}",
-                    before_next, after_next
-                ));
-            }
+        let next_page =
+            |bytes| pdb::file::page(bytes, page_size, before_last).and_then(pdb::page::next_page);
+        let (before_next, after_next) = (next_page(before), next_page(after));
+        if before_next != after_next {
+            issues.push(format!(
+                "t{table_type:02} tail next_page changed {:?}->{:?}",
+                before_next, after_next
+            ));
         }
     } else {
         // Tail moved: only acceptable as a pure append. The old chain's
@@ -155,17 +153,11 @@ pub(super) fn validate_topology_locked_export_bytes(
             continue;
         };
         for page_idx in chain {
-            let Some(off) = page_offset(page_idx, PAGE_SIZE) else {
-                issues.push(format!(
-                    "t{table_type:02} page {page_idx} has invalid offset"
-                ));
-                continue;
-            };
-            let Some(before_page) = before.get(off..off + PAGE_SIZE) else {
+            let Some(before_page) = pdb::file::page(before, PAGE_SIZE, page_idx) else {
                 issues.push(format!("t{table_type:02} page {page_idx} missing before"));
                 continue;
             };
-            let Some(after_page) = after.get(off..off + PAGE_SIZE) else {
+            let Some(after_page) = pdb::file::page(after, PAGE_SIZE, page_idx) else {
                 issues.push(format!("t{table_type:02} page {page_idx} missing after"));
                 continue;
             };

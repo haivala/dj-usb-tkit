@@ -4,7 +4,7 @@
 use crate::pdb;
 use crate::pdb::convention::PAGE_SIZE;
 use crate::pdb::page::INDEX_PAGE_FLAGS;
-use crate::utils::{read_u32_le_at, write_u16_le_at, write_u32_le_at};
+use crate::utils::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
 
 // Sentinel/index page magic values
 pub(crate) const SENTINEL_UNKNOWNA: u16 = 0x1fff;
@@ -40,6 +40,16 @@ pub const ENTRIES_AT: usize = 0x3c;
 /// The used B-tree entries of an index page (`page`, a whole page), in
 /// slot order: rekordbox keeps free slots ([`SENTINEL_EMPTY_ENTRY`]) between
 /// its entries, so these are not always the first `ne` slots.
+/// An index page's B-tree entry count.
+pub fn entry_count(page: &[u8]) -> Option<u16> {
+    read_u16_le_at(page, ENTRY_COUNT_AT)
+}
+
+/// An index page's B-tree write pointer.
+pub fn write_pointer(page: &[u8]) -> Option<u16> {
+    read_u16_le_at(page, WRITE_POINTER_AT)
+}
+
 pub fn btree_entries(page: &[u8]) -> impl Iterator<Item = u32> + '_ {
     page.len()
         .checked_sub(SENTINEL_TAIL_ZERO_BYTES)
@@ -121,7 +131,7 @@ pub(crate) fn rebuild_sentinel_btrees_for_tables(bytes: &mut [u8], tables: &[u32
         if active.is_empty() {
             continue; // nothing to write — leave sentinel as-is
         }
-        if !write_sentinel_btree(bytes, sent_off, page_size, &active) {
+        if !write_sentinel_btree(bytes, page_size, sent_idx, &active) {
             continue;
         }
 
@@ -142,17 +152,20 @@ pub(crate) fn rebuild_sentinel_btrees_for_tables(bytes: &mut [u8], tables: &[u32
     }
 }
 
-/// Point the sentinel page at `sent_off` at the `active` data pages (sorted
+/// Point the sentinel page `page_index` at the `active` data pages (sorted
 /// page indexes): entries `page * 8`, the rest empty. A B-tree that already
 /// indexes exactly these pages stays as it is: rekordbox keeps its own entry
 /// order and free slots, and rewriting them changes a valid page for nothing.
 /// Returns whether anything was written.
 pub(crate) fn write_sentinel_btree(
     bytes: &mut [u8],
-    sent_off: usize,
     page_size: usize,
+    page_index: u32,
     active: &[u32],
 ) -> bool {
+    let Some(sent_off) = super::file::page_offset(page_index, page_size) else {
+        return false;
+    };
     let Some(entries) = sentinel_entry_area(bytes, sent_off, page_size) else {
         return false;
     };
@@ -165,7 +178,7 @@ pub(crate) fn write_sentinel_btree(
         .map(|entry| entry / 8)
         .collect();
     indexed.sort_unstable();
-    indexed != active && fill_sentinel_btree(bytes, sent_off, page_size, active)
+    indexed != active && fill_sentinel_btree(bytes, page_size, page_index, active)
 }
 
 /// The byte range of the sentinel page at `sent_off` that holds its B-tree
@@ -187,10 +200,13 @@ fn sentinel_entry_area(
 /// this: the entries may be right while those fields aren't.
 pub(crate) fn fill_sentinel_btree(
     bytes: &mut [u8],
-    sent_off: usize,
     page_size: usize,
+    page_index: u32,
     active: &[u32],
 ) -> bool {
+    let Some(sent_off) = super::file::page_offset(page_index, page_size) else {
+        return false;
+    };
     let Some(entries) = sentinel_entry_area(bytes, sent_off, page_size) else {
         return false;
     };

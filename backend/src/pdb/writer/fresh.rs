@@ -484,7 +484,6 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
             if tp.first_page == tp.last_page {
                 continue; // empty table — no entries needed
             }
-            let sentinel_off = tp.first_page as usize * PAGE_SIZE;
             // Collect pages with flags=0x34 by walking the chain.
             let first_data = pdb::page::next_page(page_mut(&mut file, tp.first_page)).unwrap_or(0);
             let mut active_pages: Vec<u32> = Vec::new();
@@ -506,7 +505,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
             if active_pages.is_empty() {
                 continue; // no active pages — leave sentinel with ne=0
             }
-            fill_sentinel_btree(&mut file, sentinel_off, PAGE_SIZE, &active_pages);
+            fill_sentinel_btree(&mut file, PAGE_SIZE, tp.first_page, &active_pages);
         }
     }
 

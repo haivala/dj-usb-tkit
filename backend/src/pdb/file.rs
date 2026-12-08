@@ -144,6 +144,19 @@ pub fn page_offset(page_index: u32, page_size: usize) -> Option<usize> {
     (page_index as usize).checked_mul(page_size)
 }
 
+/// Page `index` of a PDB with `page_size`-byte pages, `None` when the file
+/// doesn't hold all of it.
+pub fn page(bytes: &[u8], page_size: usize, index: u32) -> Option<&[u8]> {
+    let off = page_offset(index, page_size)?;
+    bytes.get(off..off.checked_add(page_size)?)
+}
+
+/// [`page`], writable.
+pub fn page_mut(bytes: &mut [u8], page_size: usize, index: u32) -> Option<&mut [u8]> {
+    let off = page_offset(index, page_size)?;
+    bytes.get_mut(off..off.checked_add(page_size)?)
+}
+
 /// `(empty_candidate, first_page, last_page)` of `table_type`'s pointer,
 /// which sits at position `table_type` (every writer lists the tables in
 /// type order).
