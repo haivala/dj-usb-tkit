@@ -30,6 +30,8 @@ pub use crate::edb::{
     resolve_track_release_year_for_export, table_exists, upsert_export_playlist_row_placed,
 };
 pub(crate) use crate::pdb::text::sanitize_metadata;
+#[cfg(test)]
+pub use export_paths::export_analysis_bundle_for_track;
 pub use export_paths::{
     AnalysisBundlePlan, CONTENT_FILENAME_MAX_LEN, PruneResult, analysis_bundle_claimable,
     analysis_bundle_path_variants, analysis_bundle_paths_for_track, artwork_size_variants,
@@ -44,8 +46,6 @@ pub use export_paths::{
     stable_u32_hash, to_usb_relative_path, truncate_component, usb_relative_path,
     write_analysis_bundle,
 };
-#[cfg(test)]
-pub use export_paths::{canonical_artwork_target_path, export_analysis_bundle_for_track};
 #[cfg(test)]
 pub(crate) use pdb_menu::inspect_pdb_columns_playlist_order;
 pub use pdb_menu::{

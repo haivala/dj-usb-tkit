@@ -1062,12 +1062,12 @@ fn stable_hash_empty_string() {
     let _ = stable_u32_hash("");
 }
 
-// --- canonical_artwork_target_path ---
+// --- canonical_artwork_target_paths ---
 
 #[test]
 fn artwork_path_structure() {
     let usb = Path::new("/mnt/usb");
-    let path = canonical_artwork_target_path(usb, "track-123", "/music/cover.jpg");
+    let (path, _) = canonical_artwork_target_paths(usb, "track-123");
     let s = path.to_string_lossy();
     assert!(
         s.starts_with("/mnt/usb/PIONEER/Artwork/"),
@@ -1079,27 +1079,9 @@ fn artwork_path_structure() {
 #[test]
 fn artwork_path_stable_across_calls() {
     let usb = Path::new("/mnt/usb");
-    let p1 = canonical_artwork_target_path(usb, "id-1", "/art.png");
-    let p2 = canonical_artwork_target_path(usb, "id-1", "/art.png");
+    let p1 = canonical_artwork_target_paths(usb, "id-1");
+    let p2 = canonical_artwork_target_paths(usb, "id-1");
     assert_eq!(p1, p2);
-}
-
-#[test]
-fn artwork_path_always_jpg_for_player() {
-    let usb = Path::new("/mnt/usb");
-    // Regardless of source extension, player artwork is always JPEG
-    let path = canonical_artwork_target_path(usb, "id-1", "/art.PNG");
-    assert!(
-        path.to_string_lossy().ends_with(".jpg"),
-        "Player artwork must be .jpg"
-    );
-}
-
-#[test]
-fn artwork_path_no_extension_defaults_to_jpg() {
-    let usb = Path::new("/mnt/usb");
-    let path = canonical_artwork_target_path(usb, "id-1", "/art");
-    assert!(path.to_string_lossy().ends_with(".jpg"));
 }
 
 #[test]

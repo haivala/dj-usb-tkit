@@ -286,16 +286,6 @@ pub fn artwork_size_variants(small: &str) -> Vec<String> {
     }
 }
 
-/// Legacy single-path wrapper (used by tests and manifest path references).
-#[cfg(test)]
-pub fn canonical_artwork_target_path(
-    usb_root: &Path,
-    track_id: &str,
-    _source_path: &str,
-) -> PathBuf {
-    canonical_artwork_target_paths(usb_root, track_id).0
-}
-
 /// The source image at `source_path`, or `None` with a warning when it is
 /// not there.
 fn artwork_source(source_path: &str, warnings: &mut Vec<WarningEntry>) -> Option<PathBuf> {
@@ -495,11 +485,13 @@ pub fn ensure_analysis_bundle_ppth(
     track: &ExportTrackData,
     closer: &FileCloser,
 ) -> BackendResult<()> {
-    let dat_path = resolve_usb_side_path(usb_root, analysis_path).ok_or_else(|| {
-        BackendError::Internal(format!("invalid USB analysis path: {analysis_path}"))
-    })?;
-    let ext_path = dat_path.with_extension("EXT");
-    let twoex_path = dat_path.with_extension("2EX");
+    let AnlzBundlePaths {
+        dat_path,
+        ext_path,
+        twoex_path,
+    } = AnlzBundlePaths::from_dat(resolve_usb_side_path(usb_root, analysis_path).ok_or_else(
+        || BackendError::Internal(format!("invalid USB analysis path: {analysis_path}")),
+    )?);
 
     let cues = anlz_cues_from_track_cues(&track.cues);
     // Reconcile the on-USB bundle to the local master unconditionally (see
@@ -772,35 +764,40 @@ fn insert_if_owned_path(owned: &mut HashSet<String>, usb_root: &Path, path: &str
     }
 }
 
-fn protect_if_stale(
-    protected: &mut HashSet<String>,
-    stale_normalized: &HashSet<String>,
-    normalized: String,
-) {
-    if stale_normalized.contains(&normalized) {
-        protected.insert(normalized);
-    }
+/// The stale paths another playlist or the play history still uses, so the
+/// prune keeps them.
+struct StaleProtection<'a> {
+    usb_root: &'a Path,
+    stale: HashSet<String>,
+    protected: HashSet<String>,
 }
 
-fn protect_artwork_variants_if_stale(
-    protected: &mut HashSet<String>,
-    stale_normalized: &HashSet<String>,
-    normalized: String,
-) {
-    for variant in artwork_size_variants(&normalized) {
-        protect_if_stale(protected, stale_normalized, variant);
+impl StaleProtection<'_> {
+    fn protect(&mut self, normalized: String) {
+        if self.stale.contains(&normalized) {
+            self.protected.insert(normalized);
+        }
     }
-}
 
-fn protect_analysis_variants_if_stale(
-    protected: &mut HashSet<String>,
-    stale_normalized: &HashSet<String>,
-    usb_root: &Path,
-    analysis_path: &str,
-) {
-    for variant in analysis_bundle_path_variants(analysis_path) {
-        if let Some(normalized) = normalize_owned_export_path(usb_root, &variant) {
-            protect_if_stale(protected, stale_normalized, normalized);
+    /// A track's audio file, analysis bundle (every member) and artwork
+    /// (both sizes), each as the database names it.
+    fn track(&mut self, media: Option<&str>, analysis: Option<&str>, artwork: Option<&str>) {
+        let usb_root = self.usb_root;
+        if let Some(path) = media.and_then(|p| normalize_owned_export_path(usb_root, p)) {
+            self.protect(path);
+        }
+        for variant in analysis
+            .map(analysis_bundle_path_variants)
+            .unwrap_or_default()
+        {
+            if let Some(path) = normalize_owned_export_path(usb_root, &variant) {
+                self.protect(path);
+            }
+        }
+        if let Some(path) = artwork.and_then(|p| normalize_owned_export_path(usb_root, p)) {
+            for variant in artwork_size_variants(&path) {
+                self.protect(variant);
+            }
         }
     }
 }
@@ -862,15 +859,17 @@ pub fn filter_prunable_stale_paths_for_playlist(
     playlist_name: &str,
     stale_paths: &[String],
 ) -> BackendResult<Vec<String>> {
-    let stale_normalized = stale_paths
-        .iter()
-        .filter_map(|path| normalize_owned_export_path(usb_root, path))
-        .collect::<HashSet<_>>();
-    if stale_normalized.is_empty() {
+    let mut protection = StaleProtection {
+        usb_root,
+        stale: stale_paths
+            .iter()
+            .filter_map(|path| normalize_owned_export_path(usb_root, path))
+            .collect(),
+        protected: HashSet::new(),
+    };
+    if protection.stale.is_empty() {
         return Ok(Vec::new());
     }
-
-    let mut protected = HashSet::<String>::new();
     let wanted_name = canonicalize_playlist_name(playlist_name);
 
     let databases = UsbDatabases::present(usb_root)?;
@@ -931,26 +930,11 @@ pub fn filter_prunable_stale_paths_for_playlist(
             if current_playlist_ids.contains(&playlist_id) {
                 continue;
             }
-            if let Some(path) = content_path
-                .as_deref()
-                .and_then(|p| normalize_owned_export_path(usb_root, p))
-            {
-                protect_if_stale(&mut protected, &stale_normalized, path);
-            }
-            if let Some(path) = analysis_path.as_deref() {
-                protect_analysis_variants_if_stale(
-                    &mut protected,
-                    &stale_normalized,
-                    usb_root,
-                    path,
-                );
-            }
-            if let Some(path) = image_path
-                .as_deref()
-                .and_then(|p| normalize_owned_export_path(usb_root, p))
-            {
-                protect_artwork_variants_if_stale(&mut protected, &stale_normalized, path);
-            }
+            protection.track(
+                content_path.as_deref(),
+                analysis_path.as_deref(),
+                image_path.as_deref(),
+            );
         }
     }
 
@@ -968,55 +952,27 @@ pub fn filter_prunable_stale_paths_for_playlist(
             .map(|track| (track.id, track))
             .collect::<HashMap<_, _>>();
 
-        for entry in &parsed.playlist_entries {
-            if current_playlist_ids.contains(&entry.playlist_id) {
-                continue;
-            }
-            let Some(track) = track_by_id.get(&entry.track_id).copied() else {
-                continue;
-            };
-            if let Some(path) = normalize_owned_export_path(usb_root, &track.track_file_path) {
-                protect_if_stale(&mut protected, &stale_normalized, path);
-            }
-            protect_analysis_variants_if_stale(
-                &mut protected,
-                &stale_normalized,
-                usb_root,
-                &track.anlz_path,
-            );
-            if let Some(art_path) = parsed.artworks.get(&track.artwork_id)
-                && let Some(normalized) = normalize_owned_export_path(usb_root, art_path)
-            {
-                protect_artwork_variants_if_stale(&mut protected, &stale_normalized, normalized);
-            }
-        }
-
-        // A track with device play history is protected from pruning even when it
-        // has no remaining playlist membership, matching remove_usb_playlist's
+        // Tracks in other playlists, and tracks with device play history even
+        // when no playlist holds them any more, matching remove_usb_playlist's
         // history guard (see remove_playlist_and_tracks_from_pdb).
-        for he in &parsed.history_entries {
-            let Some(track_id) = he.track_id else {
-                continue;
-            };
+        let in_other_playlists = parsed
+            .playlist_entries
+            .iter()
+            .filter(|entry| !current_playlist_ids.contains(&entry.playlist_id))
+            .map(|entry| entry.track_id);
+        let played = parsed.history_entries.iter().filter_map(|he| he.track_id);
+        for track_id in in_other_playlists.chain(played) {
             let Some(track) = track_by_id.get(&track_id).copied() else {
                 continue;
             };
-            if let Some(path) = normalize_owned_export_path(usb_root, &track.track_file_path) {
-                protect_if_stale(&mut protected, &stale_normalized, path);
-            }
-            protect_analysis_variants_if_stale(
-                &mut protected,
-                &stale_normalized,
-                usb_root,
-                &track.anlz_path,
+            protection.track(
+                Some(&track.track_file_path),
+                Some(&track.anlz_path),
+                parsed.artworks.get(&track.artwork_id).map(String::as_str),
             );
-            if let Some(art_path) = parsed.artworks.get(&track.artwork_id)
-                && let Some(normalized) = normalize_owned_export_path(usb_root, art_path)
-            {
-                protect_artwork_variants_if_stale(&mut protected, &stale_normalized, normalized);
-            }
         }
     }
+    let protected = protection.protected;
 
     let mut prunable = stale_paths
         .iter()
