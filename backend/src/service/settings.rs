@@ -131,14 +131,7 @@ impl BackendService {
 
         let status_text = match open.filter(|_| locked) {
             Some(id) => {
-                let name: String = conn
-                    .query_row(
-                        "SELECT name FROM playlists WHERE id = ?1",
-                        params![id],
-                        |row| row.get(0),
-                    )
-                    .optional()?
-                    .unwrap_or_default();
+                let name = super::playlists::playlist_name(&conn, id)?;
                 if sort_failed {
                     tr::settings_sync_mode_additive_locked_sort_failed(name)
                 } else {

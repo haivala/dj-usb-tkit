@@ -113,13 +113,45 @@ pub(crate) fn insert_local_playlist(
         "INSERT INTO playlists (id, name, source, last_exported_at, last_exported_usb_root, last_exported_track_count, created_at, updated_at, sort_order, folder_id) VALUES (?1, ?2, 'local', NULL, NULL, NULL, ?3, ?3, ?4, ?5)",
         params![id, name, now, sort_order, folder],
     )?;
-    for (index, track_id) in track_ids.iter().enumerate() {
-        conn.execute(
-            "INSERT INTO playlist_tracks (id, playlist_id, track_id, position, added_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![Uuid::now_v7().to_string(), id, track_id, index as i64 + 1, now],
-        )?;
-    }
+    append_playlist_tracks(conn, &id, track_ids, 1, &now)?;
     Ok(id)
+}
+
+/// Put `track_ids` in the playlist in order, from `first_position` on.
+fn append_playlist_tracks(
+    conn: &rusqlite::Connection,
+    playlist_id: &str,
+    track_ids: &[String],
+    first_position: i64,
+    now: &str,
+) -> BackendResult<()> {
+    let mut stmt = conn.prepare(
+        "INSERT INTO playlist_tracks (id, playlist_id, track_id, position, added_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (position, track_id) in (first_position..).zip(track_ids) {
+        stmt.execute(params![
+            Uuid::now_v7().to_string(),
+            playlist_id,
+            track_id,
+            position,
+            now
+        ])?;
+    }
+    Ok(())
+}
+
+/// A playlist whose tracks, order or name changed: no longer as last
+/// exported to a USB.
+fn mark_playlist_changed(
+    conn: &rusqlite::Connection,
+    playlist_id: &str,
+    now: &str,
+) -> BackendResult<()> {
+    conn.execute(
+            "UPDATE playlists SET updated_at = ?1, last_exported_at = NULL, last_exported_usb_root = NULL, last_exported_track_count = NULL, last_exported_usb_name = NULL WHERE id = ?2",
+        params![now, playlist_id],
+    )?;
+    Ok(())
 }
 
 /// The `playlists.import_source` of a list imported from an external library,
@@ -206,16 +238,8 @@ pub(crate) fn save_imported_playlist(
             params![existing.id],
         )?;
         let now = now();
-        for (index, track_id) in track_ids.iter().enumerate() {
-            conn.execute(
-                "INSERT INTO playlist_tracks (id, playlist_id, track_id, position, added_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![Uuid::now_v7().to_string(), existing.id, track_id, index as i64 + 1, now],
-            )?;
-        }
-        conn.execute(
-            "UPDATE playlists SET updated_at = ?1, last_exported_at = NULL, last_exported_usb_root = NULL, last_exported_track_count = NULL, last_exported_usb_name = NULL WHERE id = ?2",
-            params![now, existing.id],
-        )?;
+        append_playlist_tracks(conn, &existing.id, track_ids, 1, &now)?;
+        mark_playlist_changed(conn, &existing.id, &now)?;
         return Ok((existing, true));
     }
     let folder = super::playlist_tree::ensure_folder_path(conn, folders)?;
@@ -370,16 +394,26 @@ fn import_status_text(
     parts.join(" | ")
 }
 
-/// A playlist's name, for its status lines.
-fn playlist_name(conn: &rusqlite::Connection, playlist_id: &str) -> BackendResult<String> {
+/// A playlist's name, `None` when there's no such playlist.
+pub(super) fn find_playlist_name(
+    conn: &rusqlite::Connection,
+    playlist_id: &str,
+) -> BackendResult<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT name FROM playlists WHERE id = ?1",
             params![playlist_id],
             |row| row.get(0),
         )
-        .optional()?
-        .unwrap_or_default())
+        .optional()?)
+}
+
+/// A playlist's name, for its status lines.
+pub(super) fn playlist_name(
+    conn: &rusqlite::Connection,
+    playlist_id: &str,
+) -> BackendResult<String> {
+    Ok(find_playlist_name(conn, playlist_id)?.unwrap_or_default())
 }
 
 /// "Added 2 tracks (skipped 0) to Warmup".
@@ -462,9 +496,10 @@ impl BackendService {
         let now = now();
         let conn = self.db.connect()?;
         conn.execute(
-            "UPDATE playlists SET name = ?1, last_exported_at = NULL, last_exported_usb_root = NULL, last_exported_track_count = NULL, last_exported_usb_name = NULL, updated_at = ?2 WHERE id = ?3",
-            params![name, now, req.playlist_id],
+            "UPDATE playlists SET name = ?1 WHERE id = ?2",
+            params![name, req.playlist_id],
         )?;
+        mark_playlist_changed(&conn, &req.playlist_id, &now)?;
 
         Ok(RenamePlaylistData {
             playlist_id: req.playlist_id,
@@ -559,25 +594,7 @@ impl BackendService {
         conn: &rusqlite::Connection,
         playlist_id: &str,
     ) -> BackendResult<Vec<Track>> {
-        // Column order MUST stay in lockstep with `TRACK_COLS` / `row_to_track`
-        // (which reads `rekordbox_db_source` positionally at index 19) -- this JOIN
-        // needs `t.`-prefixed names so it can't reuse `TRACK_COLS` verbatim.
-        let mut stmt = conn.prepare(
-            r#"
-            SELECT t.id, t.title, t.artist, t.album, t.track_number, t.bpm, t.tonality, t.file_path,
-                   t.file_size_bytes, t.format_ext, t.sample_rate_hz, t.bit_depth, t.bitrate_kbps, t.duration_ms,
-                   t.artwork_path, t.waveform_peaks_path, t.bpm_analyzer, t.created_at, t.updated_at,
-                   COALESCE(t.rekordbox_db_source, 0) AS rekordbox_db_source, t.wav_extensible_kind,
-                   COALESCE(t.mixxx_db_source, 0) AS mixxx_db_source, t.release_year, t.genre, t.tonality_source,
-                   t.loudness_lufs, t.peak_dbfs
-            FROM playlist_tracks pt
-            JOIN tracks t ON t.id = pt.track_id
-            WHERE pt.playlist_id = ?1
-            ORDER BY pt.position ASC
-            "#,
-        )?;
-        let rows = stmt.query_map(params![playlist_id], |row| row_to_track(row, true))?;
-        let mut items = rows.collect::<Result<Vec<_>, _>>()?;
+        let mut items = playlist_track_rows(conn, playlist_id)?;
         apply_frontend_track_fields(conn, &mut items)?;
         // The export gate also needs the analysis files, so a playlist track
         // whose files are gone or damaged needs analysis even with its fields set:
@@ -730,13 +747,12 @@ impl BackendService {
         let tx = conn.transaction()?;
         ensure_playlist_exists_conn(&tx, &req.playlist_id)?;
 
-        let mut next_position: i64 = tx.query_row(
+        let next_position: i64 = tx.query_row(
             "SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_tracks WHERE playlist_id = ?1",
             params![req.playlist_id],
             |row| row.get(0),
         )?;
 
-        let mut added = 0usize;
         let mut skipped = 0usize;
         let mut unplayable = 0usize;
         let now = now();
@@ -746,15 +762,11 @@ impl BackendService {
         let existing_tracks = tracks_never_on_usb(&tx)?;
 
         // A track already in the playlist isn't added again.
-        let mut playlist_track_ids = std::collections::HashSet::new();
-        {
-            let mut stmt =
-                tx.prepare("SELECT track_id FROM playlist_tracks WHERE playlist_id = ?1")?;
-            let rows = stmt.query_map(params![req.playlist_id], |row| row.get::<_, String>(0))?;
-            for row in rows {
-                playlist_track_ids.insert(row?);
-            }
-        }
+        let mut playlist_track_ids: HashSet<String> = tx
+            .prepare("SELECT track_id FROM playlist_tracks WHERE playlist_id = ?1")?
+            .query_map(params![req.playlist_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut to_add = Vec::new();
 
         for track_id in &req.track_ids {
             let Some(&never_on_usb) = existing_tracks.get(track_id.as_str()) else {
@@ -767,35 +779,15 @@ impl BackendService {
                 continue;
             }
 
-            if playlist_track_ids.contains(track_id.as_str()) {
+            if playlist_track_ids.insert(track_id.clone()) {
+                to_add.push(track_id.clone());
+            } else {
                 skipped += 1;
-                continue;
             }
-
-            tx.execute(
-                r#"
-                INSERT INTO playlist_tracks (id, playlist_id, track_id, position, added_at)
-                VALUES (?1, ?2, ?3, ?4, ?5)
-                "#,
-                params![
-                    Uuid::now_v7().to_string(),
-                    req.playlist_id,
-                    track_id,
-                    next_position,
-                    now
-                ],
-            )?;
-
-            playlist_track_ids.insert(track_id.clone());
-
-            added += 1;
-            next_position += 1;
         }
-
-        tx.execute(
-            "UPDATE playlists SET updated_at = ?1, last_exported_at = NULL, last_exported_usb_root = NULL, last_exported_track_count = NULL, last_exported_usb_name = NULL WHERE id = ?2",
-            params![now, req.playlist_id],
-        )?;
+        append_playlist_tracks(&tx, &req.playlist_id, &to_add, next_position, &now)?;
+        let added = to_add.len();
+        mark_playlist_changed(&tx, &req.playlist_id, &now)?;
 
         let status_text = tracks_added_status(&tx, &req.playlist_id, added, skipped, unplayable)?;
         tx.commit()?;
@@ -1301,16 +1293,12 @@ impl BackendService {
             )?;
         }
 
-        let mut row_ids = Vec::<String>::new();
-        {
-            let mut stmt = tx.prepare(
+        let row_ids: Vec<String> = tx
+            .prepare(
                 "SELECT id FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position ASC, id ASC",
-            )?;
-            let rows = stmt.query_map(params![req.playlist_id], |row| row.get::<_, String>(0))?;
-            for row in rows {
-                row_ids.push(row?);
-            }
-        }
+            )?
+            .query_map(params![req.playlist_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
         for (idx, row_id) in row_ids.iter().enumerate() {
             tx.execute(
                 "UPDATE playlist_tracks SET position = ?1 WHERE id = ?2",
@@ -1318,10 +1306,7 @@ impl BackendService {
             )?;
         }
 
-        tx.execute(
-            "UPDATE playlists SET updated_at = ?1, last_exported_at = NULL, last_exported_usb_root = NULL, last_exported_track_count = NULL, last_exported_usb_name = NULL WHERE id = ?2",
-            params![now(), req.playlist_id],
-        )?;
+        mark_playlist_changed(&tx, &req.playlist_id, &now())?;
 
         let status_text =
             tr::playlist_tracks_removed(removed, playlist_name(&tx, &req.playlist_id)?).render();
@@ -1369,14 +1354,7 @@ impl BackendService {
             return Ok(false);
         };
         let conn = self.db.connect()?;
-        let name: Option<String> = conn
-            .query_row(
-                "SELECT name FROM playlists WHERE id = ?1",
-                params![playlist_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(name) = name else {
+        let Some(name) = find_playlist_name(&conn, playlist_id)? else {
             return Ok(false);
         };
         let folder_path = super::playlist_tree::playlist_folder_rows(&conn, playlist_id)?
@@ -1444,25 +1422,7 @@ impl BackendService {
             order.insert(insert_at, move_id.to_string());
             order
         } else if req.sort_by.is_some() {
-            let mut tracks = {
-                let mut stmt = tx.prepare(
-                    r#"
-                    SELECT t.id, t.title, t.artist, t.album, t.track_number, t.bpm, t.tonality, t.file_path,
-                           t.file_size_bytes, t.format_ext, t.sample_rate_hz, t.bit_depth, t.bitrate_kbps, t.duration_ms,
-                           t.artwork_path, t.waveform_peaks_path, t.bpm_analyzer, t.created_at, t.updated_at,
-                           COALESCE(t.rekordbox_db_source, 0) AS rekordbox_db_source, t.wav_extensible_kind,
-                   COALESCE(t.mixxx_db_source, 0) AS mixxx_db_source, t.release_year, t.genre, t.tonality_source,
-                   t.loudness_lufs, t.peak_dbfs
-                    FROM playlist_tracks pt
-                    JOIN tracks t ON t.id = pt.track_id
-                    WHERE pt.playlist_id = ?1
-                    ORDER BY pt.position ASC
-                    "#,
-                )?;
-                let rows =
-                    stmt.query_map(params![req.playlist_id], |row| row_to_track(row, true))?;
-                rows.collect::<Result<Vec<_>, _>>()?
-            };
+            let mut tracks = playlist_track_rows(&tx, &req.playlist_id)?;
             TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref()).apply(&mut tracks);
             tracks.into_iter().map(|t| t.id).collect()
         } else {
@@ -1516,10 +1476,7 @@ impl BackendService {
             )?;
         }
 
-        tx.execute(
-            "UPDATE playlists SET updated_at = ?1, last_exported_at = NULL, last_exported_usb_root = NULL, last_exported_track_count = NULL, last_exported_usb_name = NULL WHERE id = ?2",
-            params![now(), req.playlist_id],
-        )?;
+        mark_playlist_changed(&tx, &req.playlist_id, &now())?;
 
         tx.commit()?;
         Ok(ReorderPlaylistTracksData {
@@ -1527,6 +1484,23 @@ impl BackendService {
             reordered: ordered_track_ids.len(),
         })
     }
+}
+
+/// The playlist's library tracks in position order, as stored (no
+/// `apply_frontend_track_fields`). USB-only entries without a local row
+/// drop out of the join.
+fn playlist_track_rows(
+    conn: &rusqlite::Connection,
+    playlist_id: &str,
+) -> BackendResult<Vec<Track>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {TRACK_COLS} FROM tracks
+         JOIN (SELECT track_id, position AS playlist_position
+               FROM playlist_tracks WHERE playlist_id = ?1) pt ON pt.track_id = tracks.id
+         ORDER BY pt.playlist_position ASC"
+    ))?;
+    let rows = stmt.query_map(params![playlist_id], |row| row_to_track(row, true))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// `playlist_ids` without repeats, in order, each an existing playlist.
@@ -1555,15 +1529,7 @@ pub(super) fn ensure_playlist_exists_conn(
     conn: &rusqlite::Connection,
     playlist_id: &str,
 ) -> BackendResult<()> {
-    let exists: Option<String> = conn
-        .query_row(
-            "SELECT id FROM playlists WHERE id = ?1",
-            params![playlist_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-
-    if exists.is_none() {
+    if find_playlist_name(conn, playlist_id)?.is_none() {
         return Err(BackendError::NotFound(tr::error_playlist_not_found(
             playlist_id,
         )));
