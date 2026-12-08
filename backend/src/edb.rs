@@ -388,15 +388,12 @@ pub(crate) fn edb_as_parsed_pdb(
     conn: &rusqlite::Connection,
 ) -> BackendResult<crate::pdb_reader::ParsedPdb> {
     use crate::pdb_reader::{ParsedPdb, PdbPlaylistEntryRow, PdbTrackRow};
-    let id = |value: Option<i64>| value.and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
+    let id = row_id;
     let mut parsed = ParsedPdb::default();
     if table_exists(conn, "content") {
-        let image_fk = if content_column_or_null(conn, "imageFilePath_id") == "NULL" {
-            content_column_or_null(conn, "image_id")
-        } else {
-            "c.imageFilePath_id".to_string()
-        };
-        let col = |name: &str| content_column_or_null(conn, name);
+        let columns = ContentColumns::of(conn);
+        let image_fk = columns.image();
+        let col = |name: &str| columns.or_null(name);
         let sql = format!(
             "SELECT c.content_id, c.path, {}, {}, {}, {}, {}, {}, {}, {image_fk}, \
              {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} \
@@ -515,7 +512,7 @@ pub(crate) fn read_edb_history(
     Vec<crate::pdb_reader::PdbHistoryEntryRow>,
 )> {
     use crate::pdb_reader::{PdbHistoryEntryRow, PdbHistoryPlaylistRow};
-    let id = |value: Option<i64>| value.and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
+    let id = row_id;
     let mut playlists = Vec::new();
     let mut entries = Vec::new();
     if table_exists(conn, "history") {
@@ -553,22 +550,43 @@ pub(crate) fn read_edb_history(
     Ok((playlists, entries))
 }
 
+/// A row id in the parsed PDB's shape: 0 for none, or one out of range.
+fn row_id(value: Option<i64>) -> u32 {
+    value.and_then(|v| u32::try_from(v).ok()).unwrap_or(0)
+}
+
+/// The columns of the eDB's `content` table, read once, so a read works
+/// across eDB schema versions.
+struct ContentColumns(Vec<String>);
+
+impl ContentColumns {
+    fn of(conn: &rusqlite::Connection) -> Self {
+        Self(load_table_columns(conn, "content").unwrap_or_default())
+    }
+
+    /// `c.<column>` when the table has `column`, else `NULL`.
+    fn or_null(&self, column: &str) -> String {
+        if self.0.iter().any(|c| c == column) {
+            format!("c.{column}")
+        } else {
+            "NULL".to_string()
+        }
+    }
+
+    /// The artwork reference: `imageFilePath_id`, else (older eDBs)
+    /// `image_id`.
+    fn image(&self) -> String {
+        match self.or_null("imageFilePath_id").as_str() {
+            "NULL" => self.or_null("image_id"),
+            found => found.to_string(),
+        }
+    }
+}
+
 /// `c.<column>` when the eDB's `content` table has `column`, else `NULL`, so
 /// a read works across eDB schema versions.
 pub(crate) fn content_column_or_null(conn: &rusqlite::Connection, column: &str) -> String {
-    let found = conn
-        .query_row(
-            "SELECT COUNT(1) FROM pragma_table_info('content') WHERE name = ?1",
-            [column],
-            |row| row.get::<_, i64>(0),
-        )
-        .unwrap_or(0)
-        > 0;
-    if found {
-        format!("c.{column}")
-    } else {
-        "NULL".to_string()
-    }
+    ContentColumns::of(conn).or_null(column)
 }
 
 /// A `releaseYear` value as a track's year: none for 0 (no year).
@@ -726,16 +744,13 @@ pub fn read_edb(conn: &rusqlite::Connection, usb_root: &Path, what: EdbRead) -> 
 
 /// Every `content` row as a track (paths as stored), with its `dateCreated`.
 fn read_edb_content(conn: &rusqlite::Connection) -> Option<Vec<(u32, UsbTrack, Option<String>)>> {
-    let length_expr = content_column_or_null(conn, "length");
-    let track_no_expr = content_column_or_null(conn, "trackNo");
-    let release_year_expr = content_column_or_null(conn, "releaseYear");
-    let file_size_expr = content_column_or_null(conn, "fileSize");
-    let date_created_expr = content_column_or_null(conn, "dateCreated");
-    let image_fk_col = if content_column_or_null(conn, "imageFilePath_id") == "NULL" {
-        "c.image_id"
-    } else {
-        "c.imageFilePath_id"
-    };
+    let columns = ContentColumns::of(conn);
+    let length_expr = columns.or_null("length");
+    let track_no_expr = columns.or_null("trackNo");
+    let release_year_expr = columns.or_null("releaseYear");
+    let file_size_expr = columns.or_null("fileSize");
+    let date_created_expr = columns.or_null("dateCreated");
+    let image_fk_col = columns.image();
     let sql = format!(
         r#"
         SELECT
@@ -862,7 +877,7 @@ pub(crate) fn read_edb_playlist_tree(
     } else {
         "0"
     };
-    let id = |value: i64| u32::try_from(value).unwrap_or(0);
+    let id = row_id;
     let mut stmt = conn.prepare(&format!(
         "SELECT playlist_id, {parent}, COALESCE(sequenceNo, 0), COALESCE(attribute, 0), \
          COALESCE(name, '') FROM playlist ORDER BY sequenceNo ASC"
@@ -1035,7 +1050,7 @@ pub fn read_rating_colour_by_path(conn: &rusqlite::Connection) -> HashMap<String
     .unwrap_or_default()
 }
 
-pub fn load_table_row_template(
+fn load_table_row_template(
     conn: &rusqlite::Connection,
     table: &str,
     columns: &[String],
@@ -1064,7 +1079,29 @@ pub fn load_table_row_template(
     })
 }
 
-pub fn map_values_for_insert(columns: &[String], values: &HashMap<String, Value>) -> Vec<Value> {
+/// Inserts one row into `table` (`columns`) on the shape of a row already
+/// there, so the columns this app doesn't write keep what rekordbox writes
+/// in them, with `set` applied to the columns the table has. `false`, and
+/// nothing inserted, when the table has no row to copy.
+fn insert_from_template(
+    conn: &rusqlite::Connection,
+    table: &str,
+    columns: &[String],
+    set: &[(&str, Value)],
+) -> BackendResult<bool> {
+    let Ok(mut values) = load_table_row_template(conn, table, columns) else {
+        return Ok(false);
+    };
+    for (column, value) in set {
+        if let Some(slot) = values.get_mut(*column) {
+            *slot = value.clone();
+        }
+    }
+    dynamic_insert(conn, table, columns, &values)?;
+    Ok(true)
+}
+
+fn map_values_for_insert(columns: &[String], values: &HashMap<String, Value>) -> Vec<Value> {
     columns
         .iter()
         .map(|c| values.get(c).cloned().unwrap_or(Value::Null))
@@ -1282,45 +1319,39 @@ fn insert_playlist_row(
     row: PlaylistRow<'_>,
 ) -> BackendResult<()> {
     let attribute = i64::from(row.is_folder);
-    match load_table_row_template(conn, "playlist", columns) {
-        Ok(mut values) => {
-            values.insert("playlist_id".to_string(), Value::Integer(row.id));
-            if values.contains_key("name") {
-                values.insert("name".to_string(), Value::Text(row.name.to_string()));
-            }
-            if values.contains_key("attribute") {
-                values.insert("attribute".to_string(), Value::Integer(attribute));
-            }
-            if values.contains_key("playlist_id_parent") {
-                values.insert(
-                    "playlist_id_parent".to_string(),
-                    Value::Integer(row.parent_id),
-                );
-            }
-            if values.contains_key("sequenceNo") {
-                values.insert("sequenceNo".to_string(), Value::Integer(row.sequence_no));
-            }
-            // rekordbox leaves a playlist's image NULL; the template's isn't ours.
-            if values.contains_key("image_id") {
-                values.insert("image_id".to_string(), Value::Null);
-            }
-            dynamic_insert(conn, "playlist", columns, &values)?;
-        }
-        Err(_) => {
-            if columns.iter().any(|c| c == "playlist_id_parent") {
-                conn.execute(
-                    "INSERT INTO playlist (playlist_id, name, attribute, playlist_id_parent, sequenceNo) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![row.id, row.name, attribute, row.parent_id, row.sequence_no],
-                )?;
-            } else {
-                conn.execute(
-                    "INSERT INTO playlist (playlist_id, name, attribute, sequenceNo) VALUES (?1, ?2, ?3, ?4)",
-                    params![row.id, row.name, attribute, row.sequence_no],
-                )?;
-            }
-        }
+    let set = [
+        ("playlist_id", Value::Integer(row.id)),
+        ("name", Value::Text(row.name.to_string())),
+        ("attribute", Value::Integer(attribute)),
+        ("playlist_id_parent", Value::Integer(row.parent_id)),
+        ("sequenceNo", Value::Integer(row.sequence_no)),
+        // rekordbox leaves a playlist's image NULL; the template's isn't ours.
+        ("image_id", Value::Null),
+    ];
+    if insert_from_template(conn, "playlist", columns, &set)? {
+        return Ok(());
+    }
+    if columns.iter().any(|c| c == "playlist_id_parent") {
+        conn.execute(
+            "INSERT INTO playlist (playlist_id, name, attribute, playlist_id_parent, sequenceNo) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![row.id, row.name, attribute, row.parent_id, row.sequence_no],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO playlist (playlist_id, name, attribute, sequenceNo) VALUES (?1, ?2, ?3, ?4)",
+            params![row.id, row.name, attribute, row.sequence_no],
+        )?;
     }
     Ok(())
+}
+
+/// Whether a `playlist` row (a playlist or a folder: they share ids) has `id`.
+fn playlist_id_taken(conn: &rusqlite::Connection, id: i64) -> BackendResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM playlist WHERE playlist_id = ?1)",
+        params![id],
+        |row| row.get(0),
+    )?)
 }
 
 /// The folder named `name` (compared as playlist names are) in `parent` (0:
@@ -1377,13 +1408,7 @@ pub fn ensure_edb_folder_path(
             }
             None => {
                 let wanted = i64::from(folder.id);
-                let taken: bool = wanted == 0
-                    || conn.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM playlist WHERE playlist_id = ?1)",
-                        params![wanted],
-                        |row| row.get(0),
-                    )?;
-                let id = if taken {
+                let id = if wanted == 0 || playlist_id_taken(conn, wanted)? {
                     next_numeric_id(conn, "playlist", "playlist_id")?
                 } else {
                     wanted
@@ -1469,17 +1494,8 @@ pub fn replace_export_playlist_row_with_identity(
     // A row still on the target id is another playlist or a folder (folders
     // share the id space): it moves to a free id, with its entries and, for
     // a folder, its children.
-    let collides: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM playlist WHERE playlist_id = ?1)",
-        params![playlist_id],
-        |row| row.get(0),
-    )?;
-    if collides {
-        let new_id: i64 = conn.query_row(
-            "SELECT COALESCE(MAX(playlist_id), 0) + 1 FROM playlist",
-            [],
-            |row| row.get(0),
-        )?;
+    if playlist_id_taken(conn, playlist_id)? {
+        let new_id = next_numeric_id(conn, "playlist", "playlist_id")?;
         conn.execute(
             "UPDATE playlist_content SET playlist_id = ?1 WHERE playlist_id = ?2",
             params![new_id, playlist_id],
@@ -1532,22 +1548,16 @@ pub fn insert_content_from_template(
 ) -> BackendResult<i64> {
     let columns = load_table_columns(conn, "content")?;
     let next_id = next_numeric_id(conn, "content", "content_id")?;
-    match load_table_row_template(conn, "content", &columns) {
-        Ok(mut values) => {
-            values.insert("content_id".to_string(), Value::Integer(next_id));
-            populate_content_values_map(conn, &mut values, track, export_date_added)?;
-            dynamic_insert(conn, "content", &columns, &values)?;
-        }
-        Err(_) => {
-            let mut values = columns
-                .iter()
-                .map(|c| (c.clone(), Value::Null))
-                .collect::<HashMap<_, _>>();
-            values.insert("content_id".to_string(), Value::Integer(next_id));
-            populate_content_values_map(conn, &mut values, track, export_date_added)?;
-            dynamic_insert(conn, "content", &columns, &values)?;
-        }
-    }
+    // On the shape of a row already there, else every column NULL.
+    let mut values = load_table_row_template(conn, "content", &columns).unwrap_or_else(|_| {
+        columns
+            .iter()
+            .map(|c| (c.clone(), Value::Null))
+            .collect::<HashMap<_, _>>()
+    });
+    values.insert("content_id".to_string(), Value::Integer(next_id));
+    populate_content_values_map(conn, &mut values, track, export_date_added)?;
+    dynamic_insert(conn, "content", &columns, &values)?;
     Ok(next_id)
 }
 
@@ -1578,7 +1588,7 @@ fn text_or_null(value: Option<String>) -> Value {
     value.map_or(Value::Null, Value::Text)
 }
 
-pub fn populate_content_values_map(
+fn populate_content_values_map(
     conn: &rusqlite::Connection,
     values: &mut HashMap<String, Value>,
     track: &ExportManifestTrack,
@@ -1894,33 +1904,72 @@ pub fn find_key_id_by_name(
     let Some(key_name) = key_name.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
-    if let Some(existing) = conn
-        .query_row(
-            r#"SELECT key_id FROM "key" WHERE lower(name) = lower(?1) LIMIT 1"#,
-            params![key_name],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?
-    {
+    if let Some(existing) = id_by_name(conn, "key", key_name)? {
         return Ok(Some(existing));
     }
     let next_id = next_numeric_id(conn, "key", "key_id")?;
     let columns = load_table_columns(conn, "key")?;
-    match load_table_row_template(conn, "key", &columns) {
-        Ok(mut values) => {
-            values.insert("key_id".to_string(), Value::Integer(next_id));
-            if values.contains_key("name") {
-                values.insert("name".to_string(), Value::Text(key_name.to_string()));
-            }
-            dynamic_insert(conn, "key", &columns, &values)?;
-        }
-        Err(_) => {
-            conn.execute(
-                r#"INSERT INTO "key" (key_id, name) VALUES (?1, ?2)"#,
-                params![next_id, key_name],
-            )?;
-        }
+    let set = [
+        ("key_id", Value::Integer(next_id)),
+        ("name", Value::Text(key_name.to_string())),
+    ];
+    if !insert_from_template(conn, "key", &columns, &set)? {
+        insert_name_row(conn, "key", next_id, key_name)?;
     }
+    Ok(Some(next_id))
+}
+
+/// The id of the `table` row named `name`, compared without case: the
+/// lookup of the eDB's name tables (keys, genres, labels, artists, albums).
+fn id_by_name(conn: &rusqlite::Connection, table: &str, name: &str) -> BackendResult<Option<i64>> {
+    Ok(conn
+        .query_row(
+            &format!(r#"SELECT {table}_id FROM "{table}" WHERE lower(name) = lower(?1) LIMIT 1"#),
+            params![name],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?)
+}
+
+/// Inserts a bare (`<table>_id`, `name`) row.
+fn insert_name_row(
+    conn: &rusqlite::Connection,
+    table: &str,
+    id: i64,
+    name: &str,
+) -> BackendResult<()> {
+    conn.execute(
+        &format!(r#"INSERT INTO "{table}" ({table}_id, name) VALUES (?1, ?2)"#),
+        params![id, name],
+    )?;
+    Ok(())
+}
+
+/// A genre, label or artist name as written: sanitized and trimmed; `None`
+/// when nothing is left.
+fn dictionary_name(name: &str) -> Option<String> {
+    let name = sanitize_metadata(name.trim());
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The genre or label (`table`) named `name`, inserted when missing.
+fn find_or_insert_plain_name(
+    conn: &rusqlite::Connection,
+    table: &str,
+    name: &str,
+) -> BackendResult<Option<i64>> {
+    if !table_exists(conn, table) {
+        return Ok(None);
+    }
+    let Some(name) = dictionary_name(name) else {
+        return Ok(None);
+    };
+    if let Some(existing) = id_by_name(conn, table, &name)? {
+        return Ok(Some(existing));
+    }
+    let next_id = next_numeric_id(conn, table, &format!("{table}_id"))?;
+    insert_name_row(conn, table, next_id, &name)?;
     Ok(Some(next_id))
 }
 
@@ -1928,61 +1977,14 @@ pub fn find_or_insert_genre(
     conn: &rusqlite::Connection,
     genre_name: &str,
 ) -> BackendResult<Option<i64>> {
-    if !table_exists(conn, "genre") {
-        return Ok(None);
-    }
-    let genre_name = genre_name.trim();
-    let genre_name = sanitize_metadata(genre_name);
-    let genre_name = genre_name.trim();
-    if genre_name.is_empty() {
-        return Ok(None);
-    }
-    if let Some(existing) = conn
-        .query_row(
-            "SELECT genre_id FROM genre WHERE lower(name) = lower(?1) LIMIT 1",
-            params![genre_name],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?
-    {
-        return Ok(Some(existing));
-    }
-    let next_id = next_numeric_id(conn, "genre", "genre_id")?;
-    conn.execute(
-        "INSERT INTO genre (genre_id, name) VALUES (?1, ?2)",
-        params![next_id, genre_name],
-    )?;
-    Ok(Some(next_id))
+    find_or_insert_plain_name(conn, "genre", genre_name)
 }
 
 pub fn find_or_insert_label(
     conn: &rusqlite::Connection,
     label_name: &str,
 ) -> BackendResult<Option<i64>> {
-    if !table_exists(conn, "label") {
-        return Ok(None);
-    }
-    let label_name = sanitize_metadata(label_name.trim());
-    let label_name = label_name.trim();
-    if label_name.is_empty() {
-        return Ok(None);
-    }
-    if let Some(existing) = conn
-        .query_row(
-            "SELECT label_id FROM label WHERE lower(name) = lower(?1) LIMIT 1",
-            params![label_name],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?
-    {
-        return Ok(Some(existing));
-    }
-    let next_id = next_numeric_id(conn, "label", "label_id")?;
-    conn.execute(
-        "INSERT INTO label (label_id, name) VALUES (?1, ?2)",
-        params![next_id, label_name],
-    )?;
-    Ok(Some(next_id))
+    find_or_insert_plain_name(conn, "label", label_name)
 }
 
 pub fn find_or_insert_artist(
@@ -1992,42 +1994,22 @@ pub fn find_or_insert_artist(
     if !table_exists(conn, "artist") {
         return Ok(None);
     }
-    let artist_name = artist_name.trim();
-    let artist_name = sanitize_metadata(artist_name);
-    let artist_name = artist_name.trim();
-    if artist_name.is_empty() {
+    let Some(artist_name) = dictionary_name(artist_name) else {
         return Ok(None);
-    }
-    if let Some(existing) = conn
-        .query_row(
-            "SELECT artist_id FROM artist WHERE lower(name) = lower(?1) LIMIT 1",
-            params![artist_name],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?
-    {
+    };
+    if let Some(existing) = id_by_name(conn, "artist", &artist_name)? {
         return Ok(Some(existing));
     }
     let next_id = next_numeric_id(conn, "artist", "artist_id")?;
     let columns = load_table_columns(conn, "artist")?;
-    match load_table_row_template(conn, "artist", &columns) {
-        Ok(mut values) => {
-            values.insert("artist_id".to_string(), Value::Integer(next_id));
-            if values.contains_key("name") {
-                values.insert("name".to_string(), Value::Text(artist_name.to_string()));
-            }
-            // rekordbox leaves it NULL; the template row's value is not ours.
-            if values.contains_key("nameForSearch") {
-                values.insert("nameForSearch".to_string(), Value::Null);
-            }
-            dynamic_insert(conn, "artist", &columns, &values)?;
-        }
-        Err(_) => {
-            conn.execute(
-                "INSERT INTO artist (artist_id, name) VALUES (?1, ?2)",
-                params![next_id, artist_name],
-            )?;
-        }
+    let set = [
+        ("artist_id", Value::Integer(next_id)),
+        ("name", Value::Text(artist_name.clone())),
+        // rekordbox leaves it NULL; the template row's value is not ours.
+        ("nameForSearch", Value::Null),
+    ];
+    if !insert_from_template(conn, "artist", &columns, &set)? {
+        insert_name_row(conn, "artist", next_id, &artist_name)?;
     }
     Ok(Some(next_id))
 }
@@ -2047,15 +2029,8 @@ pub fn find_or_insert_album(
     else {
         return Ok(None);
     };
-    if let Some(existing) = conn
-        .query_row(
-            "SELECT album_id FROM album WHERE lower(name) = lower(?1) LIMIT 1",
-            params![album_name],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?
-    {
-        let columns = load_table_columns(conn, "album")?;
+    let columns = load_table_columns(conn, "album")?;
+    if let Some(existing) = id_by_name(conn, "album", &album_name)? {
         if columns.iter().any(|c| c == "artist_id")
             && let Some(artist_name) = artist_name
             && let Some(artist_id) = find_or_insert_artist(conn, artist_name)?
@@ -2074,52 +2049,34 @@ pub fn find_or_insert_album(
         return Ok(Some(existing));
     }
     let next_id = next_numeric_id(conn, "album", "album_id")?;
-    let columns = load_table_columns(conn, "album")?;
-    match load_table_row_template(conn, "album", &columns) {
-        Ok(mut values) => {
-            values.insert("album_id".to_string(), Value::Integer(next_id));
-            if values.contains_key("name") {
-                values.insert("name".to_string(), Value::Text(album_name.to_string()));
-            }
-            if values.contains_key("artist_id") {
-                let artist_id = match artist_name {
-                    Some(name) => find_or_insert_artist(conn, name)?,
-                    None => None,
-                };
-                values.insert(
-                    "artist_id".to_string(),
-                    artist_id.map(Value::Integer).unwrap_or(Value::Null),
-                );
-            }
-            if values.contains_key("isComplation") {
-                values.insert("isComplation".to_string(), Value::Integer(0));
-            }
-            // rekordbox leaves both NULL; the template row's values are not ours.
-            if values.contains_key("nameForSearch") {
-                values.insert("nameForSearch".to_string(), Value::Null);
-            }
-            if values.contains_key("image_id") {
-                values.insert("image_id".to_string(), Value::Null);
-            }
-            dynamic_insert(conn, "album", &columns, &values)?;
+    let artist_id = match artist_name {
+        Some(name) if columns.iter().any(|c| c == "artist_id") => {
+            find_or_insert_artist(conn, name)?
         }
-        Err(_) => {
-            let artist_id = match artist_name {
-                Some(name) => find_or_insert_artist(conn, name)?,
-                None => None,
-            };
-            if let Some(artist_id) = artist_id {
-                conn.execute(
-                    "INSERT INTO album (album_id, name, artist_id, isComplation) VALUES (?1, ?2, ?3, 0)",
-                    params![next_id, album_name, artist_id],
-                )?;
-            } else {
-                conn.execute(
-                    "INSERT INTO album (album_id, name, isComplation) VALUES (?1, ?2, 0)",
-                    params![next_id, album_name],
-                )?;
-            }
-        }
+        _ => None,
+    };
+    let set = [
+        ("album_id", Value::Integer(next_id)),
+        ("name", Value::Text(album_name.clone())),
+        ("artist_id", artist_id.map_or(Value::Null, Value::Integer)),
+        ("isComplation", Value::Integer(0)),
+        // rekordbox leaves both NULL; the template row's values are not ours.
+        ("nameForSearch", Value::Null),
+        ("image_id", Value::Null),
+    ];
+    if insert_from_template(conn, "album", &columns, &set)? {
+        return Ok(Some(next_id));
+    }
+    if let Some(artist_id) = artist_id {
+        conn.execute(
+            "INSERT INTO album (album_id, name, artist_id, isComplation) VALUES (?1, ?2, ?3, 0)",
+            params![next_id, album_name, artist_id],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO album (album_id, name, isComplation) VALUES (?1, ?2, 0)",
+            params![next_id, album_name],
+        )?;
     }
     Ok(Some(next_id))
 }
@@ -2141,20 +2098,15 @@ pub fn find_or_insert_image(conn: &rusqlite::Connection, path: &str) -> BackendR
 
     let next_id = next_numeric_id(conn, "image", "image_id")?;
     let columns = load_table_columns(conn, "image")?;
-    match load_table_row_template(conn, "image", &columns) {
-        Ok(mut values) => {
-            values.insert("image_id".to_string(), Value::Integer(next_id));
-            if values.contains_key("path") {
-                values.insert("path".to_string(), Value::Text(path.to_string()));
-            }
-            dynamic_insert(conn, "image", &columns, &values)?;
-        }
-        Err(_) => {
-            conn.execute(
-                "INSERT INTO image (image_id, path) VALUES (?1, ?2)",
-                params![next_id, path],
-            )?;
-        }
+    let set = [
+        ("image_id", Value::Integer(next_id)),
+        ("path", Value::Text(path.to_string())),
+    ];
+    if !insert_from_template(conn, "image", &columns, &set)? {
+        conn.execute(
+            "INSERT INTO image (image_id, path) VALUES (?1, ?2)",
+            params![next_id, path],
+        )?;
     }
     Ok(Some(next_id))
 }
@@ -2166,30 +2118,21 @@ pub fn link_playlist_content(
     sequence: i64,
 ) -> BackendResult<()> {
     let columns = load_table_columns(conn, "playlist_content")?;
-    match load_table_row_template(conn, "playlist_content", &columns) {
-        Ok(mut values) => {
-            if values.contains_key("playlist_id") {
-                values.insert("playlist_id".to_string(), Value::Integer(playlist_id));
-            }
-            if values.contains_key("content_id") {
-                values.insert("content_id".to_string(), Value::Integer(content_id));
-            }
-            if values.contains_key("sequenceNo") {
-                values.insert("sequenceNo".to_string(), Value::Integer(sequence));
-            }
-            dynamic_insert(conn, "playlist_content", &columns, &values)
-        }
-        Err(_) => {
-            conn.execute(
-                "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (?1, ?2, ?3)",
-                params![playlist_id, content_id, sequence],
-            )?;
-            Ok(())
-        }
+    let set = [
+        ("playlist_id", Value::Integer(playlist_id)),
+        ("content_id", Value::Integer(content_id)),
+        ("sequenceNo", Value::Integer(sequence)),
+    ];
+    if !insert_from_template(conn, "playlist_content", &columns, &set)? {
+        conn.execute(
+            "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (?1, ?2, ?3)",
+            params![playlist_id, content_id, sequence],
+        )?;
     }
+    Ok(())
 }
 
-pub fn dynamic_insert(
+fn dynamic_insert(
     conn: &rusqlite::Connection,
     table: &str,
     columns: &[String],

@@ -23,14 +23,12 @@ pub(crate) use pdb_export::*;
 use crate::edb::open_edb_rw;
 pub use crate::edb::{
     ExportManifestTrack, ExportPlaylistData, ExportTrackData, PlaylistPlacement, content_file_name,
-    duration_ms_to_seconds, dynamic_insert, find_content_id_by_path, find_key_id_by_name,
-    find_or_insert_album, find_or_insert_artist, find_or_insert_image,
-    insert_content_from_template, link_playlist_content, load_table_columns,
-    load_table_row_template, map_values_for_insert, next_numeric_id, normalize_export_date,
-    populate_content_values_map, preferred_export_playlist_row_id,
-    replace_export_playlist_row_with_identity, resolve_track_created_date_for_export,
-    resolve_track_release_date_for_export, resolve_track_release_year_for_export, table_exists,
-    upsert_export_playlist_row_placed,
+    duration_ms_to_seconds, find_content_id_by_path, find_key_id_by_name, find_or_insert_album,
+    find_or_insert_artist, find_or_insert_image, insert_content_from_template,
+    link_playlist_content, load_table_columns, next_numeric_id, normalize_export_date,
+    preferred_export_playlist_row_id, replace_export_playlist_row_with_identity,
+    resolve_track_created_date_for_export, resolve_track_release_date_for_export,
+    resolve_track_release_year_for_export, table_exists, upsert_export_playlist_row_placed,
 };
 pub(crate) use crate::metadata::sanitize_metadata;
 pub use export_paths::{

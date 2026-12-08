@@ -39,6 +39,8 @@
 
 ## Unreleased
 
+- **Chore:** Code cleanup before 1.0.0: the eDB writer adds its rows and looks up names one way.
+
 ## 0.7.8
 
 - **Improvement:** On the Export playlists page, Purge stands apart from the other options with its label in red, and while it's ticked the export button reads "Purge and export" in red. The note that exporting every playlist takes long is gone.
