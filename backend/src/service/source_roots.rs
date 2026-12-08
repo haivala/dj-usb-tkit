@@ -333,8 +333,8 @@ impl BackendService {
         // A library whose database is gone has no chip to switch it off
         // with: its imported tracks leave the library until it's found and
         // switched on again.
-        let rekordbox_gone = sources.rekordbox_db && !detect_external_rekordbox_db_util().found;
-        let mixxx_gone = sources.mixxx_db && !super::mixxx_import::detect_external_mixxx_db().found;
+        let rekordbox_gone = sources.rekordbox_db && !rekordbox_db_found();
+        let mixxx_gone = sources.mixxx_db && !mixxx_db_found();
         if rekordbox_gone || mixxx_gone {
             sources.rekordbox_db &= !rekordbox_gone;
             sources.mixxx_db &= !mixxx_gone;
@@ -434,10 +434,9 @@ impl BackendService {
         let folders: Vec<SourceFolder> = folders;
         // The imported libraries whose chip can be switched: still found, and
         // imported. Each is (switchable, switched on).
-        let rekordbox_switchable = detect_external_rekordbox_db_util().found
-            && has_tracks_flagged(conn, "rekordbox_db_source")?;
-        let mixxx_switchable = super::mixxx_import::detect_external_mixxx_db().found
-            && has_tracks_flagged(conn, "mixxx_db_source")?;
+        let rekordbox_switchable =
+            rekordbox_db_found() && has_tracks_flagged(conn, "rekordbox_db_source")?;
+        let mixxx_switchable = mixxx_db_found() && has_tracks_flagged(conn, "mixxx_db_source")?;
         // A library chip's analyzed status, like a folder's: every track it
         // imported has its core analysis, switched on or not.
         let library_fully_analyzed = |libraries: ExternalLibraries| -> BackendResult<bool> {
@@ -999,4 +998,22 @@ impl LibrarySources {
             .entry(new_root.to_string())
             .or_insert(old_enabled);
     }
+}
+
+/// rekordbox's library is where the detect command finds it.
+fn rekordbox_db_found() -> bool {
+    super::external_import::external_db_path(
+        None,
+        super::rekordbox_import::external_rekordbox_db_candidates,
+    )
+    .is_ok()
+}
+
+/// Mixxx's library is where the detect command finds it.
+fn mixxx_db_found() -> bool {
+    super::external_import::external_db_path(
+        None,
+        super::mixxx_import::external_mixxx_db_candidates,
+    )
+    .is_ok()
 }

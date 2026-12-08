@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DetectExternalRekordboxDbData {
+/// Where an external library's (rekordbox, Mixxx) database is, if found.
+pub struct DetectExternalDbData {
     pub found: bool,
     pub path: Option<String>,
     /// Tracks from this library are in the local library (it was imported);
@@ -19,17 +20,6 @@ pub struct DetectExternalRekordboxDbData {
 pub struct ScanRekordboxDbRequest {
     #[serde(default)]
     pub path: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DetectExternalMixxxDbData {
-    pub found: bool,
-    pub path: Option<String>,
-    /// Tracks from this library are in the local library (it was imported);
-    /// until then its source chip can't be turned on.
-    #[serde(default)]
-    pub imported: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

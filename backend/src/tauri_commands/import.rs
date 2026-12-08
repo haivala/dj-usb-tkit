@@ -6,10 +6,9 @@ use crate::commands::BackendCommands;
 use crate::i18n::tr;
 use crate::job_conflicts::JobType;
 use crate::models::{
-    ApiResponse, ApplyExternalTrackDataData, ApplyExternalTrackDataRequest,
-    DetectExternalMixxxDbData, DetectExternalRekordboxDbData, ImportExternalPlaylistsData,
-    ImportExternalPlaylistsRequest, ListExternalPlaylistsData, ListExternalPlaylistsRequest,
-    ScanLibraryData, ScanMixxxDbRequest, ScanRekordboxDbRequest,
+    ApiResponse, ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, DetectExternalDbData,
+    ImportExternalPlaylistsData, ImportExternalPlaylistsRequest, ListExternalPlaylistsData,
+    ListExternalPlaylistsRequest, ScanLibraryData, ScanMixxxDbRequest, ScanRekordboxDbRequest,
 };
 use tauri::{AppHandle, State};
 use uuid::Uuid;
@@ -115,7 +114,7 @@ async fn run_library_scan_job(
 #[tauri::command]
 pub async fn detect_external_rekordbox_db(
     state: State<'_, BackendCommands>,
-) -> Result<ApiResponse<DetectExternalRekordboxDbData>, String> {
+) -> Result<ApiResponse<DetectExternalDbData>, String> {
     let commands = state.inner().clone();
     Ok(
         run_blocking_command("detect_external_rekordbox_db", move || {
@@ -184,7 +183,7 @@ pub async fn apply_external_track_data(
 #[tauri::command]
 pub async fn detect_external_mixxx_db(
     state: State<'_, BackendCommands>,
-) -> Result<ApiResponse<DetectExternalMixxxDbData>, String> {
+) -> Result<ApiResponse<DetectExternalDbData>, String> {
     let commands = state.inner().clone();
     Ok(run_blocking_command("detect_external_mixxx_db", move || {
         commands.detect_external_mixxx_db()

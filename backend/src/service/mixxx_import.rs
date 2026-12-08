@@ -15,15 +15,17 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use uuid::Uuid;
 
 use super::cues::{KEY_OPTIONS, MAX_HOT_CUES, nearest_palette_color_id};
-use super::external_import::{ExternalSource, SourceArtwork, SourceExtras, SourceTrack};
+use super::external_import::{
+    ExternalSource, SourceArtwork, SourceExtras, SourceTrack, external_db_path,
+};
 use super::key_notation::camelot_position;
-use super::{BackendService, annotate_imported_playlists, has_tracks_flagged, non_empty_db_value};
+use super::{BackendService, annotate_imported_playlists, non_empty_db_value};
 use crate::edb::{load_table_columns, table_exists};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
 use crate::models::{
-    ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, DetectExternalMixxxDbData,
+    ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, DetectExternalDbData,
     ExternalLibrary, ExternalPlaylistKind, ExternalPlaylistSummary, ImportExternalPlaylistData,
     ImportExternalPlaylistRequest, ListExternalPlaylistsData, ListExternalPlaylistsRequest,
     ScanLibraryData, ScanMixxxDbRequest, TrackCue, WarningEntry,
@@ -40,24 +42,6 @@ const MIXXX_CUE_MAIN: i64 = 2;
 const MIXXX_CUE_LOOP: i64 = 4;
 // Mixxx `library.coverart_type` value for a cover image file next to the track.
 const MIXXX_COVER_TYPE_FILE: i64 = 2;
-
-pub(super) fn detect_external_mixxx_db() -> DetectExternalMixxxDbData {
-    match external_mixxx_db_candidates()
-        .into_iter()
-        .find(|c| c.is_file())
-    {
-        Some(path) => DetectExternalMixxxDbData {
-            found: true,
-            path: Some(path.to_string_lossy().to_string()),
-            imported: false,
-        },
-        None => DetectExternalMixxxDbData {
-            found: false,
-            path: None,
-            imported: false,
-        },
-    }
-}
 
 /// Where Mixxx keeps `mixxxdb.sqlite`, env override first.
 pub(crate) fn external_mixxx_db_candidates() -> Vec<PathBuf> {
@@ -442,19 +426,12 @@ fn load_mixxx_cues(conn: &Connection, mixxx_track_id: i64) -> BackendResult<Vec<
 /// Resolve the Mixxx library to use (explicit path, else auto-detect) and open
 /// it read-only -- Mixxx may be running; its WAL is still read consistently.
 fn open_mixxx_db(path: Option<&str>) -> BackendResult<Connection> {
-    let mixxx_path = if let Some(p) = path.filter(|s| !s.trim().is_empty()) {
-        PathBuf::from(p.trim())
-    } else {
-        external_mixxx_db_candidates()
-            .into_iter()
-            .find(|c| c.is_file())
-            .ok_or_else(|| BackendError::Validation(tr::library_error_mixxx_not_found()))?
-    };
-    if !mixxx_path.is_file() {
-        return Err(BackendError::Validation(
-            tr::library_error_mixxx_not_found_at(mixxx_path.display()),
-        ));
-    }
+    let mixxx_path = external_db_path(path, external_mixxx_db_candidates).map_err(|missing| {
+        BackendError::Validation(match missing {
+            Some(path) => tr::library_error_mixxx_not_found_at(path.display()),
+            None => tr::library_error_mixxx_not_found(),
+        })
+    })?;
     let mixxx = Connection::open_with_flags(&mixxx_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| BackendError::Validation(tr::library_error_mixxx_open(e)))?;
     if !table_exists(&mixxx, "library") || !table_exists(&mixxx, "track_locations") {
@@ -665,12 +642,8 @@ impl ExternalSource for MixxxSource<'_> {
 }
 
 impl BackendService {
-    pub fn detect_external_mixxx_db(&self) -> BackendResult<DetectExternalMixxxDbData> {
-        let conn = self.db.connect()?;
-        Ok(DetectExternalMixxxDbData {
-            imported: has_tracks_flagged(&conn, "mixxx_db_source")?,
-            ..detect_external_mixxx_db()
-        })
+    pub fn detect_external_mixxx_db(&self) -> BackendResult<DetectExternalDbData> {
+        self.detect_external_db(external_mixxx_db_candidates, MixxxSource::SOURCE_FLAG)
     }
 
     pub fn scan_mixxx_db(&self, req: ScanMixxxDbRequest) -> BackendResult<ScanLibraryData> {

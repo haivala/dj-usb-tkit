@@ -20,15 +20,15 @@ use super::import_conflicts::{
 };
 use super::library::{ImportedFileCopies, file_size, import_status_with_copies};
 use super::{
-    BackendService, build_track_match_fingerprint, external_playlist_key,
+    BackendService, build_track_match_fingerprint, external_playlist_key, has_tracks_flagged,
     no_importable_tracks_error, now, save_imported_playlist, without_tracks_never_on_usb,
 };
 use crate::error::BackendResult;
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
 use crate::models::{
-    ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, ExternalLibrary,
-    ExternalPlaylistKind, ExternalPlaylistSummary, ImportExternalPlaylistData,
+    ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, DetectExternalDbData,
+    ExternalLibrary, ExternalPlaylistKind, ExternalPlaylistSummary, ImportExternalPlaylistData,
     ImportExternalPlaylistRequest, PlaylistListRow, PlaylistTreeKind, ScanLibraryData, TrackCue,
     WarningEntry,
 };
@@ -67,6 +67,47 @@ pub(super) struct SourceExtras {
 }
 
 /// One external library: what [`TrackImporter`] needs from it.
+/// An external library's database file: the one the user picked, else the
+/// first of `candidates` (the library's usual places) that is a file. The
+/// detect command, the imports and the library chips' "still there" check all
+/// find it here. `Err(Some(path))`: the picked path is no file; `Err(None)`:
+/// none of the candidates is.
+pub(crate) fn external_db_path(
+    picked: Option<&str>,
+    candidates: fn() -> Vec<PathBuf>,
+) -> Result<PathBuf, Option<PathBuf>> {
+    match picked.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(picked) => {
+            let path = PathBuf::from(picked);
+            if path.is_file() {
+                Ok(path)
+            } else {
+                Err(Some(path))
+            }
+        }
+        None => candidates().into_iter().find(|c| c.is_file()).ok_or(None),
+    }
+}
+
+impl BackendService {
+    /// The detect command of an external library: its database file
+    /// ([`external_db_path`]), and whether its tracks (`source_flag`) are in
+    /// the local library.
+    pub(super) fn detect_external_db(
+        &self,
+        candidates: fn() -> Vec<PathBuf>,
+        source_flag: &str,
+    ) -> BackendResult<DetectExternalDbData> {
+        let conn = self.db.connect()?;
+        let path = external_db_path(None, candidates).ok();
+        Ok(DetectExternalDbData {
+            found: path.is_some(),
+            path: path.map(|p| p.to_string_lossy().to_string()),
+            imported: has_tracks_flagged(&conn, source_flag)?,
+        })
+    }
+}
+
 pub(super) trait ExternalSource {
     type Track;
     /// The `bpm_analyzer` / `tonality_source` / `cue_source` value of what

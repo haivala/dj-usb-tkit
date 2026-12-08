@@ -72,8 +72,6 @@ use track_matching::{
 // Re-export functions used by commands.rs via crate::service::*
 use anlz_read::load_waveform_preview_from_analysis_path;
 pub use engine_export::{EngineLibrarySummary, rebuild_engine_library};
-pub use rekordbox_import::detect_external_rekordbox_db;
-use rekordbox_import::detect_external_rekordbox_db as detect_external_rekordbox_db_util;
 pub use repair::{pdb_shape_problems, pdb_write_problems};
 #[cfg(test)]
 pub(crate) use usb::initialize::initialize_usb;
@@ -86,23 +84,23 @@ use crate::models::{
     AddTrackCandidate, AddTrackCandidateResolution, AddTrackCandidatesToPlaylistsRequest,
     AddTracksToPlaylistData, AddTracksToPlaylistRequest, AddTracksToPlaylistsData,
     BrowseSourceFilesData, BrowseSourceFilesRequest, CreatePlaylistData, CreatePlaylistRequest,
-    DeletePlaylistData, DeletePlaylistRequest, DetectExternalRekordboxDbData, ExternalLibrary,
-    ExternalPlaylistKind, ExternalPlaylistSummary, GetFrontendSettingsData,
-    GetPlaylistMembershipData, GetPlaylistMembershipRequest, GetPlaylistTracksData,
-    GetPlaylistTracksRequest, GetSelectionDurationData, GetSelectionDurationRequest,
-    ImportExternalPlaylistOutcome, ImportExternalPlaylistsData, ImportExternalPlaylistsRequest,
-    ImportedPlaylistRef, InitializeUsbData, InitializeUsbRequest, LibrarySourcesData,
-    ListMatchingTrackIdsData, ListMatchingTrackIdsRequest, ListPlaylistsData,
-    PlayResolvedTrackData, PlayResolvedTrackRequest, PlaybackMetronomeData, PlaybackSource,
-    PlaybackStatusData, Playlist, PlaylistMembership, PlaylistMembershipState,
-    RelocateSourceRootData, RelocateSourceRootRequest, RemoveSourceFolderData,
-    RemoveSourceFolderRequest, RemoveTracksFromPlaylistData, RemoveTracksFromPlaylistRequest,
-    RenamePlaylistData, RenamePlaylistRequest, ReorderPlaylistTracksData,
-    ReorderPlaylistTracksRequest, ResolvePlaybackSourceData, ResolvePlaybackSourceRequest,
-    ResolveTrackIdentityData, ResolveTrackIdentityRequest, ResolvedBy, ScanLibraryData,
-    ScanLibraryRequest, SetExternalLibraryEnabledRequest, SetFrontendSettingData,
-    SetFrontendSettingRequest, SetPlaybackMetronomeRequest, SetSourceFolderEnabledRequest,
-    SourceFolder, StopPlaybackData, Track, TrackFileSource, TrackMatch, WarningEntry,
+    DeletePlaylistData, DeletePlaylistRequest, ExternalLibrary, ExternalPlaylistKind,
+    ExternalPlaylistSummary, GetFrontendSettingsData, GetPlaylistMembershipData,
+    GetPlaylistMembershipRequest, GetPlaylistTracksData, GetPlaylistTracksRequest,
+    GetSelectionDurationData, GetSelectionDurationRequest, ImportExternalPlaylistOutcome,
+    ImportExternalPlaylistsData, ImportExternalPlaylistsRequest, ImportedPlaylistRef,
+    InitializeUsbData, InitializeUsbRequest, LibrarySourcesData, ListMatchingTrackIdsData,
+    ListMatchingTrackIdsRequest, ListPlaylistsData, PlayResolvedTrackData,
+    PlayResolvedTrackRequest, PlaybackMetronomeData, PlaybackSource, PlaybackStatusData, Playlist,
+    PlaylistMembership, PlaylistMembershipState, RelocateSourceRootData, RelocateSourceRootRequest,
+    RemoveSourceFolderData, RemoveSourceFolderRequest, RemoveTracksFromPlaylistData,
+    RemoveTracksFromPlaylistRequest, RenamePlaylistData, RenamePlaylistRequest,
+    ReorderPlaylistTracksData, ReorderPlaylistTracksRequest, ResolvePlaybackSourceData,
+    ResolvePlaybackSourceRequest, ResolveTrackIdentityData, ResolveTrackIdentityRequest,
+    ResolvedBy, ScanLibraryData, ScanLibraryRequest, SetExternalLibraryEnabledRequest,
+    SetFrontendSettingData, SetFrontendSettingRequest, SetPlaybackMetronomeRequest,
+    SetSourceFolderEnabledRequest, SourceFolder, StopPlaybackData, Track, TrackFileSource,
+    TrackMatch, WarningEntry,
 };
 use crate::player::PlaybackController;
 use crate::scanner::{ScanCache, scan_audio_files};
@@ -418,14 +416,6 @@ impl BackendService {
             crate::utils::byte_size(sys.total_memory()),
             crate::utils::byte_size(sys.available_memory()),
         )
-    }
-
-    pub fn detect_external_rekordbox_db(&self) -> BackendResult<DetectExternalRekordboxDbData> {
-        let conn = self.db.connect()?;
-        Ok(DetectExternalRekordboxDbData {
-            imported: has_tracks_flagged(&conn, "rekordbox_db_source")?,
-            ..detect_external_rekordbox_db_util()
-        })
     }
 
     pub fn initialize_usb(&self, req: InitializeUsbRequest) -> BackendResult<InitializeUsbData> {

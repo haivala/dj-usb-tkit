@@ -13,13 +13,13 @@ use crate::models::{
     CreatePlaylistData, CreatePlaylistFolderData, CreatePlaylistFolderRequest,
     CreatePlaylistRequest, DeletePlaylistData, DeletePlaylistFolderData,
     DeletePlaylistFolderRequest, DeletePlaylistRequest, DeleteUsbBackupData,
-    DeleteUsbBackupRequest, DetectExternalMixxxDbData, DetectExternalRekordboxDbData,
-    ExportToUsbData, ExportToUsbRequest, FetchUsbHistoriesData, FetchUsbHistoriesRequest,
-    FetchUsbPlaylistsData, FetchUsbPlaylistsRequest, FetchUsbTracksData, FetchUsbTracksRequest,
-    GetFrontendSettingsData, GetPlaylistExportSpaceData, GetPlaylistExportSpaceRequest,
-    GetPlaylistMembershipData, GetPlaylistMembershipRequest, GetPlaylistTracksData,
-    GetPlaylistTracksRequest, GetSelectionDurationData, GetSelectionDurationRequest,
-    GetTrackDetailRequest, GetTracksMetadataSummaryRequest, GetUsbBackgroundColorRequest,
+    DeleteUsbBackupRequest, DetectExternalDbData, ExportToUsbData, ExportToUsbRequest,
+    FetchUsbHistoriesData, FetchUsbHistoriesRequest, FetchUsbPlaylistsData,
+    FetchUsbPlaylistsRequest, FetchUsbTracksData, FetchUsbTracksRequest, GetFrontendSettingsData,
+    GetPlaylistExportSpaceData, GetPlaylistExportSpaceRequest, GetPlaylistMembershipData,
+    GetPlaylistMembershipRequest, GetPlaylistTracksData, GetPlaylistTracksRequest,
+    GetSelectionDurationData, GetSelectionDurationRequest, GetTrackDetailRequest,
+    GetTracksMetadataSummaryRequest, GetUsbBackgroundColorRequest,
     GetUsbHistoryTracklistOptionsData, GetUsbHistoryTracklistOptionsRequest,
     GetUsbPlayerMenuConfigData, GetUsbPlayerMenuConfigRequest, GetUsbTrackDetailRequest,
     GetUsbTracksMetadataSummaryRequest, ImportExternalPlaylistsData,
@@ -970,11 +970,11 @@ impl BackendCommands {
         )
     }
 
-    pub fn detect_external_rekordbox_db(&self) -> ApiResponse<DetectExternalRekordboxDbData> {
+    pub fn detect_external_rekordbox_db(&self) -> ApiResponse<DetectExternalDbData> {
         wrap(self.service.detect_external_rekordbox_db())
     }
 
-    pub fn detect_external_mixxx_db(&self) -> ApiResponse<DetectExternalMixxxDbData> {
+    pub fn detect_external_mixxx_db(&self) -> ApiResponse<DetectExternalDbData> {
         wrap(self.service.detect_external_mixxx_db())
     }
 

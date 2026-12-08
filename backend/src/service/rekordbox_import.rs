@@ -8,7 +8,9 @@
 use super::anlz::read_first_beat_from_anlz;
 use super::cues::{DEFAULT_HOTCUE_COLOR_ID, MAX_HOT_CUES, is_valid_color_id};
 use super::dropbox_paths::{dropbox_roots, resolve_in_dropbox};
-use super::external_import::{ExternalSource, SourceArtwork, SourceExtras, SourceTrack};
+use super::external_import::{
+    ExternalSource, SourceArtwork, SourceExtras, SourceTrack, external_db_path,
+};
 use super::usb::vendor_compat::DEFAULT_MASTER_DB_KEY;
 use super::wine_paths::{translate_wine_path, wine_prefix_of};
 use super::{
@@ -20,8 +22,8 @@ use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
 use crate::models::{
-    ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, ExternalLibrary,
-    ExternalPlaylistKind, ExternalPlaylistSummary, ImportExternalPlaylistData,
+    ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, DetectExternalDbData,
+    ExternalLibrary, ExternalPlaylistKind, ExternalPlaylistSummary, ImportExternalPlaylistData,
     ImportExternalPlaylistRequest, ListExternalPlaylistsData, ListExternalPlaylistsRequest,
     PlaylistListRow, PlaylistTreeKind, ScanLibraryData, ScanRekordboxDbRequest, TrackCue,
     WarningEntry,
@@ -46,20 +48,13 @@ const RB_ROOT_PARENT: &str = "root";
 /// Resolve the `master.db` to use (explicit path, else auto-detect) and open
 /// it read-only with the desktop library key.
 fn open_rekordbox_db(path: Option<&str>) -> BackendResult<(PathBuf, Connection)> {
-    let master_path = if let Some(p) = path.filter(|s| !s.trim().is_empty()) {
-        PathBuf::from(p.trim())
-    } else {
-        external_rekordbox_db_candidates()
-            .into_iter()
-            .find(|c| c.is_file())
-            .ok_or_else(|| BackendError::Validation(tr::library_error_rekordbox_not_found()))?
-    };
-
-    if !master_path.is_file() {
-        return Err(BackendError::Validation(
-            tr::library_error_rekordbox_not_found_at(master_path.display()),
-        ));
-    }
+    let master_path =
+        external_db_path(path, external_rekordbox_db_candidates).map_err(|missing| {
+            BackendError::Validation(match missing {
+                Some(path) => tr::library_error_rekordbox_not_found_at(path.display()),
+                None => tr::library_error_rekordbox_not_found(),
+            })
+        })?;
 
     // Open read-only with SQLCipher key
     let conn = Connection::open_with_flags(&master_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -738,6 +733,13 @@ impl ExternalSource for RekordboxSource<'_> {
 }
 
 impl BackendService {
+    pub fn detect_external_rekordbox_db(&self) -> BackendResult<DetectExternalDbData> {
+        self.detect_external_db(
+            external_rekordbox_db_candidates,
+            RekordboxSource::SOURCE_FLAG,
+        )
+    }
+
     pub fn scan_rekordbox_db(&self, req: ScanRekordboxDbRequest) -> BackendResult<ScanLibraryData> {
         let (master_path, conn) = open_rekordbox_db(req.path.as_deref())?;
         let tracks = load_rekordbox_db_tracks(&conn, &master_path)?;
@@ -805,26 +807,6 @@ fn read_rekordbox_first_beat(path: &Path) -> Option<u32> {
     [path.with_extension("DAT"), path.to_path_buf()]
         .iter()
         .find_map(|p| read_first_beat_from_anlz(&std::fs::read(p).ok()?))
-}
-
-pub fn detect_external_rekordbox_db() -> crate::models::DetectExternalRekordboxDbData {
-    let candidates = external_rekordbox_db_candidates();
-
-    for candidate in &candidates {
-        if candidate.is_file() {
-            return crate::models::DetectExternalRekordboxDbData {
-                found: true,
-                path: Some(candidate.to_string_lossy().to_string()),
-                imported: false,
-            };
-        }
-    }
-
-    crate::models::DetectExternalRekordboxDbData {
-        found: false,
-        path: None,
-        imported: false,
-    }
 }
 
 pub(crate) fn external_rekordbox_db_candidates() -> Vec<PathBuf> {
@@ -1107,10 +1089,9 @@ mod tests {
                 "/tmp/__nonexistent_external_rekordbox_db_test__",
             )
         };
-        let result = detect_external_rekordbox_db();
+        let result = external_db_path(None, external_rekordbox_db_candidates);
         unsafe { std::env::remove_var("DJUSBTKIT_REKORDBOX_DB_PATH") };
-        assert!(!result.found);
-        assert!(result.path.is_none());
+        assert_eq!(result, Err(None));
     }
 
     #[test]
@@ -1119,11 +1100,10 @@ mod tests {
         let tmp = std::env::temp_dir().join("__test_external_master.db");
         std::fs::write(&tmp, b"fake").unwrap();
         unsafe { std::env::set_var("DJUSBTKIT_REKORDBOX_DB_PATH", tmp.to_str().unwrap()) };
-        let result = detect_external_rekordbox_db();
+        let result = external_db_path(None, external_rekordbox_db_candidates);
         unsafe { std::env::remove_var("DJUSBTKIT_REKORDBOX_DB_PATH") };
         std::fs::remove_file(&tmp).ok();
-        assert!(result.found);
-        assert_eq!(result.path.unwrap(), tmp.to_string_lossy().to_string());
+        assert_eq!(result, Ok(tmp));
     }
 
     #[test]
