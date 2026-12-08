@@ -25,6 +25,8 @@ struct Node {
     parent: Option<String>,
     sort_order: Option<i64>,
     created_at: String,
+    /// A folder's name; none for a playlist.
+    name: Option<String>,
 }
 
 fn load_nodes(conn: &rusqlite::Connection) -> BackendResult<Vec<Node>> {
@@ -32,11 +34,11 @@ fn load_nodes(conn: &rusqlite::Connection) -> BackendResult<Vec<Node>> {
     for (kind, sql) in [
         (
             PlaylistTreeKind::Folder,
-            "SELECT id, parent_id, sort_order, created_at FROM playlist_folders",
+            "SELECT id, parent_id, sort_order, created_at, name FROM playlist_folders",
         ),
         (
             PlaylistTreeKind::Playlist,
-            "SELECT id, folder_id, sort_order, created_at FROM playlists",
+            "SELECT id, folder_id, sort_order, created_at, NULL FROM playlists",
         ),
     ] {
         let mut stmt = conn.prepare(sql)?;
@@ -49,6 +51,7 @@ fn load_nodes(conn: &rusqlite::Connection) -> BackendResult<Vec<Node>> {
                 parent: row.get(1)?,
                 sort_order: row.get(2)?,
                 created_at: row.get(3)?,
+                name: row.get(4)?,
             })
         })?;
         for row in rows {
@@ -63,6 +66,8 @@ fn load_nodes(conn: &rusqlite::Connection) -> BackendResult<Vec<Node>> {
 struct Tree {
     children: HashMap<Option<String>, Vec<PlaylistTreeItem>>,
     parent: HashMap<PlaylistTreeItem, Option<String>>,
+    /// Each folder's name, by id.
+    names: HashMap<String, String>,
 }
 
 impl Tree {
@@ -88,11 +93,44 @@ impl Tree {
         });
         let mut children: HashMap<Option<String>, Vec<PlaylistTreeItem>> = HashMap::new();
         let mut parent = HashMap::new();
+        let mut names = HashMap::new();
         for node in nodes {
+            if let Some(name) = node.name {
+                names.insert(node.item.id.clone(), name);
+            }
             parent.insert(node.item.clone(), node.parent.clone());
             children.entry(node.parent).or_default().push(node.item);
         }
-        Ok(Self { children, parent })
+        Ok(Self {
+            children,
+            parent,
+            names,
+        })
+    }
+
+    /// The folder `item` sits in, if any.
+    fn parent_of(&self, item: &PlaylistTreeItem) -> Option<&str> {
+        self.parent.get(item).and_then(Option::as_deref)
+    }
+
+    /// The folders `item` sits in, innermost first. A folder loop is cut
+    /// where it repeats.
+    fn folders_above(&self, item: &PlaylistTreeItem) -> Vec<&str> {
+        let mut folders = Vec::new();
+        let mut seen = HashSet::new();
+        let mut current = self.parent_of(item);
+        while let Some(id) = current.filter(|id| seen.insert(*id)) {
+            folders.push(id);
+            current = self.parent_of(&PlaylistTreeItem {
+                kind: PlaylistTreeKind::Folder,
+                id: id.to_string(),
+            });
+        }
+        folders
+    }
+
+    fn name(&self, folder: &str) -> &str {
+        self.names.get(folder).map_or("", String::as_str)
     }
 
     fn children(&self, parent: Option<&str>) -> &[PlaylistTreeItem] {
@@ -131,25 +169,13 @@ impl Tree {
 
     /// Whether `folder` is `ancestor` or inside it.
     fn is_within(&self, folder: &str, ancestor: &str) -> bool {
-        let mut current = Some(folder.to_string());
-        let mut seen = HashSet::new();
-        while let Some(id) = current {
-            if id == ancestor {
-                return true;
-            }
-            if !seen.insert(id.clone()) {
-                return false;
-            }
-            current = self
-                .parent
-                .get(&PlaylistTreeItem {
+        folder == ancestor
+            || self
+                .folders_above(&PlaylistTreeItem {
                     kind: PlaylistTreeKind::Folder,
-                    id,
+                    id: folder.to_string(),
                 })
-                .cloned()
-                .flatten();
-        }
-        false
+                .contains(&ancestor)
     }
 }
 
@@ -173,7 +199,6 @@ fn write_children(
     Ok(())
 }
 
-/// The `sort_order` that puts a new item first among `parent`'s children.
 /// A new folder `name` first in `parent` (none: the top level), which opens.
 /// Returns its id.
 fn insert_folder(
@@ -229,6 +254,7 @@ pub(crate) fn ensure_folder_path(
     Ok(parent)
 }
 
+/// The `sort_order` that puts a new item first among `parent`'s children.
 pub(crate) fn first_sort_order(
     conn: &rusqlite::Connection,
     parent: Option<&str>,
@@ -250,41 +276,23 @@ pub(crate) fn playlist_folder_rows(
     conn: &rusqlite::Connection,
     playlist_id: &str,
 ) -> BackendResult<Vec<crate::pdb::reader::PdbPlaylistTreeRow>> {
-    let mut current: Option<String> = conn
-        .query_row(
-            "SELECT folder_id FROM playlists WHERE id = ?1",
-            params![playlist_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    let mut rows = Vec::new();
-    let mut seen = HashSet::new();
-    while let Some(id) = current {
-        if !seen.insert(id.clone()) {
-            break;
-        }
-        let Some((name, parent)) = conn
-            .query_row(
-                "SELECT name, parent_id FROM playlist_folders WHERE id = ?1",
-                params![id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-            )
-            .optional()?
-        else {
-            break;
-        };
-        rows.push(crate::pdb::reader::PdbPlaylistTreeRow {
+    let tree = Tree::load(conn)?;
+    let playlist = PlaylistTreeItem {
+        kind: PlaylistTreeKind::Playlist,
+        id: playlist_id.to_string(),
+    };
+    Ok(tree
+        .folders_above(&playlist)
+        .into_iter()
+        .rev()
+        .map(|folder| crate::pdb::reader::PdbPlaylistTreeRow {
             id: 0,
             parent_id: 0,
             sort_order: 0,
             is_folder: true,
-            name,
-        });
-        current = parent;
-    }
-    rows.reverse();
-    Ok(rows)
+            name: tree.name(folder).to_string(),
+        })
+        .collect())
 }
 
 pub(crate) fn ensure_folder_exists(
@@ -306,9 +314,6 @@ pub(crate) fn ensure_folder_exists(
     }
 }
 
-/// The folders, the sidebar rows, and `playlists` put in tree order (top
-/// first, depth-first, including those in collapsed folders) with their
-/// folder paths.
 /// Every playlist in `ordered` (the order `arrange_playlists` gives) under
 /// its folders, every folder open: see [`PlaylistListRow`]. A playlist the
 /// tree walk misses (a folder loop) comes last, at the top level.
@@ -317,10 +322,6 @@ pub(crate) fn playlist_list_rows(
     ordered: &[&str],
 ) -> BackendResult<Vec<PlaylistListRow>> {
     let tree = Tree::load(conn)?;
-    let names: HashMap<String, String> = conn
-        .prepare("SELECT id, name FROM playlist_folders")?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
     let wanted: HashSet<&str> = ordered.iter().copied().collect();
     let walked = tree.walk(|_| true);
     let mut rows: Vec<PlaylistListRow> = Vec::with_capacity(walked.len());
@@ -336,7 +337,7 @@ pub(crate) fn playlist_list_rows(
                 open.push((rows.len(), depth));
                 rows.push(PlaylistListRow {
                     kind: PlaylistTreeKind::Folder,
-                    name: names.get(&item.id).cloned().unwrap_or_default(),
+                    name: tree.name(&item.id).to_string(),
                     id: item.id,
                     depth,
                     playlist_ids: Vec::new(),
@@ -374,52 +375,32 @@ pub(crate) fn playlist_list_rows(
     Ok(rows)
 }
 
+/// The folders, the sidebar rows, and `playlists` put in tree order (top
+/// first, depth-first, including those in collapsed folders) with their
+/// folder paths.
 pub(crate) fn arrange_playlists(
     conn: &rusqlite::Connection,
     playlists: Vec<Playlist>,
 ) -> BackendResult<(Vec<Playlist>, Vec<PlaylistFolder>, Vec<PlaylistSidebarRow>)> {
     let tree = Tree::load(conn)?;
-    let mut stmt = conn.prepare("SELECT id, name, parent_id, collapsed FROM playlist_folders")?;
+    let mut stmt = conn.prepare("SELECT id, collapsed FROM playlist_folders")?;
     let folder_rows = stmt
         .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, bool>(3)?,
-            ))
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let folder_names: HashMap<&str, &str> = folder_rows
-        .iter()
-        .map(|(id, name, _, _)| (id.as_str(), name.as_str()))
-        .collect();
     let collapsed: HashSet<&str> = folder_rows
         .iter()
-        .filter(|(_, _, _, collapsed)| *collapsed)
-        .map(|(id, _, _, _)| id.as_str())
+        .filter(|(_, collapsed)| *collapsed)
+        .map(|(id, _)| id.as_str())
         .collect();
 
     let folder_path = |item: &PlaylistTreeItem| -> Option<String> {
-        let mut names = Vec::new();
-        let mut seen = HashSet::new();
-        let mut current = tree.parent.get(item).cloned().flatten();
-        while let Some(id) = current {
-            if !seen.insert(id.clone()) {
-                break;
-            }
-            names.push(folder_names.get(id.as_str()).copied().unwrap_or_default());
-            current = tree
-                .parent
-                .get(&PlaylistTreeItem {
-                    kind: PlaylistTreeKind::Folder,
-                    id,
-                })
-                .cloned()
-                .flatten();
-        }
-        names.reverse();
-        (!names.is_empty()).then(|| names.join(" / "))
+        let folders = tree.folders_above(item);
+        (!folders.is_empty()).then(|| {
+            let names: Vec<&str> = folders.into_iter().rev().map(|f| tree.name(f)).collect();
+            names.join(" / ")
+        })
     };
 
     let mut by_id: HashMap<String, Playlist> = playlists
@@ -432,7 +413,7 @@ pub(crate) fn arrange_playlists(
             continue;
         }
         if let Some(mut playlist) = by_id.remove(&item.id) {
-            playlist.folder_id = tree.parent.get(&item).cloned().flatten();
+            playlist.folder_id = tree.parent_of(&item).map(str::to_string);
             playlist.folder_path = folder_path(&item);
             ordered.push(playlist);
         }
@@ -454,19 +435,18 @@ pub(crate) fn arrange_playlists(
 
     let folders = folder_rows
         .iter()
-        .map(|(id, name, _, collapsed)| {
+        .map(|(id, collapsed)| {
             let holds_items = !tree.children(Some(id)).is_empty();
+            let name = tree.name(id);
             PlaylistFolder {
                 id: id.clone(),
-                name: name.clone(),
+                name: name.to_string(),
                 parent_id: tree
-                    .parent
-                    .get(&PlaylistTreeItem {
+                    .parent_of(&PlaylistTreeItem {
                         kind: PlaylistTreeKind::Folder,
                         id: id.clone(),
                     })
-                    .cloned()
-                    .flatten(),
+                    .map(str::to_string),
                 collapsed: *collapsed,
                 delete_confirm_text: if holds_items {
                     tr::playlist_folder_delete_confirm_items(name)
@@ -539,19 +519,18 @@ impl BackendService {
         req: DeletePlaylistFolderRequest,
     ) -> BackendResult<DeletePlaylistFolderData> {
         let mut conn = self.db.connect()?;
-        ensure_folder_exists(&conn, &req.folder_id)?;
-        let name: String = conn.query_row(
-            "SELECT name FROM playlist_folders WHERE id = ?1",
-            params![req.folder_id],
-            |row| row.get(0),
-        )?;
         let tx = conn.transaction()?;
         let tree = Tree::load(&tx)?;
+        let Some(name) = tree.names.get(&req.folder_id).cloned() else {
+            return Err(BackendError::NotFound(tr::error_playlist_folder_not_found(
+                &req.folder_id,
+            )));
+        };
         let folder = PlaylistTreeItem {
             kind: PlaylistTreeKind::Folder,
             id: req.folder_id.clone(),
         };
-        let parent = tree.parent.get(&folder).cloned().flatten();
+        let parent = tree.parent_of(&folder).map(str::to_string);
         let mut siblings = Vec::new();
         for item in tree.children(parent.as_deref()) {
             if *item == folder {
@@ -619,7 +598,7 @@ impl BackendService {
                 }
                 Some(req.target.id.clone())
             }
-            _ => tree.parent.get(&req.target).cloned().flatten(),
+            _ => tree.parent_of(&req.target).map(str::to_string),
         };
         if req.item.kind == PlaylistTreeKind::Folder
             && parent
