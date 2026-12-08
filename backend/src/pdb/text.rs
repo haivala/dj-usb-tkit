@@ -1,4 +1,7 @@
-//! Shared metadata cleanup used before writing player database text fields.
+//! The text rules for player database fields: what CDJ hardware can show
+//! without hanging (string length, combining-mark depth, script mix). The
+//! PDB's encoders apply them; the eDB writer and the stick's file and
+//! folder names use them too.
 
 use std::borrow::Cow;
 
@@ -6,7 +9,7 @@ use unicode_script::{Script, UnicodeScript};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Total exported string length cap, in Unicode characters.
-const MAX_METADATA_CHARS: usize = 255;
+pub const MAX_METADATA_CHARS: usize = 255;
 
 /// Max codepoints kept per grapheme cluster (base character + combining marks).
 ///
@@ -16,7 +19,7 @@ const MAX_METADATA_CHARS: usize = 255;
 /// single base character; CDJ hardware text rendering has no bound on this
 /// and hangs when asked to composite a cluster that deep. Capping here keeps
 /// the visual glyph recognizable while bounding the renderer's work.
-pub(crate) const MAX_GRAPHEME_CLUSTER_CHARS: usize = 8;
+pub const MAX_GRAPHEME_CLUSTER_CHARS: usize = 8;
 
 /// Max distinct (non-Common/Inherited/Unknown) Unicode scripts kept in a
 /// single exported string; characters from further scripts are dropped.
@@ -29,7 +32,7 @@ pub(crate) const MAX_GRAPHEME_CLUSTER_CHARS: usize = 8;
 /// depth, most likely in per-script font/bidi handling. This caps diversity
 /// per string without curating a list of which scripts are "safe": the
 /// allowed set is just whichever scripts a string touches first.
-pub(crate) const MAX_DISTINCT_SCRIPTS: usize = 3;
+pub const MAX_DISTINCT_SCRIPTS: usize = 3;
 
 fn counts_toward_script_diversity(script: Script) -> bool {
     !matches!(script, Script::Common | Script::Inherited | Script::Unknown)
@@ -40,7 +43,7 @@ fn counts_toward_script_diversity(script: Script) -> bool {
 /// Used both for exported metadata text ([`sanitize_metadata`]) and for
 /// on-disk file/folder names built from that metadata, so a pathological
 /// combining-mark stack can't reach the player from either path.
-pub(crate) fn cap_grapheme_clusters(s: &str, max_cluster_chars: usize) -> Cow<'_, str> {
+pub fn cap_grapheme_clusters(s: &str, max_cluster_chars: usize) -> Cow<'_, str> {
     if s.graphemes(true)
         .all(|g| g.chars().count() <= max_cluster_chars)
     {
@@ -69,7 +72,7 @@ pub(crate) fn cap_grapheme_clusters(s: &str, max_cluster_chars: usize) -> Cow<'_
 ///
 /// Used both for exported metadata text ([`sanitize_metadata`]) and for
 /// on-disk file/folder names built from that metadata.
-pub(crate) fn cap_script_diversity(s: &str) -> Cow<'_, str> {
+pub fn cap_script_diversity(s: &str) -> Cow<'_, str> {
     let mut seen = Vec::with_capacity(MAX_DISTINCT_SCRIPTS);
     let mut overflow = false;
     for grapheme in s.graphemes(true) {
@@ -121,7 +124,7 @@ pub(crate) fn cap_script_diversity(s: &str) -> Cow<'_, str> {
 ///
 /// Applied to exported metadata strings (titles, artist names, album names),
 /// not media paths, analysis paths, or key/tonality values.
-pub(crate) fn sanitize_metadata(s: &str) -> Cow<'_, str> {
+pub fn sanitize_metadata(s: &str) -> Cow<'_, str> {
     let has_nul = s.contains('\0');
     let over_length = s.chars().count() > MAX_METADATA_CHARS;
     let has_runaway_cluster = s

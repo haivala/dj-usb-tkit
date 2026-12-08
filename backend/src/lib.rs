@@ -14,7 +14,6 @@ pub mod i18n;
 pub mod job_conflicts;
 pub mod logging;
 mod loudness;
-pub mod metadata;
 pub mod metronome;
 pub mod models;
 mod mp3_frame;
@@ -27,6 +26,7 @@ pub mod scanner;
 pub mod service;
 pub mod shape_compare;
 mod symphonia_decoder;
+pub mod usb_playlist_path;
 pub mod utils;
 pub mod wav_format;
 #[cfg(feature = "dev-tools")]

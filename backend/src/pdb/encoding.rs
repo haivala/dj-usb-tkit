@@ -1,7 +1,7 @@
 //! PDB rows built from their fields, and the DeviceSQL string encoder.
 
-use crate::error::{BackendError, BackendResult};
-use crate::metadata::sanitize_metadata;
+use crate::pdb::error::{PdbError, PdbResult};
+use crate::pdb::text::sanitize_metadata;
 
 /// One track row's fields, as the encoder writes them.
 #[derive(Debug, Clone)]
@@ -358,7 +358,7 @@ pub(crate) fn track_row_fields(track: &PdbTrackRowData) -> Vec<u8> {
     row
 }
 
-pub fn encode_track_row(track: &PdbTrackRowData) -> BackendResult<Vec<u8>> {
+pub fn encode_track_row(track: &PdbTrackRowData) -> PdbResult<Vec<u8>> {
     let mut row = track_row_fields(track);
     let mut offsets = [0u16; 21];
     for (index, slot) in track_string_slots(track).iter().enumerate() {
@@ -381,7 +381,7 @@ pub fn encode_track_row(track: &PdbTrackRowData) -> BackendResult<Vec<u8>> {
     }
 
     if row.len() > u16::MAX as usize {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "track row too large for PDB encoding (id {})",
             track.id
         )));

@@ -25,6 +25,15 @@ impl From<std::io::Error> for BackendError {
     }
 }
 
+impl From<crate::pdb::error::PdbError> for BackendError {
+    fn from(err: crate::pdb::error::PdbError) -> Self {
+        match err {
+            crate::pdb::error::PdbError::Io(err) => Self::Io(err),
+            crate::pdb::error::PdbError::Invalid(message) => Self::Internal(message),
+        }
+    }
+}
+
 impl From<rusqlite::Error> for BackendError {
     fn from(err: rusqlite::Error) -> Self {
         Self::Db(err)

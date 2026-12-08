@@ -1,17 +1,17 @@
 //! tt=19 (history runtime): the device property rows rekordbox keeps as a
 //! ring, their footer profile, and syncing and reading them in place.
 
-use crate::error::{BackendError, BackendResult};
 use crate::pdb;
+use crate::pdb::bytes::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
 use crate::pdb::convention::{
     PAGE_SIZE, apply_page_footer_convention, max_seqpage_in_file, page_flags_for_table,
 };
 use crate::pdb::encoding::encode_pdb_string;
+use crate::pdb::error::{PdbError, PdbResult};
 use crate::pdb::file::{collect_chain as collect_chain_pages, page_offset, table_ptr_fields};
 use crate::pdb::page::{HEAP_START, align4, footer_size};
 use crate::pdb::sentinel::rebuild_sentinel_btrees_for_tables;
 use crate::pdb::writer::rewrite_variable_page_rows_in_place;
-use crate::utils::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
 
 /// Write a tt=19 page's row-slot counts as rekordbox does: `rows` slots,
 /// one of them live (`nrs = rows`, `u3 = 0x20`), whatever the footer says.
@@ -371,9 +371,9 @@ pub(crate) fn sync_t19_ring_page(
     page_size: usize,
     track_count: usize,
     property: &T19Property,
-) -> BackendResult<()> {
+) -> PdbResult<()> {
     if page_size != PAGE_SIZE {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "t19 sync requires page_size {PAGE_SIZE}, got {page_size}"
         )));
     }
@@ -382,18 +382,16 @@ pub(crate) fn sync_t19_ring_page(
     // cannot do. Not reachable in production: the `initialize_usb` template
     // always pre-seeds one tt=19 data page (`seed_rb_initialized_history_shape`
     // in usb/initialize.rs). Tests must mirror that pre-seeded page.
-    let page_idx = t19_only_data_page(bytes, page_size).ok_or_else(|| {
-        BackendError::Internal("t19 sync: table 19 has no single data page".into())
-    })?;
+    let page_idx = t19_only_data_page(bytes, page_size)
+        .ok_or_else(|| PdbError::Invalid("t19 sync: table 19 has no single data page".into()))?;
     let newest = u32::try_from(track_count)
-        .map_err(|_| BackendError::Internal("t19 sync: track count overflows u32".into()))?;
+        .map_err(|_| PdbError::Invalid("t19 sync: track count overflows u32".into()))?;
     let rows = t19_ring_rows(property, newest);
-    let off = page_offset(page_idx, page_size).ok_or_else(|| {
-        BackendError::Internal(format!("t19 sync: page {page_idx} out of bounds"))
-    })?;
+    let off = page_offset(page_idx, page_size)
+        .ok_or_else(|| PdbError::Invalid(format!("t19 sync: page {page_idx} out of bounds")))?;
 
     if !rewrite_variable_page_rows_in_place(bytes, page_idx, &rows, page_size) {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "t19 sync: rows do not fit on page {page_idx}"
         )));
     }
@@ -484,9 +482,9 @@ pub(crate) fn set_t19_background_color(
     bytes: &mut [u8],
     page_size: usize,
     color: u8,
-) -> BackendResult<bool> {
+) -> PdbResult<bool> {
     if page_size != PAGE_SIZE {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "t19 color requires page_size {PAGE_SIZE}, got {page_size}"
         )));
     }
@@ -507,7 +505,7 @@ pub(crate) fn set_t19_background_color(
         return Ok(true);
     }
     let rows = t19_live_rows(bytes, page_size).ok_or_else(|| {
-        BackendError::Internal("the PDB has no history (t19) page to hold the color".into())
+        PdbError::Invalid("the PDB has no history (t19) page to hold the color".into())
     })?;
     let mut changed = false;
     for row in rows {

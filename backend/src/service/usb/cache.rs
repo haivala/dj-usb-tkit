@@ -448,5 +448,7 @@ impl BackendService {
 /// USB path directly when staging hasn't been initialized (CLI tools,
 /// tests that don't construct a `BackendService`).
 pub(crate) fn parse_staged_pdb(usb_root: &Path) -> BackendResult<crate::pdb::reader::ParsedPdb> {
-    parse_pdb(crate::service::usb::staging::UsbDatabases::of(usb_root)?.require_pdb()?)
+    Ok(parse_pdb(
+        crate::service::usb::staging::UsbDatabases::of(usb_root)?.require_pdb()?,
+    )?)
 }

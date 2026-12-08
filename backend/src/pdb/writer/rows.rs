@@ -131,19 +131,19 @@ pub(crate) fn replace_chain_rows(
     page_size: usize,
     data_pages: &[u32],
     rows: &[Vec<u8>],
-) -> BackendResult<()> {
+) -> PdbResult<()> {
     let Some((&first, later)) = data_pages.split_first() else {
         return Ok(());
     };
     if !rewrite_variable_page_rows_in_place(bytes, first, rows, page_size) {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "PDB chain rewrite failed: {} rows do not fit on page {first}",
             rows.len()
         )));
     }
     for &page_idx in later {
         if !rewrite_variable_page_rows_in_place(bytes, page_idx, &[], page_size) {
-            return Err(BackendError::Internal(format!(
+            return Err(PdbError::Invalid(format!(
                 "PDB chain rewrite failed: could not empty page {page_idx}"
             )));
         }

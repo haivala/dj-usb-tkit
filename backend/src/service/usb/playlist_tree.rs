@@ -12,7 +12,7 @@
 use super::order_edit::{apply_pending_order, move_before};
 use super::text::canonicalize_playlist_name;
 use crate::models::{PlaylistTreeKind, UsbPlaylistTreeRow};
-use crate::pdb::reader::PlaylistPath;
+use crate::usb_playlist_path::PlaylistPath;
 use std::collections::{HashMap, HashSet};
 
 /// The parent of the items at the top level.

@@ -215,7 +215,7 @@ fn strict_repair_playlist_keys_follow_pdb_order_with_edb_only_tail() {
         ExportDbPlaylist {
             playlist_id: 20,
             sort_order: 0,
-            path: crate::pdb::reader::PlaylistPath::top_level("Alpha"),
+            path: crate::usb_playlist_path::PlaylistPath::top_level("Alpha"),
             tracks: Vec::new(),
         },
     );
@@ -224,7 +224,7 @@ fn strict_repair_playlist_keys_follow_pdb_order_with_edb_only_tail() {
         ExportDbPlaylist {
             playlist_id: 10,
             sort_order: 1,
-            path: crate::pdb::reader::PlaylistPath::top_level("Zeta"),
+            path: crate::usb_playlist_path::PlaylistPath::top_level("Zeta"),
             tracks: Vec::new(),
         },
     );
@@ -233,7 +233,7 @@ fn strict_repair_playlist_keys_follow_pdb_order_with_edb_only_tail() {
         ExportDbPlaylist {
             playlist_id: 30,
             sort_order: 0,
-            path: crate::pdb::reader::PlaylistPath::top_level("Beta"),
+            path: crate::usb_playlist_path::PlaylistPath::top_level("Beta"),
             tracks: Vec::new(),
         },
     );
@@ -2247,7 +2247,7 @@ fn write_folder_tree_pdb(usb_root: &Path) {
 fn tree_paths(
     rows: &[crate::pdb::reader::PdbPlaylistTreeRow],
 ) -> std::collections::BTreeSet<(String, bool)> {
-    let tree = crate::pdb::reader::PlaylistTree::new(rows);
+    let tree = crate::usb_playlist_path::PlaylistTree::new(rows);
     rows.iter()
         .map(|row| (tree.path(row).display(), row.is_folder))
         .collect()
@@ -2382,7 +2382,7 @@ fn strict_parity_keeps_same_named_playlists_in_other_folders() {
     // without touching Style A's.
     {
         let edb_rows = edb_tree_of(&usb_root);
-        let tree = crate::pdb::reader::PlaylistTree::new(&edb_rows);
+        let tree = crate::usb_playlist_path::PlaylistTree::new(&edb_rows);
         let style_b = edb_rows
             .iter()
             .find(|row| tree.path(row).display() == "Style B / Opening / Warmup")
@@ -2418,7 +2418,7 @@ fn strict_parity_merges_same_named_playlists_of_one_folder_into_the_first() {
     // case and punctuation), holding Track 2.
     {
         let edb_rows = edb_tree_of(&usb_root);
-        let tree = crate::pdb::reader::PlaylistTree::new(&edb_rows);
+        let tree = crate::usb_playlist_path::PlaylistTree::new(&edb_rows);
         let warmup = edb_rows
             .iter()
             .find(|row| tree.path(row).display() == "Style A / Opening / Warmup")
@@ -2464,7 +2464,7 @@ fn strict_parity_merges_same_named_playlists_of_one_folder_into_the_first() {
     );
     assert_eq!(edb, tree_paths(&pdb_tree_of(&usb_root)));
     let parsed = parse_pdb(&vendor_pdb_path(&usb_root)).expect("parse PDB");
-    let pdb_tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
+    let pdb_tree = crate::usb_playlist_path::PlaylistTree::new(&parsed.playlist_tree);
     let warmup = parsed
         .playlist_tree
         .iter()
@@ -2499,7 +2499,7 @@ fn strict_parity_replaces_flattened_edb_copies_with_the_pdb_folders() {
     // Warmups merged into one top-level playlist holding both tracks.
     {
         let edb_rows = edb_tree_of(&usb_root);
-        let tree = crate::pdb::reader::PlaylistTree::new(&edb_rows);
+        let tree = crate::usb_playlist_path::PlaylistTree::new(&edb_rows);
         let id_of = |path: &str| {
             edb_rows
                 .iter()
@@ -3188,7 +3188,7 @@ fn a_folder_with_playlists_only_one_database_has_is_reported_by_its_playlists() 
     let (_td, usb_root, _data_dir, service) = folder_tree_stick_with_rebuilt_edb();
     // Style B, its Opening folder and their Warmup leave the eDB.
     let edb_rows = edb_tree_of(&usb_root);
-    let tree = crate::pdb::reader::PlaylistTree::new(&edb_rows);
+    let tree = crate::usb_playlist_path::PlaylistTree::new(&edb_rows);
     let ids = edb_rows
         .iter()
         .filter(|row| tree.path(row).display().starts_with("Style B"))

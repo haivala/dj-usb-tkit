@@ -1,8 +1,8 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::table;
-use crate::error::BackendResult;
+use crate::pdb::error::PdbResult;
 
 #[derive(Debug, Clone, Default)]
 pub struct PdbTrackRow {
@@ -80,83 +80,6 @@ pub struct PdbPlaylistTreeRow {
     pub name: String,
 }
 
-/// Where a playlist sits in its database's folder tree: the names of the
-/// folders above it, outermost first, then its own. Playlists in different
-/// folders may share a name; their paths tell them apart.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PlaylistPath {
-    pub folders: Vec<String>,
-    pub name: String,
-}
-
-impl PlaylistPath {
-    /// A playlist at the top of the tree.
-    #[cfg(test)]
-    pub(crate) fn top_level(name: impl Into<String>) -> Self {
-        Self {
-            folders: Vec::new(),
-            name: name.into(),
-        }
-    }
-
-    /// "Folder / Sub / Name"; just the name at the top level.
-    pub fn display(&self) -> String {
-        let mut parts = self.folders.clone();
-        parts.push(self.name.clone());
-        parts.join(" / ")
-    }
-
-    /// The key the two databases' playlists are matched by: the canonical
-    /// form of [`Self::display`], so a top-level playlist's key is its
-    /// name's.
-    pub fn key(&self) -> String {
-        crate::service::usb::text::canonicalize_playlist_name(&self.display())
-    }
-}
-
-/// A database's playlist tree (PDB t07 rows, or the eDB's `playlist` table
-/// read into the same shape), indexed by id.
-pub struct PlaylistTree<'a> {
-    by_id: HashMap<u32, &'a PdbPlaylistTreeRow>,
-}
-
-impl<'a> PlaylistTree<'a> {
-    pub fn new(rows: &'a [PdbPlaylistTreeRow]) -> Self {
-        Self {
-            by_id: rows.iter().map(|row| (row.id, row)).collect(),
-        }
-    }
-
-    /// The folders from the top of the tree down to `parent_id`, outermost
-    /// first. A parent the tree lacks, or a loop, ends the chain there.
-    pub fn folders(&self, parent_id: u32) -> Vec<&'a PdbPlaylistTreeRow> {
-        let mut chain = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        let mut at = parent_id;
-        while at != 0 && seen.insert(at) {
-            let Some(row) = self.by_id.get(&at).copied().filter(|row| row.is_folder) else {
-                break;
-            };
-            chain.push(row);
-            at = row.parent_id;
-        }
-        chain.reverse();
-        chain
-    }
-
-    /// `row`'s path in the tree.
-    pub fn path(&self, row: &PdbPlaylistTreeRow) -> PlaylistPath {
-        PlaylistPath {
-            folders: self
-                .folders(row.parent_id)
-                .into_iter()
-                .map(|folder| folder.name.clone())
-                .collect(),
-            name: row.name.clone(),
-        }
-    }
-}
-
 /// A playlist entry row (t08). A track's place in a playlist is
 /// `(playlist_id, track_id)`; `entry_index` is its position, which an export
 /// may change in place.
@@ -216,16 +139,7 @@ pub struct PdbDiagnostics {
     pub nrs_wrapping_pages: usize,
 }
 
-/// The PDB a dev tool was pointed at: `input` itself when it is a file, else
-/// the PDB of the stick whose root `input` is.
-pub fn pdb_file_at(input: &Path) -> PathBuf {
-    if input.is_file() {
-        return input.to_path_buf();
-    }
-    crate::service::usb::vendor_compat::vendor_pdb_path(input)
-}
-
-pub fn parse_pdb(path: &Path) -> BackendResult<ParsedPdb> {
+pub fn parse_pdb(path: &Path) -> PdbResult<ParsedPdb> {
     let bytes = std::fs::read(path)?;
     parse_pdb_bytes(&bytes)
 }
@@ -238,7 +152,7 @@ pub fn count_pdb_playlists(path: &Path) -> Option<usize> {
         .map(|p| p.playlist_tree.iter().filter(|row| !row.is_folder).count())
 }
 
-pub fn parse_pdb_track_debug_rows(path: &Path) -> BackendResult<Vec<PdbTrackDebugRow>> {
+pub fn parse_pdb_track_debug_rows(path: &Path) -> PdbResult<Vec<PdbTrackDebugRow>> {
     let bytes = std::fs::read(path)?;
     super::file::pdb_page_size(&bytes)?;
     Ok(crate::pdb::page::data_pages(&bytes)
@@ -248,7 +162,7 @@ pub fn parse_pdb_track_debug_rows(path: &Path) -> BackendResult<Vec<PdbTrackDebu
         .collect())
 }
 
-pub fn parse_pdb_with_diagnostics(path: &Path) -> BackendResult<(ParsedPdb, PdbDiagnostics)> {
+pub fn parse_pdb_with_diagnostics(path: &Path) -> PdbResult<(ParsedPdb, PdbDiagnostics)> {
     let bytes = std::fs::read(path)?;
     super::file::pdb_page_size(&bytes)?;
     Ok(parse_pdb_bytes_internal(&bytes, true))
@@ -295,7 +209,7 @@ fn dispatch_row(row: Vec<u8>, page_info: PageInfo, out: &mut ParsedPdb) {
     }
 }
 
-pub fn parse_pdb_bytes(bytes: &[u8]) -> BackendResult<ParsedPdb> {
+pub fn parse_pdb_bytes(bytes: &[u8]) -> PdbResult<ParsedPdb> {
     super::file::pdb_page_size(bytes)?;
     let (out, _) = parse_pdb_bytes_internal(bytes, false);
     Ok(out)
@@ -572,7 +486,7 @@ fn raw_track_string_slot_hex(row: &[u8], offsets: &[u16], index: usize) -> Strin
 }
 
 fn hex_slice(row: &[u8], at: std::ops::Range<usize>) -> String {
-    crate::utils::hex(row.get(at).unwrap_or(&[]))
+    crate::pdb::bytes::hex(row.get(at).unwrap_or(&[]))
 }
 
 fn get_string_range(row: &[u8], start: usize, end: usize) -> Option<String> {
@@ -587,12 +501,12 @@ fn get_string_range(row: &[u8], start: usize, end: usize) -> Option<String> {
     )
 }
 
+use crate::pdb::bytes::{
+    read_u8_at as read_u8, read_u16_le_at as read_u16_le, read_u32_le_at as read_u32_le,
+};
 use crate::pdb::row::{
     TRACK_STRING_SLOT_LABELS, album_name_offset, artist_name_offset, get_string_from_pdb,
     pdb_string_len, track_string_offsets,
-};
-use crate::utils::{
-    read_u8_at as read_u8, read_u16_le_at as read_u16_le, read_u32_le_at as read_u32_le,
 };
 
 #[cfg(test)]

@@ -21,8 +21,8 @@
 #[cfg(test)]
 use std::path::Path;
 
-use crate::error::{BackendError, BackendResult};
 use crate::pdb;
+use crate::pdb::bytes::{read_u16_le_at, read_u32_le_at, write_u32_le_at};
 use crate::pdb::convention::*;
 use crate::pdb::encoding::{
     PdbTrackRowData, apply_page_local_index_shift, encode_album_row, encode_artist_row,
@@ -30,14 +30,14 @@ use crate::pdb::encoding::{
     encode_key_row, encode_label_row, encode_playlist_entry_row, encode_playlist_tree_row,
     encode_track_row, track_row_fields, track_string_slots,
 };
+use crate::pdb::error::{PdbError, PdbResult};
 use crate::pdb::file::{
     collect_chain as collect_chain_pages, page_offset, set_table_ptr_fields, table_ptr_fields,
 };
 use crate::pdb::page::{HEAP_START, align4, footer_size};
 use crate::pdb::sentinel::*;
 use crate::pdb::t19::*;
-use crate::service::export_helpers::sanitize_metadata;
-use crate::utils::{read_u16_le_at, read_u32_le_at, write_u32_le_at};
+use crate::pdb::text::sanitize_metadata;
 
 mod additive;
 mod fresh;

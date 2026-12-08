@@ -146,6 +146,15 @@ pub(crate) fn vendor_pdb_path(usb_root: &Path) -> PathBuf {
     vendor_db_dir(usb_root).join(PDB_FILE_NAME)
 }
 
+/// The PDB a dev tool was pointed at: `input` itself when it is a file, else
+/// the PDB of the stick whose root `input` is.
+pub fn pdb_file_at(input: &Path) -> PathBuf {
+    if input.is_file() {
+        return input.to_path_buf();
+    }
+    vendor_pdb_path(input)
+}
+
 pub(crate) fn desktop_master_db_rel_path() -> PathBuf {
     PathBuf::from(DESKTOP_VENDOR_DIR)
         .join(USB_VENDOR_DB_DIR)

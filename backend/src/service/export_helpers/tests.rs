@@ -896,7 +896,7 @@ fn sanitize_contents_caps_zalgo_combining_marks() {
         .collect();
     let result = sanitize_contents_component(&zalgo);
     assert!(
-        result.chars().count() <= crate::metadata::MAX_GRAPHEME_CLUSTER_CHARS,
+        result.chars().count() <= crate::pdb::text::MAX_GRAPHEME_CLUSTER_CHARS,
         "expected capped cluster, got {} chars",
         result.chars().count()
     );

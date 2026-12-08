@@ -85,7 +85,7 @@ fn append_rows_to_existing_page_preserving_footer_state(
     page_idx: u32,
     rows: &[Vec<u8>],
     page_size: usize,
-) -> BackendResult<usize> {
+) -> PdbResult<usize> {
     if rows.is_empty() {
         return Ok(0);
     }
@@ -101,19 +101,19 @@ fn append_rows_to_existing_page_preserving_footer_state(
         "tt=19 must not grow through the generic append path"
     );
     if !page_size_fits_u16_fields(page_size) {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "additive append: page size {page_size} too large for u16 page header fields"
         )));
     }
     let off = page_offset(page_idx, page_size).ok_or_else(|| {
-        BackendError::Internal(format!(
+        PdbError::Invalid(format!(
             "additive append: page {page_idx} for table {table_type} out of bounds"
         ))
     })?;
     let page_snapshot = bytes
         .get(off..off + page_size)
         .ok_or_else(|| {
-            BackendError::Internal(format!(
+            PdbError::Invalid(format!(
                 "additive append: page {page_idx} for table {table_type} out of bounds"
             ))
         })?
@@ -148,7 +148,7 @@ fn append_rows_to_existing_page_preserving_footer_state(
     }
 
     let page = bytes.get_mut(off..off + page_size).ok_or_else(|| {
-        BackendError::Internal(format!(
+        PdbError::Invalid(format!(
             "additive append: page {page_idx} for table {table_type} disappeared"
         ))
     })?;
@@ -224,16 +224,14 @@ fn append_rows_to_t07_tombstone_pages_in_place(
     bytes: &mut [u8],
     rows: &[Vec<u8>],
     page_size: usize,
-) -> BackendResult<(usize, usize)> {
+) -> PdbResult<(usize, usize)> {
     if rows.is_empty() {
         return Ok((0, 0));
     }
-    let (_ec, first, last) =
-        table_ptr_fields(bytes, pdb::table::PLAYLIST_TREE).ok_or_else(|| {
-            BackendError::Internal("t07 tombstone append: table pointer missing".into())
-        })?;
+    let (_ec, first, last) = table_ptr_fields(bytes, pdb::table::PLAYLIST_TREE)
+        .ok_or_else(|| PdbError::Invalid("t07 tombstone append: table pointer missing".into()))?;
     let chain = collect_chain_pages(bytes, page_size, first, last).ok_or_else(|| {
-        BackendError::Internal(format!(
+        PdbError::Invalid(format!(
             "t07 tombstone append: chain unreachable from first={first} last={last}"
         ))
     })?;
@@ -259,7 +257,7 @@ fn append_rows_to_existing_pages(
     rows: &[Vec<u8>],
     page_size: usize,
     tombstone_pages: bool,
-) -> BackendResult<(usize, usize)> {
+) -> PdbResult<(usize, usize)> {
     let mut pages_reused = 0usize;
     let mut cursor = 0usize;
     for &page_idx in chain.iter().skip(1) {
@@ -270,7 +268,7 @@ fn append_rows_to_existing_pages(
             continue;
         };
         let page = bytes.get(off..off + page_size).ok_or_else(|| {
-            BackendError::Internal(format!(
+            PdbError::Invalid(format!(
                 "additive append: page {page_idx} for table {table_type} out of bounds"
             ))
         })?;
@@ -301,7 +299,7 @@ fn append_rows_to_existing_pages(
 /// at the file tail and links them to the chain.
 ///
 /// On success returns an `AppendOutcome` describing how the chain grew.
-/// Returns `Err(BackendError::Internal)` only when a single row's
+/// Returns `Err(PdbError::Invalid)` only when a single row's
 /// encoded length exceeds `MAX_ROW_LEN` (which would be unfittable on any
 /// page); the caller should reject such rows before invoking this
 /// function.
@@ -310,7 +308,7 @@ pub(crate) fn append_rows_to_chain_in_place(
     table_type: u32,
     new_rows: &[Vec<u8>],
     page_size: usize,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     append_rows_to_chain(bytes, table_type, new_rows, page_size, true)
 }
 
@@ -324,9 +322,9 @@ fn append_rows_to_chain(
     new_rows: &[Vec<u8>],
     page_size: usize,
     fill_existing_pages: bool,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     if page_size != PAGE_SIZE {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "additive append requires page_size {PAGE_SIZE}, got {page_size}"
         )));
     }
@@ -335,7 +333,7 @@ fn append_rows_to_chain(
     // path total — once we start writing, we never have to abort.
     for (idx, row) in new_rows.iter().enumerate() {
         if row.len() > MAX_ROW_LEN {
-            return Err(BackendError::Internal(format!(
+            return Err(PdbError::Invalid(format!(
                 "additive append: row {idx} for table {table_type} exceeds page capacity \
                  ({} bytes; max {MAX_ROW_LEN})",
                 row.len()
@@ -343,7 +341,7 @@ fn append_rows_to_chain(
         }
     }
     let (old_ec, first, last) = table_ptr_fields(bytes, table_type).ok_or_else(|| {
-        BackendError::Internal(format!(
+        PdbError::Invalid(format!(
             "additive append: table {table_type} pointer missing from header"
         ))
     })?;
@@ -355,7 +353,7 @@ fn append_rows_to_chain(
         });
     }
     let chain = collect_chain_pages(bytes, page_size, first, last).ok_or_else(|| {
-        BackendError::Internal(format!(
+        PdbError::Invalid(format!(
             "additive append: table {table_type} chain unreachable from first={first} last={last}"
         ))
     })?;
@@ -415,7 +413,7 @@ fn append_rows_to_fresh_pages(
     rows: &[Vec<u8>],
     placed: usize,
     page_size: usize,
-) -> BackendResult<FreshPages> {
+) -> PdbResult<FreshPages> {
     let ChainEnd {
         table_type,
         chain,
@@ -483,7 +481,7 @@ fn append_rows_to_fresh_pages(
         // one row fits on a fresh page. If for some reason none did,
         // abort rather than loop forever.
         if fitted.is_empty() {
-            return Err(BackendError::Internal(format!(
+            return Err(PdbError::Invalid(format!(
                 "additive append: failed to place row {cursor} on a fresh page \
                  for table {table_type}"
             )));
@@ -513,7 +511,7 @@ fn append_rows_to_fresh_pages(
 
         let ok = rewrite_variable_page_rows_in_place(bytes, new_idx, &fitted, page_size);
         if !ok {
-            return Err(BackendError::Internal(format!(
+            return Err(PdbError::Invalid(format!(
                 "additive append: rewrite_variable_page_rows_in_place rejected \
                  fresh page {new_idx} for table {table_type}"
             )));
@@ -577,7 +575,7 @@ fn finish_chain_growth(
     (old_ec, first, last): (u32, u32, u32),
     fresh: &FreshPages,
     page_size: usize,
-) -> BackendResult<()> {
+) -> PdbResult<()> {
     // `first` is unchanged (topology-lock invariant). If the chain did not
     // grow, keep the old empty-candidate and tail next_page rather than
     // normalizing them.
@@ -599,7 +597,7 @@ fn finish_chain_growth(
     }
 
     if !set_table_ptr_fields(bytes, table_type, new_ec, first, new_last) {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "additive append: set_table_ptr_fields rejected table {table_type}"
         )));
     }
@@ -771,7 +769,7 @@ pub(crate) fn compute_additive_diff(
     desired_t08_entries: Vec<PdbPlaylistEntryRow>,
 ) -> Result<PdbAdditiveDiff, NonAdditiveReason> {
     let parsed = crate::pdb::reader::parse_pdb_bytes(existing_bytes)
-        .map_err(|e| NonAdditiveReason::Unparseable(e.english()))?;
+        .map_err(|e| NonAdditiveReason::Unparseable(e.to_string()))?;
 
     // Older players take the song count from tt=19, not t00: 0 songs while
     // its page is still the init template (one sealed row, flags=0x24,
@@ -1138,20 +1136,17 @@ pub(crate) fn remove_t08_entries_in_place(
     bytes: &mut [u8],
     page_size: usize,
     victims: &[PdbPlaylistEntryRow],
-) -> BackendResult<()> {
+) -> PdbResult<()> {
     if victims.is_empty() {
         return Ok(());
     }
     let victim_set: std::collections::HashSet<PdbPlaylistEntryRow> =
         victims.iter().copied().collect();
 
-    let (_ec, first, last) =
-        table_ptr_fields(bytes, pdb::table::PLAYLIST_ENTRIES).ok_or_else(|| {
-            BackendError::Internal("remove_t08_entries: table 8 pointer missing".into())
-        })?;
-    let chain = collect_chain_pages(bytes, page_size, first, last).ok_or_else(|| {
-        BackendError::Internal("remove_t08_entries: t08 chain unreachable".into())
-    })?;
+    let (_ec, first, last) = table_ptr_fields(bytes, pdb::table::PLAYLIST_ENTRIES)
+        .ok_or_else(|| PdbError::Invalid("remove_t08_entries: table 8 pointer missing".into()))?;
+    let chain = collect_chain_pages(bytes, page_size, first, last)
+        .ok_or_else(|| PdbError::Invalid("remove_t08_entries: t08 chain unreachable".into()))?;
 
     let mut any_changed = false;
 
@@ -1179,7 +1174,7 @@ pub(crate) fn remove_t08_entries_in_place(
 
         let ok = rewrite_variable_page_rows_in_place(bytes, page_idx, &kept, page_size);
         if !ok {
-            return Err(BackendError::Internal(format!(
+            return Err(PdbError::Invalid(format!(
                 "remove_t08_entries: rewrite failed for page {page_idx}"
             )));
         }
@@ -1214,7 +1209,7 @@ pub(crate) fn remove_t08_entries_in_place(
     if new_last != last {
         let new_ec = new_last.saturating_add(1);
         if !set_table_ptr_fields(bytes, pdb::table::PLAYLIST_ENTRIES, new_ec, first, new_last) {
-            return Err(BackendError::Internal(
+            return Err(PdbError::Invalid(
                 "remove_t08_entries: set_table_ptr_fields failed".into(),
             ));
         }
@@ -1264,10 +1259,7 @@ fn patch_changed_track_scalars(
 /// encoder's bytes. The strings are laid out again with the encoder's
 /// alignment. Falls back to a full encode only when the old row's string
 /// table can't be read.
-fn rebuild_track_row_preserving(
-    row: &[u8],
-    mutation: &PdbTrackRowMutation,
-) -> BackendResult<Vec<u8>> {
+fn rebuild_track_row_preserving(row: &[u8], mutation: &PdbTrackRowMutation) -> PdbResult<Vec<u8>> {
     const STRING_START: usize = 136;
     let fresh = encode_track_row(&mutation.row)?;
     let fields: std::collections::HashSet<&'static str> =
@@ -1305,7 +1297,7 @@ fn rebuild_track_row_preserving(
             out.resize(out.len().next_multiple_of(4), 0);
         }
         let offset = u16::try_from(out.len()).map_err(|_| {
-            BackendError::Internal(format!(
+            PdbError::Invalid(format!(
                 "track row too large for PDB encoding (id {})",
                 mutation.row.id
             ))
@@ -1322,9 +1314,9 @@ fn rebuild_track_row_preserving(
 pub(super) fn build_same_size_track_row_patch(
     row: &[u8],
     mutation: &PdbTrackRowMutation,
-) -> BackendResult<Option<Vec<u8>>> {
+) -> PdbResult<Option<Vec<u8>>> {
     if row.len() < 136 {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "PDB additive track mutation blocked: t00 row {} is too short ({})",
             mutation.row.id,
             row.len()
@@ -1377,15 +1369,15 @@ fn mark_row_slot_inactive(
     slot: pdb::page::RowSlot,
     id_field_offset: usize,
     page_size: usize,
-) -> BackendResult<()> {
+) -> PdbResult<()> {
     let off = page_offset(page_idx, page_size).ok_or_else(|| {
-        BackendError::Internal(format!(
+        PdbError::Invalid(format!(
             "PDB additive track mutation blocked: page {page_idx} out of bounds"
         ))
     })?;
     let rowpf_off = off + slot.footer.group.rowpf_off;
     let rowpf = read_u16_le_at(bytes, rowpf_off).ok_or_else(|| {
-        BackendError::Internal("PDB additive track mutation blocked: rowpf missing".into())
+        PdbError::Invalid("PDB additive track mutation blocked: rowpf missing".into())
     })?;
     if rowpf & slot.footer.bit == 0 {
         return Ok(());
@@ -1421,9 +1413,9 @@ fn mark_row_slot_inactive(
 
 /// The in-place row writers work on whole pages of the size players use.
 /// `what` names the writer in the error.
-fn require_whole_pages(bytes: &[u8], page_size: usize, what: &str) -> BackendResult<()> {
+fn require_whole_pages(bytes: &[u8], page_size: usize, what: &str) -> PdbResult<()> {
     if page_size != PAGE_SIZE || bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
-        return Err(BackendError::Internal(format!(
+        return Err(PdbError::Invalid(format!(
             "{what} blocked: invalid page alignment"
         )));
     }
@@ -1438,12 +1430,11 @@ fn require_chain(
     table_type: u32,
     what: &str,
     table: &str,
-) -> BackendResult<Vec<u32>> {
-    let (_ec, first, last) = table_ptr_fields(bytes, table_type).ok_or_else(|| {
-        BackendError::Internal(format!("{what} blocked: {table} pointer missing"))
-    })?;
+) -> PdbResult<Vec<u32>> {
+    let (_ec, first, last) = table_ptr_fields(bytes, table_type)
+        .ok_or_else(|| PdbError::Invalid(format!("{what} blocked: {table} pointer missing")))?;
     collect_chain_pages(bytes, page_size, first, last)
-        .ok_or_else(|| BackendError::Internal(format!("{what} blocked: {table} chain invalid")))
+        .ok_or_else(|| PdbError::Invalid(format!("{what} blocked: {table} chain invalid")))
 }
 
 /// Every row `wanted` names was found (`found`); else an error naming the
@@ -1453,7 +1444,7 @@ fn require_all_found<V>(
     found: &std::collections::HashSet<u32>,
     what: &str,
     table: &str,
-) -> BackendResult<()> {
+) -> PdbResult<()> {
     if found.len() == wanted.len() {
         return Ok(());
     }
@@ -1463,7 +1454,7 @@ fn require_all_found<V>(
         .map(|id| id.to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    Err(BackendError::Internal(format!(
+    Err(PdbError::Invalid(format!(
         "{what} incomplete: missing {table} row(s) {missing}"
     )))
 }
@@ -1511,7 +1502,7 @@ fn append_relocated_rows(
     rows: &[Vec<u8>],
     page_size: usize,
     pages: &mut std::collections::HashSet<u32>,
-) -> BackendResult<()> {
+) -> PdbResult<()> {
     if rows.is_empty() {
         return Ok(());
     }
@@ -1526,7 +1517,7 @@ pub(crate) fn patch_playlist_tree_sort_orders_in_place(
     bytes: &mut [u8],
     patches: &[PdbPlaylistTreeSortOrderPatch],
     page_size: usize,
-) -> BackendResult<usize> {
+) -> PdbResult<usize> {
     if patches.is_empty() {
         return Ok(0);
     }
@@ -1564,7 +1555,7 @@ pub(crate) fn mutate_tracks_in_place(
     bytes: &mut Vec<u8>,
     mutations: &[PdbTrackRowMutation],
     page_size: usize,
-) -> BackendResult<usize> {
+) -> PdbResult<usize> {
     if mutations.is_empty() {
         return Ok(0);
     }
@@ -1595,7 +1586,7 @@ pub(crate) fn mutate_tracks_in_place(
         } else {
             let replacement = rebuild_track_row_preserving(row_view, mutation)?;
             if replacement.len() > MAX_ROW_LEN {
-                return Err(BackendError::Internal(format!(
+                return Err(PdbError::Invalid(format!(
                     "{WHAT} blocked: replacement t00 row {} exceeds page capacity ({} bytes; max {MAX_ROW_LEN})",
                     mutation.row.id,
                     replacement.len()
@@ -1633,7 +1624,7 @@ pub(crate) fn realign_dictionary_rows_in_place(
     id_offset: usize,
     rows: &[(u32, Vec<u8>)],
     page_size: usize,
-) -> BackendResult<usize> {
+) -> PdbResult<usize> {
     if rows.is_empty() {
         return Ok(0);
     }
@@ -1680,7 +1671,7 @@ pub(crate) fn realign_dictionary_rows_in_place(
                 continue;
             };
             if replacement.len() > MAX_ROW_LEN {
-                return Err(BackendError::Internal(format!(
+                return Err(PdbError::Invalid(format!(
                     "{WHAT} blocked: replacement table {table_type} row {id} exceeds page capacity ({} bytes; max {MAX_ROW_LEN})",
                     replacement.len()
                 )));
@@ -1716,13 +1707,13 @@ pub(crate) fn realign_dictionary_rows_in_place(
 /// whose `entry_index` changed in place.
 ///
 /// On success returns the patched bytes; on failure returns the same
-/// `BackendError::Internal` variant the caller would see from the
+/// `PdbError::Invalid` variant the caller would see from the
 /// legacy path so error messages match across both write modes.
 pub(crate) fn apply_additive_diff(
     existing_bytes: &[u8],
     diff: &PdbAdditiveDiff,
     page_size: usize,
-) -> BackendResult<Vec<u8>> {
+) -> PdbResult<Vec<u8>> {
     let mut out = existing_bytes.to_vec();
 
     // Order matters for the empty-candidate page numbers that older players
@@ -1807,25 +1798,22 @@ pub(crate) fn apply_additive_diff(
 }
 
 /// Convenience entry point used from the dispatch shim. Builds the diff,
-/// applies it, validates, and returns the new bytes. Returns `Ok(None)`
-/// when the transition is non-additive; production export treats that as a
-/// hard stop because populated PDBs must not fall through to a fresh rebuild.
+/// applies it, validates, and returns the new bytes. A transition that
+/// isn't additive is an error naming why: production export stops there,
+/// because populated PDBs must not fall through to a fresh rebuild.
 pub(crate) fn try_write_pdb_additive_in_place(
     existing_bytes: &[u8],
     new_data: &PdbData,
     desired_t08_entries: Vec<PdbPlaylistEntryRow>,
     page_size: usize,
-) -> BackendResult<Option<(Vec<u8>, AdditiveWriteSummary)>> {
-    let diff = match compute_additive_diff(existing_bytes, new_data, desired_t08_entries) {
-        Ok(d) => d,
-        Err(reason) => {
-            crate::logging::debug(
-                "pdb-additive",
-                format!("non-additive diff: {reason}; topology-locked export will stop"),
-            );
-            return Ok(None);
-        }
-    };
+) -> PdbResult<(Vec<u8>, AdditiveWriteSummary)> {
+    let diff =
+        compute_additive_diff(existing_bytes, new_data, desired_t08_entries).map_err(|reason| {
+            PdbError::Invalid(format!(
+                "PDB export blocked: topology-locked additive writer declined this change \
+                 ({reason}); refusing unsafe fresh rebuild"
+            ))
+        })?;
 
     let summary = AdditiveWriteSummary {
         new_tracks: diff.new_tracks.len(),
@@ -1872,7 +1860,7 @@ pub(crate) fn try_write_pdb_additive_in_place(
     // next_unused would overshoot the expected file size; working reference
     // exports have next_unused > file_page_count.
 
-    Ok(Some((bytes, summary)))
+    Ok((bytes, summary))
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -1898,7 +1886,7 @@ pub(crate) fn append_genres_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
     new: &[(u32, S)],
     page_size: usize,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     let rows: Vec<Vec<u8>> = new
         .iter()
         .map(|(id, name)| encode_genre_row(*id, name.as_ref()))
@@ -1919,7 +1907,7 @@ pub(crate) fn append_history_session_in_place(
     new_session: bool,
     entries: &[(u32, u32)],
     page_size: usize,
-) -> BackendResult<()> {
+) -> PdbResult<()> {
     if new_session {
         append_rows_to_chain(
             bytes,
@@ -1955,7 +1943,7 @@ pub(crate) fn append_labels_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
     new: &[(u32, S)],
     page_size: usize,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     let rows: Vec<Vec<u8>> = new
         .iter()
         .map(|(id, name)| encode_label_row(*id, name.as_ref()))
@@ -1968,7 +1956,7 @@ pub(crate) fn append_keys_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
     new: &[(u32, S)],
     page_size: usize,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     let rows: Vec<Vec<u8>> = new
         .iter()
         .map(|(id, name)| encode_key_row(*id, name.as_ref()))
@@ -1981,7 +1969,7 @@ pub(crate) fn append_artists_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
     new: &[(u32, S)],
     page_size: usize,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     use crate::pdb::encoding::encode_artist_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
@@ -1995,7 +1983,7 @@ pub(crate) fn append_albums_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
     new: &[(u32, S, u32)],
     page_size: usize,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     use crate::pdb::encoding::encode_album_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
@@ -2009,7 +1997,7 @@ pub(crate) fn append_artwork_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
     new: &[(u32, S)],
     page_size: usize,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     use crate::pdb::encoding::encode_artwork_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
@@ -2030,7 +2018,7 @@ pub(crate) fn append_tracks_in_place(
     bytes: &mut Vec<u8>,
     new: &[crate::pdb::encoding::PdbTrackRowData],
     page_size: usize,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     use crate::pdb::encoding::encode_track_row;
     let mut rows = Vec::<Vec<u8>>::with_capacity(new.len());
     for track in new {
@@ -2045,7 +2033,7 @@ pub(crate) fn append_playlist_tree_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
     new: &[(u32, u32, u32, bool, S)],
     page_size: usize,
-) -> BackendResult<AppendOutcome> {
+) -> PdbResult<AppendOutcome> {
     use crate::pdb::encoding::encode_playlist_tree_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
@@ -2058,9 +2046,7 @@ pub(crate) fn append_playlist_tree_in_place<S: AsRef<str>>(
     if consumed >= rows.len() {
         let (_ec, _first, last) =
             table_ptr_fields(bytes, pdb::table::PLAYLIST_TREE).ok_or_else(|| {
-                BackendError::Internal(
-                    "t07 append: table pointer missing after tombstone append".into(),
-                )
+                PdbError::Invalid("t07 append: table pointer missing after tombstone append".into())
             })?;
         return Ok(AppendOutcome {
             pages_reused: tombstone_pages_reused,

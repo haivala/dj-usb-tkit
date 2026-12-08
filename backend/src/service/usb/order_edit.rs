@@ -28,9 +28,7 @@ use crate::models::{
     UsbOrderEditData, UsbOrderEditRequest, UsbOrderEditState, UsbPlaylist, UsbTrack, WarningEntry,
 };
 use crate::pdb::file::pdb_page_size;
-use crate::pdb::reader::{
-    ParsedPdb, PdbPlaylistEntryRow, PdbPlaylistTreeRow, PlaylistPath, PlaylistTree, parse_pdb_bytes,
-};
+use crate::pdb::reader::{ParsedPdb, PdbPlaylistEntryRow, PdbPlaylistTreeRow, parse_pdb_bytes};
 use crate::pdb::writer::{PdbPlaylistTreeSortOrderPatch, patch_playlist_tree_sort_orders_in_place};
 use crate::service::BackendService;
 use crate::service::diagnostics::{
@@ -38,6 +36,7 @@ use crate::service::diagnostics::{
 };
 use crate::service::export_helpers::canonicalize_track_path_identity;
 use crate::service::repair::write_edb_playlist_track_order;
+use crate::usb_playlist_path::{PlaylistPath, PlaylistTree};
 use crate::utils::warning_text;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -172,7 +171,7 @@ fn edb_playlist_names(id: &str, parsed: Option<&ParsedPdb>) -> Vec<String> {
         return Vec::new();
     };
     vec![
-        crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree)
+        crate::usb_playlist_path::PlaylistTree::new(&parsed.playlist_tree)
             .path(leaf)
             .key(),
     ]

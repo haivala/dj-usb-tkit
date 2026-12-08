@@ -4,10 +4,10 @@
 //! order. The writers stamp them, the write gate and the repairs check them.
 
 use crate::pdb;
+use crate::pdb::bytes::{read_u32_le_at, write_u32_le_at};
 use crate::pdb::file::page_offset;
 use crate::pdb::page::{ACTIVE_PAGE_FLAGS, SEALED_PAGE_FLAGS};
 use crate::pdb::t19::write_t19_runtime_footer_groups;
-use crate::utils::{read_u32_le_at, write_u32_le_at};
 
 /// The page size of every PDB the app writes, as rekordbox writes it.
 pub const PAGE_SIZE: usize = 4096;

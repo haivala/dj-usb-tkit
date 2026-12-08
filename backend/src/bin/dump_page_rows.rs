@@ -8,7 +8,7 @@ fn main() {
     }
     let path = &args[0];
     let page_idx: u32 = args[1].parse().unwrap_or(0);
-    let pdb_path = backend::pdb::reader::pdb_file_at(std::path::Path::new(path));
+    let pdb_path = backend::service::usb::vendor_compat::pdb_file_at(std::path::Path::new(path));
     let pdb = match std::fs::read(&pdb_path) {
         Ok(v) => v,
         Err(e) => {

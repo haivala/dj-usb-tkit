@@ -18,7 +18,7 @@
 //! *which* bits to set (per-table conventions, tombstoning) live in
 //! `pdb::writer` and `service::repair`.
 
-use crate::utils::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
+use crate::pdb::bytes::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
 
 /// Start of the row heap: 32-byte common header + 8-byte data-page header.
 pub const HEAP_START: usize = 0x28;

@@ -178,7 +178,7 @@ pub(super) fn validate_topology_locked_export_bytes(
         }
         Err(err) => issues.push(format!(
             "candidate PDB no longer parses: {err}",
-            err = err.english()
+            err = BackendError::from(err).english()
         )),
     }
 
@@ -1498,15 +1498,12 @@ pub(crate) fn build_pdb_for_playlists(
             playlist_id: e.playlist_id,
         })
         .collect();
-    let Some((mut bytes, summary)) =
-        crate::pdb::writer::try_write_pdb_additive_in_place(&before, &pdb_data, desired_t08, 4096)?
-    else {
-        return Err(BackendError::Internal(
-            "PDB export blocked: topology-locked additive writer declined this change; \
-             refusing unsafe fresh rebuild"
-                .into(),
-        ));
-    };
+    let (mut bytes, summary) = crate::pdb::writer::try_write_pdb_additive_in_place(
+        &before,
+        &pdb_data,
+        desired_t08,
+        crate::pdb::convention::PAGE_SIZE,
+    )?;
     let duplicate_entries_removed = if remove_duplicate_entries {
         crate::pdb::writer::remove_duplicate_playlist_entries_inplace(&mut bytes)
     } else {

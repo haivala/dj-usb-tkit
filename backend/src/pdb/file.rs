@@ -4,8 +4,8 @@
 
 use std::collections::HashSet;
 
-use crate::error::{BackendError, BackendResult};
-use crate::utils::{read_u32_le_at, write_u32_le_at};
+use crate::pdb::bytes::{read_u32_le_at, write_u32_le_at};
+use crate::pdb::error::{PdbError, PdbResult};
 
 /// Header offset of the page size.
 const PAGE_SIZE_AT: usize = 4;
@@ -120,12 +120,10 @@ pub fn find_table_pointer(bytes: &[u8], table_type: u32) -> Option<(usize, Table
 /// The page size from a PDB file header; an error when the header is too
 /// short to hold one or holds 0. The pages themselves are read by
 /// [`crate::pdb::page::pages`], which leaves out what doesn't fit it.
-pub fn pdb_page_size(bytes: &[u8]) -> BackendResult<usize> {
+pub fn pdb_page_size(bytes: &[u8]) -> PdbResult<usize> {
     match read_u32_le_at(bytes, PAGE_SIZE_AT) {
-        None => Err(BackendError::Internal(
-            "PDB too small to read page size".into(),
-        )),
-        Some(0) => Err(BackendError::Internal(
+        None => Err(PdbError::Invalid("PDB too small to read page size".into())),
+        Some(0) => Err(PdbError::Invalid(
             "invalid PDB header: page size is zero".into(),
         )),
         Some(size) => Ok(size as usize),

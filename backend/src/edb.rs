@@ -3,8 +3,8 @@
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging::{self, Level};
-use crate::metadata::sanitize_metadata;
 use crate::models::{UsbTrack, WarningEntry};
+use crate::pdb::text::sanitize_metadata;
 use crate::service::usb::root::resolve_usb_side_path_lexical_text;
 use crate::service::usb::vendor_compat::DEFAULT_USB_EDB_KEY;
 use crate::utils::counted;
@@ -160,7 +160,7 @@ pub struct ExportDbPlaylist {
     pub playlist_id: i64,
     pub sort_order: i64,
     /// Its folders and name in the eDB's playlist tree.
-    pub path: crate::pdb::reader::PlaylistPath,
+    pub path: crate::usb_playlist_path::PlaylistPath,
     pub tracks: Vec<UsbTrack>,
 }
 
@@ -635,11 +635,11 @@ pub struct EdbLibrary {
     /// share a name in the same folder are one, under the first one's id,
     /// without repeats.
     ///
-    /// [`PlaylistPath::display`]: crate::pdb::reader::PlaylistPath::display
+    /// [`PlaylistPath::display`]: crate::usb_playlist_path::PlaylistPath::display
     pub playlists: HashMap<String, ExportDbPlaylist>,
     /// The folders (read with the playlists): each one's path (its parent
     /// folders, then its own name) and `sequenceNo`.
-    pub folders: Vec<(crate::pdb::reader::PlaylistPath, i64)>,
+    pub folders: Vec<(crate::usb_playlist_path::PlaylistPath, i64)>,
     /// `content_id` -> `dateCreated`, for the tracks that have one.
     pub date_created: HashMap<u32, String>,
 }
@@ -905,7 +905,7 @@ fn read_edb_playlists(
     tracks: &HashMap<u32, UsbTrack>,
 ) -> Option<(
     HashMap<String, ExportDbPlaylist>,
-    Vec<(crate::pdb::reader::PlaylistPath, i64)>,
+    Vec<(crate::usb_playlist_path::PlaylistPath, i64)>,
 )> {
     let tree_rows = match read_edb_playlist_tree(conn) {
         Ok(rows) => rows,
@@ -914,7 +914,7 @@ fn read_edb_playlists(
             return None;
         }
     };
-    let tree = crate::pdb::reader::PlaylistTree::new(&tree_rows);
+    let tree = crate::usb_playlist_path::PlaylistTree::new(&tree_rows);
     let playlist_rows = tree_rows
         .iter()
         .filter(|row| !row.is_folder)

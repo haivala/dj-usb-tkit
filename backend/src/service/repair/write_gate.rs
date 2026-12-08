@@ -79,7 +79,10 @@ pub fn pdb_shape_problems(bytes: &[u8]) -> Vec<String> {
     }
     match crate::pdb::reader::parse_pdb_bytes(bytes) {
         Ok(parsed) => problems.extend(unresolved_rows(&parsed)),
-        Err(err) => problems.push(format!("the PDB can't be read: {}", err.english())),
+        Err(err) => problems.push(format!(
+            "the PDB can't be read: {}",
+            BackendError::from(err).english()
+        )),
     }
     problems
 }

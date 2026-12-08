@@ -1643,7 +1643,7 @@ impl UsbPlaylistNames {
             None,
             names
                 .iter()
-                .map(|name| crate::pdb::reader::PlaylistPath::top_level(name.to_string())),
+                .map(|name| crate::usb_playlist_path::PlaylistPath::top_level(name.to_string())),
         )
     }
 }
@@ -1653,10 +1653,10 @@ impl UsbPlaylistNames {
 /// `run_usb_diagnostics`.
 pub(crate) fn usb_playlist_names_for_export_compare(
     parsed: Option<&crate::pdb::reader::ParsedPdb>,
-    edb_playlist_paths: impl IntoIterator<Item = crate::pdb::reader::PlaylistPath>,
+    edb_playlist_paths: impl IntoIterator<Item = crate::usb_playlist_path::PlaylistPath>,
 ) -> UsbPlaylistNames {
     let mut found = UsbPlaylistNames::default();
-    let mut add = |path: crate::pdb::reader::PlaylistPath| {
+    let mut add = |path: crate::usb_playlist_path::PlaylistPath| {
         found
             .names
             .insert(normalize_playlist_name_for_compare(&path.name));
@@ -1665,7 +1665,7 @@ pub(crate) fn usb_playlist_names_for_export_compare(
             .insert(normalize_playlist_name_for_compare(&path.display()));
     };
     if let Some(parsed) = parsed {
-        let tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
+        let tree = crate::usb_playlist_path::PlaylistTree::new(&parsed.playlist_tree);
         for node in parsed.playlist_tree.iter().filter(|node| !node.is_folder) {
             add(tree.path(node));
         }
@@ -2741,7 +2741,7 @@ impl BackendService {
                 Some(conn) => crate::edb::read_edb_playlist_tree(conn)?,
                 None => Vec::new(),
             };
-            let tree = crate::pdb::reader::PlaylistTree::new(&tree_rows);
+            let tree = crate::usb_playlist_path::PlaylistTree::new(&tree_rows);
             runs.iter()
                 .zip(&edb_results)
                 .map(|(run, written)| {
@@ -5106,7 +5106,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let edb_path = |folders: &[&str], name: &str| crate::pdb::reader::PlaylistPath {
+        let edb_path = |folders: &[&str], name: &str| crate::usb_playlist_path::PlaylistPath {
             folders: folders.iter().map(|f| f.to_string()).collect(),
             name: name.to_string(),
         };

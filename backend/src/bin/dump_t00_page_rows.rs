@@ -8,7 +8,7 @@ fn main() {
         eprintln!("usage: cargo run --bin dump_t00_page_rows -- <pdb_or_usb_root> <page_idx>");
         std::process::exit(2);
     }
-    let pdb = backend::pdb::reader::pdb_file_at(std::path::Path::new(&args[1]));
+    let pdb = backend::service::usb::vendor_compat::pdb_file_at(std::path::Path::new(&args[1]));
     let page_idx: u32 = match args[2].parse() {
         Ok(v) => v,
         Err(_) => {

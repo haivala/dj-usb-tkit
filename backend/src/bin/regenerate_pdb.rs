@@ -28,11 +28,11 @@ fn main() {
     let source = Path::new(&args[1]);
     let dest = Path::new(&args[2]);
 
-    let src_pdb = backend::pdb::reader::pdb_file_at(source);
+    let src_pdb = backend::service::usb::vendor_compat::pdb_file_at(source);
     let parsed = match parse_pdb(&src_pdb) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("parse error: {e}", e = e.english());
+            eprintln!("parse error: {e}");
             std::process::exit(1);
         }
     };
@@ -222,7 +222,7 @@ fn main() {
     let bytes = match write_pdb(&data) {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("write error: {e}", e = e.english());
+            eprintln!("write error: {e}");
             std::process::exit(1);
         }
     };

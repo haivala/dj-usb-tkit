@@ -144,17 +144,12 @@ fn list_edb_playlists(input: &Path) {
 }
 
 fn list_pdb_playlists(input: &Path) {
-    let pdb_path = backend::pdb::reader::pdb_file_at(input);
+    let pdb_path = backend::service::usb::vendor_compat::pdb_file_at(input);
     if !pdb_path.is_file() {
         fail(format!("PDB not found: {}", pdb_path.display()));
     }
-    let parsed = parse_pdb(&pdb_path).unwrap_or_else(|err| {
-        fail(format!(
-            "failed to parse {}: {}",
-            pdb_path.display(),
-            err.english()
-        ))
-    });
+    let parsed = parse_pdb(&pdb_path)
+        .unwrap_or_else(|err| fail(format!("failed to parse {}: {}", pdb_path.display(), err)));
     for row in parsed.playlist_tree {
         println!(
             "playlist|db=pdb|id={}|name={}|parent_id={}|sort_order={}|is_folder={}",

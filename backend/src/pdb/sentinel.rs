@@ -2,9 +2,9 @@
 //! one, and the B-tree that lists its table's active data pages.
 
 use crate::pdb;
+use crate::pdb::bytes::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
 use crate::pdb::convention::PAGE_SIZE;
 use crate::pdb::page::INDEX_PAGE_FLAGS;
-use crate::utils::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
 
 // Sentinel/index page magic values
 pub(crate) const SENTINEL_UNKNOWNA: u16 = 0x1fff;

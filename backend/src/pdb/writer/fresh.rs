@@ -15,8 +15,8 @@ fn push_rows<T>(dst: &mut Vec<Vec<u8>>, src: &[T], mut encode: impl FnMut(&T) ->
 fn push_try_rows<T>(
     dst: &mut Vec<Vec<u8>>,
     src: &[T],
-    mut encode: impl FnMut(&T) -> BackendResult<Vec<u8>>,
-) -> BackendResult<()> {
+    mut encode: impl FnMut(&T) -> PdbResult<Vec<u8>>,
+) -> PdbResult<()> {
     for row in src {
         dst.push(encode(row)?);
     }
@@ -24,7 +24,7 @@ fn push_try_rows<T>(
 }
 
 /// Encode all tables in PdbData into raw row bytes, indexed by table type.
-fn encode_all_tables(data: &PdbData) -> BackendResult<[Vec<Vec<u8>>; 20]> {
+fn encode_all_tables(data: &PdbData) -> PdbResult<[Vec<Vec<u8>>; 20]> {
     let mut tables: [Vec<Vec<u8>>; 20] = Default::default();
 
     // t00: tracks
@@ -151,7 +151,6 @@ pub(super) fn pack_rows_into_pages(
                 row.len(),
                 solo_capacity
             );
-            crate::logging::debug("pdb-writer", &msg);
             warnings.push(msg);
             continue;
         }
@@ -175,6 +174,7 @@ pub(super) fn pack_rows_into_pages(
                 next_seq(),
                 &current_rows,
                 true,
+                &mut warnings,
             ));
             current_rows.clear();
             current_heap_used = 0;
@@ -199,6 +199,7 @@ pub(super) fn pack_rows_into_pages(
             next_seq(),
             &current_rows,
             false,
+            &mut warnings,
         ));
     }
     (pages, warnings)
@@ -214,12 +215,14 @@ pub(super) fn pack_rows_into_pages(
 /// `(u5=1, num_rl=nrs-1)` regardless of table type. Use `true` for every
 /// full page except the last in a table chain. The last (active) page uses
 /// `false` so `data_page_footer_fields` supplies the per-table convention.
+/// A row that doesn't fit is left out and named in `warnings`.
 pub(super) fn build_data_page(
     table_type: u32,
     pf: u8,
     seq: u32,
     rows: &[&[u8]],
     sealed: bool,
+    warnings: &mut Vec<String>,
 ) -> Vec<u8> {
     let mut page = vec![0u8; PAGE_SIZE];
 
@@ -247,7 +250,7 @@ pub(super) fn build_data_page(
     // Write rows into heap with 4-byte alignment. `pack_rows_into_pages` is
     // responsible for never handing us a set of rows that exceeds page size;
     // this loop defensively checks bounds so a sizing miscalculation surfaces
-    // as a dropped row + log line instead of a panic.
+    // as a dropped row + warning instead of a panic.
     let mut heap_offset = 0usize;
     let mut row_offsets: Vec<u16> = Vec::with_capacity(rows.len());
     for row in rows {
@@ -256,14 +259,11 @@ pub(super) fn build_data_page(
         apply_page_local_index_shift(table_type, &mut row_bytes, row_slot);
         let start = HEAP_START + heap_offset;
         if start.saturating_add(row_bytes.len()) > PAGE_SIZE {
-            crate::logging::debug(
-                "pdb-writer",
-                format!(
-                    "dropping row in table {table_type} that does not fit on page ({} bytes at offset {})",
-                    row_bytes.len(),
-                    start
-                ),
-            );
+            warnings.push(format!(
+                "pdb-writer: dropping row in table {table_type} that does not fit on page ({} bytes at offset {})",
+                row_bytes.len(),
+                start
+            ));
             continue;
         }
         row_offsets.push(heap_offset as u16);
@@ -325,7 +325,7 @@ fn write_page_to_baseline_slot(file: &mut [u8], page_index: u32, page: &[u8]) {
 /// rows are emitted to stderr and otherwise dropped; callers that need
 /// structured warnings (e.g. surfaced in the export response so they reach
 /// the Event Log in the UI) should use [`write_pdb_with_warnings`] instead.
-pub fn write_pdb(data: &PdbData) -> BackendResult<Vec<u8>> {
+pub fn write_pdb(data: &PdbData) -> PdbResult<Vec<u8>> {
     let (bytes, _warnings) = write_pdb_with_warnings(data)?;
     Ok(bytes)
 }
@@ -333,7 +333,7 @@ pub fn write_pdb(data: &PdbData) -> BackendResult<Vec<u8>> {
 /// Write a complete PDB file from a PdbData model and return any warnings
 /// produced while packing rows (e.g. tracks dropped because their encoded
 /// row exceeded a single PDB page).
-pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>, Vec<String>)> {
+pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> PdbResult<(Vec<u8>, Vec<String>)> {
     let encoded = encode_all_tables(data)?;
     let mut warnings = Vec::<String>::new();
 
@@ -531,7 +531,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
 }
 
 #[cfg(test)]
-pub(crate) fn write_pdb_to_file(path: &Path, data: &PdbData) -> BackendResult<()> {
+pub(crate) fn write_pdb_to_file(path: &Path, data: &PdbData) -> PdbResult<()> {
     let bytes = write_pdb(data)?;
     std::fs::write(path, &bytes)?;
     Ok(())

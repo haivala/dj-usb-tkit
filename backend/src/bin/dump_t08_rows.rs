@@ -36,7 +36,7 @@ fn main() {
         eprintln!("usage: dump_t08_rows <pdb_or_usb_root>");
         std::process::exit(2);
     };
-    let path = backend::pdb::reader::pdb_file_at(std::path::Path::new(&path_arg));
+    let path = backend::service::usb::vendor_compat::pdb_file_at(std::path::Path::new(&path_arg));
     let bytes = match std::fs::read(&path) {
         Ok(v) => v,
         Err(e) => {

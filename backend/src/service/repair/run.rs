@@ -33,7 +33,7 @@ pub(super) fn unindexed_playlist_default_name() -> String {
 pub(super) fn unindexed_playlist_name(typed: Option<&String>) -> String {
     typed
         .map(|name| {
-            crate::metadata::sanitize_metadata(name.trim())
+            crate::pdb::text::sanitize_metadata(name.trim())
                 .trim()
                 .to_string()
         })

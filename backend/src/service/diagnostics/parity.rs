@@ -209,7 +209,7 @@ pub(crate) fn build_usb_parity_comparison(
     leaves.sort_by_key(|n| n.sort_order);
     // Playlists are matched across the databases by their path, so
     // same-named playlists in different folders stay apart.
-    let tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
+    let tree = crate::usb_playlist_path::PlaylistTree::new(&parsed.playlist_tree);
     let leaf_paths = leaves
         .iter()
         .map(|leaf| tree.path(leaf))
@@ -391,7 +391,7 @@ pub(crate) fn build_usb_parity_comparison(
         let pdb_name = leaf_paths
             .iter()
             .find(|path| path.key() == key)
-            .map(crate::pdb::reader::PlaylistPath::display);
+            .map(crate::usb_playlist_path::PlaylistPath::display);
         let edb_name = edb_playlists
             .values()
             .find(|playlist| playlist.path.key() == key)
@@ -1329,7 +1329,7 @@ pub(crate) fn folders_in_one_database(
     /// Every folder by path key: its shown path, and whether it is empty
     /// (no playlist anywhere below it).
     fn folders(rows: &[crate::pdb::reader::PdbPlaylistTreeRow]) -> HashMap<String, (String, bool)> {
-        let tree = crate::pdb::reader::PlaylistTree::new(rows);
+        let tree = crate::usb_playlist_path::PlaylistTree::new(rows);
         let by_id = rows
             .iter()
             .filter(|row| row.is_folder)

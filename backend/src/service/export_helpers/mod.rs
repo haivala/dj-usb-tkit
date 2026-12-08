@@ -29,7 +29,7 @@ pub use crate::edb::{
     resolve_track_created_date_for_export, resolve_track_release_date_for_export,
     resolve_track_release_year_for_export, table_exists, upsert_export_playlist_row_placed,
 };
-pub(crate) use crate::metadata::sanitize_metadata;
+pub(crate) use crate::pdb::text::sanitize_metadata;
 pub use export_paths::{
     AnalysisBundlePlan, CONTENT_FILENAME_MAX_LEN, PruneResult, analysis_bundle_claimable,
     analysis_bundle_path_variants, analysis_bundle_paths_for_track, artwork_size_variants,

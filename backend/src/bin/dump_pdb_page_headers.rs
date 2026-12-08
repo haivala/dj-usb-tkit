@@ -27,7 +27,7 @@ fn main() {
         std::process::exit(2);
     }
     let input = Path::new(&args[1]);
-    let pdb_path = backend::pdb::reader::pdb_file_at(input);
+    let pdb_path = backend::service::usb::vendor_compat::pdb_file_at(input);
     let bytes = match fs::read(&pdb_path) {
         Ok(v) => v,
         Err(e) => {

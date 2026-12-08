@@ -197,7 +197,9 @@ impl BackendService {
             session.will_write(staging::DbKind::Pdb)?;
             let page_size = crate::pdb::file::pdb_page_size(&pdb.bytes).unwrap_or(0);
             pdb.patch(|bytes| {
-                crate::pdb::t19::set_t19_background_color(bytes, page_size, req.color)
+                Ok(crate::pdb::t19::set_t19_background_color(
+                    bytes, page_size, req.color,
+                )?)
             })?;
         }
         if before.edb_color.is_some() {

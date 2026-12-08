@@ -6,8 +6,8 @@
 //! is. The encoders that build rows live in
 //! `service::export_helpers::pdb_encoding`.
 
+use crate::pdb::bytes::{read_u8_at, read_u16_le_at, read_u32_le_at, write_u16_le_at};
 use crate::pdb::reader::PdbPlaylistEntryRow;
-use crate::utils::{read_u8_at, read_u16_le_at, read_u32_le_at, write_u16_le_at};
 
 // ---------------------------------------------------------------------------
 // Track rows (t00)

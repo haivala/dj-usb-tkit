@@ -103,8 +103,10 @@ fn main() {
         std::process::exit(2);
     }
 
-    let old_path = backend::pdb::reader::pdb_file_at(std::path::Path::new(&args[1]));
-    let new_path = backend::pdb::reader::pdb_file_at(std::path::Path::new(&args[2]));
+    let old_path =
+        backend::service::usb::vendor_compat::pdb_file_at(std::path::Path::new(&args[1]));
+    let new_path =
+        backend::service::usb::vendor_compat::pdb_file_at(std::path::Path::new(&args[2]));
     let old_bytes = match std::fs::read(&old_path) {
         Ok(v) => v,
         Err(err) => {

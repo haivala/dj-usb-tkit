@@ -13,7 +13,14 @@ fn row_slots_handle_more_than_255_rows_on_a_page() {
         .map(|idx| encode_playlist_entry_row(idx + 1, idx + 1, 1))
         .collect();
     let row_refs: Vec<&[u8]> = rows.iter().map(|r| r.as_slice()).collect();
-    let page = build_data_page(8, page_flags_for_table(8), 1, &row_refs, false);
+    let page = build_data_page(
+        8,
+        page_flags_for_table(8),
+        1,
+        &row_refs,
+        false,
+        &mut Vec::new(),
+    );
 
     let slots = pdb::page::row_slots(&page);
 
@@ -1398,9 +1405,8 @@ fn try_write_preserves_header_unknown_and_non_decreasing_seqdb() {
         name: "New First".into(),
     });
 
-    let (after, summary) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("try write")
-        .expect("accepted");
+    let (after, summary) =
+        try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE).expect("accepted");
     assert_eq!(summary.new_playlist_tree, 1);
     assert_eq!(read_u32_le_at(&after, 0x10), Some(5));
     assert!(
@@ -2163,7 +2169,6 @@ fn mirror_removal_leaves_tt8_pages_with_single_bit_tranrf() {
         })
         .collect();
     let (after_first, _) = try_write_pdb_additive_in_place(&before, &full, all_desired, PAGE_SIZE)
-        .expect("first export")
         .expect("first export accepted");
     assert_eq!(collect_t08_entry_keys(&after_first, PAGE_SIZE).len(), 20);
 
@@ -2182,7 +2187,6 @@ fn mirror_removal_leaves_tt8_pages_with_single_bit_tranrf() {
         .collect();
     let (after_prune, _) =
         try_write_pdb_additive_in_place(&after_first, &pruned, pruned_desired, PAGE_SIZE)
-            .expect("mirror export")
             .expect("mirror export accepted");
 
     assert!(
@@ -2270,7 +2274,6 @@ fn additive_first_export_large_library_synthesizes_single_t19_row() {
     }
 
     let (out, _summary) = try_write_pdb_additive_in_place(&bytes, &next, vec![], PAGE_SIZE)
-        .expect("additive write must not error")
         .expect("additive write must not decline (fall through to unsafe fresh rebuild)");
 
     let (_, first, last) = table_ptr_fields(&out, 19).expect("tt=19 pointer");
@@ -2354,7 +2357,6 @@ fn additive_first_export_preserves_template_menu_pages() {
         playlist_id: 1,
     }];
     let (after, summary) = try_write_pdb_additive_in_place(&before, &next, desired, PAGE_SIZE)
-        .expect("additive first export result")
         .expect("additive first export accepted");
 
     assert_eq!(summary.new_tracks, 1);
@@ -2464,7 +2466,6 @@ fn additive_first_export_keeps_t07_on_initial_tail_candidate() {
         })
         .collect::<Vec<_>>();
     let (after, summary) = try_write_pdb_additive_in_place(&before, &next, desired, PAGE_SIZE)
-        .expect("additive first export result")
         .expect("additive first export accepted");
 
     assert_eq!(summary.new_playlist_tree, 1);
@@ -2570,7 +2571,6 @@ fn additive_diff_reposition_does_not_duplicate_or_reappend() {
         .collect::<Vec<_>>();
     let (after_first, _) =
         try_write_pdb_additive_in_place(&before, &first, first_desired, PAGE_SIZE)
-            .expect("first export result")
             .expect("first export accepted");
     assert_eq!(collect_t08_entry_keys(&after_first, PAGE_SIZE).len(), 3);
 
@@ -2604,7 +2604,6 @@ fn additive_diff_reposition_does_not_duplicate_or_reappend() {
         .collect::<Vec<_>>();
     let (after_reorder, summary) =
         try_write_pdb_additive_in_place(&after_first, &reordered, reordered_desired, PAGE_SIZE)
-            .expect("reorder export result")
             .expect("reorder export accepted");
 
     assert_eq!(
@@ -2678,8 +2677,7 @@ fn additive_diff_repeated_reposition_never_accumulates_duplicates() {
             })
             .collect::<Vec<_>>();
         let (after, _) = try_write_pdb_additive_in_place(&current, &data, desired, PAGE_SIZE)
-            .unwrap_or_else(|e| panic!("cycle {cycle} export failed: {e:?}"))
-            .unwrap_or_else(|| panic!("cycle {cycle} export not accepted as additive"));
+            .unwrap_or_else(|e| panic!("cycle {cycle} export failed: {e:?}"));
 
         let rows = collect_t08_entry_keys(&after, PAGE_SIZE);
         assert_eq!(
@@ -2894,7 +2892,6 @@ fn first_export_activates_template_t19_into_rekordbox_shape() {
     next.tracks.push(t19_test_track(1));
 
     let (out, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("first export")
         .expect("first export accepted");
 
     let off = t19_page_offset(&out);
@@ -2936,7 +2933,6 @@ fn export_onto_pdb_with_tracks_activates_template_state_t19() {
     assert_eq!(diff.sync_t19_ring.map(|(count, _)| count), Some(3));
 
     let (out, _) = try_write_pdb_additive_in_place(&before, &data, vec![], PAGE_SIZE)
-        .expect("re-export")
         .expect("re-export accepted");
     let off = t19_page_offset(&out);
     assert_eq!(out[off + 0x18], 4);
@@ -2954,14 +2950,12 @@ fn export_keeps_rekordbox_t19_ring_at_track_count() {
     let mut next = empty.clone();
     next.tracks.push(t19_test_track(1));
     let (active, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("first export")
         .expect("first export accepted");
 
     next.tracks.push(t19_test_track(2));
     let diff = compute_additive_diff(&active, &next, vec![]).expect("additive");
     assert_eq!(diff.sync_t19_ring, Some((2, test_prop(&RB_T19_ROW0, None))));
     let (out, _) = try_write_pdb_additive_in_place(&active, &next, vec![], PAGE_SIZE)
-        .expect("second export")
         .expect("second export accepted");
     assert_eq!(t19_newest_and_active_slot(&out), (2, 2));
     let off = t19_page_offset(&out);
@@ -2985,7 +2979,6 @@ fn export_writes_edb_property_into_t19() {
     };
     next.t19_property = Some(prop.clone());
     let (out, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("export")
         .expect("export accepted");
     let off = t19_page_offset(&out);
     let row0 = &out[off + HEAP_START..off + HEAP_START + 40];
@@ -3042,13 +3035,11 @@ fn export_keeps_app_t19_ring_at_track_count() {
     let mut next = empty.clone();
     next.tracks.push(t19_test_track(1));
     let (first, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("first export")
         .expect("first export accepted");
     assert_eq!(t19_newest_and_active_slot(&first), (1, 1));
 
     next.tracks.extend((2..=5).map(t19_test_track));
     let (second, _) = try_write_pdb_additive_in_place(&first, &next, vec![], PAGE_SIZE)
-        .expect("second export")
         .expect("second export accepted");
     assert_eq!(t19_newest_and_active_slot(&second), (5, 5));
 
@@ -3108,7 +3099,6 @@ fn export_leaves_t19_alone_once_a_player_wrote_to_it() {
     let diff = compute_additive_diff(&before, &data, vec![]).expect("additive");
     assert_eq!(diff.sync_t19_ring, None);
     let (out, _) = try_write_pdb_additive_in_place(&before, &data, vec![], PAGE_SIZE)
-        .expect("export")
         .expect("export accepted");
     let off = t19_page_offset(&out);
     assert_eq!(&out[off..off + PAGE_SIZE], &before[off..off + PAGE_SIZE]);
@@ -3140,7 +3130,6 @@ fn export_leaves_t19_alone_once_rekordbox_moved_it_to_a_second_page() {
     let diff = compute_additive_diff(&before, &next, vec![]).expect("additive");
     assert_eq!(diff.sync_t19_ring, None);
     let (out, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("export")
         .expect("export accepted");
     let (_ec, first, last) = table_ptr_fields(&before, 19).expect("t19 ptr");
     for page in collect_chain_pages(&before, PAGE_SIZE, first, last).expect("t19 chain") {
@@ -3181,7 +3170,6 @@ fn background_color_rewrites_an_app_ring_that_exports_then_keep() {
     next.tracks = (1..=3).map(t19_test_track).collect();
     next.t19_property = Some(unnamed.clone());
     let (ring, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("export")
         .expect("export accepted");
     assert_eq!(t19_background_color(&ring, PAGE_SIZE), Some(0));
 
@@ -3203,7 +3191,6 @@ fn background_color_rewrites_an_app_ring_that_exports_then_keep() {
 
     next.tracks.push(t19_test_track(4));
     let (out, _) = try_write_pdb_additive_in_place(&colored, &next, vec![], PAGE_SIZE)
-        .expect("export")
         .expect("export accepted");
     assert_eq!(t19_background_color(&out, PAGE_SIZE), Some(6));
     assert_eq!(t19_newest_and_active_slot(&out).0, 4);
@@ -3239,7 +3226,6 @@ fn background_color_patches_a_rekordbox_colored_page_in_place() {
     next.tracks = (1..=3).map(t19_test_track).collect();
     next.t19_property = Some(unnamed.clone());
     let (mut page, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("export")
         .expect("export accepted");
     let off = t19_page_offset(&page);
     let slot1 = {
@@ -3462,7 +3448,6 @@ fn export_writes_usb_name_into_app_t19_ring() {
     next.tracks = (1..=3).map(t19_test_track).collect();
     next.t19_property = Some(test_prop(&T19_TEMPLATE_ROW, Some("Stick")));
     let (named, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("export")
         .expect("export accepted");
     let off = t19_page_offset(&named);
     let row1 = &named[off + HEAP_START + 40..off + HEAP_START + 80];
@@ -3497,7 +3482,6 @@ fn fresh_writer_builds_the_same_named_t19_page_as_sync() {
     next.tracks = (1..=150).map(t19_test_track).collect();
     next.t19_property = Some(test_prop(&T19_TEMPLATE_ROW, Some("Chiphead 256GB")));
     let (synced, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("additive export")
         .expect("additive export accepted");
     let fresh = write_pdb(&next).expect("fresh write");
 
@@ -3526,7 +3510,6 @@ fn fresh_writer_builds_the_same_t19_page_as_activation() {
     let mut next = empty.clone();
     next.tracks.push(t19_test_track(1));
     let (activated, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("additive export")
         .expect("additive export accepted");
     let fresh = write_pdb(&next).expect("fresh write");
 
@@ -3559,7 +3542,6 @@ fn fresh_writer_builds_the_same_wrapped_t19_page_as_sync() {
     let mut next = empty.clone();
     next.tracks = (1..=150).map(t19_test_track).collect();
     let (synced, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
-        .expect("additive export")
         .expect("additive export accepted");
     let fresh = write_pdb(&next).expect("fresh write");
 
