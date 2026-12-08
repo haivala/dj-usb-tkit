@@ -105,6 +105,10 @@ impl WaveformData {
 // Path helpers
 // ---------------------------------------------------------------------------
 
+/// The extensions of an analysis bundle's files, in their order: `.DAT`,
+/// `.EXT`, `.2EX`.
+pub const ANLZ_BUNDLE_EXTENSIONS: [&str; 3] = ["DAT", "EXT", "2EX"];
+
 /// The files of one analysis bundle (DAT/EXT/2EX), side by side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnlzBundlePaths {
@@ -120,6 +124,18 @@ impl AnlzBundlePaths {
             ext_path: dat.with_extension("EXT"),
             twoex_path: dat.with_extension("2EX"),
             dat_path: dat,
+        }
+    }
+
+    /// The bundle's files, in [`ANLZ_BUNDLE_EXTENSIONS`] order.
+    pub fn files(&self) -> [&Path; 3] {
+        [&self.dat_path, &self.ext_path, &self.twoex_path].map(PathBuf::as_path)
+    }
+
+    /// Deletes the bundle's files; a missing one is fine.
+    pub fn remove(&self) {
+        for file in self.files() {
+            let _ = std::fs::remove_file(file);
         }
     }
 }
@@ -584,7 +600,7 @@ pub(crate) struct BundleWaveforms([Option<Vec<u8>>; 3]);
 impl BundleWaveforms {
     /// The bundle `path` names any member of.
     pub(crate) fn read(path: &Path) -> Self {
-        Self(["DAT", "EXT", "2EX"].map(|ext| std::fs::read(path.with_extension(ext)).ok()))
+        Self(ANLZ_BUNDLE_EXTENSIONS.map(|ext| std::fs::read(path.with_extension(ext)).ok()))
     }
 
     /// `waveform`, laid out as the bundle writer lays it out.
@@ -624,14 +640,14 @@ impl BundleWaveforms {
     /// in it; a missing file is skipped. Returns whether a file changed.
     pub(crate) fn copy_into(&self, dat: &Path) -> BackendResult<bool> {
         let mut changed = false;
-        for (index, ext) in ["DAT", "EXT", "2EX"].into_iter().enumerate() {
-            let file = dat.with_extension(ext);
-            let Ok(bytes) = std::fs::read(&file) else {
+        let bundle = AnlzBundlePaths::from_dat(dat.to_path_buf());
+        for (index, file) in bundle.files().into_iter().enumerate() {
+            let Ok(bytes) = std::fs::read(file) else {
                 continue;
             };
             let patched = self.apply(index, bytes.clone());
             if patched != bytes {
-                atomic_write_bytes(&file, &patched)?;
+                atomic_write_bytes(file, &patched)?;
                 changed = true;
             }
         }

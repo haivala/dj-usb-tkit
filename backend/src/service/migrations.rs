@@ -21,6 +21,8 @@ use crate::models::RunDataMigrationsData;
 
 use super::BackendService;
 use super::anlz::{GridUpgrade, SeekFill, fill_seek_index, upgrade_bundle_beat_grid};
+use crate::audio_format::AudioFormat;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
@@ -36,6 +38,13 @@ pub(crate) enum Outcome {
     /// Something couldn't be done now (e.g. a file couldn't be read); the
     /// migration is not recorded and runs again on the next launch.
     RetryLater,
+}
+
+impl Outcome {
+    /// `RetryLater` when something couldn't be done now, else `Done`.
+    fn retry_if(retry: bool) -> Self {
+        if retry { Self::RetryLater } else { Self::Done }
+    }
 }
 
 pub(crate) struct Migration {
@@ -81,13 +90,13 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         id: "0.3.7-cache-mp3-seek-index",
         phase: Phase::Background,
         label: tr::migration_mp3_seek,
-        run: fill_cached_mp3_seek_indexes,
+        run: |svc, progress| fill_cached_seek_indexes(svc, progress, AudioFormat::Mp3),
     },
     Migration {
         id: "0.7.3-cache-flac-seek-index",
         phase: Phase::Background,
         label: tr::migration_flac_seek,
-        run: fill_cached_flac_seek_indexes,
+        run: |svc, progress| fill_cached_seek_indexes(svc, progress, AudioFormat::Flac),
     },
     Migration {
         id: "0.6.7-long-track-waveforms",
@@ -306,115 +315,102 @@ fn upgrade_cached_beat_grids(
             counted(rewritten, "cached beat grid", "cached beat grids")
         ),
     );
-    Ok(if retry {
-        Outcome::RetryLater
-    } else {
-        Outcome::Done
-    })
+    Ok(Outcome::retry_if(retry))
 }
 
-/// The library's cached analysis bundles of `format` tracks: (track id,
-/// `.DAT`, audio file).
-fn cached_bundles_of(
+/// A library track whose analysis bundle is in the app's cache
+/// ([`super::local_cache_bundle_dat`]), with what the migrations pick by.
+struct CachedBundle {
+    track_id: String,
+    audio: PathBuf,
+    /// The bundle's `.DAT`.
+    dat: PathBuf,
+    duration_ms: i64,
+    sample_rate_hz: Option<i64>,
+    bpm_analyzer: Option<String>,
+}
+
+/// The library's tracks with a bundle in the app's cache. Bundles from
+/// rekordbox or a USB are not the app's: no migration touches them.
+fn cached_bundles(
     svc: &BackendService,
     conn: &rusqlite::Connection,
-    format: crate::audio_format::AudioFormat,
-) -> BackendResult<Vec<(String, std::path::PathBuf, std::path::PathBuf)>> {
+) -> BackendResult<Vec<CachedBundle>> {
     let waveform_dir = svc.db.data_dir().join("analysis").join("waveforms");
     let mut stmt = conn.prepare(
-        "SELECT id, file_path, waveform_peaks_path FROM tracks
-         WHERE waveform_peaks_path IS NOT NULL AND waveform_peaks_path != ''",
+        "SELECT id, file_path, waveform_peaks_path, IFNULL(duration_ms, 0), sample_rate_hz,
+                bpm_analyzer
+         FROM tracks WHERE waveform_peaks_path IS NOT NULL AND waveform_peaks_path != ''",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, Option<i64>>(4)?,
+            row.get::<_, Option<String>>(5)?,
         ))
     })?;
     Ok(rows
         .filter_map(Result::ok)
-        .filter_map(|(id, audio, dat)| {
-            let audio = std::path::PathBuf::from(audio.trim());
-            let dat =
-                super::local_cache_bundle_dat(&waveform_dir, std::path::Path::new(dat.trim()))?;
-            (crate::audio_format::AudioFormat::of_path(&audio) == Some(format))
-                .then_some((id, dat, audio))
-        })
+        .filter_map(
+            |(track_id, audio, dat, duration_ms, sample_rate_hz, bpm_analyzer)| {
+                Some(CachedBundle {
+                    track_id,
+                    audio: PathBuf::from(audio.trim()),
+                    dat: super::local_cache_bundle_dat(&waveform_dir, Path::new(dat.trim()))?,
+                    duration_ms,
+                    sample_rate_hz,
+                    bpm_analyzer,
+                })
+            },
+        )
         .collect())
 }
 
-/// `0.7.3-cache-flac-seek-index`: give cached FLAC bundles the `PVB2` seek
-/// index rekordbox writes, which analysis writes from 0.7.3 on (before, only
-/// the USB repair added it on the stick, and every export dropped it again).
-/// A track whose file isn't there is left as it is: its bundle works without
-/// `PVB2`, and the repair still adds it on the stick.
-fn fill_cached_flac_seek_indexes(
-    svc: &BackendService,
-    progress: &mut dyn crate::progress::ProgressFn,
-) -> BackendResult<Outcome> {
-    let conn = svc.db.connect()?;
-    let bundles = cached_bundles_of(svc, &conn, crate::audio_format::AudioFormat::Flac)?;
-    let total = bundles.len();
-    let mut filled = 0usize;
-    let mut retry = false;
-    for (i, (_, dat, audio)) in bundles.iter().enumerate() {
-        if audio.is_file() && dat.is_file() {
-            match fill_seek_index(dat, audio) {
-                Ok(SeekFill::Filled) => filled += 1,
-                Ok(_) => {}
-                Err(_) => retry = true,
-            }
-        }
-        progress(i + 1, total, "");
-    }
-    crate::logging::debug(
-        "migrations",
-        format!(
-            "added the FLAC seek index to {}",
-            counted(filled, "cached bundle", "cached bundles")
-        ),
-    );
-    Ok(if retry {
-        Outcome::RetryLater
-    } else {
-        Outcome::Done
-    })
+/// Marks the track for analysis by clearing its `waveform_peaks_path`, and
+/// deletes its cached bundle once no track uses it.
+fn drop_cached_bundle(conn: &rusqlite::Connection, bundle: &CachedBundle) -> BackendResult<()> {
+    conn.execute(
+        "UPDATE tracks SET waveform_peaks_path = NULL WHERE id = ?1",
+        params![bundle.track_id],
+    )?;
+    super::remove_cache_bundle_if_unused(conn, &bundle.dat)
 }
 
-/// `0.3.7-cache-mp3-seek-index`: give cached MP3 bundles the `PVBR` seek
-/// index rekordbox writes (docs/WAVEFORMS.md "Seek-index chunks"), which
-/// analysis writes from 0.3.7 on. Needs each source file: when one is
-/// missing, the cached bundle is deleted and the track marked for analysis
-/// (as a stale cache is in `scan_library`), so it is rebuilt, seek data
-/// included, once the file is back.
-fn fill_cached_mp3_seek_indexes(
+/// Gives cached bundles of `format` tracks the seek index rekordbox writes
+/// (docs/WAVEFORMS.md "Seek-index chunks"), which needs each source file.
+/// - `0.3.7-cache-mp3-seek-index`: MP3's `PVBR`, which analysis writes from
+///   0.3.7 on. When a file is missing, the cached bundle is deleted and the
+///   track marked for analysis (as a stale cache is in `scan_library`), so it
+///   is rebuilt, seek data included, once the file is back.
+/// - `0.7.3-cache-flac-seek-index`: FLAC's `PVB2`, which analysis writes from
+///   0.7.3 on (before, only the USB repair added it on the stick, and every
+///   export dropped it again). A track whose file isn't there is left as it
+///   is: its bundle works without `PVB2`, and the repair still adds it on the
+///   stick.
+fn fill_cached_seek_indexes(
     svc: &BackendService,
     progress: &mut dyn crate::progress::ProgressFn,
+    format: AudioFormat,
 ) -> BackendResult<Outcome> {
     let conn = svc.db.connect()?;
-    let bundles = cached_bundles_of(svc, &conn, crate::audio_format::AudioFormat::Mp3)?;
-
+    let bundles: Vec<CachedBundle> = cached_bundles(svc, &conn)?
+        .into_iter()
+        .filter(|b| AudioFormat::of_path(&b.audio) == Some(format))
+        .collect();
     let total = bundles.len();
     let (mut filled, mut missing) = (0usize, 0usize);
     let mut retry = false;
-    for (i, (id, dat, audio)) in bundles.iter().enumerate() {
-        if !audio.is_file() {
-            conn.execute(
-                "UPDATE tracks SET waveform_peaks_path = NULL WHERE id = ?1",
-                params![id],
-            )?;
-            let still_used: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tracks WHERE waveform_peaks_path = ?1)",
-                params![dat.to_string_lossy()],
-                |row| row.get(0),
-            )?;
-            if !still_used {
-                super::remove_bundle_files(dat);
+    for (i, bundle) in bundles.iter().enumerate() {
+        if !bundle.audio.is_file() {
+            if format == AudioFormat::Mp3 {
+                drop_cached_bundle(&conn, bundle)?;
+                missing += 1;
             }
-            missing += 1;
-        } else if dat.is_file() {
-            match fill_seek_index(dat, audio) {
+        } else if bundle.dat.is_file() {
+            match fill_seek_index(&bundle.dat, &bundle.audio) {
                 Ok(SeekFill::Filled) => filled += 1,
                 Ok(_) => {}
                 Err(_) => retry = true,
@@ -425,16 +421,13 @@ fn fill_cached_mp3_seek_indexes(
     crate::logging::debug(
         "migrations",
         format!(
-            "added the MP3 seek index to {}; marked {} for analysis (file not found)",
+            "added the {} seek index to {}; marked {} for analysis (file not found)",
+            format.canonical_extension().to_ascii_uppercase(),
             counted(filled, "cached bundle", "cached bundles"),
             counted(missing, "track", "tracks")
         ),
     );
-    Ok(if retry {
-        Outcome::RetryLater
-    } else {
-        Outcome::Done
-    })
+    Ok(Outcome::retry_if(retry))
 }
 
 /// The mono samples analysis decoded up to 0.6.6, waveform included. Fixed
@@ -462,32 +455,14 @@ fn drop_long_track_waveforms(
     _: &mut dyn crate::progress::ProgressFn,
 ) -> BackendResult<Outcome> {
     let data_dir = svc.db.data_dir();
-    let waveform_dir = data_dir.join("analysis").join("waveforms");
     let conn = svc.db.connect()?;
-    let tracks: Vec<(String, std::path::PathBuf)> = {
-        let mut stmt = conn.prepare(
-            "SELECT id, waveform_peaks_path, duration_ms, sample_rate_hz FROM tracks
-             WHERE waveform_peaks_path IS NOT NULL AND waveform_peaks_path != ''
-               AND duration_ms > 0",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-            ))
-        })?;
-        rows.filter_map(Result::ok)
-            .filter(|(_, _, duration_ms, rate)| reached_decode_cap(*duration_ms, *rate))
-            .filter_map(|(id, dat, _, _)| {
-                let dat =
-                    super::local_cache_bundle_dat(&waveform_dir, std::path::Path::new(dat.trim()))?;
-                Some((id, dat))
-            })
-            .collect()
-    };
-    drop_cached_bundles(&conn, &tracks)?;
+    let mut tracks = 0usize;
+    for bundle in cached_bundles(svc, &conn)? {
+        if reached_decode_cap(bundle.duration_ms, bundle.sample_rate_hz) {
+            drop_cached_bundle(&conn, &bundle)?;
+            tracks += 1;
+        }
+    }
 
     let transcodes: Vec<String> = {
         let mut stmt = conn.prepare(
@@ -507,45 +482,19 @@ fn drop_long_track_waveforms(
             .collect()
     };
     for path in &transcodes {
-        let dir = super::transcode::transcode_bundle_dir(&data_dir, std::path::Path::new(path));
-        let bundle = super::transcode::transcode_waveform_bundle(&dir);
-        for file in [&bundle.dat_path, &bundle.ext_path, &bundle.twoex_path] {
-            let _ = std::fs::remove_file(file);
-        }
+        let dir = super::transcode::transcode_bundle_dir(&data_dir, Path::new(path));
+        super::transcode::transcode_waveform_bundle(&dir).remove();
     }
 
     crate::logging::debug(
         "migrations",
         format!(
             "marked {} longer than the decode cap for analysis; dropped the waveforms of {}",
-            counted(tracks.len(), "track", "tracks"),
+            counted(tracks, "track", "tracks"),
             counted(transcodes.len(), "transcode", "transcodes")
         ),
     );
     Ok(Outcome::Done)
-}
-
-/// Marks each track for analysis by clearing its `waveform_peaks_path`, and
-/// deletes its cached bundle (`.DAT` path) once no track uses it.
-fn drop_cached_bundles(
-    conn: &rusqlite::Connection,
-    tracks: &[(String, std::path::PathBuf)],
-) -> BackendResult<()> {
-    for (id, dat) in tracks {
-        conn.execute(
-            "UPDATE tracks SET waveform_peaks_path = NULL WHERE id = ?1",
-            params![id],
-        )?;
-        let still_used: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tracks WHERE waveform_peaks_path = ?1)",
-            params![dat.to_string_lossy()],
-            |row| row.get(0),
-        )?;
-        if !still_used {
-            super::remove_bundle_files(dat);
-        }
-    }
-    Ok(())
 }
 
 /// `0.6.7-stratum-v1-analysis`: a track whose BPM is still stratum's raw
@@ -559,31 +508,19 @@ fn drop_stratum_v1_analysis(
     svc: &BackendService,
     _: &mut dyn crate::progress::ProgressFn,
 ) -> BackendResult<Outcome> {
-    let waveform_dir = svc.db.data_dir().join("analysis").join("waveforms");
     let conn = svc.db.connect()?;
-    let tracks: Vec<(String, std::path::PathBuf)> = {
-        let mut stmt = conn.prepare(
-            "SELECT id, waveform_peaks_path FROM tracks
-             WHERE bpm_analyzer = 'stratum'
-               AND waveform_peaks_path IS NOT NULL AND waveform_peaks_path != ''",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.filter_map(Result::ok)
-            .filter_map(|(id, dat)| {
-                let dat =
-                    super::local_cache_bundle_dat(&waveform_dir, std::path::Path::new(dat.trim()))?;
-                Some((id, dat))
-            })
-            .collect()
-    };
-    drop_cached_bundles(&conn, &tracks)?;
+    let mut tracks = 0usize;
+    for bundle in cached_bundles(svc, &conn)? {
+        if bundle.bpm_analyzer.as_deref() == Some("stratum") {
+            drop_cached_bundle(&conn, &bundle)?;
+            tracks += 1;
+        }
+    }
     crate::logging::debug(
         "migrations",
         format!(
             "marked {} with stratum's raw BPM for analysis",
-            counted(tracks.len(), "track", "tracks")
+            counted(tracks, "track", "tracks")
         ),
     );
     Ok(Outcome::Done)
@@ -666,6 +603,7 @@ fn forget_removed_usb_drives(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::anlz::AnlzBundlePaths;
     use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
 
@@ -826,10 +764,11 @@ mod tests {
         let foreign = dir.path().join("rekordbox");
         std::fs::create_dir_all(&foreign).unwrap();
         let bundle = |dir: &std::path::Path, stem: &str| {
-            for ext in ["DAT", "EXT", "2EX"] {
-                std::fs::write(dir.join(format!("{stem}.{ext}")), b"x").unwrap();
+            let dat = dir.join(format!("{stem}.DAT"));
+            for file in AnlzBundlePaths::from_dat(dat.clone()).files() {
+                std::fs::write(file, b"x").unwrap();
             }
-            dir.join(format!("{stem}.DAT"))
+            dat
         };
         // (id, bundle, duration_ms, sample rate, dropped)
         let cases = [
@@ -928,8 +867,8 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(path.is_none(), *dropped, "{id}");
-            for ext in ["DAT", "EXT", "2EX"] {
-                assert_eq!(!dat.with_extension(ext).exists(), *dropped, "{id} {ext}");
+            for file in AnlzBundlePaths::from_dat(dat.clone()).files() {
+                assert_eq!(!file.exists(), *dropped, "{id} {}", file.display());
             }
         }
         assert!(!long_transcode.dat_path.exists() && !long_transcode.ext_path.exists());
@@ -947,10 +886,11 @@ mod tests {
         let foreign = dir.path().join("usb");
         std::fs::create_dir_all(&foreign).unwrap();
         let bundle = |dir: &std::path::Path, stem: &str| {
-            for ext in ["DAT", "EXT", "2EX"] {
-                std::fs::write(dir.join(format!("{stem}.{ext}")), b"x").unwrap();
+            let dat = dir.join(format!("{stem}.DAT"));
+            for file in AnlzBundlePaths::from_dat(dat.clone()).files() {
+                std::fs::write(file, b"x").unwrap();
             }
-            dir.join(format!("{stem}.DAT"))
+            dat
         };
         // (id, bundle, bpm_analyzer, dropped)
         let cases = [
@@ -998,8 +938,8 @@ mod tests {
                 .unwrap();
             assert_eq!(path.is_none(), *dropped, "{id}");
             assert_eq!(bpm, 120.0, "{id}: the BPM stays until the analysis");
-            for ext in ["DAT", "EXT", "2EX"] {
-                assert_eq!(!dat.with_extension(ext).exists(), *dropped, "{id} {ext}");
+            for file in AnlzBundlePaths::from_dat(dat.clone()).files() {
+                assert_eq!(!file.exists(), *dropped, "{id} {}", file.display());
             }
         }
     }

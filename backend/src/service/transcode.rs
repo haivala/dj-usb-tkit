@@ -119,7 +119,7 @@ pub(crate) fn write_transcode_waveform_bundle(dir: &Path, transcode: &Path) -> b
                     err = err.english()
                 ),
             );
-            for path in [&paths.dat_path, &paths.ext_path, &paths.twoex_path] {
+            for path in paths.files() {
                 remove_file_if_present(path);
             }
             false
@@ -886,7 +886,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bundle = transcode_waveform_bundle(dir.path());
         // Drawn from the file that was at this path before.
-        for path in [&bundle.dat_path, &bundle.ext_path, &bundle.twoex_path] {
+        for path in bundle.files() {
             std::fs::write(path, b"old").unwrap();
         }
         let not_audio = dir.path().join("broken.mp3");

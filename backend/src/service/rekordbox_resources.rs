@@ -104,8 +104,20 @@ pub(super) fn local_cache_bundle_dat(
     (waveform_peaks_path.parent() == Some(waveform_dir)).then(|| waveform_peaks_path.to_path_buf())
 }
 
-pub(super) fn remove_bundle_files(dat: &Path) {
-    for ext in ["DAT", "EXT", "2EX"] {
-        let _ = std::fs::remove_file(dat.with_extension(ext));
+/// Deletes the cached bundle whose `.DAT` is `dat` ([`local_cache_bundle_dat`])
+/// once no track names it: case-variant paths of one file share a bundle.
+/// Called after the tracks that used it were deleted or cleared.
+pub(super) fn remove_cache_bundle_if_unused(
+    conn: &rusqlite::Connection,
+    dat: &Path,
+) -> BackendResult<()> {
+    let still_used: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tracks WHERE waveform_peaks_path = ?1)",
+        params![dat.to_string_lossy()],
+        |row| row.get(0),
+    )?;
+    if !still_used {
+        crate::service::anlz::AnlzBundlePaths::from_dat(dat.to_path_buf()).remove();
     }
+    Ok(())
 }

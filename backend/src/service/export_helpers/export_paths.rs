@@ -984,13 +984,14 @@ pub fn analysis_bundle_path_variants(path: &str) -> Vec<String> {
     let Some((stem, ext)) = normalized.rsplit_once('.') else {
         return vec![normalized];
     };
-    let upper = ext.to_ascii_uppercase();
-    if upper == "DAT" || upper == "EXT" || upper == "2EX" {
-        return vec![
-            format!("{stem}.DAT"),
-            format!("{stem}.EXT"),
-            format!("{stem}.2EX"),
-        ];
+    if crate::service::anlz::ANLZ_BUNDLE_EXTENSIONS
+        .iter()
+        .any(|member| member.eq_ignore_ascii_case(ext))
+    {
+        return crate::service::anlz::ANLZ_BUNDLE_EXTENSIONS
+            .iter()
+            .map(|member| format!("{stem}.{member}"))
+            .collect();
     }
     vec![normalized]
 }

@@ -383,14 +383,7 @@ pub(super) fn forget_removed_tracks(
             .as_deref()
             .and_then(|p| local_cache_bundle_dat(&waveform_dir, Path::new(p.trim())))
     }) {
-        let still_referenced: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tracks WHERE waveform_peaks_path = ?1)",
-            params![dat.to_string_lossy()],
-            |row| row.get(0),
-        )?;
-        if !still_referenced {
-            remove_bundle_files(&dat);
-        }
+        remove_cache_bundle_if_unused(tx, &dat)?;
     }
     // A cover copy is `<id>.<ext>`: the scan writes .jpg, an import keeps the
     // image's own extension.

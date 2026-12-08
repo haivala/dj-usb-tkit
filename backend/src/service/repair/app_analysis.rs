@@ -136,13 +136,14 @@ pub(super) fn write_stick_bundle(
 /// Returns whether a file changed.
 pub(super) fn stamp_bundle_ppth(dat: &Path, track_path: &str) -> BackendResult<bool> {
     let mut changed = false;
-    for file in ["DAT", "EXT", "2EX"].map(|ext| dat.with_extension(ext)) {
-        let Ok(data) = std::fs::read(&file) else {
+    let bundle = crate::service::anlz::AnlzBundlePaths::from_dat(dat.to_path_buf());
+    for file in bundle.files() {
+        let Ok(data) = std::fs::read(file) else {
             continue;
         };
         let patched = ensure_ppth_chunk(&data, track_path);
         if patched != data {
-            atomic_write_bytes(&file, &patched)?;
+            atomic_write_bytes(file, &patched)?;
             changed = true;
         }
     }
