@@ -174,7 +174,10 @@ export function drawWaveformCanvas(element) {
   paintMeasuredWaveform(measured);
 }
 
-const WAVEFORM_PAINT_CHUNK_SIZE = 200;
+// Painting yields to the browser after this long, so a batch of new rows
+// (a page arriving while the user scrolls) never blocks a smooth scroll for
+// long: the scroll animation and input run between the slices.
+const WAVEFORM_PAINT_BUDGET_MS = 6;
 
 // The cue editor's waveform shares the classes but draws its own zoomed PWV5
 // view; repainting it here would blank it.
@@ -196,10 +199,13 @@ export async function renderWaveforms(elements) {
     if (m) measured.push(m);
   });
 
+  let sliceStart = performance.now();
   for (let i = 0; i < measured.length; i += 1) {
-    paintMeasuredWaveform(measured[i]);
-    if ((i + 1) % WAVEFORM_PAINT_CHUNK_SIZE === 0 && i + 1 < measured.length) {
+    // A row dropped from the window while earlier slices painted.
+    if (measured[i].element.isConnected) paintMeasuredWaveform(measured[i]);
+    if (i + 1 < measured.length && performance.now() - sliceStart >= WAVEFORM_PAINT_BUDGET_MS) {
       await new Promise((resolve) => setTimeout(resolve, 0));
+      sliceStart = performance.now();
     }
   }
 }

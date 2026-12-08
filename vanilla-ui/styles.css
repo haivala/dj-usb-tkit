@@ -2139,6 +2139,10 @@ button.primary-action[data-danger]:hover {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* The track-list controller places the rows itself (padding stands in for
+     the rows outside the window); Chromium's scroll anchoring (WebView2 on
+     Windows) moving the scroll position as rows come and go fights it. */
+  overflow-anchor: none;
   max-width: 100%;
   margin-top: 12px;
   border-radius: calc(8px * var(--corner));
