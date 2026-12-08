@@ -21,7 +21,7 @@ use backend::models::{
     SetFrontendSettingRequest, SetUsbAudioFormatsRequest, TrackCueInput, UsbMetadataEditTrack,
     UsbTrack,
 };
-use backend::pdb_reader::parse_pdb;
+use backend::pdb::reader::parse_pdb;
 use backend::service::anlz::{
     AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz, read_beatgrid_tempo_from_anlz,
     read_cues_from_anlz, read_first_beat_from_anlz,

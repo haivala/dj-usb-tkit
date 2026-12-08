@@ -98,7 +98,7 @@ impl AnalysisOwnership {
 /// wrote the bundle's current contents; else none.
 pub(crate) fn scan_analysis_ownership(
     usb_root: &Path,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     app_master_db_id: Option<u32>,
     read_ppth: bool,
 ) -> AnalysisOwnership {
@@ -110,7 +110,7 @@ pub(crate) fn scan_analysis_ownership(
     } else {
         crate::service::usb::root::resolve_usb_side_path_lexical
     };
-    let mut by_bundle = BTreeMap::<String, (PathBuf, Vec<&crate::pdb_reader::PdbTrackRow>)>::new();
+    let mut by_bundle = BTreeMap::<String, (PathBuf, Vec<&crate::pdb::reader::PdbTrackRow>)>::new();
     for track in &parsed.tracks {
         let Some(dat) = resolve(usb_root, &track.anlz_path) else {
             continue;
@@ -135,11 +135,11 @@ pub(crate) fn scan_analysis_ownership(
             None
         };
         let ppth_key = ppth.as_deref().map(audio_path_key);
-        let named = |t: &&crate::pdb_reader::PdbTrackRow| {
+        let named = |t: &&crate::pdb::reader::PdbTrackRow| {
             ppth_key.as_deref() == Some(audio_path_key(&t.track_file_path).as_str())
         };
         // The rows by the audio file they name: rows of one file are one track.
-        let mut files = BTreeMap::<String, Vec<&crate::pdb_reader::PdbTrackRow>>::new();
+        let mut files = BTreeMap::<String, Vec<&crate::pdb::reader::PdbTrackRow>>::new();
         for track in &tracks {
             files
                 .entry(audio_path_key(&track.track_file_path))

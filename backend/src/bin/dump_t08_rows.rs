@@ -1,5 +1,6 @@
-use backend::pdb_page;
-use backend::utils::{collect_chain as collect_chain_pages, read_u32_le_at, table_ptr_fields};
+use backend::pdb;
+use backend::pdb::file::{collect_chain as collect_chain_pages, table_ptr_fields};
+use backend::utils::read_u32_le_at;
 
 fn parse_t08_rows_with_pages(pdb: &[u8]) -> Vec<(u32, u32, u32, u32)> {
     let page_size = 4096usize;
@@ -13,7 +14,7 @@ fn parse_t08_rows_with_pages(pdb: &[u8]) -> Vec<(u32, u32, u32, u32)> {
         let Some(page) = pdb.get(off..off + page_size) else {
             continue;
         };
-        for row in pdb_page::present_rows(page) {
+        for row in pdb::page::present_rows(page) {
             let (Some(entry_index), Some(track_id), Some(playlist_id)) = (
                 read_u32_le_at(&row, 0),
                 read_u32_le_at(&row, 4),
@@ -34,7 +35,7 @@ fn main() {
         eprintln!("usage: dump_t08_rows <pdb_or_usb_root>");
         std::process::exit(2);
     };
-    let path = backend::pdb_reader::pdb_file_at(std::path::Path::new(&path_arg));
+    let path = backend::pdb::reader::pdb_file_at(std::path::Path::new(&path_arg));
     let bytes = match std::fs::read(&path) {
         Ok(v) => v,
         Err(e) => {

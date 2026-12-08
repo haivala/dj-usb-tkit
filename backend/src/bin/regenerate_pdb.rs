@@ -12,12 +12,12 @@
 use std::env;
 use std::path::Path;
 
-use backend::pdb_reader::parse_pdb;
-use backend::pdb_writer::{
+use backend::pdb::encoding::PdbTrackRowData;
+use backend::pdb::reader::parse_pdb;
+use backend::pdb::writer::{
     PdbAlbumRow, PdbArtistRow, PdbArtworkRow, PdbData, PdbDictRow, PdbKeyRow, PdbPlaylistEntryRow,
     standard_colors, standard_columns_raw, write_pdb,
 };
-use backend::service::export_helpers::PdbTrackRowData;
 
 fn main() {
     let args: Vec<_> = env::args().collect();
@@ -28,7 +28,7 @@ fn main() {
     let source = Path::new(&args[1]);
     let dest = Path::new(&args[2]);
 
-    let src_pdb = backend::pdb_reader::pdb_file_at(source);
+    let src_pdb = backend::pdb::reader::pdb_file_at(source);
     let parsed = match parse_pdb(&src_pdb) {
         Ok(p) => p,
         Err(e) => {

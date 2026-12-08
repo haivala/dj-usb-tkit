@@ -174,9 +174,9 @@ pub(super) fn apply_pdb_history_sync(
     bytes: &mut Vec<u8>,
     sessions: &[HistorySessionWrite],
 ) -> BackendResult<()> {
-    let page_size = crate::pdb_reader::pdb_page_size(bytes)?;
+    let page_size = crate::pdb::file::pdb_page_size(bytes)?;
     for session in sessions {
-        crate::pdb_writer::append_history_session_in_place(
+        crate::pdb::writer::append_history_session_in_place(
             bytes,
             session.id,
             &session.name,

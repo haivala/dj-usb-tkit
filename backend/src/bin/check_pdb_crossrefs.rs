@@ -9,7 +9,7 @@
 use std::env;
 use std::path::Path;
 
-use backend::pdb_reader::parse_pdb;
+use backend::pdb::reader::parse_pdb;
 
 fn main() {
     let args: Vec<_> = env::args().collect();
@@ -18,7 +18,7 @@ fn main() {
         std::process::exit(2);
     }
     let input = Path::new(&args[1]);
-    let pdb_path = backend::pdb_reader::pdb_file_at(input);
+    let pdb_path = backend::pdb::reader::pdb_file_at(input);
 
     let parsed = match parse_pdb(&pdb_path) {
         Ok(p) => p,

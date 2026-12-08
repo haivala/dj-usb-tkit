@@ -36,9 +36,9 @@ pub(crate) fn build_meta_key(title: &str, artist: &str) -> String {
 
 pub(super) fn table_type_label(table_type: u32) -> &'static str {
     match table_type {
-        0 => "track",
-        2 => "artist",
-        3 => "album",
+        crate::pdb::table::TRACKS => "track",
+        crate::pdb::table::ARTISTS => "artist",
+        crate::pdb::table::ALBUMS => "album",
         _ => "row",
     }
 }

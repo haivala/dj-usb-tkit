@@ -26,7 +26,7 @@ use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging;
 use crate::models::{Playlist, WarningEntry};
-use crate::pdb_reader::ParsedPdb;
+use crate::pdb::reader::ParsedPdb;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -192,8 +192,8 @@ fn read_stick_identity(session: &mut staging::UsbWriteSession<'_>) -> BackendRes
     let pdb_color = match session.pdb_path()? {
         Some(path) => {
             let bytes = std::fs::read(path)?;
-            let page_size = crate::utils::read_u32_le_at(&bytes, 4).unwrap_or(0) as usize;
-            crate::pdb_writer::t19_background_color(&bytes, page_size)
+            let page_size = crate::pdb::file::pdb_page_size(&bytes).unwrap_or(0);
+            crate::pdb::writer::t19_background_color(&bytes, page_size)
         }
         None => None,
     };
@@ -254,8 +254,8 @@ pub(crate) fn start_from_empty_databases(
         && let Some(path) = session.pdb_path()?
     {
         let mut bytes = std::fs::read(&path)?;
-        let page_size = crate::utils::read_u32_le_at(&bytes, 4).unwrap_or(0) as usize;
-        if crate::pdb_writer::set_t19_background_color(&mut bytes, page_size, color)? {
+        let page_size = crate::pdb::file::pdb_page_size(&bytes).unwrap_or(0);
+        if crate::pdb::writer::set_t19_background_color(&mut bytes, page_size, color)? {
             session.write_pdb(&bytes)?;
         }
     }
@@ -281,7 +281,7 @@ fn files_in_use(usb_root: &Path) -> BackendResult<HashSet<String>> {
     };
     let databases = UsbDatabases::present(usb_root)?;
     if let Some(pdb) = databases.pdb() {
-        let parsed: ParsedPdb = crate::pdb_reader::parse_pdb(pdb)?;
+        let parsed: ParsedPdb = crate::pdb::reader::parse_pdb(pdb)?;
         for track in &parsed.tracks {
             add(&track.track_file_path);
             for variant in analysis_bundle_path_variants(&track.anlz_path) {

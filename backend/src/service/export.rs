@@ -1325,7 +1325,7 @@ struct PlaylistRun {
     playlist: ExportPlaylistData,
     /// Its library folders, outermost first (see
     /// `playlist_tree::playlist_folder_rows`); empty at the top level.
-    folders: Vec<crate::pdb_reader::PdbPlaylistTreeRow>,
+    folders: Vec<crate::pdb::reader::PdbPlaylistTreeRow>,
     /// The playlist's `updated_at` before its tracks were read: an edit
     /// during the export changes it, and then the playlist isn't marked
     /// exported.
@@ -1345,7 +1345,7 @@ struct PlaylistRun {
 impl PlaylistRun {
     fn new(
         playlist: ExportPlaylistData,
-        folders: Vec<crate::pdb_reader::PdbPlaylistTreeRow>,
+        folders: Vec<crate::pdb::reader::PdbPlaylistTreeRow>,
         updated_at: Option<String>,
         unplayable_tracks: Vec<ExportTrackData>,
     ) -> Self {
@@ -1643,7 +1643,7 @@ impl UsbPlaylistNames {
             None,
             names
                 .iter()
-                .map(|name| crate::pdb_reader::PlaylistPath::top_level(name.to_string())),
+                .map(|name| crate::pdb::reader::PlaylistPath::top_level(name.to_string())),
         )
     }
 }
@@ -1652,11 +1652,11 @@ impl UsbPlaylistNames {
 /// (`edb_playlist_paths`). Single source for `fetch_usb_playlists` and
 /// `run_usb_diagnostics`.
 pub(crate) fn usb_playlist_names_for_export_compare(
-    parsed: Option<&crate::pdb_reader::ParsedPdb>,
-    edb_playlist_paths: impl IntoIterator<Item = crate::pdb_reader::PlaylistPath>,
+    parsed: Option<&crate::pdb::reader::ParsedPdb>,
+    edb_playlist_paths: impl IntoIterator<Item = crate::pdb::reader::PlaylistPath>,
 ) -> UsbPlaylistNames {
     let mut found = UsbPlaylistNames::default();
-    let mut add = |path: crate::pdb_reader::PlaylistPath| {
+    let mut add = |path: crate::pdb::reader::PlaylistPath| {
         found
             .names
             .insert(normalize_playlist_name_for_compare(&path.name));
@@ -1665,7 +1665,7 @@ pub(crate) fn usb_playlist_names_for_export_compare(
             .insert(normalize_playlist_name_for_compare(&path.display()));
     };
     if let Some(parsed) = parsed {
-        let tree = crate::pdb_reader::PlaylistTree::new(&parsed.playlist_tree);
+        let tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
         for node in parsed.playlist_tree.iter().filter(|node| !node.is_folder) {
             add(tree.path(node));
         }
@@ -2736,12 +2736,12 @@ impl BackendService {
         let edb_results = write_edb_playlists_in(session, &edb_writes)?;
         // The PDB puts each playlist in the folders the eDB has now, with
         // their ids, so both databases number them alike.
-        let pdb_folders: Vec<Option<Vec<crate::pdb_reader::PdbPlaylistTreeRow>>> = {
+        let pdb_folders: Vec<Option<Vec<crate::pdb::reader::PdbPlaylistTreeRow>>> = {
             let tree_rows = match session.edb()? {
                 Some(conn) => crate::edb::read_edb_playlist_tree(conn)?,
                 None => Vec::new(),
             };
-            let tree = crate::pdb_reader::PlaylistTree::new(&tree_rows);
+            let tree = crate::pdb::reader::PlaylistTree::new(&tree_rows);
             runs.iter()
                 .zip(&edb_results)
                 .map(|(run, written)| {
@@ -3367,7 +3367,7 @@ mod tests {
     };
     use crate::error::BackendError;
     use crate::models::{CreatePlaylistRequest, ExportToUsbOptions, ExportToUsbRequest, Playlist};
-    use crate::pdb_reader::{ParsedPdb, PdbPlaylistTreeRow};
+    use crate::pdb::reader::{ParsedPdb, PdbPlaylistTreeRow};
     use crate::service::export_helpers::{
         ExportManifest, ExportManifestTrack, ExportPlaylistData, ExportTrackData,
         exported_media_target_path,
@@ -5106,7 +5106,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let edb_path = |folders: &[&str], name: &str| crate::pdb_reader::PlaylistPath {
+        let edb_path = |folders: &[&str], name: &str| crate::pdb::reader::PlaylistPath {
             folders: folders.iter().map(|f| f.to_string()).collect(),
             name: name.to_string(),
         };

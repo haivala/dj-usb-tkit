@@ -12,11 +12,11 @@ pub(crate) fn patch_track_row_slot_bytes_if_len_matches(
     if row.len() < 136 {
         return false;
     }
-    let Some(slot_start) = pdb_row::track_string_offset(row, slot_index) else {
+    let Some(slot_start) = pdb::row::track_string_offset(row, slot_index) else {
         return false;
     };
-    let slot_end = if slot_index + 1 < pdb_row::TRACK_STRING_SLOTS {
-        let Some(next) = pdb_row::track_string_offset(row, slot_index + 1) else {
+    let slot_end = if slot_index + 1 < pdb::row::TRACK_STRING_SLOTS {
+        let Some(next) = pdb::row::track_string_offset(row, slot_index + 1) else {
             return false;
         };
         next
@@ -37,17 +37,17 @@ pub(crate) fn patch_track_row_slot_bytes_if_len_matches(
 }
 /// The live playlist entries on `page`.
 fn parse_t08_entries_from_page(page: &[u8]) -> Vec<PdbPlaylistEntryRow> {
-    if !pdb_page::is_data_page(page) {
+    if !pdb::page::is_data_page(page) {
         return Vec::new();
     }
-    pdb_page::present_rows(page)
+    pdb::page::present_rows(page)
         .iter()
-        .filter_map(|row| pdb_row::playlist_entry(row))
+        .filter_map(|row| pdb::row::playlist_entry(row))
         .collect()
 }
 
 pub(crate) fn collect_t08_entry_keys(bytes: &[u8], page_size: usize) -> Vec<PdbPlaylistEntryRow> {
-    let Some((_ec, first, last)) = table_ptr_fields(bytes, 8) else {
+    let Some((_ec, first, last)) = table_ptr_fields(bytes, pdb::table::PLAYLIST_ENTRIES) else {
         return Vec::new();
     };
     let chain = collect_chain_pages(bytes, page_size, first, last).unwrap_or_default();
@@ -105,7 +105,7 @@ pub(crate) fn rewrite_variable_page_rows_in_place(
         return false;
     }
 
-    pdb_page::write_slot_counts(page, row_offsets.len(), row_offsets.len());
+    pdb::page::write_slot_counts(page, row_offsets.len(), row_offsets.len());
     page[0x20..0x22].copy_from_slice(&(row_offsets.len() as u16).to_le_bytes());
     page[0x1e..0x20].copy_from_slice(&(used_s as u16).to_le_bytes());
     let free_s = page_size.saturating_sub(HEAP_START + used_s + footer_size);
@@ -121,7 +121,7 @@ pub(crate) fn rewrite_variable_page_rows_in_place(
     if !payload.is_empty() {
         page[HEAP_START..HEAP_START + payload.len()].copy_from_slice(&payload);
     }
-    pdb_page::write_footer_all_present(page, &row_offsets);
+    pdb::page::write_footer_all_present(page, &row_offsets);
     true
 }
 

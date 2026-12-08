@@ -194,7 +194,7 @@ pub(super) fn apply_bpm_key_mismatch_repair(
 ) -> BackendResult<(usize, usize)> {
     let pdb_path = staging::required_pdb(usb_root)?;
     let bytes = std::fs::read(&pdb_path)?;
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes)?;
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes)?;
     let mut handle = EdbRw::shared_or_open(edb_conn, usb_root);
     let mismatches: Vec<BpmKeyMismatch> = detect_bpm_key_mismatches(
         usb_root,
@@ -206,7 +206,7 @@ pub(super) fn apply_bpm_key_mismatch_repair(
     let total = mismatches.len() * 2;
 
     // ── PDB: every differing row, in one patch ────────────────────────
-    let row_by_id: HashMap<u32, &crate::pdb_reader::PdbTrackRow> =
+    let row_by_id: HashMap<u32, &crate::pdb::reader::PdbTrackRow> =
         parsed.tracks.iter().map(|t| (t.id, t)).collect();
     let mut patches = Vec::new();
     for (index, m) in mismatches.iter().enumerate() {
@@ -328,7 +328,7 @@ pub(super) struct MissingSeekData {
 
 pub(super) fn detect_missing_seek_data(
     usb_root: &Path,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     format: SeekFormat,
 ) -> Vec<MissingSeekData> {
     let tracks = parsed
@@ -548,7 +548,7 @@ impl BackendService {
         usb_root: &std::path::Path,
         empty_analysis_paths: &[std::path::PathBuf],
         edb_conn: Option<&mut rusqlite::Connection>,
-        parsed_pdb: Option<&crate::pdb_reader::ParsedPdb>,
+        parsed_pdb: Option<&crate::pdb::reader::ParsedPdb>,
         warnings: &mut Vec<WarningEntry>,
     ) -> BackendResult<(usize, usize, usize, usize)> {
         if empty_analysis_paths.is_empty() {
@@ -572,7 +572,7 @@ impl BackendService {
         // runs before anything that mutates the PDB, so it's still current.
         // Only stage/parse our own copy if the caller didn't have one.
         let owned_parsed_pdb;
-        let parsed_pdb_ref: Option<&crate::pdb_reader::ParsedPdb> = match parsed_pdb {
+        let parsed_pdb_ref: Option<&crate::pdb::reader::ParsedPdb> = match parsed_pdb {
             Some(parsed) => Some(parsed),
             None => {
                 owned_parsed_pdb = staging::required_pdb(usb_root)
@@ -764,10 +764,10 @@ impl BackendService {
         let pdb_path = staging::required_pdb(usb_root)?;
         let mut bytes = std::fs::read(&pdb_path)?;
         let page_size = pdb_page_size(&bytes)?;
-        let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes)?;
-        let row_by_id: HashMap<u32, &crate::pdb_reader::PdbTrackRow> =
+        let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes)?;
+        let row_by_id: HashMap<u32, &crate::pdb::reader::PdbTrackRow> =
             parsed.tracks.iter().map(|t| (t.id, t)).collect();
-        let mut mutations = Vec::<crate::pdb_writer::PdbTrackRowMutation>::new();
+        let mut mutations = Vec::<crate::pdb::writer::PdbTrackRowMutation>::new();
         let mut bundles = Vec::<(String, String)>::new();
         for relink in relinks {
             let Some(row) = row_by_id.get(&relink.track_id) else {
@@ -778,7 +778,7 @@ impl BackendService {
             data.file_path = rel.clone();
             data.file_name = Some(name);
             data.file_size_bytes = size.or(data.file_size_bytes);
-            mutations.push(crate::pdb_writer::PdbTrackRowMutation {
+            mutations.push(crate::pdb::writer::PdbTrackRowMutation {
                 row: data,
                 changed_fields: vec!["file_path", "file_name", "file_size_bytes"],
             });
@@ -787,7 +787,7 @@ impl BackendService {
             }
         }
         let relinked =
-            crate::pdb_writer::mutate_tracks_in_place(&mut bytes, &mutations, page_size)?;
+            crate::pdb::writer::mutate_tracks_in_place(&mut bytes, &mutations, page_size)?;
         std::fs::write(&pdb_path, &bytes)?;
 
         // ── ANLZ: the bundle names the file it belongs to ─────────────

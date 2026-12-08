@@ -79,7 +79,7 @@ impl BackendService {
         );
         let (mut pdb_integrity, staged_parse) =
             diagnose_pdb_integrity(&pdb_path, |path| self.parsed_staged_pdb(path));
-        let parsed_pdb: Option<&crate::pdb_reader::ParsedPdb> =
+        let parsed_pdb: Option<&crate::pdb::reader::ParsedPdb> =
             staged_parse.as_deref().map(|staged| &*staged.parsed);
         let edb_path = vendor_edb_path(&usb_root);
         let has_pdb = pdb_path.exists();

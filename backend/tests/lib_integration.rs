@@ -25,7 +25,7 @@ use backend::models::{
     SetFrontendSettingRequest, SetTrackColumnsRequest, SetUsbDeviceNameRequest, TrackColumnLayout,
     WarningEntry,
 };
-use backend::pdb_reader::parse_pdb;
+use backend::pdb::reader::parse_pdb;
 use backend::service::anlz::canonical_analysis_bundle_paths;
 use backend::service::export_helpers::{analysis_bundle_path_variants, exported_media_target_path};
 use backend::service::usb::vendor_compat::{
@@ -135,7 +135,7 @@ fn export_two_track_stick(
     backend: &BackendCommands,
     data_dir: &Path,
     usb_root: &Path,
-) -> backend::pdb_reader::ParsedPdb {
+) -> backend::pdb::reader::ParsedPdb {
     let media = data_dir.with_file_name("media");
     fs::create_dir_all(&media).expect("create media dir");
     let noart = common::fixture_audio_path("noart/track_no_art.mp3");
@@ -4367,16 +4367,17 @@ fn export_to_usb_test_matches_expected_usb_content_rows_for_exported_tracks() {
         .join("export.pdb");
     if expected_pdb.is_file() && test_pdb.is_file() {
         let expected_parsed =
-            backend::pdb_reader::parse_pdb(&expected_pdb).expect("parse reference PDB");
-        let test_parsed = backend::pdb_reader::parse_pdb(&test_pdb).expect("parse test PDB");
+            backend::pdb::reader::parse_pdb(&expected_pdb).expect("parse reference PDB");
+        let test_parsed = backend::pdb::reader::parse_pdb(&test_pdb).expect("parse test PDB");
 
         // Build title→track maps for comparison
-        let expected_by_title: HashMap<String, &backend::pdb_reader::PdbTrackRow> = expected_parsed
-            .tracks
-            .iter()
-            .map(|t| (t.title.to_lowercase(), t))
-            .collect();
-        let test_by_title: HashMap<String, &backend::pdb_reader::PdbTrackRow> = test_parsed
+        let expected_by_title: HashMap<String, &backend::pdb::reader::PdbTrackRow> =
+            expected_parsed
+                .tracks
+                .iter()
+                .map(|t| (t.title.to_lowercase(), t))
+                .collect();
+        let test_by_title: HashMap<String, &backend::pdb::reader::PdbTrackRow> = test_parsed
             .tracks
             .iter()
             .map(|t| (t.title.to_lowercase(), t))
@@ -4618,12 +4619,12 @@ fn export_to_usb_produces_identical_content_and_pdb_rows_across_two_runs() {
     let pdb_a = parse_pdb(&vendor_db_dir(&usb_a).join("export.pdb")).expect("parse PDB a");
     let pdb_b = parse_pdb(&vendor_db_dir(&usb_b).join("export.pdb")).expect("parse PDB b");
 
-    let by_title_a: HashMap<String, &backend::pdb_reader::PdbTrackRow> = pdb_a
+    let by_title_a: HashMap<String, &backend::pdb::reader::PdbTrackRow> = pdb_a
         .tracks
         .iter()
         .map(|t| (t.title.to_lowercase(), t))
         .collect();
-    let by_title_b: HashMap<String, &backend::pdb_reader::PdbTrackRow> = pdb_b
+    let by_title_b: HashMap<String, &backend::pdb::reader::PdbTrackRow> = pdb_b
         .tracks
         .iter()
         .map(|t| (t.title.to_lowercase(), t))

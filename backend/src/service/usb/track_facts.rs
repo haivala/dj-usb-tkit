@@ -46,7 +46,7 @@ impl UsbTrackFacts {
     /// Both databases' tracks: the PDB's rows first, then the eDB's `content`
     /// rows filling in what the PDB doesn't know.
     pub(crate) fn read(
-        parsed: Option<&crate::pdb_reader::ParsedPdb>,
+        parsed: Option<&crate::pdb::reader::ParsedPdb>,
         edb: Option<&rusqlite::Connection>,
     ) -> Self {
         let mut facts = Self::default();
@@ -73,7 +73,7 @@ impl UsbTrackFacts {
             .and_then(|fact| fact.identity.as_ref())
     }
 
-    fn add_pdb(&mut self, parsed: &crate::pdb_reader::ParsedPdb) {
+    fn add_pdb(&mut self, parsed: &crate::pdb::reader::ParsedPdb) {
         let mut seen_master_content_ids = HashSet::<u32>::new();
         for track in &parsed.tracks {
             if let Some(mci) = track.master_content_id
@@ -259,7 +259,7 @@ pub(crate) fn record_existing_usb_path_by_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pdb_reader::{ParsedPdb, PdbTrackRow};
+    use crate::pdb::reader::{ParsedPdb, PdbTrackRow};
 
     fn edb_with(rows: &[(&str, Option<i64>, &str, Option<&str>)]) -> rusqlite::Connection {
         let conn = rusqlite::Connection::open_in_memory().unwrap();

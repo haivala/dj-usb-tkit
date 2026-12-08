@@ -1,5 +1,10 @@
 use super::*;
 
+/// The header layout as `docs/PDB.md` gives it, spelled out here so these
+/// tests check the writer independently of `pdb::file`.
+const TABLE_POINTER_SIZE: usize = 16;
+const TABLE_POINTERS_OFFSET: usize = 0x1c;
+
 fn read_u16_le(buf: &[u8], off: usize) -> u16 {
     u16::from_le_bytes([buf[off], buf[off + 1]])
 }
@@ -395,7 +400,7 @@ fn test_string_encoding_non_ascii_roundtrip() {
     });
 
     let bytes = write_pdb(&data).unwrap();
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
 
     let t = parsed.tracks.first().expect("track row");
     assert_eq!(t.title, title, "title must roundtrip through UTF-16LE");
@@ -491,7 +496,7 @@ fn test_empty_pdb_structure() {
 
     // File header
     assert_eq!(read_u32_le(&bytes, 0x04), PAGE_SIZE as u32);
-    assert_eq!(read_u32_le(&bytes, 0x08), NUM_TABLES);
+    assert_eq!(read_u32_le(&bytes, 0x08), crate::pdb::table::COUNT);
 
     // Verify all 20 table pointers
     for i in 0..20 {
@@ -557,7 +562,7 @@ fn test_pdb_with_one_artist() {
 /// or all-equal seq must fail this test.
 #[test]
 fn pdb_page_conventions_synthetic_fixture() {
-    use crate::pdb_reader::validate_pdb_page_conventions;
+    use crate::pdb::reader::validate_pdb_page_conventions;
 
     let mut data = PdbData::empty();
 
@@ -656,7 +661,7 @@ fn pdb_page_conventions_synthetic_fixture() {
     // (2) seq variation check: data pages must not all share seq=1.
     // The `seq` (offset `0x10`) of every data page: player firmware appears to
     // reject PDBs whose data pages are all collapsed to `seq=1`.
-    let data_seqs = crate::pdb_page::data_pages(&bytes)
+    let data_seqs = crate::pdb::page::data_pages(&bytes)
         .map(|(_, page)| u32::from_le_bytes(page[0x10..0x14].try_into().unwrap()))
         .collect::<Vec<_>>();
     assert!(
@@ -839,7 +844,7 @@ fn test_pdb_round_trip_parser() {
     let bytes = write_pdb(&data).unwrap();
 
     // Parse it back using the existing PDB parser
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
 
     assert_eq!(parsed.artists.get(&1).map(String::as_str), Some("Artist A"));
     assert_eq!(parsed.albums.get(&1).map(String::as_str), Some("Album One"));
@@ -874,7 +879,7 @@ fn test_pdb_round_trip_non_ascii_album_name() {
     });
 
     let bytes = write_pdb(&data).unwrap();
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
 
     assert_eq!(
         parsed.albums.get(&1).map(String::as_str),
@@ -943,7 +948,7 @@ fn test_large_playlist_entries_roundtrip() {
     }
 
     let bytes = write_pdb(&data).unwrap();
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
 
     let mut entries = parsed
         .playlist_entries
@@ -993,7 +998,7 @@ fn test_large_multi_playlist_entries_roundtrip() {
     }
 
     let bytes = write_pdb(&data).unwrap();
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
 
     let large_count = parsed
         .playlist_entries
@@ -1068,7 +1073,7 @@ pub(crate) fn build_tt8_test_page(rows: &[(u32, u32, u32)]) -> Vec<u8> {
 }
 
 fn active_tt8_rows(bytes: &[u8]) -> Vec<(u32, u32, u32)> {
-    let parsed = crate::pdb_reader::parse_pdb_bytes(bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(bytes).unwrap();
     parsed
         .playlist_entries
         .iter()
@@ -1160,7 +1165,7 @@ fn remove_duplicate_playlist_entries_sets_trc_minus_one_num_rl_when_removed_row_
         "num_rl must stay trc-1 (3), not the removed slot"
     );
 
-    let mismatches = crate::pdb_reader::validate_pdb_page_conventions(&bytes);
+    let mismatches = crate::pdb::reader::validate_pdb_page_conventions(&bytes);
     assert!(
         mismatches.is_empty(),
         "unexpected mismatches: {mismatches:?}"
@@ -1222,7 +1227,7 @@ fn test_pdb_with_tracks_round_trip() {
     });
 
     let bytes = write_pdb(&data).unwrap();
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
 
     assert_eq!(parsed.tracks.len(), 1);
     let t = &parsed.tracks[0];
@@ -1286,7 +1291,8 @@ fn test_fresh_write_multipage_tt0_all_pages_sealed() {
 
     // Find all tt=0 data pages and verify page_flags == 0x24 (SEAL)
     let (_, first, last) = table_ptr_fields(&bytes, 0).expect("tt=0 pointer");
-    let chain = crate::utils::collect_chain(&bytes, PAGE_SIZE, first, last).expect("tt=0 chain");
+    let chain =
+        crate::pdb::file::collect_chain(&bytes, PAGE_SIZE, first, last).expect("tt=0 chain");
     // chain[0] = sentinel, chain[1..] = data pages
     let data_pages: Vec<u32> = chain[1..]
         .iter()
@@ -1335,7 +1341,8 @@ fn test_history_runtime_footer_only_last_row_active_beyond_one_group() {
     let bytes = write_pdb(&data).unwrap();
 
     let (_, first, last) = table_ptr_fields(&bytes, 19).expect("tt=19 pointer");
-    let chain = crate::utils::collect_chain(&bytes, PAGE_SIZE, first, last).expect("tt=19 chain");
+    let chain =
+        crate::pdb::file::collect_chain(&bytes, PAGE_SIZE, first, last).expect("tt=19 chain");
     // chain[0] = sentinel, chain[1] = the single data page (20 small rows fit on one page)
     let data_page = chain[1];
     let off = page_offset(data_page, PAGE_SIZE).expect("page offset");
@@ -1420,7 +1427,7 @@ fn merge_track_entries_moves_entries_to_the_twin_and_keeps_history() {
         merge_track_entries_inplace(&mut bytes, &std::collections::HashMap::from([(5, 9)]));
     assert_eq!((repointed, removed), (2, 1));
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).expect("parse");
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).expect("parse");
     let mut entries: Vec<_> = parsed
         .playlist_entries
         .iter()

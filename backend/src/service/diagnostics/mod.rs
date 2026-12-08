@@ -14,14 +14,12 @@ use crate::models::{
     RunUsbDiagnosticsData, RunUsbDiagnosticsRequest, UsbParityPlaylistDetail, UsbTrack,
     WarningEntry,
 };
+use crate::pdb::file::{collect_chain_lenient as collect_chain, page_offset, table_ptr_fields};
 use crate::service::usb::history::is_named_history_playlist;
 use crate::service::usb::root::resolve_usb_root;
 use crate::service::usb::stick_files::collect_contents_files;
 use crate::service::usb::text::{canonicalize_playlist_name, repair_utf8_mojibake};
-use crate::utils::{
-    collect_chain_lenient as collect_chain, counted, page_offset, read_u8_at, read_u16_le_at,
-    read_u32_le_at, table_ptr_fields,
-};
+use crate::utils::{counted, read_u8_at, read_u16_le_at, read_u32_le_at};
 use std::collections::{HashMap, HashSet};
 
 mod analysis_ownership;

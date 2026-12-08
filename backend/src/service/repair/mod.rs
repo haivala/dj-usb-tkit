@@ -18,12 +18,11 @@ use super::diagnostics::{
     track_identity_key, with_findings,
 };
 use super::export::APP_CONTENT_LINK_ID;
-use super::export_helpers::pdb_encoding::ARTIST_SHORT_ASCII_NAME_OFFSET;
 use super::export_helpers::{
     EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData, PdbPlaylistWrite,
-    PdbTrackRemoval, PdbTrackRowData, PlaylistPlacement, build_pdb_for_playlists, encode_album_row,
-    encode_artist_row, load_table_columns, remove_tracks_from_pdb, sync_property_content_count,
-    t19_property_from_conn, table_exists, usb_relative_path, write_edb_playlists_in_tx,
+    PdbTrackRemoval, PlaylistPlacement, build_pdb_for_playlists, load_table_columns,
+    remove_tracks_from_pdb, sync_property_content_count, t19_property_from_conn, table_exists,
+    usb_relative_path, write_edb_playlists_in_tx,
 };
 use super::track_matching::{
     ContentFingerprint, content_fingerprint_key, matching_file_name, pdb_track_fingerprint,
@@ -48,9 +47,10 @@ use crate::models::{
     UpdateUsbPlayerMenuConfigRequest, UsbParityPlaylistDetail, UsbPlayerMenuEdit,
     UsbPlayerMenuItem, WarningEntry,
 };
-use crate::pdb_page;
-use crate::pdb_reader::{ParsedPdb, parse_pdb, parse_pdb_bytes, pdb_page_size};
-use crate::pdb_row;
+use crate::pdb;
+use crate::pdb::encoding::{PdbTrackRowData, encode_album_row, encode_artist_row};
+use crate::pdb::file::pdb_page_size;
+use crate::pdb::reader::{ParsedPdb, parse_pdb, parse_pdb_bytes};
 use crate::scanner::scan_audio_file;
 use crate::service::usb::root::{resolve_usb_root, resolve_usb_side_path};
 use crate::service::usb::stick_files::{sanitize_warning_path, scan_anlz};

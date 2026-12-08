@@ -141,7 +141,7 @@ real-world interrupted export) is:
   own allocated range (`< next_unused_page`), contain non-zero garbage
   instead of the all-zero blank page the additive writer requires before
   reusing them (`append_rows_to_chain_in_place` in
-  `backend/src/pdb_writer/additive.rs` only reuses an existing
+  `backend/src/pdb/writer/additive.rs` only reuses an existing
   `empty_candidate` when every byte on that page is zero);
 - the physical file can also extend past the header's `next_unused_page`
   with non-zero content — capacity that had already been grown into the
@@ -184,7 +184,7 @@ anticipated the corrected `empty_candidate`. See
 `repair_pdb_truncated_table_chain` in `docs/DIAGNOSTICS_REPAIRS.md`. This
 repair must run *before* the strict-parity upgrade fix, not after like the
 other structural repairs: the additive track-append path
-(`mutate_tracks_in_place` in `backend/src/pdb_writer/additive.rs`) hard-fails
+(`mutate_tracks_in_place` in `backend/src/pdb/writer/additive.rs`) hard-fails
 immediately when a table's chain is unreachable, which otherwise blocks (or makes
 order-dependent) every strict-parity playlist mutation that needs a new or
 changed track row.
@@ -336,7 +336,7 @@ Page flags used by the writer:
 Bit `0x40` tells the two kinds apart: set on index pages, clear on data pages
 (including the `0x10` a crashed rekordbox write leaves). A data page is a page
 whose `page_index` is its own position in the file, with bit `0x40` clear and
-a `used_size` above 0. `pdb_page::data_pages` is the only place that decides
+a `used_size` above 0. `pdb::page::data_pages` is the only place that decides
 this: the reader, the writers, the diagnostics and the repairs all read rows
 and page ownership from the same pages. A page that names another position
 (a torn or garbage page) is not a page of the file at that position.
@@ -377,7 +377,7 @@ tables whose footer the writer owns (`t00`–`t05`, `t07`, `t08`, `t13`, `t19`),
 additively-patched page's **footer convention must match what the from-scratch
 writer would emit for the same row set**: `u5` (`0x20`), `num_rl` (`0x22`), and the
 per-16-row-group `rowpf`/`tranrf` bitmasks. `apply_page_footer_convention` in
-`pdb_writer/fresh.rs` is the single writer-side source of truth for this — both the
+`pdb/writer/fresh.rs` is the single writer-side source of truth for this — both the
 from-scratch writer (`build_data_page`) and every in-place page rewrite that
 changes a page's row count call it, so the shape can't drift between the two paths.
 
@@ -423,14 +423,14 @@ For freshly written pages:
   group falsely marked active once history accumulated past one group —
   this produced a PDB that crashed rekordbox desktop on load and caused a
   CDJ-2000NXS2 mount/eject loop; see `write_t19_runtime_footer_groups` in
-  `pdb_writer/fresh.rs`.
+  `pdb/writer/fresh.rs`.
 
 For reused pages, the additive writer preserves existing footer groups and ORs
 in only the bits for appended rows — **except `tt=19`**, whose additive and
 in-place activation paths rewrite every footer group from scratch to preserve the
 single-active-row invariant above; the generic OR-in-bits append path declines to
 handle `tt=19` at all (`append_rows_to_existing_page_preserving_footer_state`
-asserts against it). `apply_page_footer_convention` in `pdb_writer/fresh.rs` is the
+asserts against it). `apply_page_footer_convention` in `pdb/writer/fresh.rs` is the
 single writer-side source of truth for `u5`/`num_rl` and the per-group `tranrf`
 shape; every in-place page rewrite that changes a page's row count funnels
 through it.
@@ -562,10 +562,10 @@ the hardware test).
 In every one, `rowpf` marks the newest id's slot, `tranrf` that slot plus the
 slot of the id before it, and `num_rl` is the lower of those two slots. The
 writer derives the footer from the row ids the same way
-(`write_t19_runtime_footer_groups` in `pdb_writer/fresh.rs`).
+(`write_t19_runtime_footer_groups` in `pdb/writer/fresh.rs`).
 
 The writer builds this ring (`t19_ring_rows`) with the newest id at the
-track count. `sync_t19_ring_page` in `pdb_writer/additive.rs` rewrites the
+track count. `sync_t19_ring_page` in `pdb/writer/additive.rs` rewrites the
 page on any export with tracks when `t19_sync_target` asks for it: the page
 is still in template state (`t19_is_template_state`), or it is a ring
 (`t19_ring_state`: exactly the rows `t19_ring_rows` builds for the property
@@ -612,7 +612,7 @@ a table's fresh-write shape (below) onto them without touching `tranrf`, by
 filling empty `tranrf` groups from `rowpf`, or by adding moved rows to
 `tranrf` alone. The repair `repair_pdb_page_footer_transaction` sets
 `(u5, num_rl)` from the page's own `tranrf` again; every writer keeps the rule
-(`pdb_page::write_transaction`):
+(`pdb::page::write_transaction`):
 
 * an in-place append makes the appended rows the page's transaction (on a
   `u5 = 1` table only the last appended row, as rekordbox does);
@@ -647,7 +647,7 @@ sentinels can carry other transaction state, including `u5=1, num_rl=0`.
 ### Row-slot count
 
 The row-slot count used for row traversal is read from the packed 3-byte
-field at `0x18..0x1b` (`pdb_page::read_slot_counts`), not from `nrs` (the
+field at `0x18..0x1b` (`pdb::page::read_slot_counts`), not from `nrs` (the
 single byte at `0x18`) combined with `num_rl` (`0x22`). Reading `nrs` alone
 wraps past 255 rows — a real risk for `t08` playlist_entries specifically,
 since its 12-byte rows mean byte capacity alone lets a single 4096-byte page
@@ -655,19 +655,19 @@ hold well over 255 of them (see the `MAX_ROWS_PER_PAGE` paragraph below).
 Decoding the packed field directly is correct up to 8191 rows/page and needs
 no fallback.
 
-Every module reads a page's rows through `pdb_page::row_slots`: exactly the
+Every module reads a page's rows through `pdb::page::row_slots`: exactly the
 header's slot count, each row from its heap offset to the next slot's, the
 last to the end of the used heap, and nothing that runs past the heap. No
 reader looks past the header's count for more rows, so a damaged page reads
 the same in the parser, the writers and the repairs.
 
 The writer must emit page footer values accepted by players. In-place passes leave alone a page whose footer
-for its slot count would reach into the row heap (`pdb_page::footer_clear_of_heap`),
+for its slot count would reach into the row heap (`pdb::page::footer_clear_of_heap`),
 and never write a live-row count above the slot count.
 
 Because `nrs` (offset `0x18`) is a single byte, no page may hold more than 255
 rows. The writer enforces this as a hard cap (`MAX_ROWS_PER_PAGE` in
-`pdb_writer/mod.rs`), independent of remaining byte capacity, in both the from-scratch
+`pdb/writer/mod.rs`), independent of remaining byte capacity, in both the from-scratch
 writer and in-place chain appends. The cap is reached first by tables with small
 fixed-size rows: `t08` playlist_entries rows are 12 bytes, so byte capacity alone
 would allow well over 255 on a single 4096-byte page. A page at 255 rows spills to

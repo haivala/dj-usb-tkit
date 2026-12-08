@@ -16,7 +16,7 @@ use backend::models::{
     RepairUsbDiagnosticsRequest, RunUsbDiagnosticsData, RunUsbDiagnosticsRequest,
     ScanLibraryRequest, UsbParityPlaylistDetail,
 };
-use backend::pdb_reader::parse_pdb;
+use backend::pdb::reader::parse_pdb;
 use common::fixture_audio_path;
 use parity_fixture::{
     copy_audio_fixture, seed_tracks_as_analyzed, setup_clean_strict_parity_fixture,
@@ -612,7 +612,7 @@ fn first_playlist_edb_artwork(usb_root: &Path, playlist_name: &str) -> (i64, i64
 }
 
 fn first_playlist_pdb_artwork(usb_root: &Path, playlist_name: &str) -> (u32, u32, String) {
-    let parsed = backend::pdb_reader::parse_pdb(&vendor_db_dir(usb_root).join("export.pdb"))
+    let parsed = backend::pdb::reader::parse_pdb(&vendor_db_dir(usb_root).join("export.pdb"))
         .expect("parse pdb for artwork");
     let playlist_id = parsed
         .playlist_tree
@@ -1748,7 +1748,7 @@ fn strict_repair_carries_the_edb_rating_and_colour_into_the_pdb() {
     .expect("delete playlist_content rows");
     drop(conn);
     let pdb_rating_colour = || {
-        let parsed = backend::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb");
+        let parsed = backend::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb");
         assert_eq!(parsed.tracks.len(), 1);
         (parsed.tracks[0].rating, parsed.tracks[0].color_id)
     };
@@ -1821,7 +1821,7 @@ fn edb_content_rows(usb: &Path) -> Vec<Vec<String>> {
 
 fn pdb_track_row_bytes(usb: &Path) -> Vec<(u32, String)> {
     let mut rows =
-        backend::pdb_reader::parse_pdb_track_debug_rows(&vendor_db_dir(usb).join("export.pdb"))
+        backend::pdb::reader::parse_pdb_track_debug_rows(&vendor_db_dir(usb).join("export.pdb"))
             .expect("track debug rows")
             .into_iter()
             .map(|row| (row.id, row.raw_hex))
@@ -2570,7 +2570,7 @@ fn strict_repair_avoids_playlist_id_collisions_with_existing_pdb_folders() {
         "strict repair should apply in folder-id-collision case: {repair_data:?}"
     );
 
-    let parsed = backend::pdb_reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
+    let parsed = backend::pdb::reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
     let folder_ids = parsed
         .playlist_tree
         .iter()
@@ -2616,7 +2616,7 @@ fn strict_repair_preserves_existing_pdb_playlist_ids_for_matched_playlists() {
     let pdb_path = vendor_db_dir(&usb).join("export.pdb");
     let vendor_db = vendor_db_dir(&usb).join("exportLibrary.db");
 
-    let parsed_before = backend::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb before");
+    let parsed_before = backend::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb before");
     let expected_id_a = parsed_before
         .playlist_tree
         .iter()
@@ -2686,7 +2686,7 @@ fn strict_repair_preserves_existing_pdb_playlist_ids_for_matched_playlists() {
     );
     assert!(repair.ok, "repair failed: {repair:?}");
 
-    let parsed_after = backend::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb after");
+    let parsed_after = backend::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb after");
     let actual_id_a = parsed_after
         .playlist_tree
         .iter()
@@ -3245,7 +3245,7 @@ fn strict_repair_preserves_sharp_keys_from_edb() {
     );
     assert!(repair.ok, "sharp-key repair failed: {repair:?}");
 
-    let parsed = backend::pdb_reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
+    let parsed = backend::pdb::reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
     let playlist_id = parsed
         .playlist_tree
         .iter()
@@ -3385,7 +3385,7 @@ fn strict_repair_source_selection_matrix_uses_supported_deltas() {
         .expect("delete content rows for matrix neither");
     drop(conn);
     let parsed_before =
-        backend::pdb_reader::parse_pdb(&vendor_db_dir(&usb_none).join("export.pdb"))
+        backend::pdb::reader::parse_pdb(&vendor_db_dir(&usb_none).join("export.pdb"))
             .expect("parse pdb before matrix neither");
     let target_playlist_id = parsed_before
         .playlist_tree
@@ -5956,7 +5956,7 @@ fn write_real_bundle(dat: &Path, track_path: &str) {
 }
 
 /// The fixture's exported tracks, with real bundles naming their track.
-fn use_real_usb_bundles(usb: &Path) -> Vec<backend::pdb_reader::PdbTrackRow> {
+fn use_real_usb_bundles(usb: &Path) -> Vec<backend::pdb::reader::PdbTrackRow> {
     let tracks = parse_pdb(&vendor_db_dir(usb).join("export.pdb"))
         .expect("parse pdb")
         .tracks;

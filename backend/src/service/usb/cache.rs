@@ -8,7 +8,7 @@ use crate::error::{BackendError, BackendResult};
 use crate::models::{
     FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest, UsbImportStats, UsbPlaylist, WarningEntry,
 };
-use crate::pdb_reader::{ParsedPdb, parse_pdb};
+use crate::pdb::reader::{ParsedPdb, parse_pdb};
 use crate::service::BackendService;
 use crate::service::diagnostics::{OutdatedBeatGrid, detect_outdated_beat_grids};
 use crate::service::track_matching::ContentFingerprint;
@@ -80,13 +80,13 @@ pub(crate) type EdbLibraryCache = std::sync::Mutex<
 /// A staged PDB parsed, with the page statistics the diagnostics report.
 #[derive(Debug)]
 pub(crate) struct StagedPdbParse {
-    pub(crate) parsed: Arc<crate::pdb_reader::ParsedPdb>,
-    pub(crate) diagnostics: crate::pdb_reader::PdbDiagnostics,
+    pub(crate) parsed: Arc<crate::pdb::reader::ParsedPdb>,
+    pub(crate) diagnostics: crate::pdb::reader::PdbDiagnostics,
 }
 
 impl StagedPdbParse {
     pub(crate) fn read(pdb_path: &Path) -> BackendResult<Self> {
-        let (parsed, diagnostics) = crate::pdb_reader::parse_pdb_with_diagnostics(pdb_path)?;
+        let (parsed, diagnostics) = crate::pdb::reader::parse_pdb_with_diagnostics(pdb_path)?;
         Ok(Self {
             parsed: Arc::new(parsed),
             diagnostics,
@@ -447,6 +447,6 @@ impl BackendService {
 /// reading it fresh off the USB mount every call. Falls back to reading the
 /// USB path directly when staging hasn't been initialized (CLI tools,
 /// tests that don't construct a `BackendService`).
-pub(crate) fn parse_staged_pdb(usb_root: &Path) -> BackendResult<crate::pdb_reader::ParsedPdb> {
+pub(crate) fn parse_staged_pdb(usb_root: &Path) -> BackendResult<crate::pdb::reader::ParsedPdb> {
     parse_pdb(crate::service::usb::staging::UsbDatabases::of(usb_root)?.require_pdb()?)
 }

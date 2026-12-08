@@ -101,22 +101,17 @@ fn load_edb_schema(path: &Path) -> BTreeMap<String, Vec<String>> {
 
 fn load_pdb_table_pointers(path: &Path) -> (u32, u32, Vec<PdbTablePointer>) {
     let bytes = std::fs::read(path).expect("read PDB");
-    let len_page = read_u32_le(&bytes, 4).expect("len_page");
-    let num_tables = read_u32_le(&bytes, 8).expect("num_tables");
-    let mut pointers = Vec::<PdbTablePointer>::with_capacity(num_tables as usize);
-    let mut cursor = 28usize;
-    for _ in 0..num_tables {
-        let table_type = read_u32_le(&bytes, cursor).expect("table_type");
-        let first_page = read_u32_le(&bytes, cursor + 8).expect("first_page");
-        let last_page = read_u32_le(&bytes, cursor + 12).expect("last_page");
-        pointers.push(PdbTablePointer {
-            table_type,
-            first_page,
-            last_page,
-        });
-        cursor += 16;
-    }
-    (len_page, num_tables, pointers)
+    let len_page = crate::pdb::file::pdb_page_size(&bytes).expect("len_page") as u32;
+    let num_tables = crate::pdb::file::table_count(&bytes);
+    let pointers: Vec<PdbTablePointer> = crate::pdb::file::table_pointers(&bytes)
+        .map(|(_, pointer)| PdbTablePointer {
+            table_type: pointer.table_type,
+            first_page: pointer.first_page,
+            last_page: pointer.last_page,
+        })
+        .collect();
+    assert_eq!(pointers.len(), num_tables, "table pointers past the file");
+    (len_page, num_tables as u32, pointers)
 }
 
 fn load_pdb_table_shapes(path: &Path) -> Vec<PdbTableShape> {

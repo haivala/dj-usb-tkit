@@ -8,7 +8,7 @@ use crate::i18n::tr;
 use crate::logging;
 use crate::logging::Level;
 use crate::models::WarningEntry;
-use crate::pdb_reader::parse_pdb;
+use crate::pdb::reader::parse_pdb;
 use crate::service::anlz_read::anlz_file_walks_cleanly;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

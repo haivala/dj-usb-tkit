@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::path::PathBuf;
 
-use backend::pdb_reader::{parse_pdb, parse_pdb_track_debug_rows};
+use backend::pdb::reader::{parse_pdb, parse_pdb_track_debug_rows};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -170,8 +170,8 @@ fn dump_sqlite_table(conn: &Connection, table: &str) -> DumpTable {
 }
 
 fn dump_pdb_tables(
-    parsed: &backend::pdb_reader::ParsedPdb,
-    track_debug_rows: &[backend::pdb_reader::PdbTrackDebugRow],
+    parsed: &backend::pdb::reader::ParsedPdb,
+    track_debug_rows: &[backend::pdb::reader::PdbTrackDebugRow],
 ) -> Vec<DumpTable> {
     let mut out = Vec::<DumpTable>::new();
 
@@ -329,17 +329,12 @@ fn dump_pdb_tables(
     });
 
     out.push(DumpTable {
-        name: "history_rows".to_string(),
-        columns: vec!["date".to_string(), "num".to_string()],
+        name: "t19_rows".to_string(),
+        columns: vec!["raw_hex".to_string()],
         rows: parsed
-            .history_rows
+            .history_raw_rows_bytes
             .iter()
-            .map(|row| {
-                BTreeMap::from([
-                    ("date".to_string(), row.date.clone().unwrap_or_default()),
-                    ("num".to_string(), row.num.clone().unwrap_or_default()),
-                ])
-            })
+            .map(|row| BTreeMap::from([("raw_hex".to_string(), backend::utils::hex(row))]))
             .collect(),
     });
 
@@ -366,8 +361,8 @@ fn map_u32_string_table(name: &str, rows: &HashMap<u32, String>) -> DumpTable {
 
 fn build_track_comparisons(
     conn: &Connection,
-    parsed: &backend::pdb_reader::ParsedPdb,
-    track_debug_rows: &[backend::pdb_reader::PdbTrackDebugRow],
+    parsed: &backend::pdb::reader::ParsedPdb,
+    track_debug_rows: &[backend::pdb::reader::PdbTrackDebugRow],
 ) -> Vec<TrackComparison> {
     let track_debug_by_id = track_debug_rows
         .iter()
@@ -501,15 +496,15 @@ fn build_track_comparisons(
             ("fileName", "pdb_string_value::filename"),
             ("dateAdded", "pdb_string_value::date_added"),
             ("releaseDate", "pdb_string_value::release_date"),
-            ("contentLink", "pdb_fixed::content_link_u32"),
-            ("masterContentId", "pdb_fixed::master_content_id_u32"),
-            ("masterDbId", "pdb_fixed::master_db_id_u32"),
+            ("contentLink", "pdb_fixed::content_link"),
+            ("masterContentId", "pdb_fixed::master_content_id"),
+            ("masterDbId", "pdb_fixed::master_db_id"),
             ("samplingRate", "pdb_fixed::sample_rate_hz"),
             ("fileSize", "pdb_fixed::file_size_bytes"),
             ("bitrate", "pdb_fixed::bitrate_kbps"),
-            ("releaseYear", "pdb_fixed::release_year_u16"),
-            ("bitDepth", "pdb_fixed::bit_depth_u16"),
-            ("fileType", "pdb_fixed::file_type_u16"),
+            ("releaseYear", "pdb_fixed::release_year"),
+            ("bitDepth", "pdb_fixed::bit_depth"),
+            ("fileType", "pdb_fixed::file_type"),
         ] {
             let left = edb_fields.get(edb_field).cloned().unwrap_or_default();
             let right = pdb_fields.get(pdb_field).cloned().unwrap_or_default();
@@ -582,11 +577,10 @@ fn build_reference_documented_debug(
 
     let mut pdb_candidate_fixed_fields = BTreeMap::<String, String>::new();
     for field in [
-        "pdb_fixed::unknown_fixed_00_27_hex",
-        "pdb_fixed::unknown_fixed_36_51_hex",
-        "pdb_fixed::unknown_fixed_60_63_hex",
-        "pdb_fixed::unknown_fixed_76_83_hex",
-        "pdb_fixed::unknown_fixed_86_93_hex",
+        "pdb_fixed::unknown_36_39_hex",
+        "pdb_fixed::unknown_76_79_hex",
+        "pdb_fixed::unknown_86_87_hex",
+        "pdb_fixed::unknown_92_93_hex",
     ] {
         pdb_candidate_fixed_fields.insert(
             field.trim_start_matches("pdb_fixed::").to_string(),
@@ -859,16 +853,16 @@ fn build_pdb_field_mapping_status() -> Vec<PdbFieldMappingStatus> {
             "Mapped date slot.",
         ),
         mapped(
-            "analysis_path_start",
+            "analysis_path",
             "string_slot",
             "analysisDataFilePath",
-            "Path range start.",
+            "Analysis path slot.",
         ),
         mapped(
-            "analysis_path_end",
+            "usb_date_added",
             "string_slot",
-            "analysisDataFilePath",
-            "Path range end.",
+            "dateAdded",
+            "rekordbox's USB date slot.",
         ),
         mapped(
             "comment",
@@ -876,8 +870,13 @@ fn build_pdb_field_mapping_status() -> Vec<PdbFieldMappingStatus> {
             "djComment/comment",
             "Comment slot.",
         ),
-        mapped("title_start", "string_slot", "title", "Title range start."),
-        mapped("title_end", "string_slot", "title", "Title range end."),
+        mapped("title", "string_slot", "title", "Title slot."),
+        informational(
+            "unknown_string_8",
+            "string_slot",
+            "",
+            "Slot exists; meaning not pinned.",
+        ),
         mapped("filename", "string_slot", "fileName", "Filename slot."),
         mapped(
             "track_file_path",

@@ -1,15 +1,15 @@
 //! PDB t16 (columns catalog) and t17 (category snapshot) read/write helpers.
 
+use crate::pdb;
 use std::path::Path;
 
 use crate::error::{BackendError, BackendResult};
-use crate::pdb_writer::rewrite_variable_page_rows_in_place;
-use crate::utils::{
-    collect_chain as collect_chain_pages, page_offset, read_u16_le_at, table_ptr_fields,
-};
+use crate::pdb::file::{collect_chain as collect_chain_pages, page_offset, table_ptr_fields};
+use crate::pdb::writer::rewrite_variable_page_rows_in_place;
+use crate::utils::read_u16_le_at;
 
 fn load_pdb_t16_rows(bytes: &[u8], page_size: usize) -> BackendResult<(Vec<u32>, Vec<Vec<u8>>)> {
-    load_live_table_rows(bytes, page_size, 16)
+    load_live_table_rows(bytes, page_size, pdb::table::COLUMNS)
 }
 
 /// A table's data pages and live rows: only rows the page footer marks present.
@@ -45,7 +45,7 @@ fn load_live_table_rows(
             continue;
         };
         let mut page_rows = Vec::<Vec<u8>>::new();
-        for slot in crate::pdb_page::row_slots(page) {
+        for slot in crate::pdb::page::row_slots(page) {
             if !slot.present || slot.end > payload_len || slot.start >= slot.end {
                 continue;
             }
@@ -115,11 +115,11 @@ fn row_id_u16(row: &[u8]) -> Option<u16> {
     read_u16_le_at(row, 0)
 }
 
-/// The PDB string at `offset` in `row` ([`crate::pdb_row::raw_pdb_string`])
+/// The PDB string at `offset` in `row` ([`crate::pdb::row::raw_pdb_string`])
 /// without the `U+FFFA`/`U+FFFB` markers that wrap localizable menu labels,
 /// and without NULs at either end.
 fn decode_pdb_row_string(row: &[u8], offset: usize) -> Option<String> {
-    let (raw, _) = crate::pdb_row::raw_pdb_string(row, offset)?;
+    let (raw, _) = crate::pdb::row::raw_pdb_string(row, offset)?;
     Some(
         raw.trim_matches(|c: char| c == '\u{fffa}' || c == '\u{fffb}' || c == '\u{0000}')
             .to_string(),
@@ -256,7 +256,7 @@ pub fn load_pdb_t17_live_rows(usb_root: &Path) -> BackendResult<Vec<[u8; 8]>> {
     if bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
         return Ok(Vec::new());
     }
-    let (_pages, rows) = load_live_table_rows(&bytes, page_size, 17)?;
+    let (_pages, rows) = load_live_table_rows(&bytes, page_size, pdb::table::CATEGORY_MENU)?;
     Ok(rows
         .iter()
         .filter_map(|row| <[u8; 8]>::try_from(row.as_slice()).ok())
@@ -308,7 +308,7 @@ pub fn patch_pdb_t17_category_snapshot(
     if before.len() < page_size || before.len() % page_size != 0 {
         return Ok(false);
     }
-    let Some((_ec, first, last)) = table_ptr_fields(&before, 17) else {
+    let Some((_ec, first, last)) = table_ptr_fields(&before, pdb::table::CATEGORY_MENU) else {
         return Ok(false);
     };
     let chain = collect_chain_pages(&before, page_size, first, last).ok_or_else(|| {

@@ -160,7 +160,7 @@ pub struct ExportDbPlaylist {
     pub playlist_id: i64,
     pub sort_order: i64,
     /// Its folders and name in the eDB's playlist tree.
-    pub path: crate::pdb_reader::PlaylistPath,
+    pub path: crate::pdb::reader::PlaylistPath,
     pub tracks: Vec<UsbTrack>,
 }
 
@@ -386,8 +386,8 @@ pub(crate) fn open_edb_rw_at(path: &Path) -> Option<rusqlite::Connection> {
 /// with their entries, and the histories as t11/t12 rows.
 pub(crate) fn edb_as_parsed_pdb(
     conn: &rusqlite::Connection,
-) -> BackendResult<crate::pdb_reader::ParsedPdb> {
-    use crate::pdb_reader::{ParsedPdb, PdbPlaylistEntryRow, PdbTrackRow};
+) -> BackendResult<crate::pdb::reader::ParsedPdb> {
+    use crate::pdb::reader::{ParsedPdb, PdbPlaylistEntryRow, PdbTrackRow};
     let id = row_id;
     let mut parsed = ParsedPdb::default();
     if table_exists(conn, "content") {
@@ -508,10 +508,10 @@ pub(crate) fn edb_as_parsed_pdb(
 pub(crate) fn read_edb_history(
     conn: &rusqlite::Connection,
 ) -> BackendResult<(
-    Vec<crate::pdb_reader::PdbHistoryPlaylistRow>,
-    Vec<crate::pdb_reader::PdbHistoryEntryRow>,
+    Vec<crate::pdb::reader::PdbHistoryPlaylistRow>,
+    Vec<crate::pdb::reader::PdbHistoryEntryRow>,
 )> {
-    use crate::pdb_reader::{PdbHistoryEntryRow, PdbHistoryPlaylistRow};
+    use crate::pdb::reader::{PdbHistoryEntryRow, PdbHistoryPlaylistRow};
     let id = row_id;
     let mut playlists = Vec::new();
     let mut entries = Vec::new();
@@ -635,11 +635,11 @@ pub struct EdbLibrary {
     /// share a name in the same folder are one, under the first one's id,
     /// without repeats.
     ///
-    /// [`PlaylistPath::display`]: crate::pdb_reader::PlaylistPath::display
+    /// [`PlaylistPath::display`]: crate::pdb::reader::PlaylistPath::display
     pub playlists: HashMap<String, ExportDbPlaylist>,
     /// The folders (read with the playlists): each one's path (its parent
     /// folders, then its own name) and `sequenceNo`.
-    pub folders: Vec<(crate::pdb_reader::PlaylistPath, i64)>,
+    pub folders: Vec<(crate::pdb::reader::PlaylistPath, i64)>,
     /// `content_id` -> `dateCreated`, for the tracks that have one.
     pub date_created: HashMap<u32, String>,
 }
@@ -868,7 +868,7 @@ fn read_edb_content(conn: &rusqlite::Connection) -> Option<Vec<(u32, UsbTrack, O
 /// eDB's tree.
 pub(crate) fn read_edb_playlist_tree(
     conn: &rusqlite::Connection,
-) -> BackendResult<Vec<crate::pdb_reader::PdbPlaylistTreeRow>> {
+) -> BackendResult<Vec<crate::pdb::reader::PdbPlaylistTreeRow>> {
     let parent = if load_table_columns(conn, "playlist")?
         .iter()
         .any(|c| c == "playlist_id_parent")
@@ -884,7 +884,7 @@ pub(crate) fn read_edb_playlist_tree(
     ))?;
     let rows = stmt
         .query_map([], |row| {
-            Ok(crate::pdb_reader::PdbPlaylistTreeRow {
+            Ok(crate::pdb::reader::PdbPlaylistTreeRow {
                 id: id(row.get(0)?),
                 parent_id: id(row.get(1)?),
                 sort_order: id(row.get(2)?),
@@ -905,7 +905,7 @@ fn read_edb_playlists(
     tracks: &HashMap<u32, UsbTrack>,
 ) -> Option<(
     HashMap<String, ExportDbPlaylist>,
-    Vec<(crate::pdb_reader::PlaylistPath, i64)>,
+    Vec<(crate::pdb::reader::PlaylistPath, i64)>,
 )> {
     let tree_rows = match read_edb_playlist_tree(conn) {
         Ok(rows) => rows,
@@ -914,7 +914,7 @@ fn read_edb_playlists(
             return None;
         }
     };
-    let tree = crate::pdb_reader::PlaylistTree::new(&tree_rows);
+    let tree = crate::pdb::reader::PlaylistTree::new(&tree_rows);
     let playlist_rows = tree_rows
         .iter()
         .filter(|row| !row.is_folder)
@@ -1271,7 +1271,7 @@ pub fn upsert_export_playlist_row_placed(
     conn: &rusqlite::Connection,
     playlist: &ExportPlaylistData,
     placement: PlaylistPlacement,
-    folders: Option<&[crate::pdb_reader::PdbPlaylistTreeRow]>,
+    folders: Option<&[crate::pdb::reader::PdbPlaylistTreeRow]>,
 ) -> BackendResult<i64> {
     let columns = load_table_columns(conn, "playlist")?;
     let playlist_name = sanitized_metadata_text(&playlist.name);
@@ -1388,7 +1388,7 @@ fn find_edb_child_folder(
 /// 0 (the top level) for none.
 pub fn ensure_edb_folder_path(
     conn: &rusqlite::Connection,
-    folders: &[crate::pdb_reader::PdbPlaylistTreeRow],
+    folders: &[crate::pdb::reader::PdbPlaylistTreeRow],
     placement: PlaylistPlacement,
 ) -> BackendResult<i64> {
     let columns = load_table_columns(conn, "playlist")?;
@@ -1469,7 +1469,7 @@ pub fn replace_export_playlist_row_with_identity(
     playlist: &ExportPlaylistData,
     playlist_id: i64,
     sequence_no: i64,
-    folders: &[crate::pdb_reader::PdbPlaylistTreeRow],
+    folders: &[crate::pdb::reader::PdbPlaylistTreeRow],
 ) -> BackendResult<i64> {
     let columns = load_table_columns(conn, "playlist")?;
     let has_parent = columns.iter().any(|c| c == "playlist_id_parent");

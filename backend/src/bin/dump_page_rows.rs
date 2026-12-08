@@ -1,5 +1,5 @@
+use backend::pdb;
 use backend::utils::{read_u16_le_at as read_u16_le, read_u32_le_at as read_u32_le};
-use backend::{pdb_page, pdb_row};
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -9,7 +9,7 @@ fn main() {
     }
     let path = &args[0];
     let page_idx: usize = args[1].parse().unwrap_or(0);
-    let pdb_path = backend::pdb_reader::pdb_file_at(std::path::Path::new(path));
+    let pdb_path = backend::pdb::reader::pdb_file_at(std::path::Path::new(path));
     let pdb = match std::fs::read(&pdb_path) {
         Ok(v) => v,
         Err(e) => {
@@ -39,7 +39,7 @@ fn main() {
         page_idx, tt, next, seq, nrs, u3, u5, num_rl, rowpf0, tranrf0
     );
 
-    for slot in pdb_page::row_slots(page) {
+    for slot in pdb::page::row_slots(page) {
         let (start, end) = (slot.start, slot.end);
         let row = &page[slot.range()];
         let len = row.len();
@@ -47,7 +47,7 @@ fn main() {
         let so = read_u32_le(row, 8).unwrap_or(0);
         let pid = read_u32_le(row, 0).unwrap_or(0);
         let folder = read_u32_le(row, 16).unwrap_or(0);
-        let name = pdb_row::get_string_from_pdb(row, 20).unwrap_or_default();
+        let name = pdb::row::get_string_from_pdb(row, 20).unwrap_or_default();
         let s = slot.footer;
         let rowpf = s.group.rowpf(page);
         let tranrf = s.group.tranrf(page);

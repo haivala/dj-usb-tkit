@@ -11,13 +11,19 @@ use super::*;
 /// row-slot count) never changes when a row is merely tombstoned, so those
 /// tables must keep their existing `u5`/`num_rl`/`tranrf` footer values as-is.
 fn table_uses_tombstone_footer_convention(table_type: u32) -> bool {
-    matches!(table_type, 0 | 1 | 2 | 3 | 4 | 5 | 8 | 13)
+    {
+        use crate::pdb::table::*;
+        matches!(
+            table_type,
+            TRACKS | GENRES | ARTISTS | ALBUMS | LABELS | KEYS | PLAYLIST_ENTRIES | ARTWORK
+        )
+    }
 }
 
 /// A data page that the in-place row passes below may edit: of the wanted
 /// table, not an index page, with at least one row slot, a heap that ends
 /// inside the page and a footer clear of it. Its rows are
-/// [`pdb_page::row_slots`], as every reader sees them.
+/// [`pdb::page::row_slots`], as every reader sees them.
 struct InplaceDataPage {
     idx: usize,
     start: usize,
@@ -28,17 +34,16 @@ struct InplaceDataPage {
 /// Page size of a PDB the in-place passes can work on: the header's page
 /// size must be [`PAGE_SIZE`] and the file must hold at least two pages.
 fn inplace_page_size(bytes: &[u8]) -> Option<usize> {
-    let len_page = read_u32_le_at(bytes, 4)? as usize;
-    (len_page == PAGE_SIZE && bytes.len() >= len_page * 2).then_some(len_page)
+    pdb::file::file_page_size(bytes).filter(|&size| size == PAGE_SIZE)
 }
 
 fn inplace_data_pages(bytes: &[u8], len_page: usize, table_type: u32) -> Vec<InplaceDataPage> {
     let mut out = Vec::new();
-    for (idx, page) in pdb_page::data_pages(bytes) {
-        if pdb_page::table_type(page) != Some(table_type) {
+    for (idx, page) in pdb::page::data_pages(bytes) {
+        if pdb::page::table_type(page) != Some(table_type) {
             continue;
         }
-        let Some((num_row_offsets, num_rows)) = pdb_page::read_slot_counts(page) else {
+        let Some((num_row_offsets, num_rows)) = pdb::page::read_slot_counts(page) else {
             continue;
         };
         if num_row_offsets == 0 {
@@ -48,7 +53,7 @@ fn inplace_data_pages(bytes: &[u8], len_page: usize, table_type: u32) -> Vec<Inp
             continue;
         };
         if HEAP_START + used_size as usize > len_page
-            || !pdb_page::footer_clear_of_heap(page, num_row_offsets)
+            || !pdb::page::footer_clear_of_heap(page, num_row_offsets)
         {
             continue;
         }
@@ -87,7 +92,7 @@ fn inplace_data_pages(bytes: &[u8], len_page: usize, table_type: u32) -> Vec<Inp
 fn tombstone_slots(
     page: &mut [u8],
     data_page: &InplaceDataPage,
-    slots: &[pdb_page::FooterSlot],
+    slots: &[pdb::page::FooterSlot],
     restamp_convention: bool,
 ) {
     if slots.is_empty() {
@@ -97,7 +102,7 @@ fn tombstone_slots(
         let rowpf = slot.group.rowpf(page);
         slot.group.set_rowpf(page, rowpf & !slot.bit);
     }
-    pdb_page::write_slot_counts(
+    pdb::page::write_slot_counts(
         page,
         data_page.num_row_offsets,
         data_page.num_rows.saturating_sub(slots.len()),
@@ -106,7 +111,7 @@ fn tombstone_slots(
         let last_slot = data_page.num_row_offsets.saturating_sub(1);
         page[0x20..0x22].copy_from_slice(&1u16.to_le_bytes());
         page[0x22..0x24].copy_from_slice(&(last_slot as u16).to_le_bytes());
-        pdb_page::write_single_slot_tranrf(page, data_page.num_row_offsets, last_slot);
+        pdb::page::write_single_slot_tranrf(page, data_page.num_row_offsets, last_slot);
     }
 }
 
@@ -133,7 +138,7 @@ pub(crate) fn remove_rows_inplace(
     let mut removed = 0usize;
     for data_page in inplace_data_pages(bytes, len_page, table_type) {
         let page = &mut bytes[data_page.start..data_page.start + len_page];
-        let doomed: Vec<_> = pdb_page::row_slots(page)
+        let doomed: Vec<_> = pdb::page::row_slots(page)
             .into_iter()
             .filter(|slot| {
                 slot.present
@@ -176,14 +181,14 @@ pub(crate) fn playlist_tree_slots(bytes: &[u8]) -> Vec<PlaylistTreeSlot> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for data_page in inplace_data_pages(bytes, len_page, 7) {
+    for data_page in inplace_data_pages(bytes, len_page, pdb::table::PLAYLIST_TREE) {
         let page = &bytes[data_page.start..data_page.start + len_page];
-        for slot in pdb_page::row_slots(page) {
+        for slot in pdb::page::row_slots(page) {
             let row = &page[slot.range()];
-            let Some(fields) = pdb_row::playlist_tree_fields(row) else {
+            let Some(fields) = pdb::row::playlist_tree_fields(row) else {
                 continue;
             };
-            let Some((name, _)) = pdb_row::raw_pdb_string(row, pdb_row::PLAYLIST_TREE_NAME_AT)
+            let Some((name, _)) = pdb::row::raw_pdb_string(row, pdb::row::PLAYLIST_TREE_NAME_AT)
             else {
                 continue;
             };
@@ -214,9 +219,9 @@ pub(crate) fn remove_playlist_tree_slots_inplace(
         return 0;
     };
     let mut removed = 0;
-    for data_page in inplace_data_pages(bytes, len_page, 7) {
+    for data_page in inplace_data_pages(bytes, len_page, pdb::table::PLAYLIST_TREE) {
         let page = &mut bytes[data_page.start..data_page.start + len_page];
-        let doomed: Vec<_> = pdb_page::row_slots(page)
+        let doomed: Vec<_> = pdb::page::row_slots(page)
             .into_iter()
             .filter(|s| s.present && slots.contains(&(data_page.idx, s.footer.index)))
             .map(|s| s.footer)
@@ -238,13 +243,13 @@ pub(crate) fn rename_playlist_tree_slot_inplace(
     let Some(len_page) = inplace_page_size(bytes) else {
         return false;
     };
-    let encoded = crate::service::export_helpers::encode_pdb_string(name);
-    for data_page in inplace_data_pages(bytes, len_page, 7) {
+    let encoded = crate::pdb::encoding::encode_pdb_string(name);
+    for data_page in inplace_data_pages(bytes, len_page, pdb::table::PLAYLIST_TREE) {
         if data_page.idx != page_idx {
             continue;
         }
         let page = &mut bytes[data_page.start..data_page.start + len_page];
-        let Some(slot) = pdb_page::row_slots(page)
+        let Some(slot) = pdb::page::row_slots(page)
             .into_iter()
             .find(|s| s.footer.index == slot_idx)
         else {
@@ -252,14 +257,14 @@ pub(crate) fn rename_playlist_tree_slot_inplace(
         };
         let row = slot.range();
         let Some((_, old_len)) =
-            pdb_row::raw_pdb_string(&page[row.clone()], pdb_row::PLAYLIST_TREE_NAME_AT)
+            pdb::row::raw_pdb_string(&page[row.clone()], pdb::row::PLAYLIST_TREE_NAME_AT)
         else {
             return false;
         };
         if old_len != encoded.len() {
             return false;
         }
-        let name_start = row.start + pdb_row::PLAYLIST_TREE_NAME_AT;
+        let name_start = row.start + pdb::row::PLAYLIST_TREE_NAME_AT;
         page[name_start..name_start + old_len].copy_from_slice(&encoded);
         return true;
     }
@@ -285,25 +290,25 @@ pub(crate) fn merge_track_entries_inplace(
     const ENTRY_TABLES: [(u32, usize, usize); 3] = [
         (
             8,
-            pdb_row::PLAYLIST_ENTRY_TRACK_AT,
-            pdb_row::PLAYLIST_ENTRY_PLAYLIST_AT,
+            pdb::row::PLAYLIST_ENTRY_TRACK_AT,
+            pdb::row::PLAYLIST_ENTRY_PLAYLIST_AT,
         ),
         (
             12,
-            pdb_row::HISTORY_ENTRY_TRACK_AT,
-            pdb_row::HISTORY_ENTRY_PLAYLIST_AT,
+            pdb::row::HISTORY_ENTRY_TRACK_AT,
+            pdb::row::HISTORY_ENTRY_PLAYLIST_AT,
         ),
         (
             18,
-            pdb_row::HISTORY_ENTRY_TRACK_AT,
-            pdb_row::HISTORY_ENTRY_PLAYLIST_AT,
+            pdb::row::HISTORY_ENTRY_TRACK_AT,
+            pdb::row::HISTORY_ENTRY_PLAYLIST_AT,
         ),
     ];
     // The live entry rows on `page`, as their ranges.
-    let entry_rows = |page: &[u8]| -> Vec<(pdb_page::FooterSlot, std::ops::Range<usize>)> {
-        pdb_page::row_slots(page)
+    let entry_rows = |page: &[u8]| -> Vec<(pdb::page::FooterSlot, std::ops::Range<usize>)> {
+        pdb::page::row_slots(page)
             .into_iter()
-            .filter(|slot| slot.present && slot.end - slot.start >= pdb_row::ENTRY_ROW_LEN)
+            .filter(|slot| slot.present && slot.end - slot.start >= pdb::row::ENTRY_ROW_LEN)
             .map(|slot| (slot.footer, slot.range()))
             .collect()
     };
@@ -316,7 +321,7 @@ pub(crate) fn merge_track_entries_inplace(
         // never duplicates one (history may list a track more than once).
         let mut present = std::collections::HashSet::<(u32, u32)>::new();
         let pages = inplace_data_pages(bytes, len_page, table_type);
-        if table_type == 8 {
+        if table_type == pdb::table::PLAYLIST_ENTRIES {
             for data_page in &pages {
                 let page = &bytes[data_page.start..data_page.start + len_page];
                 for (_, row) in entry_rows(page) {
@@ -335,7 +340,9 @@ pub(crate) fn merge_track_entries_inplace(
                 let Some(&twin) = twins.get(&row_u32(page, row, track_at)) else {
                     continue;
                 };
-                if table_type == 8 && !present.insert((row_u32(page, row, playlist_at), twin)) {
+                if table_type == pdb::table::PLAYLIST_ENTRIES
+                    && !present.insert((row_u32(page, row, playlist_at), twin))
+                {
                     doomed.push(slot);
                     continue;
                 }
@@ -383,18 +390,18 @@ pub(crate) fn remove_duplicate_playlist_entries_inplace(bytes: &mut [u8]) -> usi
     let Some(len_page) = inplace_page_size(bytes) else {
         return 0;
     };
-    let data_pages = inplace_data_pages(bytes, len_page, 8);
+    let data_pages = inplace_data_pages(bytes, len_page, pdb::table::PLAYLIST_ENTRIES);
 
     // ── Pass 1: locate every active row, grouped by (playlist_id, track_id) ──
     let mut locations: std::collections::HashMap<(u32, u32), Vec<PlaylistEntryLocation>> =
         std::collections::HashMap::new();
     for data_page in &data_pages {
         let page = &bytes[data_page.start..data_page.start + len_page];
-        for slot in pdb_page::row_slots(page) {
+        for slot in pdb::page::row_slots(page) {
             if !slot.present {
                 continue;
             }
-            let Some(entry) = pdb_row::playlist_entry(&page[slot.range()]) else {
+            let Some(entry) = pdb::row::playlist_entry(&page[slot.range()]) else {
                 continue;
             };
             locations
@@ -435,7 +442,7 @@ pub(crate) fn remove_duplicate_playlist_entries_inplace(bytes: &mut [u8]) -> usi
     let mut removed = 0usize;
     for data_page in &data_pages {
         let page = &mut bytes[data_page.start..data_page.start + len_page];
-        let doomed: Vec<_> = pdb_page::row_slots(page)
+        let doomed: Vec<_> = pdb::page::row_slots(page)
             .into_iter()
             .filter(|slot| slot.present && to_remove.contains(&(data_page.idx, slot.footer.index)))
             .map(|slot| slot.footer)
@@ -478,15 +485,15 @@ pub(crate) fn patch_t08_entry_indices_in_place(
     let mut touched_pages = std::collections::HashSet::<usize>::new();
     let mut patched = 0usize;
 
-    for data_page in inplace_data_pages(bytes, page_size, 8) {
+    for data_page in inplace_data_pages(bytes, page_size, pdb::table::PLAYLIST_ENTRIES) {
         let page = &mut bytes[data_page.start..data_page.start + page_size];
-        let entries: Vec<_> = pdb_page::row_slots(page)
+        let entries: Vec<_> = pdb::page::row_slots(page)
             .into_iter()
             .filter(|slot| slot.present)
             .filter_map(|slot| {
                 Some((
                     slot.range().start,
-                    pdb_row::playlist_entry(&page[slot.range()])?,
+                    pdb::row::playlist_entry(&page[slot.range()])?,
                 ))
             })
             .collect();
@@ -499,7 +506,7 @@ pub(crate) fn patch_t08_entry_indices_in_place(
             if entry.entry_index == new_entry_index {
                 continue;
             }
-            let at = row_start + pdb_row::PLAYLIST_ENTRY_INDEX_AT;
+            let at = row_start + pdb::row::PLAYLIST_ENTRY_INDEX_AT;
             page[at..at + 4].copy_from_slice(&new_entry_index.to_le_bytes());
             touched_pages.insert(data_page.idx);
             patched += 1;
@@ -517,11 +524,11 @@ pub(crate) fn patch_t08_entry_indices_in_place(
             let _ = write_u32_le_at(bytes, off + 0x10, next_seq);
             next_seq = next_seq.saturating_add(1);
         }
-        let seqdb = read_u32_le_at(bytes, 0x14)
+        let seqdb = pdb::file::seqdb(bytes)
             .unwrap_or(0)
             .max(next_seq)
             .max(max_seqpage_in_file(bytes, page_size).saturating_add(1));
-        let _ = write_u32_le_at(bytes, 0x14, seqdb);
+        pdb::file::set_seqdb(bytes, seqdb);
     }
 
     patched
@@ -535,14 +542,15 @@ pub(crate) fn fix_tt8_num_rl_conventions_inplace(bytes: &mut [u8]) {
     let Some(len_page) = inplace_page_size(bytes) else {
         return;
     };
-    for data_page in inplace_data_pages(bytes, len_page, 8) {
+    for data_page in inplace_data_pages(bytes, len_page, pdb::table::PLAYLIST_ENTRIES) {
         let page = &mut bytes[data_page.start..data_page.start + len_page];
         let slots = data_page.num_row_offsets;
-        if !pdb_page::footer_fits(len_page, slots) || pdb_page::transaction_consistent(page, slots)
+        if !pdb::page::footer_fits(len_page, slots)
+            || pdb::page::transaction_consistent(page, slots)
         {
             continue;
         }
-        pdb_page::write_transaction(page, slots, &[slots - 1]);
+        pdb::page::write_transaction(page, slots, &[slots - 1]);
     }
 }
 
@@ -559,17 +567,17 @@ pub(crate) fn rebuild_sentinel_btrees_inplace(bytes: &mut [u8]) {
 /// [`rebuild_sentinel_btrees_inplace`] for only the listed tables, which
 /// must use 0x34 for active pages (tt=0, tt=19).
 pub(crate) fn rebuild_sentinel_btrees_for_tables(bytes: &mut [u8], tables: &[u32]) {
-    let Some(page_size) = pdb_page::file_page_size(bytes) else {
+    let Some(page_size) = pdb::file::file_page_size(bytes) else {
         return;
     };
-    let sentinels: Vec<(u32, u32)> = pdb_page::index_pages(bytes)
-        .filter_map(|(index, page)| Some((index, pdb_page::table_type(page)?)))
+    let sentinels: Vec<(u32, u32)> = pdb::page::index_pages(bytes)
+        .filter_map(|(index, page)| Some((index, pdb::page::table_type(page)?)))
         .filter(|(_, tt)| tables.contains(tt))
         .collect();
 
     for (sent_idx, tt) in sentinels {
         let sent_off = sent_idx as usize * page_size;
-        let active = pdb_page::active_data_pages(bytes, tt);
+        let active = pdb::page::active_data_pages(bytes, tt);
         if active.is_empty() {
             continue; // nothing to write — leave sentinel as-is
         }
@@ -582,9 +590,9 @@ pub(crate) fn rebuild_sentinel_btrees_for_tables(bytes: &mut [u8], tables: &[u32
         // (e.g. tt=0 seq=31, tt=19 seq=15 vs seq=1 on un-updated sentinels).
         // A sentinel with seq=1 while data pages have higher seqs indicates the
         // B-tree was never refreshed, which detected as corruption.
-        let max_seq = pdb_page::pages(bytes)
+        let max_seq = pdb::page::pages(bytes)
             .filter(|(_, page)| {
-                !pdb_page::is_index_page(page) && read_u32_le_at(page, 4).unwrap_or(0) != 0
+                !pdb::page::is_index_page(page) && read_u32_le_at(page, 4).unwrap_or(0) != 0
             })
             .filter_map(|(_, page)| read_u32_le_at(page, 0x10))
             .max()

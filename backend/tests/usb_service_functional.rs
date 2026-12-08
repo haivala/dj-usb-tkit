@@ -23,7 +23,7 @@ use backend::models::{
     SelectUsbRequest, SetFrontendSettingRequest, SetUsbDeviceNameRequest, SharedValue,
     TracklistTimeMode, UsbMetadataEditTrack,
 };
-use backend::pdb_reader::parse_pdb;
+use backend::pdb::reader::parse_pdb;
 use tempfile::tempdir;
 
 /// Scans one fixture track into its own source dir, adds it to a fresh

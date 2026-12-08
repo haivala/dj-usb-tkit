@@ -2,48 +2,11 @@
 //! complete `export.pdb` with no template dependency.
 
 use super::*;
+use crate::pdb::file::TablePointer;
 
 // ── Row Encoding ─────────────────────────────────────────────────────────────
 //
-// Delegates to existing functions in export_helpers where available.
-// Simple row types are encoded inline here.
-
-pub(crate) fn encode_genre_row(id: u32, name: &str) -> Vec<u8> {
-    let name_bytes = encode_pdb_string(&sanitize_metadata(name));
-    let mut row = vec![0u8; 4 + name_bytes.len()];
-    row[0..4].copy_from_slice(&id.to_le_bytes());
-    row[4..].copy_from_slice(&name_bytes);
-    row
-}
-
-pub(crate) fn encode_label_row(id: u32, name: &str) -> Vec<u8> {
-    encode_genre_row(id, name) // identical format
-}
-
-fn encode_color_row(row: &PdbColorRow) -> Vec<u8> {
-    let name_bytes = encode_pdb_string(&row.name);
-    // Color row: unknown(5) + id(2) + unknown(1) + name string
-    let mut out = vec![0u8; 8 + name_bytes.len()];
-    // Reference layout: byte 4 = low byte of id (duplicate), bytes 5-6 = id (u16)
-    out[4] = row.id as u8;
-    out[5..7].copy_from_slice(&row.id.to_le_bytes());
-    out[8..].copy_from_slice(&name_bytes);
-    out
-}
-
-/// A 12-byte history entry row (t12, and t18 as this writer writes it): a
-/// t18 seed row read without a track gets track 0.
-pub(super) fn encode_history_entry_row(row: &PdbHistoryEntryRow) -> Vec<u8> {
-    let mut out = vec![0u8; pdb_row::ENTRY_ROW_LEN];
-    for (at, value) in [
-        (pdb_row::HISTORY_ENTRY_TRACK_AT, row.track_id.unwrap_or(0)),
-        (pdb_row::HISTORY_ENTRY_PLAYLIST_AT, row.playlist_id),
-        (pdb_row::HISTORY_ENTRY_INDEX_AT, row.entry_index),
-    ] {
-        out[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    out
-}
+// The rows themselves are built by `pdb::encoding`.
 
 fn push_rows<T>(dst: &mut Vec<Vec<u8>>, src: &[T], mut encode: impl FnMut(&T) -> Vec<u8>) {
     dst.extend(src.iter().map(&mut encode));
@@ -355,14 +318,14 @@ pub(super) fn build_data_page(
 
     // Row count header bytes.
     let n = rows.len() as u32;
-    if table_type == 19 {
+    if table_type == pdb::table::HISTORY {
         // History runtime pages use explicit nrs/u3 profile in observed exports.
         page[0x18] = (n & 0xFF) as u8;
         page[0x19] = 0x20;
         page[0x1a] = 0;
     } else {
         // Standard packed form: bits 0-12 = num_row_offsets, bits 13-23 = num_rows
-        pdb_page::write_slot_counts(&mut page, rows.len(), rows.len());
+        pdb::page::write_slot_counts(&mut page, rows.len(), rows.len());
     }
     page[0x1b] = pf;
 
@@ -415,8 +378,8 @@ pub(super) fn build_data_page(
     let free = PAGE_SIZE.saturating_sub(HEAP_START + heap_offset + ft_size);
     page[0x1c..0x1e].copy_from_slice(&(free as u16).to_le_bytes());
 
-    // Row index footer: grows backward from page end (see `pdb_page`).
-    pdb_page::write_footer_all_present(&mut page, &row_offsets);
+    // Row index footer: grows backward from page end (see `pdb::page`).
+    pdb::page::write_footer_all_present(&mut page, &row_offsets);
 
     // Re-stamp u5/num_rl/tranrf to the per-table convention.
     // `write_footer_all_present` above left every group's rowpf/tranrf at
@@ -435,7 +398,7 @@ pub(super) fn build_data_page(
 /// Single source of truth for a data page's footer-convention fields: `u5`
 /// (0x20), `num_rl` (0x22), and the per-16-row-group `tranrf` bitmasks.
 ///
-/// `pdb_page::write_footer_all_present` and
+/// `pdb::page::write_footer_all_present` and
 /// `rewrite_variable_page_rows_in_place` both leave a page with all-bits `rowpf`/`tranrf` in every group — correct only
 /// for `(trc, 0)`-convention tables (t06/t07/t16/t17/t18). Every other
 /// in-place rewrite must call this afterward so the page's shape matches
@@ -460,7 +423,7 @@ pub(super) fn apply_page_footer_convention(page: &mut [u8], table_type: u32, row
     page[0x20..0x22].copy_from_slice(&u5.to_le_bytes());
     page[0x22..0x24].copy_from_slice(&num_rl.to_le_bytes());
 
-    if table_type == 19 {
+    if table_type == pdb::table::HISTORY {
         // tt=19 "runtime profile": exactly one active row, in the last group.
         write_t19_runtime_footer_groups(page, row_count);
         return;
@@ -476,7 +439,7 @@ pub(super) fn apply_page_footer_convention(page: &mut [u8], table_type: u32, row
     // `u5 == 1` tables: `tranrf` carries a single bit — the page's last row
     // slot (`num_rl`), in the group that holds it. Every other group's
     // `tranrf` is 0.
-    pdb_page::write_single_slot_tranrf(page, row_count, num_rl as usize);
+    pdb::page::write_single_slot_tranrf(page, row_count, num_rl as usize);
 }
 
 /// Write the tt=19 (history_runtime) "runtime profile" rowpf/tranrf footer
@@ -509,7 +472,7 @@ fn write_t19_runtime_footer_groups(page: &mut [u8], row_count: usize) {
     let (active, previous) = t19_active_slots(page, row_count);
     let num_rl = previous.map_or(0, |prev| prev.min(active)) as u16;
     page[0x22..0x24].copy_from_slice(&num_rl.to_le_bytes());
-    for group in pdb_page::footer_groups(page.len(), row_count) {
+    for group in pdb::page::footer_groups(page.len(), row_count) {
         let bit = |slot: usize| {
             if group.contains_slot(slot) {
                 1u16 << (slot - group.first_slot)
@@ -529,7 +492,7 @@ fn write_t19_runtime_footer_groups(page: &mut [u8], row_count: usize) {
 fn t19_active_slots(page: &[u8], row_count: usize) -> (usize, Option<usize>) {
     let last = row_count - 1;
     let fallback = (last, last.checked_sub(1));
-    let ids: Option<Vec<u32>> = pdb_page::footer_groups(page.len(), row_count)
+    let ids: Option<Vec<u32>> = pdb::page::footer_groups(page.len(), row_count)
         .flat_map(|group| (0..group.len).map(move |j| (group, j)))
         .map(|(group, j)| read_u32_le_at(page, HEAP_START + group.row_offset(page, j) + 4))
         .collect();
@@ -550,13 +513,6 @@ fn t19_active_slots(page: &[u8], row_count: usize) -> (usize, Option<usize>) {
 }
 
 // ── File Assembly ────────────────────────────────────────────────────────────
-
-struct TablePointer {
-    table_type: u32,
-    empty_candidate: u32,
-    first_page: u32,
-    last_page: u32,
-}
 
 fn baseline_sentinel_page(table_type: u32) -> u32 {
     1 + table_type * 2
@@ -600,7 +556,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
     // Page 0: file header, plus canonical baseline pages 1..40.
     // Keep the baseline table layout stable and append growth afterward so
     // late legacy tables (notably t16..t19) never get shifted by earlier growth.
-    let baseline_page_count = 1 + NUM_TABLES as usize * 2;
+    let baseline_page_count = 1 + pdb::table::COUNT as usize * 2;
     file.resize(baseline_page_count * PAGE_SIZE, 0);
     let mut page_idx: u32 = baseline_page_count as u32;
 
@@ -610,7 +566,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
     // an export's data pages are not all collapsed to seq=1.
     let mut seq_counter: u32 = 100;
 
-    for table_type in 0..NUM_TABLES {
+    for table_type in 0..pdb::table::COUNT {
         let rows = &encoded[table_type as usize];
         let (data_pages, table_warnings) = pack_rows_into_pages(table_type, rows, &mut seq_counter);
         warnings.extend(table_warnings);
@@ -642,7 +598,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
             // Multi-page tt=0 chains: ALL pages must be SEAL (0x24). The baseline
             // page was built as ACTV (0x34) by build_data_pages_from_rows (because
             // it was the first page flushed). Seal it now if overflow pages follow.
-            if data_pages.len() > 1 && table_type == 0 {
+            if data_pages.len() > 1 && table_type == pdb::table::TRACKS {
                 first_page[0x1b] = PAGE_FLAGS_DATA;
             }
             write_page_to_baseline_slot(&mut file, baseline_idx, &first_page);
@@ -700,7 +656,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
             // Table with data: assign ONE virtual page. Set it as both
             // empty_candidate AND last_data_page.next_page (matches reference exports).
             let last_off = tp.last_page as usize * PAGE_SIZE;
-            if tp.table_type == 19 {
+            if tp.table_type == pdb::table::HISTORY {
                 // Keep runtime history table empty-candidate aligned to the page
                 // right after the data tail (reference behavior).
                 let candidate = tp.last_page + 1;
@@ -799,10 +755,10 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
     }
 
     // Write file header (page 0)
-    file[0x04..0x08].copy_from_slice(&(PAGE_SIZE as u32).to_le_bytes());
-    file[0x08..0x0c].copy_from_slice(&NUM_TABLES.to_le_bytes());
-    file[0x0c..0x10].copy_from_slice(&virtual_page.to_le_bytes()); // next_unused_page
-    file[0x10..0x14].copy_from_slice(&5u32.to_le_bytes()); // matches working reference exports
+    pdb::file::set_page_size(&mut file, PAGE_SIZE as u32);
+    pdb::file::set_table_count(&mut file, pdb::table::COUNT);
+    pdb::file::set_next_unused_page(&mut file, virtual_page);
+    pdb::file::set_compatibility(&mut file, 5); // matches working reference exports
     // seqdb must be > max(seqpage) across all data pages. t19 history pages
     // use seqpage=29 to match reference exports, so we cannot hardcode a low
     // constant here — compute the actual maximum and add 1.
@@ -814,16 +770,9 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
         .map(|p| u32::from_le_bytes(p[0x10..0x14].try_into().unwrap_or([0; 4])))
         .max()
         .unwrap_or(0);
-    let seqdb = max_seqpage.saturating_add(1).max(6);
-    file[0x14..0x18].copy_from_slice(&seqdb.to_le_bytes()); // seqdb
-
-    // Table pointer array at 0x1c
-    for (i, tp) in table_pointers.iter().enumerate() {
-        let off = TABLE_POINTERS_OFFSET + i * TABLE_POINTER_SIZE;
-        file[off..off + 4].copy_from_slice(&tp.table_type.to_le_bytes());
-        file[off + 4..off + 8].copy_from_slice(&tp.empty_candidate.to_le_bytes());
-        file[off + 8..off + 12].copy_from_slice(&tp.first_page.to_le_bytes());
-        file[off + 12..off + 16].copy_from_slice(&tp.last_page.to_le_bytes());
+    pdb::file::set_seqdb(&mut file, max_seqpage.saturating_add(1).max(6));
+    for (position, pointer) in table_pointers.iter().enumerate() {
+        pdb::file::set_table_pointer(&mut file, position, pointer);
     }
 
     // Do NOT pad to virtual_page here. The fresh writer is only used for the

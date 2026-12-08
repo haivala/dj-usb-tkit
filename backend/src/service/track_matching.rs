@@ -31,8 +31,8 @@ pub(crate) fn content_fingerprint_key(
 /// `content_fingerprint_key` of a PDB track row: its recorded size, title and
 /// artist name.
 pub(crate) fn pdb_track_fingerprint(
-    parsed: &crate::pdb_reader::ParsedPdb,
-    track: &crate::pdb_reader::PdbTrackRow,
+    parsed: &crate::pdb::reader::ParsedPdb,
+    track: &crate::pdb::reader::PdbTrackRow,
 ) -> Option<ContentFingerprint> {
     let artist = parsed
         .artists

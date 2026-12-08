@@ -25,7 +25,7 @@ fn main() {
     }
 
     let input = Path::new(&args[1]);
-    let pdb_path = backend::pdb_reader::pdb_file_at(input);
+    let pdb_path = backend::pdb::reader::pdb_file_at(input);
     let bytes = match fs::read(&pdb_path) {
         Ok(v) => v,
         Err(err) => {
@@ -194,5 +194,5 @@ fn table_type_name(raw: u32) -> &'static str {
 }
 
 fn parse_row_count(page: &[u8]) -> Option<usize> {
-    backend::pdb_page::read_slot_counts(page).map(|(slots, _)| slots)
+    backend::pdb::page::read_slot_counts(page).map(|(slots, _)| slots)
 }

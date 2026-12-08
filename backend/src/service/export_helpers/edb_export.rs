@@ -45,7 +45,7 @@ pub struct EdbPlaylistWrite<'a> {
     /// outermost first, as folder rows with id 0 (see
     /// [`upsert_export_playlist_row_placed`]). None: a top-level library
     /// playlist, matched by name in any folder.
-    pub folders: Option<&'a [crate::pdb_reader::PdbPlaylistTreeRow]>,
+    pub folders: Option<&'a [crate::pdb::reader::PdbPlaylistTreeRow]>,
 }
 
 /// A playlist row's place as the repair takes it from the other database:
@@ -53,7 +53,7 @@ pub struct EdbPlaylistWrite<'a> {
 pub struct EdbPlaylistIdentity {
     pub playlist_id: i64,
     pub sequence_no: i64,
-    pub folders: Vec<crate::pdb_reader::PdbPlaylistTreeRow>,
+    pub folders: Vec<crate::pdb::reader::PdbPlaylistTreeRow>,
 }
 
 /// Write every one of `writes` into the eDB inside `tx`: playlist rows,

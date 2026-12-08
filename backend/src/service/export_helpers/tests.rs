@@ -1,5 +1,6 @@
 use super::*;
 use crate::models::RunUsbDiagnosticsRequest;
+use crate::pdb::encoding::PdbTrackRowData;
 use crate::service::usb::staging::UsbWriteSession;
 use crate::service::usb::vendor_compat::USB_ANALYSIS_DIR;
 use crate::service::{BackendService, now};
@@ -2194,7 +2195,7 @@ fn remove_playlist_and_tracks_from_pdb_allows_removing_last_playlist() {
         .join("export.pdb");
     let pdb_size_before = std::fs::metadata(&pdb_path).unwrap().len();
 
-    let parsed_before = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb before remove");
+    let parsed_before = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb before remove");
     let target_playlist_id = parsed_before
         .playlist_tree
         .iter()
@@ -2222,7 +2223,7 @@ fn remove_playlist_and_tracks_from_pdb_allows_removing_last_playlist() {
         "PDB file size must not change on deletion (shape preservation)"
     );
 
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb after remove");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb after remove");
     assert!(
         parsed
             .playlist_tree
@@ -2316,7 +2317,7 @@ fn remove_playlist_cleans_exclusive_tracks_preserves_shared() {
         .join(USB_VENDOR_ROOT_DIR)
         .join(USB_VENDOR_DB_DIR)
         .join("export.pdb");
-    let parsed_before = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb before");
+    let parsed_before = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb before");
     assert_eq!(
         parsed_before.tracks.len(),
         3,
@@ -2352,7 +2353,7 @@ fn remove_playlist_cleans_exclusive_tracks_preserves_shared() {
     );
 
     // Verify PDB state after removal
-    let parsed_after = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb after");
+    let parsed_after = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb after");
 
     // Playlist B should be removed
     assert!(
@@ -2480,7 +2481,7 @@ fn remove_playlist_fully_shared_preserves_all_tracks() {
         "PDB file size must not change on deletion (shape preservation)"
     );
 
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb after");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb after");
     assert_eq!(parsed.tracks.len(), 2, "all tracks should remain");
 }
 
@@ -2520,7 +2521,7 @@ fn remove_playlist_preserves_pdb_page_count_with_many_entries() {
         .join(USB_VENDOR_DB_DIR)
         .join("export.pdb");
     let pdb_size_before = std::fs::metadata(&pdb_path).unwrap().len();
-    let parsed_before = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse before");
+    let parsed_before = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse before");
     assert_eq!(parsed_before.tracks.len(), 20);
 
     let mut warnings = Vec::new();
@@ -2541,7 +2542,7 @@ fn remove_playlist_preserves_pdb_page_count_with_many_entries() {
         pdb_size_before, pdb_size_after
     );
 
-    let parsed_after = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse after");
+    let parsed_after = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse after");
     assert!(
         parsed_after.tracks.is_empty(),
         "all tracks should be removed"
@@ -2561,7 +2562,7 @@ fn remove_playlist_and_tracks_from_pdb_keeps_history_referenced_tracks() {
     let usb_root = dir.path();
     std::fs::create_dir_all(usb_root.join(USB_VENDOR_ROOT_DIR).join(USB_VENDOR_DB_DIR)).unwrap();
 
-    let mut data = crate::pdb_writer::PdbData::empty();
+    let mut data = crate::pdb::writer::PdbData::empty();
     data.tracks.push(PdbTrackRowData {
         composer_id: 0,
         label_id: 0,
@@ -2600,7 +2601,7 @@ fn remove_playlist_and_tracks_from_pdb_keeps_history_referenced_tracks() {
         file_path: "/Contents/Artist/Album/track.mp3".to_string(),
     });
     data.playlist_tree
-        .push(crate::pdb_writer::PdbPlaylistTreeRow {
+        .push(crate::pdb::writer::PdbPlaylistTreeRow {
             id: 100,
             parent_id: 0,
             sort_order: 0,
@@ -2608,17 +2609,17 @@ fn remove_playlist_and_tracks_from_pdb_keeps_history_referenced_tracks() {
             name: "Playlist B".to_string(),
         });
     data.playlist_entries
-        .push(crate::pdb_writer::PdbPlaylistEntryRow {
+        .push(crate::pdb::writer::PdbPlaylistEntryRow {
             entry_index: 1,
             track_id: 1,
             playlist_id: 100,
         });
-    data.history_playlists.push(crate::pdb_writer::PdbDictRow {
+    data.history_playlists.push(crate::pdb::writer::PdbDictRow {
         id: 200,
         name: "HISTORY 001".to_string(),
     });
     data.history_entries
-        .push(crate::pdb_writer::PdbHistoryEntryRow {
+        .push(crate::pdb::writer::PdbHistoryEntryRow {
             track_id: Some(1),
             playlist_id: 200,
             entry_index: 1,
@@ -2629,7 +2630,7 @@ fn remove_playlist_and_tracks_from_pdb_keeps_history_referenced_tracks() {
         .join(USB_VENDOR_ROOT_DIR)
         .join(USB_VENDOR_DB_DIR)
         .join("export.pdb");
-    crate::pdb_writer::write_pdb_to_file(&pdb_path, &data).expect("write pdb");
+    crate::pdb::writer::write_pdb_to_file(&pdb_path, &data).expect("write pdb");
 
     let mut warnings = Vec::new();
     let result = remove_playlist_and_tracks_from_pdb(
@@ -2647,7 +2648,7 @@ fn remove_playlist_and_tracks_from_pdb_keeps_history_referenced_tracks() {
         "history-referenced track must not be treated as exclusive"
     );
 
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse patched pdb");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse patched pdb");
     assert_eq!(
         parsed.tracks.len(),
         1,
@@ -2909,7 +2910,7 @@ fn export_preserves_t17_t18_seed_shape_and_allows_t19_runtime_rows() {
     assert_eq!(&bytes[row0..row0 + 9], &before_bytes[row0..row0 + 9]);
     assert_eq!(
         before_bytes[row0 + 9],
-        crate::pdb_writer::INIT_BACKGROUND_COLOR
+        crate::pdb::writer::INIT_BACKGROUND_COLOR
     );
     assert_eq!(bytes[row0 + 9], 0);
     assert_eq!(
@@ -2927,12 +2928,12 @@ fn export_preserves_t17_t18_seed_shape_and_allows_t19_runtime_rows() {
     assert_eq!(u32le(row1), 0x0020_0280u32);
     assert_eq!(u32le(row1 + 4), 1u32);
     assert_eq!(bytes[row1 + 8], bytes[row0 + 8]);
-    assert_eq!(bytes[row1 + 9], crate::pdb_writer::INIT_BACKGROUND_COLOR);
+    assert_eq!(bytes[row1 + 9], crate::pdb::writer::INIT_BACKGROUND_COLOR);
     assert_eq!(&bytes[row1 + 10..row1 + 40], &bytes[row0 + 10..row0 + 40]);
     // The row players read keeps the init's purple.
     assert_eq!(
-        crate::pdb_writer::t19_background_color(&bytes, ps),
-        Some(crate::pdb_writer::INIT_BACKGROUND_COLOR)
+        crate::pdb::writer::t19_background_color(&bytes, ps),
+        Some(crate::pdb::writer::INIT_BACKGROUND_COLOR)
     );
     let row4 = row0 + 4 * 40;
     assert_eq!(u32le(row4), 0x0080_0280u32);
@@ -2969,7 +2970,7 @@ fn topology_guard_tolerates_pure_tail_append_on_unwritten_table() {
     // row to t11's chain the same way any table's tail grows, without
     // this codebase ever having a t11 row encoder of its own.
     let mut after = before.clone();
-    crate::pdb_writer::append_rows_to_chain_in_place(&mut after, 11, &[vec![0u8; 16]], 4096)
+    crate::pdb::writer::append_rows_to_chain_in_place(&mut after, 11, &[vec![0u8; 16]], 4096)
         .expect("simulated hardware append to t11");
 
     assert!(
@@ -2998,11 +2999,11 @@ fn topology_guard_rejects_relocated_page_on_unwritten_table() {
     // last_page is unreachable by walking next-pointers from first, so
     // this is not a real tail append and must be rejected.
     let mut after = before.clone();
-    crate::pdb_writer::append_rows_to_chain_in_place(&mut after, 11, &[vec![0u8; 16]], 4096)
+    crate::pdb::writer::append_rows_to_chain_in_place(&mut after, 11, &[vec![0u8; 16]], 4096)
         .expect("simulated hardware append to t11");
     let (ec, first, _last) = table_ptr_fields(&after, 11).expect("t11 pointer present");
     let bogus_last = (after.len() / 4096) as u32 - 1;
-    crate::utils::set_table_ptr_fields(&mut after, 11, ec, first, bogus_last);
+    crate::pdb::file::set_table_ptr_fields(&mut after, 11, ec, first, bogus_last);
 
     let err = validate_topology_locked_export_bytes(&before, &after)
         .expect_err("an unreachable last_page must be rejected as a non-append change");
@@ -3098,7 +3099,7 @@ fn rewrite_pdb_playlist_rebuilds_resolvable_dictionary_rows_on_initialized_usb()
     };
 
     write_pdb(usb_root, &playlist, &manifest, true, None, None).expect("initial append");
-    let parsed_before = crate::pdb_reader::parse_pdb(
+    let parsed_before = crate::pdb::reader::parse_pdb(
         &usb_root
             .join(USB_VENDOR_ROOT_DIR)
             .join(USB_VENDOR_DB_DIR)
@@ -3126,7 +3127,7 @@ fn rewrite_pdb_playlist_rebuilds_resolvable_dictionary_rows_on_initialized_usb()
         .join(USB_VENDOR_ROOT_DIR)
         .join(USB_VENDOR_DB_DIR)
         .join("export.pdb");
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse rewritten pdb");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse rewritten pdb");
 
     let playlist_row = parsed
         .playlist_tree
@@ -3229,7 +3230,7 @@ fn write_pdb_fresh_backfills_dictionary_ids_from_edb_when_manifest_is_thin() {
         .join(USB_VENDOR_ROOT_DIR)
         .join(USB_VENDOR_DB_DIR)
         .join("export.pdb");
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse rewritten pdb");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse rewritten pdb");
     let track = parsed
         .tracks
         .iter()
@@ -3312,7 +3313,7 @@ fn write_pdb_updates_alias_matched_track_to_manifest_filename_exactly() {
     write_pdb(usb_root, &playlist, &manifest, true, None, None)
         .expect("rewrite pdb with corrected manifest path");
 
-    let parsed = crate::pdb_reader::parse_pdb(
+    let parsed = crate::pdb::reader::parse_pdb(
         &usb_root
             .join(USB_VENDOR_ROOT_DIR)
             .join(USB_VENDOR_DB_DIR)
@@ -3345,7 +3346,7 @@ fn write_pdb_updates_alias_matched_track_to_manifest_filename_exactly() {
     // encoded string length changes), forcing the additive writer to
     // relocate the row and tombstone the old slot. That vacated slot
     // must not be left holding a duplicate of the relocated row's id —
-    // see `mark_row_slot_inactive` in pdb_writer.
+    // see `mark_row_slot_inactive` in pdb::writer.
     let tombstoned = crate::service::repair::detect_pdb_tombstoned_playlist_tree_ids(
         &crate::service::repair::read_pdb_file(
             &usb_root
@@ -3409,7 +3410,7 @@ fn write_pdb_reuses_existing_row_when_a_different_manifest_track_id_targets_the_
         .join(USB_VENDOR_ROOT_DIR)
         .join(USB_VENDOR_DB_DIR)
         .join("export.pdb");
-    let first_parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse first pdb");
+    let first_parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse first pdb");
     assert_eq!(first_parsed.tracks.len(), 1);
     let original_pdb_id = first_parsed.tracks[0].id;
 
@@ -3428,7 +3429,7 @@ fn write_pdb_reuses_existing_row_when_a_different_manifest_track_id_targets_the_
     write_pdb(usb_root, &playlist, &manifest, true, None, None)
         .expect("rewrite pdb for fingerprint-matched track b");
 
-    let second_parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse second pdb");
+    let second_parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse second pdb");
     assert_eq!(
         second_parsed.tracks.len(),
         1,
@@ -3484,7 +3485,7 @@ fn write_pdb_writes_rating_and_colour_and_keeps_them_when_the_library_has_none()
         }
     };
     let rating_colour = || {
-        let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb");
+        let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb");
         assert_eq!(parsed.tracks.len(), 1);
         (parsed.tracks[0].rating, parsed.tracks[0].color_id)
     };
@@ -4321,7 +4322,7 @@ fn rewrite_pdb_playlist_keeps_f_sharp_and_f_minor_as_distinct_keys() {
         .join(USB_VENDOR_ROOT_DIR)
         .join(USB_VENDOR_DB_DIR)
         .join("export.pdb");
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse rewritten pdb");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse rewritten pdb");
 
     let sharp = parsed
         .tracks
@@ -4535,7 +4536,7 @@ fn write_pdb_refreshes_file_size_sample_rate_bitrate_on_reexport_of_existing_tra
         .join(USB_VENDOR_ROOT_DIR)
         .join(USB_VENDOR_DB_DIR)
         .join("export.pdb");
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse pdb");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse pdb");
     assert_eq!(
         parsed.tracks.len(),
         1,
@@ -4559,9 +4560,9 @@ fn pdb_writer_keeps_dictionary_rows_that_differ_only_in_case() {
         .join(USB_VENDOR_ROOT_DIR)
         .join(USB_VENDOR_DB_DIR)
         .join("export.pdb");
-    let mut data = crate::pdb_writer::PdbData::empty();
+    let mut data = crate::pdb::writer::PdbData::empty();
     for (id, name) in [(1, "spirit"), (2, "Spirit"), (3, "SPIRIT")] {
-        data.artists.push(crate::pdb_writer::PdbArtistRow {
+        data.artists.push(crate::pdb::writer::PdbArtistRow {
             id,
             name: name.into(),
         });
@@ -4571,7 +4572,7 @@ fn pdb_writer_keeps_dictionary_rows_that_differ_only_in_case() {
         (2, "Drum & Bass"),
         (3, "Drum and Bass!"),
     ] {
-        data.genres.push(crate::pdb_writer::PdbDictRow {
+        data.genres.push(crate::pdb::writer::PdbDictRow {
             id,
             name: name.into(),
         });
@@ -4613,18 +4614,18 @@ fn pdb_writer_keeps_dictionary_rows_that_differ_only_in_case() {
         color_id: None,
         rating: None,
     });
-    data.colors = crate::pdb_writer::standard_colors();
-    data.columns_raw_rows = crate::pdb_writer::standard_columns_raw();
+    data.colors = crate::pdb::writer::standard_colors();
+    data.columns_raw_rows = crate::pdb::writer::standard_columns_raw();
     fs::write(
         &pdb_path,
-        crate::pdb_writer::write_pdb(&data).expect("write seed"),
+        crate::pdb::writer::write_pdb(&data).expect("write seed"),
     )
     .expect("store seed");
-    let rows_before = crate::pdb_reader::parse_pdb_track_debug_rows(&pdb_path).expect("rows");
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse seed");
+    let rows_before = crate::pdb::reader::parse_pdb_track_debug_rows(&pdb_path).expect("rows");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse seed");
     assert_eq!(
         Some(parsed.tracks[0].header_flags.to_string()).as_ref(),
-        rows_before[0].fixed_fields.get("header_flags_u32"),
+        rows_before[0].fixed_fields.get("header_flags"),
         "the parse keeps the row's header flags the build writes back"
     );
 
@@ -4670,7 +4671,7 @@ fn pdb_writer_keeps_dictionary_rows_that_differ_only_in_case() {
         );
         let scratch = dir.path().join("built.pdb");
         fs::write(&scratch, &build.bytes).expect("store build");
-        let rows = crate::pdb_reader::parse_pdb_track_debug_rows(&scratch).expect("rows");
+        let rows = crate::pdb::reader::parse_pdb_track_debug_rows(&scratch).expect("rows");
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0].raw_hex, rows_before[0].raw_hex,
@@ -5017,7 +5018,7 @@ fn edb_and_pdb_receive_identical_analysis_path_from_manifest() {
 
 #[test]
 fn genre_and_label_tables_preserved_through_export_roundtrip() {
-    use crate::pdb_writer::{
+    use crate::pdb::writer::{
         PdbData, PdbDictRow, standard_colors, standard_columns_raw, write_pdb_to_file,
     };
     use tempfile::tempdir;
@@ -5175,7 +5176,7 @@ fn genre_and_label_tables_preserved_through_export_roundtrip() {
     super::write_pdb(usb_root, &playlist, &manifest, true, None, None).unwrap();
 
     // Parse result and verify genres/labels survived
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_dir.join("export.pdb")).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_dir.join("export.pdb")).unwrap();
     assert_eq!(parsed.genres.len(), 2, "genres should survive export");
     assert!(
         parsed.genres.values().any(|v| v == "Electronic"),
@@ -5225,7 +5226,7 @@ fn export_writes_edb_property_into_t19() {
     let row0 = 40 * 4096 + 40;
     assert_eq!(&bytes[row0 + 12..row0 + 23], b"\x172026-10-22");
     let row1 = row0 + 40;
-    assert_eq!(bytes[row1 + 9], crate::pdb_writer::INIT_BACKGROUND_COLOR);
+    assert_eq!(bytes[row1 + 9], crate::pdb::writer::INIT_BACKGROUND_COLOR);
     assert_eq!(&bytes[row1 + 12..row1 + 23], b"\x172026-10-22");
     assert_eq!(&bytes[row1 + 30..row1 + 41], b"\x17Test Stick");
 }

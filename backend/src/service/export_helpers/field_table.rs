@@ -7,8 +7,10 @@
 //! it is mapped or listed as not synced, and a test fails on any eDB
 //! template `content` column in neither list below.
 
-use super::{ExportManifestTrack, PdbTrackRowData, load_table_columns, table_exists};
+use super::{ExportManifestTrack, load_table_columns, table_exists};
+
 use crate::error::BackendResult;
+use crate::pdb::encoding::PdbTrackRowData;
 use std::collections::{HashMap, HashSet};
 
 /// eDB `content` columns the writers sync from the manifest.
@@ -389,8 +391,8 @@ fn known(v: Option<i64>) -> Option<i64> {
 /// missing on one side counts: the strict parity repair fills it.
 pub(crate) fn note_field_differences(
     edb: &EdbContentFields,
-    pdb: &crate::pdb_reader::PdbTrackRow,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    pdb: &crate::pdb::reader::PdbTrackRow,
+    parsed: &crate::pdb::reader::ParsedPdb,
 ) -> Vec<&'static str> {
     fn name(map: &HashMap<u32, String>, id: u32) -> Option<&str> {
         present(
@@ -493,10 +495,10 @@ mod tests {
 
     #[test]
     fn notes_skip_differences_the_writers_cannot_resolve() {
-        let mut parsed = crate::pdb_reader::ParsedPdb::default();
+        let mut parsed = crate::pdb::reader::ParsedPdb::default();
         parsed.genres.insert(61, "drum & Bass".to_string());
         parsed.artists.insert(7, "PHOTEK-ISH".to_string());
-        let pdb = crate::pdb_reader::PdbTrackRow {
+        let pdb = crate::pdb::reader::PdbTrackRow {
             genre_id: 61,
             composer_id: 7,
             date_added: Some("1970-01-01".to_string()),
@@ -516,7 +518,7 @@ mod tests {
             vec!["genre", "dateAdded"]
         );
         // rekordbox's own row: dateCreated in slot 10, dateAdded in slot 15.
-        let rekordbox_row = crate::pdb_reader::PdbTrackRow {
+        let rekordbox_row = crate::pdb::reader::PdbTrackRow {
             date_added: Some("2020-09-01".to_string()),
             analyze_date: Some("2020-09-18".to_string()),
             ..pdb.clone()

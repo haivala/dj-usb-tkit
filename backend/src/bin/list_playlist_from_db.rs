@@ -3,7 +3,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 use backend::commands::BackendCommands;
-use backend::pdb_reader::parse_pdb;
+use backend::pdb::reader::parse_pdb;
 
 fn usage() -> ! {
     eprintln!(
@@ -144,7 +144,7 @@ fn list_edb_playlists(input: &Path) {
 }
 
 fn list_pdb_playlists(input: &Path) {
-    let pdb_path = backend::pdb_reader::pdb_file_at(input);
+    let pdb_path = backend::pdb::reader::pdb_file_at(input);
     if !pdb_path.is_file() {
         fail(format!("PDB not found: {}", pdb_path.display()));
     }

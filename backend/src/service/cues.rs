@@ -38,7 +38,7 @@ use crate::models::{
     SaveUsbTrackAnalysisEditsData, SaveUsbTrackAnalysisEditsRequest, TrackCue, TrackCueInput,
     TrackDetail, UsbTrackAnalysisDetail,
 };
-use crate::pdb_reader::pdb_page_size;
+use crate::pdb::file::pdb_page_size;
 use crate::service::anlz_read::{pwv5_from_ext_bytes, read_pwv5_from_anlz};
 use crate::service::usb::root::{
     resolve_usb_root, resolve_usb_side_path, resolve_usb_side_path_text,
@@ -290,9 +290,9 @@ fn local_track_id_by_usb_fingerprint(
 
 /// The PDB track row at a USB media path (exact, else ignoring ASCII case).
 pub(super) fn pdb_track_by_media_path<'a>(
-    parsed: &'a crate::pdb_reader::ParsedPdb,
+    parsed: &'a crate::pdb::reader::ParsedPdb,
     media_path: &str,
-) -> BackendResult<&'a crate::pdb_reader::PdbTrackRow> {
+) -> BackendResult<&'a crate::pdb::reader::PdbTrackRow> {
     let media_path = media_path.trim();
     parsed
         .tracks
@@ -324,14 +324,14 @@ pub(super) fn track_not_in_usb_database(media_path: &str) -> BackendError {
 /// caller can block before touching the device.
 pub(crate) fn build_pdb_tracks_patch(
     mut bytes: Vec<u8>,
-    parsed: &crate::pdb_reader::ParsedPdb,
-    rows: &[(&crate::pdb_reader::PdbTrackRow, Option<f64>, Option<&str>)],
+    parsed: &crate::pdb::reader::ParsedPdb,
+    rows: &[(&crate::pdb::reader::PdbTrackRow, Option<f64>, Option<&str>)],
 ) -> BackendResult<Option<Vec<u8>>> {
     let page_size = pdb_page_size(&bytes)?;
     // Keys this patch adds, so a second row with one reuses its new row.
     let mut new_keys = Vec::<(u32, String)>::new();
     let mut next_key_id = parsed.keys.keys().copied().max().unwrap_or(0) + 1;
-    let mut mutations = Vec::<crate::pdb_writer::PdbTrackRowMutation>::new();
+    let mut mutations = Vec::<crate::pdb::writer::PdbTrackRowMutation>::new();
     for (row, bpm, key) in rows {
         let mut data = super::repair::track_row_data_from_reader_row(row);
         let mut changed_fields = Vec::<&'static str>::new();
@@ -369,7 +369,7 @@ pub(crate) fn build_pdb_tracks_patch(
             }
         }
         if !changed_fields.is_empty() {
-            mutations.push(crate::pdb_writer::PdbTrackRowMutation {
+            mutations.push(crate::pdb::writer::PdbTrackRowMutation {
                 row: data,
                 changed_fields,
             });
@@ -384,21 +384,21 @@ pub(crate) fn build_pdb_tracks_patch(
             .iter()
             .map(|(id, name)| (*id, name.as_str()))
             .collect::<Vec<_>>();
-        crate::pdb_writer::append_keys_in_place(&mut bytes, &keys, page_size)?;
+        crate::pdb::writer::append_keys_in_place(&mut bytes, &keys, page_size)?;
     }
-    crate::pdb_writer::mutate_tracks_in_place(&mut bytes, &mutations, page_size)?;
+    crate::pdb::writer::mutate_tracks_in_place(&mut bytes, &mutations, page_size)?;
     Ok(Some(bytes))
 }
 
 /// The stick's PDB, read and parsed, when it has one.
 pub(super) fn read_usb_pdb(
     databases: &UsbDatabases,
-) -> BackendResult<Option<(Vec<u8>, crate::pdb_reader::ParsedPdb)>> {
+) -> BackendResult<Option<(Vec<u8>, crate::pdb::reader::ParsedPdb)>> {
     let Some(path) = databases.pdb() else {
         return Ok(None);
     };
     let bytes = std::fs::read(path)?;
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes)?;
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes)?;
     Ok(Some((bytes, parsed)))
 }
 

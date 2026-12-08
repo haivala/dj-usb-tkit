@@ -35,7 +35,7 @@ pub fn pdb_shape_problems(bytes: &[u8]) -> Vec<String> {
     }
     let mut problems = Vec::new();
     let found = |kind: &str, finding: &dyn std::fmt::Debug| format!("{kind}: {finding:?}");
-    for page in crate::pdb_reader::validate_pdb_page_conventions(bytes) {
+    for page in crate::pdb::reader::validate_pdb_page_conventions(bytes) {
         problems.push(found("page footer breaks the transaction rule", &page));
     }
     for page in detect_pdb_damaged_page_headers(bytes) {
@@ -64,8 +64,8 @@ pub fn pdb_shape_problems(bytes: &[u8]) -> Vec<String> {
         problems.push(found("half-written growth pages", &torn));
     }
     problems.extend(broken_table_pointers(bytes, page_size));
-    let max_seq = crate::pdb_writer::max_seqpage_in_file(bytes, page_size);
-    let seqdb = crate::utils::read_u32_le_at(bytes, 0x14).unwrap_or(0);
+    let max_seq = crate::pdb::writer::max_seqpage_in_file(bytes, page_size);
+    let seqdb = crate::pdb::file::seqdb(bytes).unwrap_or(0);
     if seqdb <= max_seq {
         problems.push(format!(
             "header seq {seqdb} isn't above the highest page seq {max_seq}"
@@ -77,7 +77,7 @@ pub fn pdb_shape_problems(bytes: &[u8]) -> Vec<String> {
             &sentinel,
         ));
     }
-    match crate::pdb_reader::parse_pdb_bytes(bytes) {
+    match crate::pdb::reader::parse_pdb_bytes(bytes) {
         Ok(parsed) => problems.extend(unresolved_rows(&parsed)),
         Err(err) => problems.push(format!("the PDB can't be read: {}", err.english())),
     }
@@ -88,27 +88,31 @@ pub fn pdb_shape_problems(bytes: &[u8]) -> Vec<String> {
 /// next free page isn't the one the last page points at. Every PDB
 /// rekordbox writes has both.
 fn broken_table_pointers(bytes: &[u8], page_size: usize) -> Vec<String> {
+    use crate::pdb::file::{table_count, table_pointer};
     use crate::utils::read_u32_le_at;
-    let tables = read_u32_le_at(bytes, 8).unwrap_or(0) as usize;
     let mut problems = Vec::new();
-    for i in 0..tables {
-        let at = 0x1c + i * 16;
-        let (Some(table), Some(free), Some(first), Some(last)) = (
-            read_u32_le_at(bytes, at),
-            read_u32_le_at(bytes, at + 4),
-            read_u32_le_at(bytes, at + 8),
-            read_u32_le_at(bytes, at + 12),
-        ) else {
+    for i in 0..table_count(bytes) {
+        let Some(pointer) = table_pointer(bytes, i) else {
             problems.push(format!("table pointer {i} is past the header"));
             continue;
         };
-        if crate::utils::collect_chain(bytes, page_size, first, last).is_none() {
+        let (table, free, first, last) = (
+            pointer.table_type,
+            pointer.empty_candidate,
+            pointer.first_page,
+            pointer.last_page,
+        );
+        if crate::pdb::file::collect_chain(bytes, page_size, first, last).is_none() {
             problems.push(format!(
                 "table {table}: its pages don't link from page {first} to page {last}"
             ));
             continue;
         }
-        let next = read_u32_le_at(bytes, last as usize * page_size + 0x0c).unwrap_or(0);
+        let next = read_u32_le_at(
+            bytes,
+            last as usize * page_size + crate::pdb::page::NEXT_PAGE_AT,
+        )
+        .unwrap_or(0);
         if free != next {
             problems.push(format!(
                 "table {table}: next free page {free}, but its last page {last} points at {next}"
@@ -121,10 +125,10 @@ fn broken_table_pointers(bytes: &[u8], page_size: usize) -> Vec<String> {
 /// Data pages whose footer, for the slot count in their header, overlaps
 /// the row heap: the footer and the rows overwrite each other.
 fn footers_into_rows(bytes: &[u8]) -> Vec<u32> {
-    pdb_page::data_pages(bytes)
+    pdb::page::data_pages(bytes)
         .filter(|(_, page)| {
-            pdb_page::read_slot_counts(page)
-                .is_some_and(|(slots, _)| !pdb_page::footer_clear_of_heap(page, slots))
+            pdb::page::read_slot_counts(page)
+                .is_some_and(|(slots, _)| !pdb::page::footer_clear_of_heap(page, slots))
         })
         .map(|(index, _)| index)
         .collect()

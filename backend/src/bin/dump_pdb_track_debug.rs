@@ -2,7 +2,7 @@ use backend::cli_support::fail;
 use std::env;
 use std::path::PathBuf;
 
-use backend::pdb_reader::{parse_pdb, parse_pdb_track_debug_rows};
+use backend::pdb::reader::{parse_pdb, parse_pdb_track_debug_rows};
 
 fn main() {
     let args = env::args().collect::<Vec<_>>();

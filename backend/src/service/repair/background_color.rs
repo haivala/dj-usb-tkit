@@ -3,7 +3,7 @@
 //! as the CDJ-2000NXS2 show) and the eDB's `property.backGroundColorType`
 //! (rekordbox, eDB-reading players). rekordbox lets the two differ; the app
 //! only ever sets them together, and export and repair leave both alone
-//! (see `crate::pdb_writer::t19_sync_target`).
+//! (see `crate::pdb::writer::t19_sync_target`).
 
 use super::run::StagedPdb;
 use super::*;
@@ -101,7 +101,7 @@ fn background_color_refusal(has_a_place: bool, writable: bool) -> Option<Text> {
 /// whichever have one.
 fn read_background_colors(usb_root: &Path, pdb: &[u8]) -> UsbBackgroundColorData {
     let pdb_color = (!pdb.is_empty())
-        .then(|| crate::pdb_writer::t19_background_color(pdb, page_size_of(pdb)))
+        .then(|| crate::pdb::writer::t19_background_color(pdb, page_size_of(pdb)))
         .flatten();
     let edb_color = staging::UsbDatabases::present(usb_root)
         .ok()
@@ -196,7 +196,7 @@ impl BackendService {
             session.will_write(staging::DbKind::Pdb)?;
             let page_size = page_size_of(&pdb.bytes);
             pdb.patch(|bytes| {
-                crate::pdb_writer::set_t19_background_color(bytes, page_size, req.color)
+                crate::pdb::writer::set_t19_background_color(bytes, page_size, req.color)
             })?;
         }
         if before.edb_color.is_some() {

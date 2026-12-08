@@ -104,12 +104,12 @@ pub(crate) fn playlist_requires_strict_upgrade(detail: &UsbParityPlaylistDetail)
 /// ([`PlaylistPath::key`]): the PDB's playlists by sort order, then those
 /// only the eDB has, by the eDB's.
 ///
-/// [`PlaylistPath::key`]: crate::pdb_reader::PlaylistPath::key
+/// [`PlaylistPath::key`]: crate::pdb::reader::PlaylistPath::key
 pub(super) fn strict_repair_ordered_playlist_keys(
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     edb_playlists: Option<&HashMap<String, ExportDbPlaylist>>,
 ) -> Vec<String> {
-    let tree = crate::pdb_reader::PlaylistTree::new(&parsed.playlist_tree);
+    let tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
     let mut pdb_leaves = parsed
         .playlist_tree
         .iter()
@@ -142,7 +142,7 @@ pub(super) fn strict_repair_ordered_playlist_keys(
 /// The eDB's playlists (not folders): `(playlist_id, path key)`.
 fn edb_playlist_keys(tx: &rusqlite::Transaction<'_>) -> BackendResult<Vec<(i64, String)>> {
     let rows = crate::edb::read_edb_playlist_tree(tx)?;
-    let tree = crate::pdb_reader::PlaylistTree::new(&rows);
+    let tree = crate::pdb::reader::PlaylistTree::new(&rows);
     Ok(rows
         .iter()
         .filter(|row| !row.is_folder)
@@ -254,7 +254,7 @@ pub(super) fn strict_parity_summary(result: &StrictParityUpgradeApplyResult) -> 
 // TODO(1.0.0): only earlier app versions wrote these; remove with the other
 // old-writer repairs.
 pub(super) fn flattened_edb_copies(
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     edb_playlists: Option<&HashMap<String, ExportDbPlaylist>>,
 ) -> HashMap<String, String> {
     let Some(edb_playlists) = edb_playlists else {
@@ -264,7 +264,7 @@ pub(super) fn flattened_edb_copies(
         .values()
         .map(|playlist| playlist.path.key())
         .collect();
-    let tree = crate::pdb_reader::PlaylistTree::new(&parsed.playlist_tree);
+    let tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
     let mut pdb_keys = HashSet::<String>::new();
     let mut names_only_in_pdb_folders = HashSet::<String>::new();
     for leaf in parsed.playlist_tree.iter().filter(|row| !row.is_folder) {
@@ -355,7 +355,7 @@ fn title_from_path(path: &str) -> String {
 #[derive(Default)]
 pub(super) struct FileRows<'a> {
     edb: Vec<&'a EdbContentFields>,
-    pdb: Vec<&'a crate::pdb_reader::PdbTrackRow>,
+    pdb: Vec<&'a crate::pdb::reader::PdbTrackRow>,
 }
 
 /// [`FileRows`] of every audio file, by its exact path
@@ -369,7 +369,7 @@ struct FilesByPath<'a> {
 
 impl<'a> FilesByPath<'a> {
     fn new(
-        parsed: &'a crate::pdb_reader::ParsedPdb,
+        parsed: &'a crate::pdb::reader::ParsedPdb,
         edb_rows: &'a HashMap<i64, EdbContentFields>,
     ) -> Self {
         let mut exact = HashMap::<String, FileRows<'a>>::new();
@@ -433,9 +433,9 @@ impl<'a> FilesByPath<'a> {
 pub(super) fn merged_manifest_track(
     usb_root: &std::path::Path,
     edb: Option<&EdbContentFields>,
-    pdb: Option<&crate::pdb_reader::PdbTrackRow>,
+    pdb: Option<&crate::pdb::reader::PdbTrackRow>,
     file: Option<&FileRows<'_>>,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     position: usize,
 ) -> ExportManifestTrack {
     fn pdb_name(map: &HashMap<u32, String>, id: Option<u32>) -> Option<&str> {
@@ -445,8 +445,8 @@ pub(super) fn merged_manifest_track(
     }
     let e = |f: fn(&EdbContentFields) -> Option<&str>| edb.and_then(f);
     let en = |f: fn(&EdbContentFields) -> Option<i64>| edb.and_then(f);
-    let p_text = |f: fn(&crate::pdb_reader::PdbTrackRow) -> Option<&str>| pdb.and_then(f);
-    let p_num = |f: fn(&crate::pdb_reader::PdbTrackRow) -> Option<i64>| pdb.and_then(f);
+    let p_text = |f: fn(&crate::pdb::reader::PdbTrackRow) -> Option<&str>| pdb.and_then(f);
+    let p_num = |f: fn(&crate::pdb::reader::PdbTrackRow) -> Option<i64>| pdb.and_then(f);
 
     let exported_path = merged_text(
         e(|r| r.path.as_deref()),
@@ -661,7 +661,7 @@ pub(super) struct MergedPlaylist {
     sort_order: u32,
     /// The folders it sits in, outermost first: the PDB's, or the eDB's
     /// for a playlist only the eDB has.
-    folders: Vec<crate::pdb_reader::PdbPlaylistTreeRow>,
+    folders: Vec<crate::pdb::reader::PdbPlaylistTreeRow>,
     tracks: Vec<ExportManifestTrack>,
     /// Playlists of the same folder and name (ignoring case and
     /// punctuation) merged into this one, removed after the write: PDB
@@ -677,24 +677,24 @@ pub(super) struct MergedPlaylist {
 /// are preserved. `edb_tree` is the eDB's playlist tree, for the folders of
 /// a playlist only the eDB has.
 ///
-/// [`PlaylistPath::key`]: crate::pdb_reader::PlaylistPath::key
+/// [`PlaylistPath::key`]: crate::pdb::reader::PlaylistPath::key
 pub(super) fn merge_strict_parity_playlists(
     usb_root: &std::path::Path,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     edb_playlists: Option<&HashMap<String, ExportDbPlaylist>>,
-    edb_tree: &[crate::pdb_reader::PdbPlaylistTreeRow],
+    edb_tree: &[crate::pdb::reader::PdbPlaylistTreeRow],
     edb_rows: &HashMap<i64, EdbContentFields>,
     target_keys: Option<&HashSet<String>>,
     flattened: &HashMap<String, String>,
 ) -> Vec<MergedPlaylist> {
-    let artist_name = |t: &crate::pdb_reader::PdbTrackRow| {
+    let artist_name = |t: &crate::pdb::reader::PdbTrackRow| {
         parsed
             .artists
             .get(&t.artist_id)
             .map(String::as_str)
             .unwrap_or("")
     };
-    let pdb_identity = |t: &crate::pdb_reader::PdbTrackRow| {
+    let pdb_identity = |t: &crate::pdb::reader::PdbTrackRow| {
         track_identity_key(
             &t.track_file_path,
             &t.title,
@@ -702,9 +702,9 @@ pub(super) fn merge_strict_parity_playlists(
             Some(&t.id.to_string()),
         )
     };
-    let pdb_track_by_key: HashMap<String, &crate::pdb_reader::PdbTrackRow> =
+    let pdb_track_by_key: HashMap<String, &crate::pdb::reader::PdbTrackRow> =
         parsed.tracks.iter().map(|t| (pdb_identity(t), t)).collect();
-    let pdb_track_by_analysis: HashMap<String, &crate::pdb_reader::PdbTrackRow> = parsed
+    let pdb_track_by_analysis: HashMap<String, &crate::pdb::reader::PdbTrackRow> = parsed
         .tracks
         .iter()
         .filter_map(|t| {
@@ -714,13 +714,13 @@ pub(super) fn merge_strict_parity_playlists(
         .collect();
     // Tracks with an empty path, by title and artist, for an eDB track
     // whose path key finds nothing.
-    let pdb_track_by_meta: HashMap<String, &crate::pdb_reader::PdbTrackRow> = parsed
+    let pdb_track_by_meta: HashMap<String, &crate::pdb::reader::PdbTrackRow> = parsed
         .tracks
         .iter()
         .filter(|t| t.track_file_path.trim().is_empty())
         .map(|t| (build_meta_key(&t.title, artist_name(t)), t))
         .collect();
-    let pdb_track_by_id: HashMap<u32, &crate::pdb_reader::PdbTrackRow> =
+    let pdb_track_by_id: HashMap<u32, &crate::pdb::reader::PdbTrackRow> =
         parsed.tracks.iter().map(|t| (t.id, t)).collect();
     let file_rows = FilesByPath::new(parsed, edb_rows);
 
@@ -728,10 +728,10 @@ pub(super) fn merge_strict_parity_playlists(
         playlist_id: u32,
         sort_order: u32,
         name: String,
-        folders: Vec<crate::pdb_reader::PdbPlaylistTreeRow>,
-        entries: Vec<crate::pdb_reader::PdbPlaylistEntryRow>,
+        folders: Vec<crate::pdb::reader::PdbPlaylistTreeRow>,
+        entries: Vec<crate::pdb::reader::PdbPlaylistEntryRow>,
     }
-    let pdb_tree = crate::pdb_reader::PlaylistTree::new(&parsed.playlist_tree);
+    let pdb_tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
     // Several playlists of one name in one folder: the first in the folder's
     // order is kept, and the others are merged into it.
     let mut pdb_playlists_by_key: HashMap<String, Vec<PdbPlaylistInfo>> = HashMap::new();
@@ -772,7 +772,7 @@ pub(super) fn merge_strict_parity_playlists(
     for same in edb_by_key.values_mut() {
         same.sort_by_key(|p| (p.sort_order, p.playlist_id));
     }
-    let edb_tree_index = crate::pdb_reader::PlaylistTree::new(edb_tree);
+    let edb_tree_index = crate::pdb::reader::PlaylistTree::new(edb_tree);
     let edb_folders_of = |playlist: &ExportDbPlaylist| {
         edb_tree
             .iter()
@@ -1025,9 +1025,9 @@ pub(super) fn run_strict_parity_upgrade(
 /// those into the PDB with the same one.
 fn align_edb_order_to_pdb(
     tx: &rusqlite::Transaction<'_>,
-    pdb_tree_rows: &[crate::pdb_reader::PdbPlaylistTreeRow],
+    pdb_tree_rows: &[crate::pdb::reader::PdbPlaylistTreeRow],
 ) -> BackendResult<()> {
-    let pdb_tree = crate::pdb_reader::PlaylistTree::new(pdb_tree_rows);
+    let pdb_tree = crate::pdb::reader::PlaylistTree::new(pdb_tree_rows);
     let mut pdb_sort = HashMap::<(bool, String), u32>::new();
     for row in pdb_tree_rows {
         // Same path twice: the lower sort order, as the merge picks it.
@@ -1037,7 +1037,7 @@ fn align_edb_order_to_pdb(
             .or_insert(row.sort_order);
     }
     let edb_rows = crate::edb::read_edb_playlist_tree(tx)?;
-    let edb_tree = crate::pdb_reader::PlaylistTree::new(&edb_rows);
+    let edb_tree = crate::pdb::reader::PlaylistTree::new(&edb_rows);
     for row in &edb_rows {
         let Some(&sort) = pdb_sort.get(&(row.is_folder, edb_tree.path(row).key())) else {
             continue;
@@ -1060,7 +1060,7 @@ fn align_edb_order_to_pdb(
 /// [`unshared_played_tracks`]: crate::service::usb::history::unshared_played_tracks
 pub(super) fn played_tracks_to_copy(
     usb_root: &std::path::Path,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     edb_rows: &HashMap<i64, EdbContentFields>,
     played: &crate::service::usb::history::UnsharedPlayedTracks,
 ) -> (Vec<ExportManifestTrack>, Vec<ExportManifestTrack>) {
@@ -1232,7 +1232,7 @@ fn collect_merge_write(
         )?;
     }
     // Every PDB folder in the eDB, empty ones too.
-    let pdb_tree = crate::pdb_reader::PlaylistTree::new(&parsed.playlist_tree);
+    let pdb_tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
     for folder in parsed.playlist_tree.iter().filter(|row| row.is_folder) {
         let mut path = pdb_tree
             .folders(folder.parent_id)
@@ -1260,7 +1260,7 @@ fn collect_merge_write(
     crate::edb::renumber_edb_playlist_siblings(&tx)?;
     let t19_property = t19_property_from_conn(&tx);
     // Every eDB folder in the PDB, empty ones too.
-    let edb_tree_index = crate::pdb_reader::PlaylistTree::new(&edb_tree);
+    let edb_tree_index = crate::pdb::reader::PlaylistTree::new(&edb_tree);
     let edb_folder_paths = edb_tree
         .iter()
         .filter(|row| row.is_folder)
@@ -1281,19 +1281,19 @@ fn collect_merge_write(
         .flat_map(|m| m.absorbed_pdb.iter().copied())
         .collect::<HashSet<_>>();
     if !absorbed_pdb.is_empty() {
-        crate::pdb_writer::remove_rows_inplace(
+        crate::pdb::writer::remove_rows_inplace(
             &mut build.bytes,
-            8,
+            pdb::table::PLAYLIST_ENTRIES,
             &absorbed_pdb,
-            crate::pdb_row::playlist_entry_playlist_id,
+            crate::pdb::row::playlist_entry_playlist_id,
         );
-        result.same_name_playlists_merged += crate::pdb_writer::remove_rows_inplace(
+        result.same_name_playlists_merged += crate::pdb::writer::remove_rows_inplace(
             &mut build.bytes,
-            7,
+            pdb::table::PLAYLIST_TREE,
             &absorbed_pdb,
-            crate::pdb_row::playlist_tree_id,
+            crate::pdb::row::playlist_tree_id,
         );
-        crate::pdb_writer::rebuild_sentinel_btrees_inplace(&mut build.bytes);
+        crate::pdb::writer::rebuild_sentinel_btrees_inplace(&mut build.bytes);
     }
 
     result.edb_playlists_written = edb_results.len();

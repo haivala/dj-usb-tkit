@@ -31,7 +31,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use crate::pdb_writer::PlaylistTreeSlot;
+use crate::pdb::writer::PlaylistTreeSlot;
 
 use super::*;
 
@@ -114,7 +114,7 @@ impl PlaylistNameSources {
             .iter()
             .filter_map(|path| std::fs::read(path).ok())
             .map(|bytes| {
-                crate::pdb_writer::playlist_tree_slots(&bytes)
+                crate::pdb::writer::playlist_tree_slots(&bytes)
                     .into_iter()
                     .filter(|s| s.live && !s.name.contains('\0'))
                     .map(|s| s.name)
@@ -145,7 +145,7 @@ pub(super) fn detect_damaged_playlist_tree(
     bytes: &[u8],
     sources: &PlaylistNameSources,
 ) -> PlaylistTreeRepairs {
-    let slots = crate::pdb_writer::playlist_tree_slots(bytes);
+    let slots = crate::pdb::writer::playlist_tree_slots(bytes);
     let mut repairs = PlaylistTreeRepairs::default();
 
     let mut by_id: BTreeMap<u32, Vec<&PlaylistTreeSlot>> = BTreeMap::new();
@@ -307,8 +307,8 @@ fn name_fits(name: &str, candidate: &str) -> bool {
 pub(super) fn repaired_playlist_tree(
     bytes: &[u8],
     repairs: &PlaylistTreeRepairs,
-) -> Vec<crate::pdb_reader::PdbPlaylistTreeRow> {
-    crate::pdb_writer::playlist_tree_slots(bytes)
+) -> Vec<crate::pdb::reader::PdbPlaylistTreeRow> {
+    crate::pdb::writer::playlist_tree_slots(bytes)
         .into_iter()
         .filter(|s| {
             s.live
@@ -322,7 +322,7 @@ pub(super) fn repaired_playlist_tree(
                 .renames
                 .iter()
                 .find(|r| (r.page, r.slot) == (s.page, s.slot));
-            crate::pdb_reader::PdbPlaylistTreeRow {
+            crate::pdb::reader::PdbPlaylistTreeRow {
                 id: s.id,
                 parent_id: s.parent_id,
                 sort_order: s.sort_order,
@@ -349,7 +349,7 @@ pub(super) fn apply_damaged_playlist_tree(
     let mut appended = Vec::new();
     let mut renamed = 0;
     for rename in &repairs.renames {
-        if crate::pdb_writer::rename_playlist_tree_slot_inplace(
+        if crate::pdb::writer::rename_playlist_tree_slot_inplace(
             bytes,
             (rename.page, rename.slot),
             &rename.new,
@@ -360,17 +360,15 @@ pub(super) fn apply_damaged_playlist_tree(
             appended.push(rename);
         }
     }
-    let tombstoned = crate::pdb_writer::remove_playlist_tree_slots_inplace(bytes, &removed);
+    let tombstoned = crate::pdb::writer::remove_playlist_tree_slots_inplace(bytes, &removed);
     if !appended.is_empty() {
-        let page_size = crate::utils::read_u32_le_at(bytes, 4)
-            .map(|v| v as usize)
-            .ok_or_else(|| BackendError::Internal("PDB header has no page size".into()))?;
+        let page_size = crate::pdb::file::pdb_page_size(bytes)?;
         let rows: Vec<(u32, u32, u32, bool, &str)> = appended
             .iter()
             .map(|r| (r.id, r.parent_id, r.sort_order, r.is_folder, r.new.as_str()))
             .collect();
-        crate::pdb_writer::append_playlist_tree_in_place(bytes, &rows, page_size)?;
+        crate::pdb::writer::append_playlist_tree_in_place(bytes, &rows, page_size)?;
     }
-    crate::pdb_writer::rebuild_sentinel_btrees_for_tables(bytes, &[7]);
+    crate::pdb::writer::rebuild_sentinel_btrees_for_tables(bytes, &[7]);
     Ok(renamed + tombstoned)
 }

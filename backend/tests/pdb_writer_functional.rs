@@ -13,7 +13,7 @@ use backend::models::{
     ExportToUsbOptions, ExportToUsbRequest, InitializeUsbRequest, RemoveUsbPlaylistRequest,
     ScanLibraryRequest,
 };
-use backend::pdb_reader::parse_pdb;
+use backend::pdb::reader::parse_pdb;
 use tempfile::tempdir;
 
 /// Validate PDB header invariants:

@@ -68,13 +68,13 @@ pub struct PdbArtworkRow {
 }
 
 /// The writer writes the playlist tree rows it reads.
-pub use crate::pdb_reader::PdbPlaylistTreeRow;
+pub use crate::pdb::reader::PdbPlaylistTreeRow;
 
 /// The writer writes the playlist entries it reads.
-pub use crate::pdb_reader::PdbPlaylistEntryRow;
+pub use crate::pdb::reader::PdbPlaylistEntryRow;
 
 /// The writer writes the history entries it reads (t12 sessions, t18 rows).
-pub use crate::pdb_reader::PdbHistoryEntryRow;
+pub use crate::pdb::reader::PdbHistoryEntryRow;
 
 impl PdbData {
     /// Create an empty PDB with no data in any table.

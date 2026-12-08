@@ -12,7 +12,7 @@ use crate::logging::{self, Level};
 use crate::models::{
     GetSelectionDurationData, InspectUsbTrackData, InspectUsbTrackRequest, UsbTrack, WarningEntry,
 };
-use crate::pdb_reader::ParsedPdb;
+use crate::pdb::reader::ParsedPdb;
 use crate::service::analysis::normalize_text;
 use crate::service::anlz_read::load_waveform_preview_from_analysis_path;
 use crate::service::key_notation::KeyNotation;
@@ -29,7 +29,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 pub(super) fn build_usb_track_index(
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     usb_root: &Path,
 ) -> HashMap<u32, UsbTrack> {
     parsed
@@ -113,10 +113,10 @@ pub(super) fn build_usb_track_index(
 /// valued because a PDB can legitimately contain more than one row for the
 /// same id; `resolve_usb_track_from_sources` picks the best-scoring one.
 pub(super) fn build_pdb_track_index(
-    parsed: Option<&crate::pdb_reader::ParsedPdb>,
-) -> Option<HashMap<u32, Vec<&crate::pdb_reader::PdbTrackRow>>> {
+    parsed: Option<&crate::pdb::reader::ParsedPdb>,
+) -> Option<HashMap<u32, Vec<&crate::pdb::reader::PdbTrackRow>>> {
     let parsed = parsed?;
-    let mut index: HashMap<u32, Vec<&crate::pdb_reader::PdbTrackRow>> = HashMap::new();
+    let mut index: HashMap<u32, Vec<&crate::pdb::reader::PdbTrackRow>> = HashMap::new();
     for t in &parsed.tracks {
         index.entry(t.id).or_default().push(t);
     }
@@ -359,7 +359,7 @@ pub(super) fn resolve_usb_track_from_sources(
     // and the two are only ever passed as a matching pair.
     pdb: Option<(
         &ParsedPdb,
-        &HashMap<u32, Vec<&crate::pdb_reader::PdbTrackRow>>,
+        &HashMap<u32, Vec<&crate::pdb::reader::PdbTrackRow>>,
     )>,
     include_artwork_data_url: bool,
     edb_index: Option<&HashMap<u32, UsbTrack>>,
@@ -370,8 +370,8 @@ pub(super) fn resolve_usb_track_from_sources(
         artist: artist_hint,
     } = hints;
     if let Some((parsed, pdb_track_index)) = pdb {
-        let mut best: Option<(&crate::pdb_reader::PdbTrackRow, i32)> = None;
-        let candidates: &[&crate::pdb_reader::PdbTrackRow] = pdb_track_index
+        let mut best: Option<(&crate::pdb::reader::PdbTrackRow, i32)> = None;
+        let candidates: &[&crate::pdb::reader::PdbTrackRow] = pdb_track_index
             .get(&track_id)
             .map(Vec::as_slice)
             .unwrap_or(&[]);

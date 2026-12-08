@@ -44,7 +44,7 @@ impl AudioPresence {
 /// track whose PDB row and eDB row name different copies keeps both files.
 pub(crate) fn scan_audio_presence(
     usb_root: &Path,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     edb_paths: &[String],
 ) -> AudioPresence {
     let mut indexed = BTreeMap::<String, String>::new();

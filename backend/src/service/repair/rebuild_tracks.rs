@@ -823,10 +823,10 @@ pub(super) fn apply_pdb_track_rebuilds(
         return Ok(0);
     }
     let page_size = pdb_page_size(bytes)?;
-    let parsed = crate::pdb_reader::parse_pdb_bytes(bytes)?;
-    let by_id: HashMap<u32, &crate::pdb_reader::PdbTrackRow> =
+    let parsed = crate::pdb::reader::parse_pdb_bytes(bytes)?;
+    let by_id: HashMap<u32, &crate::pdb::reader::PdbTrackRow> =
         parsed.tracks.iter().map(|t| (t.id, t)).collect();
-    let mutations: Vec<crate::pdb_writer::PdbTrackRowMutation> = rebuilds
+    let mutations: Vec<crate::pdb::writer::PdbTrackRowMutation> = rebuilds
         .iter()
         .filter_map(|rebuild| {
             let mut row = track_row_data_from_reader_row(by_id.get(&rebuild.id)?);
@@ -854,13 +854,13 @@ pub(super) fn apply_pdb_track_rebuilds(
                 }
                 changed.push(name);
             }
-            (!changed.is_empty()).then_some(crate::pdb_writer::PdbTrackRowMutation {
+            (!changed.is_empty()).then_some(crate::pdb::writer::PdbTrackRowMutation {
                 row,
                 changed_fields: changed,
             })
         })
         .collect();
-    crate::pdb_writer::mutate_tracks_in_place(bytes, &mutations, page_size)
+    crate::pdb::writer::mutate_tracks_in_place(bytes, &mutations, page_size)
 }
 
 /// Rewrites the eDB `content` rows of `rebuilds` with their new strings.

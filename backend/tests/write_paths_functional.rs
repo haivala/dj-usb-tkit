@@ -24,7 +24,7 @@ use backend::models::{
     UpdateUsbPlayerMenuConfigRequest, UsbMetadataEditTrack, UsbOrderEditRequest, UsbPlayerMenuEdit,
     UsbPlaylist,
 };
-use backend::pdb_page;
+use backend::pdb;
 use backend::service::pdb_shape_problems;
 use tempfile::{TempDir, tempdir};
 
@@ -197,17 +197,17 @@ fn give_pages_rekordbox_shape(usb: &Path) {
         if stored == 0 || page[0x1b] & 0x40 != 0 {
             continue; // blank or index page
         }
-        let Some((slots, _)) = pdb_page::read_slot_counts(page) else {
+        let Some((slots, _)) = pdb::page::read_slot_counts(page) else {
             continue;
         };
-        if slots == 0 || !pdb_page::footer_clear_of_heap(page, slots) {
+        if slots == 0 || !pdb::page::footer_clear_of_heap(page, slots) {
             continue;
         }
         if indexed.contains(&u32::from_le_bytes(page[8..12].try_into().unwrap())) {
             page[0x1b] = 0x34;
         }
         if slots >= 2 {
-            pdb_page::write_transaction(page, slots, &[slots - 2, slots - 1]);
+            pdb::page::write_transaction(page, slots, &[slots - 2, slots - 1]);
         }
         reshaped += 1;
     }

@@ -1,6 +1,6 @@
 use std::env;
 
-use backend::pdb_page;
+use backend::pdb;
 use backend::utils::{read_u16_le_at as read_u16_le, read_u32_le_at as read_u32_le};
 
 const PAGE_SIZE: usize = 4096;
@@ -11,7 +11,7 @@ fn main() {
         eprintln!("usage: cargo run --bin dump_t00_page_rows -- <pdb_or_usb_root> <page_idx>");
         std::process::exit(2);
     }
-    let pdb = backend::pdb_reader::pdb_file_at(std::path::Path::new(&args[1]));
+    let pdb = backend::pdb::reader::pdb_file_at(std::path::Path::new(&args[1]));
     let page_idx: usize = match args[2].parse() {
         Ok(v) => v,
         Err(_) => {
@@ -48,7 +48,7 @@ fn main() {
         read_u16_le(page, PAGE_SIZE - 2).unwrap_or(0)
     );
 
-    for s in pdb_page::row_slots(page) {
+    for s in pdb::page::row_slots(page) {
         let row = &page[s.range()];
         let track_id = read_u32_le(row, 72).unwrap_or(0);
         let rowpf = s.footer.group.rowpf(page);

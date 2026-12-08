@@ -14,7 +14,7 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
-use backend::pdb_page;
+use backend::pdb;
 use backend::utils::{read_u8_at as ru8, read_u16_le_at as ru16, read_u32_le_at as ru32};
 
 fn table_name(tt: u32) -> &'static str {
@@ -47,7 +47,7 @@ fn main() {
         std::process::exit(2);
     }
     let input = Path::new(&args[1]);
-    let pdb_path = backend::pdb_reader::pdb_file_at(input);
+    let pdb_path = backend::pdb::reader::pdb_file_at(input);
     let bytes = match fs::read(&pdb_path) {
         Ok(v) => v,
         Err(e) => {
@@ -195,7 +195,7 @@ fn main() {
             let mut rowpf_active = 0u32;
             let mut tranrf_bits = 0u32;
             if let Some(page) = bytes.get(off..off + page_size) {
-                for group in pdb_page::footer_groups(page_size, row_slots) {
+                for group in pdb::page::footer_groups(page_size, row_slots) {
                     rowpf_active += (group.rowpf(page) & group.mask()).count_ones();
                     tranrf_bits += (group.tranrf(page) & group.mask()).count_ones();
                 }

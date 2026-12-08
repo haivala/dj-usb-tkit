@@ -15,7 +15,7 @@ use crate::models::{
     RemoveUsbPlaylistData, RemoveUsbPlaylistRequest, UsbImportStats, UsbPlaylist, UsbTrack,
     WarningEntry,
 };
-use crate::pdb_reader::ParsedPdb;
+use crate::pdb::reader::ParsedPdb;
 use crate::service::BackendService;
 use crate::service::export_helpers::{
     analysis_bundle_path_variants, artwork_size_variants, edb_playlist_exclusive_tracks,
@@ -165,7 +165,7 @@ impl BackendService {
 
         let mut track_by_id = HashMap::<u32, UsbTrack>::new();
         let mut entries_by_playlist =
-            HashMap::<u32, Vec<crate::pdb_reader::PdbPlaylistEntryRow>>::new();
+            HashMap::<u32, Vec<crate::pdb::reader::PdbPlaylistEntryRow>>::new();
         let mut playlist_candidates = Vec::<PlaylistCandidate>::new();
 
         if let Some(parsed) = parsed {
@@ -187,7 +187,7 @@ impl BackendService {
                 .cloned()
                 .collect::<Vec<_>>();
             leaves.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then(a.name.cmp(&b.name)));
-            let tree = crate::pdb_reader::PlaylistTree::new(&parsed.playlist_tree);
+            let tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
             for node in leaves {
                 // "Folder / Sub / Name": the eDB playlists are keyed the same way.
                 let path = tree.path(&node);
@@ -238,7 +238,7 @@ impl BackendService {
         let mut source_counts = HashMap::<&'static str, usize>::new();
         let mut empty_source_playlists = Vec::<String>::new();
         // Each item's path and place, for the tree.
-        let mut placed = HashMap::<String, (crate::pdb_reader::PlaylistPath, u32)>::new();
+        let mut placed = HashMap::<String, (crate::pdb::reader::PlaylistPath, u32)>::new();
         for candidate in playlist_candidates {
             let mut pdb_tracks = Vec::<UsbTrack>::new();
             if let Some(pdb_id) = candidate.pdb_id {
@@ -376,7 +376,7 @@ impl BackendService {
 
         // The PDB's folders first: its places win, as its playlists' do.
         let pdb_folders = parsed.into_iter().flat_map(|parsed| {
-            let tree = crate::pdb_reader::PlaylistTree::new(&parsed.playlist_tree);
+            let tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
             parsed
                 .playlist_tree
                 .iter()
@@ -681,7 +681,7 @@ pub(crate) struct PlaylistCandidate {
     pub(crate) display_name: String,
     pub(crate) sort_order: u32,
     /// Its folders and name.
-    pub(crate) path: crate::pdb_reader::PlaylistPath,
+    pub(crate) path: crate::pdb::reader::PlaylistPath,
 }
 
 pub(crate) fn lookup_playlist_tracks<'a>(

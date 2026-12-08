@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 
-use backend::pdb_reader::parse_pdb;
+use backend::pdb::reader::parse_pdb;
 
 fn main() {
     let args = env::args().collect::<Vec<_>>();

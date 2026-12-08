@@ -14,7 +14,7 @@ use super::{
     SLOW_USB_STAGE_MS, now, push_usb_stage_timing_with_threshold, slow_stage_threshold_ms,
 };
 use crate::models::{UsbHistory, UsbTrack};
-use crate::pdb_reader::{PdbHistoryEntryRow, PdbHistoryPlaylistRow, PdbTrackRow};
+use crate::pdb::reader::{PdbHistoryEntryRow, PdbHistoryPlaylistRow, PdbTrackRow};
 use crate::service::build_track_match_fingerprint;
 use crate::service::export_helpers::{EdbPlaylistWrite, PlaylistPlacement, write_edb_playlists_in};
 use std::collections::HashMap;
@@ -749,7 +749,7 @@ fn make_indexed_pdb_track(
 fn build_usb_track_index_resolves_metadata_and_paths() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let usb_root = tmp.path();
-    let parsed = crate::pdb_reader::ParsedPdb {
+    let parsed = crate::pdb::reader::ParsedPdb {
         tracks: vec![make_indexed_pdb_track(
             1,
             "Song One",
@@ -792,7 +792,7 @@ fn build_usb_track_index_resolves_metadata_and_paths() {
 fn build_usb_track_index_falls_back_when_title_artist_missing() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let usb_root = tmp.path();
-    let parsed = crate::pdb_reader::ParsedPdb {
+    let parsed = crate::pdb::reader::ParsedPdb {
         tracks: vec![make_indexed_pdb_track(
             2,
             "",
@@ -2436,7 +2436,7 @@ fn view_names(view: &[(String, String)]) -> Vec<&str> {
 /// The files of the USB's PDB playlist `name`, by `entry_index`, read from
 /// the stick's own file.
 fn usb_pdb_files(usb_root: &Path, name: &str) -> Vec<String> {
-    let parsed = crate::pdb_reader::parse_pdb(
+    let parsed = crate::pdb::reader::parse_pdb(
         &crate::service::usb::vendor_compat::vendor_pdb_path(usb_root),
     )
     .expect("parse usb pdb");
@@ -3067,7 +3067,7 @@ fn failed_playlist_removal_keeps_both_databases_and_audio_for_retry() {
     let (_dir, service) = test_service();
     let (_usb, root, _) = connected_order_edit_usb(&service);
     let parsed =
-        crate::pdb_reader::parse_pdb(&crate::service::usb::vendor_compat::vendor_pdb_path(&root))
+        crate::pdb::reader::parse_pdb(&crate::service::usb::vendor_compat::vendor_pdb_path(&root))
             .unwrap();
     let audio: Vec<_> = parsed
         .tracks

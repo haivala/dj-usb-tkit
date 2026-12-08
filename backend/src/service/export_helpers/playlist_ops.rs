@@ -9,7 +9,8 @@ use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging::{self, Level};
 use crate::models::WarningEntry;
-use crate::pdb_reader::parse_pdb;
+use crate::pdb;
+use crate::pdb::reader::parse_pdb;
 use crate::service::track_matching::{ContentFingerprint, pdb_track_fingerprint};
 use crate::service::usb::staging::{UsbDatabases, UsbDatabasesExt, UsbWriteSession};
 use crate::service::usb::text::canonicalize_playlist_name;
@@ -359,7 +360,7 @@ pub fn remove_playlist_and_tracks_from_pdb_in(
     let shared_track_count = shared_track_ids.len();
 
     // --- In-place deletion: mark rows as not-in-use, preserving page layout ---
-    use crate::pdb_writer::{rebuild_sentinel_btrees_inplace, remove_rows_inplace};
+    use crate::pdb::writer::{rebuild_sentinel_btrees_inplace, remove_rows_inplace};
 
     let mut pdb_bytes = std::fs::read(&pdb_path)?;
 
@@ -387,34 +388,34 @@ pub fn remove_playlist_and_tracks_from_pdb_in(
     // Mark playlist tree rows as deleted (table type 7)
     remove_rows_inplace(
         &mut pdb_bytes,
-        7,
+        pdb::table::PLAYLIST_TREE,
         &remove_ids,
-        crate::pdb_row::playlist_tree_id,
+        crate::pdb::row::playlist_tree_id,
     );
 
     // Mark playlist entries as deleted (table type 8)
     remove_rows_inplace(
         &mut pdb_bytes,
-        8,
+        pdb::table::PLAYLIST_ENTRIES,
         &remove_ids,
-        crate::pdb_row::playlist_entry_playlist_id,
+        crate::pdb::row::playlist_entry_playlist_id,
     );
 
     // Mark exclusive tracks as deleted (table type 0)
     remove_rows_inplace(
         &mut pdb_bytes,
-        0,
+        pdb::table::TRACKS,
         &exclusive_track_ids,
-        crate::pdb_row::track_id,
+        crate::pdb::row::track_id,
     );
 
     // Mark exclusive artwork as deleted (table type 13)
     if !exclusive_artwork_ids.is_empty() {
         remove_rows_inplace(
             &mut pdb_bytes,
-            13,
+            pdb::table::ARTWORK,
             &exclusive_artwork_ids,
-            crate::pdb_row::artwork_id,
+            crate::pdb::row::artwork_id,
         );
     }
 
@@ -452,7 +453,7 @@ pub fn remove_tracks_from_pdb(
     usb_root: &Path,
     track_ids: &HashSet<u32>,
 ) -> BackendResult<PdbTrackRemoval> {
-    use crate::pdb_writer::{rebuild_sentinel_btrees_inplace, remove_rows_inplace};
+    use crate::pdb::writer::{rebuild_sentinel_btrees_inplace, remove_rows_inplace};
 
     let mut result = PdbTrackRemoval::default();
     if track_ids.is_empty() {
@@ -482,17 +483,22 @@ pub fn remove_tracks_from_pdb(
     let mut pdb_bytes = std::fs::read(&pdb_path)?;
     result.playlist_entries = remove_rows_inplace(
         &mut pdb_bytes,
-        8,
+        pdb::table::PLAYLIST_ENTRIES,
         track_ids,
-        crate::pdb_row::playlist_entry_track_id,
+        crate::pdb::row::playlist_entry_track_id,
     );
-    result.track_rows = remove_rows_inplace(&mut pdb_bytes, 0, track_ids, crate::pdb_row::track_id);
+    result.track_rows = remove_rows_inplace(
+        &mut pdb_bytes,
+        pdb::table::TRACKS,
+        track_ids,
+        crate::pdb::row::track_id,
+    );
     if !exclusive_artwork_ids.is_empty() {
         result.artwork_rows = remove_rows_inplace(
             &mut pdb_bytes,
-            13,
+            pdb::table::ARTWORK,
             &exclusive_artwork_ids,
-            crate::pdb_row::artwork_id,
+            crate::pdb::row::artwork_id,
         );
     }
     if result == PdbTrackRemoval::default() {
@@ -657,7 +663,7 @@ pub fn remove_orphaned_dropped_tracks_from_dbs(
     }
 
     // --- PDB: tombstone track rows + now-exclusive artwork rows in place ---
-    use crate::pdb_writer::{rebuild_sentinel_btrees_inplace, remove_rows_inplace};
+    use crate::pdb::writer::{rebuild_sentinel_btrees_inplace, remove_rows_inplace};
 
     let exclusive_artwork_ids: HashSet<u32> = {
         let removed: HashSet<u32> = parsed
@@ -678,16 +684,16 @@ pub fn remove_orphaned_dropped_tracks_from_dbs(
     let mut pdb_bytes = std::fs::read(&pdb_path)?;
     result.removed_pdb_tracks = remove_rows_inplace(
         &mut pdb_bytes,
-        0,
+        pdb::table::TRACKS,
         &orphan_track_ids,
-        crate::pdb_row::track_id,
+        crate::pdb::row::track_id,
     );
     if !exclusive_artwork_ids.is_empty() {
         result.removed_pdb_artwork = remove_rows_inplace(
             &mut pdb_bytes,
-            13,
+            pdb::table::ARTWORK,
             &exclusive_artwork_ids,
-            crate::pdb_row::artwork_id,
+            crate::pdb::row::artwork_id,
         );
     }
     if result.removed_pdb_tracks > 0 || result.removed_pdb_artwork > 0 {

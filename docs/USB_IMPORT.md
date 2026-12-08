@@ -159,10 +159,10 @@ Implementation anchors:
 - playlist import: `backend/src/service/usb.rs`
 - history import: `backend/src/service/usb.rs`
 - per-track/batched hydration: `backend/src/service/usb.rs`
-- parser compatibility logic: `backend/src/pdb_reader.rs`
+- parser compatibility logic: `backend/src/pdb/reader.rs`
 
 ## Verification links
 
 - USB import workflows: `backend/tests/export_functional.rs`, `backend/tests/user_flow_functional.rs`
 - Frontend USB flows: `vanilla-ui/tests/e2e/usb_flows.spec.mjs`, `vanilla-ui/tests/e2e/tracklist_export.spec.mjs`
-- Parser compatibility coverage: `backend/src/pdb_reader.rs` tests (wrapping and sentinel handling)
+- Parser compatibility coverage: `backend/src/pdb/reader.rs` tests (wrapping and sentinel handling)

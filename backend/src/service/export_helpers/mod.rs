@@ -3,7 +3,6 @@
 
 pub mod deferred_close;
 pub mod export_paths;
-pub mod pdb_encoding;
 pub mod pdb_menu;
 pub mod playlist_ops;
 
@@ -47,11 +46,6 @@ pub use export_paths::{
 };
 #[cfg(test)]
 pub use export_paths::{canonical_artwork_target_path, export_analysis_bundle_for_track};
-pub use pdb_encoding::{
-    encode_album_row, encode_artist_row, encode_artwork_row, encode_key_row, encode_pdb_string,
-    encode_pdb_track_isrc_slot, encode_playlist_entry_row, encode_playlist_tree_row,
-    encode_track_row,
-};
 #[cfg(test)]
 pub(crate) use pdb_menu::inspect_pdb_columns_playlist_order;
 pub use pdb_menu::{
@@ -69,9 +63,9 @@ pub use playlist_ops::{
 
 use crate::error::{BackendError, BackendResult};
 use crate::models::{ExportToUsbOptions, TrackCue, WarningEntry};
-use crate::pdb_reader::parse_pdb;
+use crate::pdb::file::{collect_chain as collect_chain_pages, page_offset, table_ptr_fields};
+use crate::pdb::reader::parse_pdb;
 use crate::service::cues::split_cues;
-use crate::utils::{collect_chain as collect_chain_pages, page_offset, table_ptr_fields};
 use rusqlite::{OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -235,49 +229,4 @@ pub struct WriteExportLibraryDbResult {
 pub struct WriteExportPdbResult {
     pub inserted_tracks: usize,
     pub inserted_playlists: usize,
-}
-
-#[derive(Debug, Clone)]
-pub struct PdbTrackRowData {
-    pub header_flags_u32: Option<u32>,
-    pub content_link: Option<u32>,
-    pub sample_rate_hz: Option<u32>,
-    pub file_size_bytes: Option<u32>,
-    pub master_content_id: Option<u32>,
-    pub master_db_id: Option<u32>,
-    pub id: u32,
-    pub artist_id: u32,
-    pub album_id: u32,
-    pub artwork_id: u32,
-    pub key_id: u32,
-    pub genre_id: u32,
-    pub composer_id: u32,
-    pub label_id: u32,
-    pub remixer_id: u32,
-    pub bitrate_kbps: Option<u32>,
-    pub track_number: Option<u32>,
-    pub bpm: Option<f64>,
-    pub release_year: Option<u16>,
-    pub bit_depth: Option<u16>,
-    pub duration_seconds: Option<u32>,
-    pub file_type: Option<u16>,
-    pub isrc: Option<String>,
-    /// String slot 10, the date the player shows as "date added". rekordbox
-    /// writes the eDB's `dateCreated` here.
-    pub date_added: Option<String>,
-    /// String slot 15. rekordbox writes the eDB's `dateAdded` here. `None`
-    /// writes `date_added`.
-    pub analyze_date: Option<String>,
-    pub release_date: Option<String>,
-    pub dj_comment: Option<String>,
-    pub file_name: Option<String>,
-    pub publish_track_info_on: Option<bool>,
-    pub autoload_hotcues_on: Option<bool>,
-    /// Track colour (row byte 88; 1–8, the `colors` table ids). None/0 = no colour.
-    pub color_id: Option<u8>,
-    /// Star rating (row byte 89; 0–5).
-    pub rating: Option<u8>,
-    pub title: String,
-    pub anlz_path: String,
-    pub file_path: String,
 }

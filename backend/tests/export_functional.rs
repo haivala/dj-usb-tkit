@@ -22,7 +22,7 @@ use backend::models::{
     ScanLibraryRequest, SelectUsbRequest, SetExportSyncModeRequest, SortUsbPlaylistTracksRequest,
     UsbOrderEditRequest,
 };
-use backend::pdb_reader::parse_pdb;
+use backend::pdb::reader::parse_pdb;
 use tempfile::tempdir;
 use walkdir::WalkDir;
 
@@ -5945,7 +5945,7 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
         parse_pdb(&path).expect("parse before pdb")
     };
     let parsed_after = parse_pdb(&pdb_path).expect("parse after pdb");
-    let identities = |parsed: &backend::pdb_reader::ParsedPdb| {
+    let identities = |parsed: &backend::pdb::reader::ParsedPdb| {
         let mut rows: Vec<(u32, u32)> = parsed
             .playlist_entries
             .iter()

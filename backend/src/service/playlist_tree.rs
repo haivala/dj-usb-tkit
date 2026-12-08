@@ -249,7 +249,7 @@ pub(crate) fn first_sort_order(
 pub(crate) fn playlist_folder_rows(
     conn: &rusqlite::Connection,
     playlist_id: &str,
-) -> BackendResult<Vec<crate::pdb_reader::PdbPlaylistTreeRow>> {
+) -> BackendResult<Vec<crate::pdb::reader::PdbPlaylistTreeRow>> {
     let mut current: Option<String> = conn
         .query_row(
             "SELECT folder_id FROM playlists WHERE id = ?1",
@@ -274,7 +274,7 @@ pub(crate) fn playlist_folder_rows(
         else {
             break;
         };
-        rows.push(crate::pdb_reader::PdbPlaylistTreeRow {
+        rows.push(crate::pdb::reader::PdbPlaylistTreeRow {
             id: 0,
             parent_id: 0,
             sort_order: 0,

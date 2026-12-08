@@ -11,7 +11,7 @@ use walkdir::WalkDir;
 
 use crate::commands::BackendCommands;
 use crate::models::*;
-use crate::pdb_reader::parse_pdb;
+use crate::pdb::reader::parse_pdb;
 use crate::service::export_helpers::{
     ExportManifest, ExportManifestTrack, ExportPlaylistData, write_pdb,
 };

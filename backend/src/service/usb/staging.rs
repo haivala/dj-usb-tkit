@@ -886,7 +886,7 @@ impl UsbDatabases {
     /// track edit comes from this: see [`TrackLocation::require`].
     pub(crate) fn locate_track<'p>(
         &self,
-        parsed: Option<&'p crate::pdb_reader::ParsedPdb>,
+        parsed: Option<&'p crate::pdb::reader::ParsedPdb>,
         edb: Option<&rusqlite::Connection>,
         media_path: &str,
     ) -> BackendResult<TrackLocation<'p>> {
@@ -931,7 +931,7 @@ impl UsbDatabasesExt for Option<UsbDatabases> {
 /// Where a track is in a stick's databases (see [`UsbDatabases::locate_track`]).
 #[derive(Debug, Clone, Copy)]
 pub struct TrackLocation<'p> {
-    pub(crate) pdb_row: Option<&'p crate::pdb_reader::PdbTrackRow>,
+    pub(crate) pdb_row: Option<&'p crate::pdb::reader::PdbTrackRow>,
     pub(crate) edb_content_id: Option<i64>,
     pdb_present: bool,
     edb_present: bool,
@@ -1182,7 +1182,7 @@ impl crate::service::BackendService {
                     .ok()
                     .flatten()
                     .pdb()
-                    .and_then(crate::pdb_reader::count_pdb_playlists);
+                    .and_then(crate::pdb::reader::count_pdb_playlists);
                 warnings.extend(self.backup_usb_databases_with_retention(
                     usb_root,
                     reason,

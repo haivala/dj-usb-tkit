@@ -12,7 +12,7 @@ use crate::i18n::tr;
 use crate::logging::{self, Level};
 use crate::metadata::{MAX_GRAPHEME_CLUSTER_CHARS, cap_grapheme_clusters, cap_script_diversity};
 use crate::models::WarningEntry;
-use crate::pdb_reader::parse_pdb;
+use crate::pdb::reader::parse_pdb;
 use crate::service::usb::root::resolve_usb_side_path;
 use crate::service::usb::staging::{UsbDatabases, UsbDatabasesExt};
 use crate::service::usb::text::{canonicalize_playlist_name, sanitize_text};

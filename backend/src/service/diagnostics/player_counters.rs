@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::i18n::{Text, tr};
+use crate::pdb;
 
 pub(super) fn first_data_page_signal(
     bytes: &[u8],
@@ -43,14 +44,11 @@ pub(super) fn table_signal(
 
 pub(super) fn compute_player_counter_snapshot(
     pdb_path: &std::path::Path,
-    parsed: &crate::pdb_reader::ParsedPdb,
-    property: Option<&crate::pdb_writer::T19Property>,
+    parsed: &crate::pdb::reader::ParsedPdb,
+    property: Option<&crate::pdb::writer::T19Property>,
 ) -> Option<PlayerCounterSnapshot> {
     let bytes = std::fs::read(pdb_path).ok()?;
-    let page_size = read_u32_le_at(&bytes, 4)? as usize;
-    if page_size == 0 {
-        return None;
-    }
+    let page_size = crate::pdb::file::pdb_page_size(&bytes).ok()?;
 
     let t00_tracks = parsed.tracks.len();
     let t08_entries = parsed.playlist_entries.len();
@@ -60,11 +58,11 @@ pub(super) fn compute_player_counter_snapshot(
         .filter(|row| !row.is_folder)
         .count();
 
-    let t11 = table_signal(&bytes, page_size, 11)?;
-    let t12 = table_signal(&bytes, page_size, 12)?;
-    let t17 = table_signal(&bytes, page_size, 17)?;
-    let t18 = table_signal(&bytes, page_size, 18)?;
-    let t19 = table_signal(&bytes, page_size, 19)?;
+    let t11 = table_signal(&bytes, page_size, pdb::table::HISTORY_PLAYLISTS)?;
+    let t12 = table_signal(&bytes, page_size, pdb::table::HISTORY_ENTRIES)?;
+    let t17 = table_signal(&bytes, page_size, pdb::table::CATEGORY_MENU)?;
+    let t18 = table_signal(&bytes, page_size, pdb::table::SORT_MENU)?;
+    let t19 = table_signal(&bytes, page_size, pdb::table::HISTORY)?;
 
     let t19_shape_suggests_runtime = t19.chain_len >= 3
         || t19
@@ -79,7 +77,7 @@ pub(super) fn compute_player_counter_snapshot(
     };
 
     let t19_template_state =
-        crate::pdb_writer::t19_sync_target(&bytes, page_size, t00_tracks, property).is_some();
+        crate::pdb::writer::t19_sync_target(&bytes, page_size, t00_tracks, property).is_some();
 
     let baseline_init_like = t11.ec == 24
         && t11.first == 23

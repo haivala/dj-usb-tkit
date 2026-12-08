@@ -27,11 +27,11 @@ use crate::models::{
     MoveUsbPlaylistRequest, MoveUsbPlaylistTrackRequest, SortUsbPlaylistTracksRequest,
     UsbOrderEditData, UsbOrderEditRequest, UsbOrderEditState, UsbPlaylist, UsbTrack, WarningEntry,
 };
-use crate::pdb_reader::{
-    ParsedPdb, PdbPlaylistEntryRow, PdbPlaylistTreeRow, PlaylistPath, PlaylistTree,
-    parse_pdb_bytes, pdb_page_size,
+use crate::pdb::file::pdb_page_size;
+use crate::pdb::reader::{
+    ParsedPdb, PdbPlaylistEntryRow, PdbPlaylistTreeRow, PlaylistPath, PlaylistTree, parse_pdb_bytes,
 };
-use crate::pdb_writer::{PdbPlaylistTreeSortOrderPatch, patch_playlist_tree_sort_orders_in_place};
+use crate::pdb::writer::{PdbPlaylistTreeSortOrderPatch, patch_playlist_tree_sort_orders_in_place};
 use crate::service::BackendService;
 use crate::service::diagnostics::{
     FieldNoteParity, RatingColourParity, build_usb_parity_comparison,
@@ -172,7 +172,7 @@ fn edb_playlist_names(id: &str, parsed: Option<&ParsedPdb>) -> Vec<String> {
         return Vec::new();
     };
     vec![
-        crate::pdb_reader::PlaylistTree::new(&parsed.playlist_tree)
+        crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree)
             .path(leaf)
             .key(),
     ]
@@ -937,7 +937,7 @@ impl BackendService {
                 })
                 .collect();
             let placed = patch_playlist_tree_sort_orders_in_place(bytes, &patches, page_size)?;
-            let entries = crate::pdb_writer::patch_t08_entry_indices_in_place(
+            let entries = crate::pdb::writer::patch_t08_entry_indices_in_place(
                 bytes,
                 &entry_patches,
                 page_size,

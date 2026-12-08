@@ -77,9 +77,7 @@ pub(crate) fn diagnose_pdb_integrity(
 
     // The detectors below all look at the same bytes; read the file once.
     let bytes = std::fs::read(pdb_path).unwrap_or_default();
-    if let Some(header_compat) =
-        crate::service::repair::pdb_header_compatibility_value_from_bytes(&bytes)
-    {
+    if let Some(header_compat) = crate::pdb::file::compatibility(&bytes) {
         // docs/PDB.md "File header 0x10 compatibility field": rekordbox writes
         // 1, 4 and 5, so none of them warns; any repair that runs still sets
         // 1 and 4 to 5. Comparing against a
@@ -277,7 +275,7 @@ pub(crate) fn diagnose_pdb_integrity(
     // `stored_history_sessions` uses for USB History and the history sync.
     {
         let (hp, he) = count_named_history_rows(&parsed.history_playlists, &parsed.history_entries);
-        let hr = parsed.history_rows.len();
+        let hr = parsed.history_raw_rows_bytes.len();
         let detail = if hp > 0 || he > 0 || hr > 0 {
             tr::diagnostics_check_pdb_history_counts(hp, he, hr)
         } else {

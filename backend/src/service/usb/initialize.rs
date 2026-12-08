@@ -8,7 +8,7 @@ use super::vendor_compat::{
 };
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
-use crate::pdb_page;
+use crate::pdb;
 use std::path::Path;
 
 #[cfg(test)]
@@ -135,9 +135,9 @@ fn seed_edb_defaults(conn: &rusqlite::Connection, created_date: &str) -> Backend
     conn.execute(
         "INSERT INTO property (deviceName, dbVersion, numberOfContents, createdDate, backGroundColorType, myTagMasterDBID) VALUES ('', ?1, 0, ?2, ?3, 969967066)",
         rusqlite::params![
-            crate::pdb_writer::EDB_DB_VERSION,
+            crate::pdb::writer::EDB_DB_VERSION,
             created_date,
-            crate::pdb_writer::INIT_BACKGROUND_COLOR
+            crate::pdb::writer::INIT_BACKGROUND_COLOR
         ],
     )?;
 
@@ -300,7 +300,7 @@ fn seed_edb_defaults(conn: &rusqlite::Connection, created_date: &str) -> Backend
 }
 
 pub(crate) fn build_fullshape_pdb_bytes(created_date: &str) -> Vec<u8> {
-    use crate::pdb_writer::{PdbData, standard_colors, standard_columns_raw, write_pdb};
+    use crate::pdb::writer::{PdbData, standard_colors, standard_columns_raw, write_pdb};
     let data = PdbData {
         colors: standard_colors(),
         columns_raw_rows: standard_columns_raw(),
@@ -312,14 +312,13 @@ pub(crate) fn build_fullshape_pdb_bytes(created_date: &str) -> Vec<u8> {
     // Reset seqdb to 34 — template max_seqpage is now 31 (from tt=19 seq=31, matching
     // reference exporter template), so seqdb=34 satisfies seqdb > max_seqpage. The additive writer
     // will assign new pages seq=32+ on first export, matching reference export range.
-    if let Some(sl) = bytes.get_mut(0x14..0x18) {
-        sl.copy_from_slice(&34u32.to_le_bytes());
-    }
+    pdb::file::set_seqdb(&mut bytes, 34);
     bytes
 }
 
 fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
-    use crate::utils::{set_table_ptr_fields, write_u8_at, write_u16_le_at, write_u32_le_at};
+    use crate::pdb::file::set_table_ptr_fields;
+    use crate::utils::{write_u8_at, write_u16_le_at, write_u32_le_at};
     const PAGE_SIZE: usize = 4096;
     if bytes.len() < PAGE_SIZE * 40 {
         return;
@@ -361,11 +360,11 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             payload.extend_from_slice(row);
         }
         let used_s = payload.len();
-        let groups = nrs.div_ceil(pdb_page::GROUP_SLOTS);
+        let groups = nrs.div_ceil(pdb::page::GROUP_SLOTS);
         let free_s = PAGE_SIZE
-            .saturating_sub(pdb_page::HEAP_START)
+            .saturating_sub(pdb::page::HEAP_START)
             .saturating_sub(used_s)
-            .saturating_sub(pdb_page::footer_size(nrs));
+            .saturating_sub(pdb::page::footer_size(nrs));
 
         write_u32_le_at(page, 0x04, page_idx);
         write_u32_le_at(page, 0x08, table_type);
@@ -381,9 +380,9 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
         write_u16_le_at(page, 0x20, nrs as u16);
         write_u16_le_at(page, 0x22, 0);
 
-        page[pdb_page::HEAP_START..pdb_page::HEAP_START + used_s].copy_from_slice(&payload);
+        page[pdb::page::HEAP_START..pdb::page::HEAP_START + used_s].copy_from_slice(&payload);
 
-        pdb_page::write_footer(page, &offsets, |group| {
+        pdb::page::write_footer(page, &offsets, |group| {
             (
                 rowpf_words.get(group.index).copied().unwrap_or(0),
                 tranrf_words.get(group.index).copied().unwrap_or(0),
@@ -442,7 +441,7 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
         bytes,
         PageHeaderFields {
             page_idx: 36,
-            table_type: 17,
+            table_type: pdb::table::CATEGORY_MENU,
             next_page: 44,
             seq: 4,
             u3: 0xc0,
@@ -455,7 +454,7 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
         bytes,
         PageHeaderFields {
             page_idx: 38,
-            table_type: 18,
+            table_type: pdb::table::SORT_MENU,
             next_page: 45,
             seq: 5,
             u3: 0x20,
@@ -468,22 +467,22 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
         bytes,
         PageHeaderFields {
             page_idx: 40,
-            table_type: 19,
+            table_type: pdb::table::HISTORY,
             next_page: 41,
             seq: 31,
             u3: 0x20,
         },
-        &[&crate::pdb_writer::t19_template_row(created_date)],
+        &[&crate::pdb::writer::t19_template_row(created_date)],
         &[0x0001],
         &[0x0001],
     );
 
     // Repoint empty-candidate chains to reference export shape.
-    set_table_ptr_fields(bytes, 6, 42, 13, 14);
-    set_table_ptr_fields(bytes, 16, 43, 33, 34);
-    set_table_ptr_fields(bytes, 17, 44, 35, 36);
-    set_table_ptr_fields(bytes, 18, 45, 37, 38);
-    set_table_ptr_fields(bytes, 19, 41, 39, 40);
+    set_table_ptr_fields(bytes, pdb::table::COLORS, 42, 13, 14);
+    set_table_ptr_fields(bytes, pdb::table::COLUMNS, 43, 33, 34);
+    set_table_ptr_fields(bytes, pdb::table::CATEGORY_MENU, 44, 35, 36);
+    set_table_ptr_fields(bytes, pdb::table::SORT_MENU, 45, 37, 38);
+    set_table_ptr_fields(bytes, pdb::table::HISTORY, 41, 39, 40);
 
     // Reference baseline increments seq/next on populated colors/columns pages.
     write_u32_le_at(bytes, 14 * PAGE_SIZE + 0x0c, 42);
@@ -504,7 +503,7 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
 mod tests {
     use super::*;
     use crate::error::BackendError;
-    use crate::pdb_reader::parse_pdb;
+    use crate::pdb::reader::parse_pdb;
     use crate::service::usb::root::can_write_file_at;
     use crate::service::usb::root::tests::with_read_only_folder;
     use crate::service::usb::vendor_compat::{
@@ -578,10 +577,10 @@ mod tests {
         let property = crate::service::export_helpers::edb_t19_property(&tmp).expect("eDB");
         assert_eq!(property.created_date, today);
         // Both databases start purple.
-        assert_eq!(pdb[row0 + 9], crate::pdb_writer::INIT_BACKGROUND_COLOR);
+        assert_eq!(pdb[row0 + 9], crate::pdb::writer::INIT_BACKGROUND_COLOR);
         assert_eq!(
             property.background_color,
-            crate::pdb_writer::INIT_BACKGROUND_COLOR
+            crate::pdb::writer::INIT_BACKGROUND_COLOR
         );
 
         // Running initialize again should be idempotent (no error)
@@ -717,7 +716,7 @@ mod tests {
         .expect("update property");
         drop(conn);
         let property = crate::service::export_helpers::edb_t19_property(tmp.path()).expect("eDB");
-        assert_eq!(property.db_version, crate::pdb_writer::T19_DB_VERSION);
+        assert_eq!(property.db_version, crate::pdb::writer::T19_DB_VERSION);
         assert_eq!(property.device_name.as_deref(), Some("Stick"));
     }
 

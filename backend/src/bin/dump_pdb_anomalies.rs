@@ -16,7 +16,7 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
-use backend::pdb_page;
+use backend::pdb;
 use backend::utils::{read_u8_at as ru8, read_u16_le_at as ru16, read_u32_le_at as ru32};
 
 fn main() {
@@ -29,7 +29,7 @@ fn main() {
         std::process::exit(2);
     }
     let input = Path::new(&args[1]);
-    let pdb_path = backend::pdb_reader::pdb_file_at(input);
+    let pdb_path = backend::pdb::reader::pdb_file_at(input);
     let bytes = match fs::read(&pdb_path) {
         Ok(v) => v,
         Err(e) => {
@@ -405,16 +405,16 @@ fn main() {
         let tt = ru32(&bytes, off + 8).unwrap_or(0);
         let nrs = ru8(&bytes, off + 0x18).unwrap_or(0) as usize;
         let page = &bytes[off..off + page_size];
-        let row_slots = pdb_page::read_slot_counts(page).map_or(0, |(slots, _)| slots);
+        let row_slots = pdb::page::read_slot_counts(page).map_or(0, |(slots, _)| slots);
         if row_slots == 0 {
             continue;
         }
 
-        if !pdb_page::footer_fits(page_size, row_slots) {
+        if !pdb::page::footer_fits(page_size, row_slots) {
             println!("  page[{i}] nrs={nrs} row_slots={row_slots}  footer parse failed");
             continue;
         }
-        let groups: Vec<_> = pdb_page::footer_groups(page_size, row_slots).collect();
+        let groups: Vec<_> = pdb::page::footer_groups(page_size, row_slots).collect();
         let rowpf_groups: Vec<u16> = groups.iter().map(|group| group.rowpf(page)).collect();
         let tranrf_groups: Vec<u16> = groups.iter().map(|group| group.tranrf(page)).collect();
 

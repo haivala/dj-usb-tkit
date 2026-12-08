@@ -9,7 +9,7 @@
 //!   tombstoning existing ones — so pages rekordbox or a player already wrote
 //!   (menu templates, history, transaction state) are kept as they are.
 //!
-//! Page footer byte layout lives in [`crate::pdb_page`]; this module decides
+//! Page footer byte layout lives in [`crate::pdb::page`]; this module decides
 //! which per-table conventions to stamp into it.
 //!
 //! - `model`: `PdbData`, its row types and the standard tables.
@@ -22,20 +22,19 @@
 use std::path::Path;
 
 use crate::error::{BackendError, BackendResult};
-use crate::pdb_page::{self, HEAP_START, footer_size};
-use crate::pdb_row;
-use crate::service::export_helpers::pdb_encoding::{
-    apply_page_local_index_shift, track_row_fields, track_string_slots,
+use crate::pdb;
+use crate::pdb::encoding::{
+    PdbTrackRowData, apply_page_local_index_shift, encode_album_row, encode_artist_row,
+    encode_artwork_row, encode_color_row, encode_genre_row, encode_history_entry_row,
+    encode_key_row, encode_label_row, encode_pdb_string, encode_playlist_entry_row,
+    encode_playlist_tree_row, encode_track_row, track_row_fields, track_string_slots,
 };
-use crate::service::export_helpers::{
-    PdbTrackRowData, encode_album_row, encode_artist_row, encode_artwork_row, encode_key_row,
-    encode_pdb_string, encode_playlist_entry_row, encode_playlist_tree_row, encode_track_row,
-    sanitize_metadata,
+use crate::pdb::file::{
+    collect_chain as collect_chain_pages, page_offset, set_table_ptr_fields, table_ptr_fields,
 };
-use crate::utils::{
-    collect_chain as collect_chain_pages, page_offset, read_u16_le_at, read_u32_le_at,
-    set_table_ptr_fields, table_ptr_fields, write_u32_le_at,
-};
+use crate::pdb::page::{HEAP_START, footer_size};
+use crate::service::export_helpers::sanitize_metadata;
+use crate::utils::{read_u16_le_at, read_u32_le_at, write_u32_le_at};
 
 mod additive;
 mod fresh;
@@ -57,7 +56,6 @@ pub(crate) use rows::*;
 // ── Constants ────────────────────────────────────────────────────────────────
 
 const PAGE_SIZE: usize = 4096;
-const NUM_TABLES: u32 = 20;
 // `nrs` (the page-local row-slot count at offset 0x18) is a single byte and
 // wraps silently past 255. Our own reader tolerates that wraparound (see
 // docs/PDB.md "Page Footer Conventions"), but real player parsers are not
@@ -66,8 +64,6 @@ const NUM_TABLES: u32 = 20;
 // with small rows (e.g. tt=8 playlist_entries, 12 bytes/row) where a large
 // enough playlist could otherwise pack 300+ rows on a single 4096-byte page.
 const MAX_ROWS_PER_PAGE: usize = 255;
-const TABLE_POINTER_SIZE: usize = 16;
-const TABLE_POINTERS_OFFSET: usize = 0x1c;
 
 // Sentinel/index page magic values
 const SENTINEL_UNKNOWNA: u16 = 0x1fff;

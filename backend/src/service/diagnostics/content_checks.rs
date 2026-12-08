@@ -243,7 +243,7 @@ fn bundle_grid_tempo(dat: &std::path::Path) -> Option<u32> {
 /// (`analysis_ownership`) isn't this file's to take a BPM from.
 pub(crate) fn detect_bpm_key_mismatches(
     usb_root: &std::path::Path,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     edb: Option<&rusqlite::Connection>,
     scan_anlz: bool,
     app_master_db_id: Option<u32>,
@@ -290,7 +290,7 @@ pub(crate) fn detect_bpm_key_mismatches(
     } else {
         HashSet::new()
     };
-    let key_name = |row: &crate::pdb_reader::PdbTrackRow| {
+    let key_name = |row: &crate::pdb::reader::PdbTrackRow| {
         parsed
             .keys
             .get(&row.key_id)
@@ -303,7 +303,8 @@ pub(crate) fn detect_bpm_key_mismatches(
             .filter(|k| !k.is_empty())
             .map(str::to_string)
     };
-    let mut files = std::collections::BTreeMap::<&str, Vec<&crate::pdb_reader::PdbTrackRow>>::new();
+    let mut files =
+        std::collections::BTreeMap::<&str, Vec<&crate::pdb::reader::PdbTrackRow>>::new();
     for track in &parsed.tracks {
         files
             .entry(track.track_file_path.as_str())
@@ -438,7 +439,7 @@ pub(crate) struct OutdatedBeatGrid {
 /// exported to it.
 pub(crate) fn detect_outdated_beat_grids(
     usb_root: &std::path::Path,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
 ) -> Option<Vec<OutdatedBeatGrid>> {
     use crate::service::anlz::{has_misplaced_pqtz_header, read_anlz_chunks};
 
@@ -477,7 +478,7 @@ pub(crate) fn detect_outdated_beat_grids(
 /// The outer `None` of `pdb` / `edb_playlist_tracks` means the stick has no
 /// such database: its check is left out rather than failed.
 pub(crate) fn diagnose_analysis_integrity(
-    pdb: Option<Option<&crate::pdb_reader::ParsedPdb>>,
+    pdb: Option<Option<&crate::pdb::reader::ParsedPdb>>,
     edb_playlist_tracks: Option<Option<&HashMap<String, Vec<UsbTrack>>>>,
     edb_content_rows: Option<usize>,
 ) -> DiagSection {

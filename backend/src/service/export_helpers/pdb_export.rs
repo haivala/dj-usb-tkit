@@ -2,6 +2,8 @@
 //! byte-level checks that guard them.
 
 use super::*;
+use crate::pdb;
+use crate::pdb::encoding::PdbTrackRowData;
 use crate::service::usb::staging::UsbWriteSession;
 
 /// Read PDB t16 row bytes from an existing PDB on disk, in their on-disk
@@ -125,7 +127,13 @@ pub(super) fn validate_topology_locked_export_bytes(
     // multi-page t07 chains are known to work on hardware. Blanket-rejecting
     // any last_page move made it impossible to add a new playlist to a USB
     // once t07 outgrew its initial page.
-    validate_table_pure_append_or_unchanged(before, after, 7, PAGE_SIZE, &mut issues);
+    validate_table_pure_append_or_unchanged(
+        before,
+        after,
+        pdb::table::PLAYLIST_TREE,
+        PAGE_SIZE,
+        &mut issues,
+    );
 
     for &table_type in UNWRITTEN_APPEND_ONLY_TABLES {
         validate_table_pure_append_or_unchanged(before, after, table_type, PAGE_SIZE, &mut issues);
@@ -172,7 +180,7 @@ pub(super) fn validate_topology_locked_export_bytes(
         }
     }
 
-    match crate::pdb_reader::parse_pdb_bytes(after) {
+    match crate::pdb::reader::parse_pdb_bytes(after) {
         Ok(parsed) => {
             let mut seen = HashSet::<u32>::new();
             for row in parsed.playlist_tree.iter().filter(|row| !row.is_folder) {
@@ -197,11 +205,11 @@ pub(super) fn validate_topology_locked_export_bytes(
     }
 }
 
-/// The t19 property for this USB (see [`crate::pdb_writer::T19Property`]):
+/// The t19 property for this USB (see [`crate::pdb::writer::T19Property`]):
 /// the eDB's `deviceName`, `backGroundColorType` and `createdDate`, with the
-/// app's [`crate::pdb_writer::T19_DB_VERSION`] rather than the eDB's
+/// app's [`crate::pdb::writer::T19_DB_VERSION`] rather than the eDB's
 /// `dbVersion`. `None` when the USB has no readable eDB.
-pub(crate) fn edb_t19_property(usb_root: &Path) -> Option<crate::pdb_writer::T19Property> {
+pub(crate) fn edb_t19_property(usb_root: &Path) -> Option<crate::pdb::writer::T19Property> {
     let conn = crate::service::usb::staging::UsbDatabases::present(usb_root)
         .ok()
         .flatten()?
@@ -213,16 +221,16 @@ pub(crate) fn edb_t19_property(usb_root: &Path) -> Option<crate::pdb_writer::T19
 /// read the property its own uncommitted transaction has written.
 pub(crate) fn t19_property_from_conn(
     conn: &rusqlite::Connection,
-) -> Option<crate::pdb_writer::T19Property> {
+) -> Option<crate::pdb::writer::T19Property> {
     conn.query_row(
         "SELECT COALESCE(deviceName, ''), createdDate, \
          COALESCE(backGroundColorType, 0) FROM property LIMIT 1",
         [],
         |row| {
             let name: String = row.get(0)?;
-            Ok(crate::pdb_writer::T19Property {
+            Ok(crate::pdb::writer::T19Property {
                 created_date: row.get(1)?,
-                db_version: crate::pdb_writer::T19_DB_VERSION.to_string(),
+                db_version: crate::pdb::writer::T19_DB_VERSION.to_string(),
                 device_name: (!name.is_empty()).then_some(name),
                 background_color: u8::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
             })
@@ -264,7 +272,7 @@ pub(super) fn normalize_pdb_key_name(value: &str) -> String {
 }
 
 pub(super) fn move_playlist_tree_row_to_front(
-    rows: &mut [crate::pdb_writer::PdbPlaylistTreeRow],
+    rows: &mut [crate::pdb::writer::PdbPlaylistTreeRow],
     target_id: u32,
 ) {
     let Some(target_idx) = rows.iter().position(|row| row.id == target_id) else {
@@ -472,7 +480,7 @@ pub(crate) struct PdbPlaylistWrite<'a> {
     /// takes them from the eDB's tree: a row found by name is looked for
     /// only there, and a new row goes there (folders created where missing).
     /// `None` (an export): found by name anywhere, new rows at the top.
-    pub folders: Option<&'a [crate::pdb_reader::PdbPlaylistTreeRow]>,
+    pub folders: Option<&'a [crate::pdb::reader::PdbPlaylistTreeRow]>,
     /// The manifest's tracks are written as track rows only, in no
     /// playlist: the played tracks of a history session the PDB lacks.
     pub tracks_only: bool,
@@ -485,8 +493,8 @@ pub(crate) struct PdbPlaylistWrite<'a> {
 /// `placement` moves a playlist there (new, or found), as the eDB side does.
 /// Returns the innermost folder's id, or 0 (the top level) for none.
 fn ensure_pdb_folder_path(
-    tree: &mut Vec<crate::pdb_writer::PdbPlaylistTreeRow>,
-    folders: &[crate::pdb_reader::PdbPlaylistTreeRow],
+    tree: &mut Vec<crate::pdb::writer::PdbPlaylistTreeRow>,
+    folders: &[crate::pdb::reader::PdbPlaylistTreeRow],
     next_id: &mut u32,
     placement: PlaylistPlacement,
 ) -> u32 {
@@ -514,7 +522,7 @@ fn ensure_pdb_folder_path(
         } else {
             folder.id
         };
-        tree.push(crate::pdb_writer::PdbPlaylistTreeRow {
+        tree.push(crate::pdb::writer::PdbPlaylistTreeRow {
             id,
             parent_id: parent,
             sort_order: folder.sort_order,
@@ -770,12 +778,12 @@ fn read_edb_content_facts(
 
 /// The PDB's dictionary tables as a build fills them.
 struct Dictionaries {
-    artists: Dictionary<crate::pdb_writer::PdbArtistRow>,
-    albums: Dictionary<crate::pdb_writer::PdbAlbumRow>,
-    keys: Dictionary<crate::pdb_writer::PdbKeyRow>,
-    genres: Dictionary<crate::pdb_writer::PdbDictRow>,
-    labels: Dictionary<crate::pdb_writer::PdbDictRow>,
-    artwork: Dictionary<crate::pdb_writer::PdbArtworkRow>,
+    artists: Dictionary<crate::pdb::writer::PdbArtistRow>,
+    albums: Dictionary<crate::pdb::writer::PdbAlbumRow>,
+    keys: Dictionary<crate::pdb::writer::PdbKeyRow>,
+    genres: Dictionary<crate::pdb::writer::PdbDictRow>,
+    labels: Dictionary<crate::pdb::writer::PdbDictRow>,
+    artwork: Dictionary<crate::pdb::writer::PdbArtworkRow>,
 }
 
 /// The PDB rows a [`build_pdb_for_playlists`] builds: the existing PDB's,
@@ -786,8 +794,8 @@ struct PdbRows {
     track_id_by_path: HashMap<String, u32>,
     track_index_by_id: HashMap<u32, usize>,
     next_track_id: u32,
-    playlist_tree: Vec<crate::pdb_writer::PdbPlaylistTreeRow>,
-    playlist_entries: Vec<crate::pdb_writer::PdbPlaylistEntryRow>,
+    playlist_tree: Vec<crate::pdb::writer::PdbPlaylistTreeRow>,
+    playlist_entries: Vec<crate::pdb::writer::PdbPlaylistEntryRow>,
     next_playlist_id: u32,
     next_sort_order: u32,
 }
@@ -806,12 +814,12 @@ struct PlaylistTarget {
 impl PdbRows {
     /// The existing PDB's rows as they are: legacy playlist rows (duplicate
     /// names or ids, as some real exports carry) are not normalized.
-    fn seeded(existing: Option<&crate::pdb_reader::ParsedPdb>) -> Self {
-        use crate::pdb_writer::{
+    fn seeded(existing: Option<&crate::pdb::reader::ParsedPdb>) -> Self {
+        use crate::pdb::writer::{
             PdbAlbumRow, PdbArtistRow, PdbArtworkRow, PdbDictRow, PdbKeyRow, PdbPlaylistEntryRow,
         };
         let no_names = HashMap::new();
-        let names = |pick: fn(&crate::pdb_reader::ParsedPdb) -> &HashMap<u32, String>| {
+        let names = |pick: fn(&crate::pdb::reader::ParsedPdb) -> &HashMap<u32, String>| {
             existing.map(pick).unwrap_or(&no_names)
         };
         let dictionaries = Dictionaries {
@@ -974,7 +982,7 @@ impl PdbRows {
             };
             let sort_order = write.sort_order.unwrap_or(self.next_sort_order);
             self.playlist_tree
-                .push(crate::pdb_writer::PdbPlaylistTreeRow {
+                .push(crate::pdb::writer::PdbPlaylistTreeRow {
                     id,
                     parent_id: parent_id.unwrap_or(0),
                     sort_order,
@@ -1020,7 +1028,7 @@ impl Dictionaries {
         edb: Option<&EdbContentFacts>,
         usb_root: &Path,
     ) {
-        use crate::pdb_writer::{PdbAlbumRow, PdbArtistRow, PdbArtworkRow, PdbDictRow, PdbKeyRow};
+        use crate::pdb::writer::{PdbAlbumRow, PdbArtistRow, PdbArtworkRow, PdbDictRow, PdbKeyRow};
         fn given(value: Option<&str>) -> Option<&str> {
             value.filter(|v| !v.trim().is_empty())
         }
@@ -1090,7 +1098,7 @@ impl Dictionaries {
 
 /// An existing PDB track row as the writer takes it back.
 fn existing_track_row(
-    track: &crate::pdb_reader::PdbTrackRow,
+    track: &crate::pdb::reader::PdbTrackRow,
     header_flags_u32: Option<u32>,
 ) -> PdbTrackRowData {
     let on = |value: &Option<String>| {
@@ -1338,11 +1346,11 @@ fn new_track_row(
 pub(crate) fn build_pdb_for_playlists(
     usb_root: &Path,
     writes: &[PdbPlaylistWrite<'_>],
-    t19_property: Option<crate::pdb_writer::T19Property>,
+    t19_property: Option<crate::pdb::writer::T19Property>,
     remove_duplicate_entries: bool,
-    folder_paths: &[Vec<crate::pdb_reader::PdbPlaylistTreeRow>],
+    folder_paths: &[Vec<crate::pdb::reader::PdbPlaylistTreeRow>],
 ) -> BackendResult<PdbBuild> {
-    use crate::pdb_writer::{PdbData, PdbPlaylistEntryRow};
+    use crate::pdb::writer::{PdbData, PdbPlaylistEntryRow};
 
     let databases = crate::service::usb::staging::UsbDatabases::present(usb_root)?;
     let pdb_path = databases.as_ref().and_then(|dbs| dbs.pdb());
@@ -1456,7 +1464,7 @@ pub(crate) fn build_pdb_for_playlists(
         genres: rows.dictionaries.genres.rows,
         labels: rows.dictionaries.labels.rows,
         keys: rows.dictionaries.keys.rows,
-        colors: crate::pdb_writer::standard_colors(),
+        colors: crate::pdb::writer::standard_colors(),
         artwork: rows.dictionaries.artwork.rows,
         playlist_tree: rows.playlist_tree,
         playlist_entries: rows.playlist_entries,
@@ -1465,12 +1473,12 @@ pub(crate) fn build_pdb_for_playlists(
         // on sticks that started with the standard 27-row t16. Menu Editor
         // edits patch t16 in place, so they survive here too.
         columns_raw_rows: preserve_existing_t16_rows(&before)
-            .unwrap_or_else(crate::pdb_writer::standard_columns_raw),
+            .unwrap_or_else(crate::pdb::writer::standard_columns_raw),
         history_playlists: existing
             .iter()
             .flat_map(|parsed| &parsed.history_playlists)
-            .filter(|h| h.source_table == 17)
-            .map(|h| crate::pdb_writer::PdbDictRow {
+            .filter(|h| h.source_table == crate::pdb::table::CATEGORY_MENU)
+            .map(|h| crate::pdb::writer::PdbDictRow {
                 id: h.id,
                 name: h.name.clone(),
             })
@@ -1478,7 +1486,7 @@ pub(crate) fn build_pdb_for_playlists(
         history_entries: existing
             .iter()
             .flat_map(|parsed| &parsed.history_entries)
-            .filter(|h| h.source_table == 18)
+            .filter(|h| h.source_table == crate::pdb::table::SORT_MENU)
             .cloned()
             .collect(),
         // The PDB writers derive t19's runtime rows from these; see
@@ -1504,7 +1512,7 @@ pub(crate) fn build_pdb_for_playlists(
         })
         .collect();
     let Some((mut bytes, summary)) =
-        crate::pdb_writer::try_write_pdb_additive_in_place(&before, &pdb_data, desired_t08, 4096)?
+        crate::pdb::writer::try_write_pdb_additive_in_place(&before, &pdb_data, desired_t08, 4096)?
     else {
         return Err(BackendError::Internal(
             "PDB export blocked: topology-locked additive writer declined this change; \
@@ -1513,7 +1521,7 @@ pub(crate) fn build_pdb_for_playlists(
         ));
     };
     let duplicate_entries_removed = if remove_duplicate_entries {
-        crate::pdb_writer::remove_duplicate_playlist_entries_inplace(&mut bytes)
+        crate::pdb::writer::remove_duplicate_playlist_entries_inplace(&mut bytes)
     } else {
         0
     };

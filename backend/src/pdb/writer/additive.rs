@@ -31,8 +31,8 @@ pub(super) fn page_has_transaction_tombstones(page: &[u8], page_size: usize) -> 
     if used_s == 0 {
         return false;
     }
-    let row_slots = pdb_page::read_slot_counts(page).map_or(0, |(slots, _)| slots);
-    pdb_page::footer_groups(page_size, row_slots)
+    let row_slots = pdb::page::read_slot_counts(page).map_or(0, |(slots, _)| slots);
+    pdb::page::footer_groups(page_size, row_slots)
         .any(|group| group.tranrf(page) & !group.rowpf(page) & group.mask() != 0)
 }
 
@@ -50,16 +50,16 @@ pub(super) fn read_page_footer_state(page: &[u8], page_size: usize) -> Option<Pa
     if used_s == 0 {
         return None;
     }
-    let row_slots = pdb_page::read_slot_counts(page).map_or(0, |(slots, _)| slots);
-    if row_slots == 0 || !pdb_page::footer_fits(page_size, row_slots) {
+    let row_slots = pdb::page::read_slot_counts(page).map_or(0, |(slots, _)| slots);
+    if row_slots == 0 || !pdb::page::footer_fits(page_size, row_slots) {
         return None;
     }
 
     let page = &page[..page_size];
     let mut offsets = Vec::<usize>::with_capacity(row_slots);
-    let mut rowpf_by_group = Vec::<u16>::with_capacity(row_slots.div_ceil(pdb_page::GROUP_SLOTS));
-    let mut tranrf_by_group = Vec::<u16>::with_capacity(row_slots.div_ceil(pdb_page::GROUP_SLOTS));
-    for group in pdb_page::footer_groups(page_size, row_slots) {
+    let mut rowpf_by_group = Vec::<u16>::with_capacity(row_slots.div_ceil(pdb::page::GROUP_SLOTS));
+    let mut tranrf_by_group = Vec::<u16>::with_capacity(row_slots.div_ceil(pdb::page::GROUP_SLOTS));
+    for group in pdb::page::footer_groups(page_size, row_slots) {
         rowpf_by_group.push(group.rowpf(page));
         tranrf_by_group.push(group.tranrf(page));
         offsets.extend((0..group.len).map(|j| group.row_offset(page, j)));
@@ -96,7 +96,8 @@ fn append_rows_to_existing_page_preserving_footer_state(
     // Growth of tt=19 must only ever go through
     // `synthesize_t19_runtime_rows_in_place`, never this generic path.
     debug_assert_ne!(
-        table_type, 19,
+        table_type,
+        pdb::table::HISTORY,
         "tt=19 must not grow through the generic append path"
     );
     if !page_size_fits_u16_fields(page_size) {
@@ -169,8 +170,8 @@ fn append_rows_to_existing_page_preserving_footer_state(
         }
 
         footer.offsets.push(start);
-        let group = slot / pdb_page::GROUP_SLOTS;
-        let bit = slot % pdb_page::GROUP_SLOTS;
+        let group = slot / pdb::page::GROUP_SLOTS;
+        let bit = slot % pdb::page::GROUP_SLOTS;
         while footer.rowpf_by_group.len() <= group {
             footer.rowpf_by_group.push(0);
             footer.tranrf_by_group.push(0);
@@ -181,10 +182,10 @@ fn append_rows_to_existing_page_preserving_footer_state(
     }
 
     let row_count = footer.offsets.len();
-    let active_count: usize = pdb_page::footer_groups(page_size, row_count)
+    let active_count: usize = pdb::page::footer_groups(page_size, row_count)
         .map(|group| (footer.rowpf_by_group[group.index] & group.mask()).count_ones() as usize)
         .sum();
-    pdb_page::write_slot_counts(page, row_count, active_count);
+    pdb::page::write_slot_counts(page, row_count, active_count);
     page[0x1e..0x20].copy_from_slice(&(used_s as u16).to_le_bytes());
 
     // Keep existing page_flags. Pages must not be resealed or normalized
@@ -199,7 +200,7 @@ fn append_rows_to_existing_page_preserving_footer_state(
     page[0x1c..0x1e].copy_from_slice(&(free_s as u16).to_le_bytes());
 
     let offsets: Vec<u16> = footer.offsets.iter().map(|&offset| offset as u16).collect();
-    pdb_page::write_footer(page, &offsets, |group| {
+    pdb::page::write_footer(page, &offsets, |group| {
         (
             footer.rowpf_by_group[group.index],
             footer.tranrf_by_group[group.index],
@@ -215,7 +216,7 @@ fn append_rows_to_existing_page_preserving_footer_state(
     } else {
         &appended[..]
     };
-    pdb_page::write_transaction(page, row_count, transaction);
+    pdb::page::write_transaction(page, row_count, transaction);
 
     Ok(absorbed)
 }
@@ -228,15 +229,23 @@ fn append_rows_to_t07_tombstone_pages_in_place(
     if rows.is_empty() {
         return Ok((0, 0));
     }
-    let (_ec, first, last) = table_ptr_fields(bytes, 7).ok_or_else(|| {
-        BackendError::Internal("t07 tombstone append: table pointer missing".into())
-    })?;
+    let (_ec, first, last) =
+        table_ptr_fields(bytes, pdb::table::PLAYLIST_TREE).ok_or_else(|| {
+            BackendError::Internal("t07 tombstone append: table pointer missing".into())
+        })?;
     let chain = collect_chain_pages(bytes, page_size, first, last).ok_or_else(|| {
         BackendError::Internal(format!(
             "t07 tombstone append: chain unreachable from first={first} last={last}"
         ))
     })?;
-    append_rows_to_existing_pages(bytes, 7, &chain, rows, page_size, true)
+    append_rows_to_existing_pages(
+        bytes,
+        pdb::table::PLAYLIST_TREE,
+        &chain,
+        rows,
+        page_size,
+        true,
+    )
 }
 
 /// Appends rows from the front of `rows` to the chain's data pages (after
@@ -445,7 +454,7 @@ fn append_rows_to_fresh_pages(
             // claims its virtual ec page; if we naively allocated at bytes.len()/page_size
             // we'd land in the middle of that reserved range and create a conflict.
             let physical_end = (bytes.len() / page_size) as u32;
-            let next_u = read_u32_le_at(bytes, 0x0c).unwrap_or(physical_end);
+            let next_u = pdb::file::next_unused_page(bytes).unwrap_or(physical_end);
             let idx = physical_end.max(next_u);
             let needed = (idx as usize + 1) * page_size;
             if bytes.len() < needed {
@@ -514,8 +523,8 @@ fn append_rows_to_fresh_pages(
         // through here (see `synthesize_t19_runtime_rows_in_place`), so only
         // its u5/num_rl are stamped, not the runtime-profile bits.
         let page = &mut bytes[new_off..new_off + page_size];
-        if table_type == 19 {
-            let (u5, num_rl) = data_page_footer_fields(19, fitted.len() as u16);
+        if table_type == pdb::table::HISTORY {
+            let (u5, num_rl) = data_page_footer_fields(pdb::table::HISTORY, fitted.len() as u16);
             page[0x20..0x22].copy_from_slice(&u5.to_le_bytes());
             page[0x22..0x24].copy_from_slice(&num_rl.to_le_bytes());
         } else {
@@ -578,13 +587,15 @@ fn finish_chain_growth(
     let new_ec = if !chain_grew {
         old_ec
     } else if fresh.reused_empty_candidate.is_some() {
-        read_u32_le_at(bytes, 0x0c).unwrap_or(0).max(total_pages)
+        pdb::file::next_unused_page(bytes)
+            .unwrap_or(0)
+            .max(total_pages)
     } else {
         new_last.saturating_add(1)
     };
 
     if chain_grew && let Some(last_off) = page_offset(new_last, page_size) {
-        let _ = write_u32_le_at(bytes, last_off + 0x0c, new_ec);
+        let _ = write_u32_le_at(bytes, last_off + pdb::page::NEXT_PAGE_AT, new_ec);
     }
 
     if !set_table_ptr_fields(bytes, table_type, new_ec, first, new_last) {
@@ -606,25 +617,25 @@ fn finish_chain_growth(
         // (0x24) are navigated via next_page chain pointers. Reference format:
         // one B-tree entry per table, pointing to the current write head.
         let sentinel_tt = read_u32_le_at(bytes, sent_off + 8).unwrap_or(9999);
-        let data_pages = pdb_page::active_data_pages(bytes, sentinel_tt);
+        let data_pages = pdb::page::active_data_pages(bytes, sentinel_tt);
         write_sentinel_btree(bytes, sent_off, page_size, &data_pages);
     }
 
-    // Bump the global next_unused_page (file header offset 0x0c) so it
-    // remains strictly greater than every empty_candidate in the file.
-    let nextu = read_u32_le_at(bytes, 0x0c)
+    // Bump the header's next unused page so it remains strictly greater
+    // than every empty_candidate in the file.
+    let nextu = pdb::file::next_unused_page(bytes)
         .unwrap_or(0)
         .max(total_pages)
         .max(new_ec.saturating_add(1));
-    let _ = write_u32_le_at(bytes, 0x0c, nextu);
+    pdb::file::set_next_unused_page(bytes, nextu);
 
-    // Bump seqdb (file header offset 0x14) so it remains strictly
-    // greater than every seqpage in the file.
+    // Bump seqdb so it remains strictly greater than every seqpage in the
+    // file.
     let max_seq = max_seqpage_in_file(bytes, page_size);
-    let seqdb = read_u32_le_at(bytes, 0x14)
+    let seqdb = pdb::file::seqdb(bytes)
         .unwrap_or(0)
         .max(max_seq.saturating_add(1));
-    let _ = write_u32_le_at(bytes, 0x14, seqdb);
+    pdb::file::set_seqdb(bytes, seqdb);
     Ok(())
 }
 
@@ -759,7 +770,7 @@ pub(crate) fn compute_additive_diff(
     new_data: &PdbData,
     desired_t08_entries: Vec<PdbPlaylistEntryRow>,
 ) -> Result<PdbAdditiveDiff, NonAdditiveReason> {
-    let parsed = crate::pdb_reader::parse_pdb_bytes(existing_bytes)
+    let parsed = crate::pdb::reader::parse_pdb_bytes(existing_bytes)
         .map_err(|e| NonAdditiveReason::Unparseable(e.english()))?;
 
     // Older players take the song count from tt=19, not t00: 0 songs while
@@ -773,7 +784,7 @@ pub(crate) fn compute_additive_diff(
     // export. A page a player has added rows to is left alone.
     let sync_t19_ring = t19_sync_target(
         existing_bytes,
-        read_u32_le_at(existing_bytes, 4).unwrap_or(0) as usize,
+        pdb::file::pdb_page_size(existing_bytes).unwrap_or(0),
         new_data.tracks.len(),
         new_data.t19_property.as_ref(),
     );
@@ -1014,7 +1025,7 @@ pub(crate) fn compute_additive_diff(
         .collect();
 
     // ── Playlist tree ────────────────────────────────────────────────
-    let existing_pt: std::collections::HashMap<u32, &crate::pdb_reader::PdbPlaylistTreeRow> =
+    let existing_pt: std::collections::HashMap<u32, &crate::pdb::reader::PdbPlaylistTreeRow> =
         parsed.playlist_tree.iter().map(|r| (r.id, r)).collect();
     for new_row in &new_data.playlist_tree {
         if let Some(existing) = existing_pt.get(&new_row.id) {
@@ -1134,9 +1145,10 @@ pub(crate) fn remove_t08_entries_in_place(
     let victim_set: std::collections::HashSet<PdbPlaylistEntryRow> =
         victims.iter().copied().collect();
 
-    let (_ec, first, last) = table_ptr_fields(bytes, 8).ok_or_else(|| {
-        BackendError::Internal("remove_t08_entries: table 8 pointer missing".into())
-    })?;
+    let (_ec, first, last) =
+        table_ptr_fields(bytes, pdb::table::PLAYLIST_ENTRIES).ok_or_else(|| {
+            BackendError::Internal("remove_t08_entries: table 8 pointer missing".into())
+        })?;
     let chain = collect_chain_pages(bytes, page_size, first, last).ok_or_else(|| {
         BackendError::Internal("remove_t08_entries: t08 chain unreachable".into())
     })?;
@@ -1151,11 +1163,11 @@ pub(crate) fn remove_t08_entries_in_place(
             Some(s) => s.to_vec(),
             None => continue,
         };
-        let present = pdb_page::present_rows(&page_view);
+        let present = pdb::page::present_rows(&page_view);
         let kept: Vec<Vec<u8>> = present
             .iter()
             .filter(|row| {
-                pdb_row::playlist_entry(row).is_none_or(|entry| !victim_set.contains(&entry))
+                pdb::row::playlist_entry(row).is_none_or(|entry| !victim_set.contains(&entry))
             })
             .cloned()
             .collect();
@@ -1177,7 +1189,7 @@ pub(crate) fn remove_t08_entries_in_place(
         // `(u5, num_rl)` — or a mirror-mode removal leaves every remaining
         // row falsely marked "active" in tranrf instead of just the last.
         if let Some(page) = bytes.get_mut(off..off + page_size) {
-            apply_page_footer_convention(page, 8, kept.len());
+            apply_page_footer_convention(page, pdb::table::PLAYLIST_ENTRIES, kept.len());
         }
     }
 
@@ -1193,7 +1205,7 @@ pub(crate) fn remove_t08_entries_in_place(
         .find(|&&page_idx| {
             page_offset(page_idx, page_size)
                 .and_then(|off| bytes.get(off..off + page_size))
-                .map(|p| !pdb_page::present_rows(p).is_empty())
+                .map(|p| !pdb::page::present_rows(p).is_empty())
                 .unwrap_or(false)
         })
         .copied()
@@ -1201,7 +1213,7 @@ pub(crate) fn remove_t08_entries_in_place(
 
     if new_last != last {
         let new_ec = new_last.saturating_add(1);
-        if !set_table_ptr_fields(bytes, 8, new_ec, first, new_last) {
+        if !set_table_ptr_fields(bytes, pdb::table::PLAYLIST_ENTRIES, new_ec, first, new_last) {
             return Err(BackendError::Internal(
                 "remove_t08_entries: set_table_ptr_fields failed".into(),
             ));
@@ -1276,7 +1288,7 @@ impl T19Property {
             kind if kind & 1 == 1 => Some(usize::from(kind >> 1)),
             _ => read_u16_le_at(row, at + 1).map(usize::from),
         };
-        let created_date = pdb_row::get_string_from_pdb(row, T19_DATE_OFFSET)?;
+        let created_date = pdb::row::get_string_from_pdb(row, T19_DATE_OFFSET)?;
         // The two bytes after the date are the row offsets of the version
         // and name strings (see `t19_slot_row`).
         let offsets = T19_DATE_OFFSET + string_len(T19_DATE_OFFSET)?;
@@ -1286,11 +1298,11 @@ impl T19Property {
         if version_at != offsets + 2 || (name_at != version_end && name_at != align4(version_end)) {
             return None;
         }
-        let db_version = pdb_row::get_string_from_pdb(row, version_at)?;
+        let db_version = pdb::row::get_string_from_pdb(row, version_at)?;
         // `get_string_from_pdb` has no value for the empty string (`03`).
         let device_name = match *row.get(name_at)? {
             0x03 => String::new(),
-            _ => pdb_row::get_string_from_pdb(row, name_at)?,
+            _ => pdb::row::get_string_from_pdb(row, name_at)?,
         };
         Some(Self {
             created_date,
@@ -1424,7 +1436,7 @@ pub(crate) fn t19_ring_rows(prop: &T19Property, newest: u32) -> Vec<Vec<u8>> {
 /// template state. Such a chain is rekordbox's, and the ring code here
 /// neither reads nor writes it.
 fn t19_only_data_page(bytes: &[u8], page_size: usize) -> Option<u32> {
-    let (_ec, first, last) = table_ptr_fields(bytes, 19)?;
+    let (_ec, first, last) = table_ptr_fields(bytes, pdb::table::HISTORY)?;
     match collect_chain_pages(bytes, page_size, first, last)?[..] {
         [_sentinel, page] => Some(page),
         _ => None,
@@ -1450,13 +1462,13 @@ pub(crate) fn t19_is_template_state(bytes: &[u8], page_size: usize) -> bool {
     let Some(page) = bytes.get(off..off + page_size) else {
         return false;
     };
-    if pdb_page::read_slot_counts(page).map(|(nro, _)| nro) != Some(1)
+    if pdb::page::read_slot_counts(page).map(|(nro, _)| nro) != Some(1)
         || page[0x1b] != 0x24
         || read_u16_le_at(page, 0x20) != Some(1)
     {
         return false;
     }
-    pdb_page::footer_groups(page_size, 1)
+    pdb::page::footer_groups(page_size, 1)
         .next()
         .is_some_and(|group| group.rowpf(page) == 0x0001)
 }
@@ -1467,11 +1479,11 @@ fn t19_page_rows(bytes: &[u8], page_size: usize) -> Option<(u32, Vec<Vec<u8>>)> 
     let page_idx = t19_only_data_page(bytes, page_size)?;
     let off = page_offset(page_idx, page_size)?;
     let page = bytes.get(off..off + page_size)?;
-    let (nrs, _) = pdb_page::read_slot_counts(page)?;
-    if !pdb_page::footer_fits(page_size, nrs) {
+    let (nrs, _) = pdb::page::read_slot_counts(page)?;
+    if !pdb::page::footer_fits(page_size, nrs) {
         return None;
     }
-    let offsets: Vec<usize> = pdb_page::footer_groups(page_size, nrs)
+    let offsets: Vec<usize> = pdb::page::footer_groups(page_size, nrs)
         .flat_map(|group| (0..group.len).map(move |j| group.row_offset(page, j)))
         .collect();
     let used = read_u16_le_at(page, 0x1e)? as usize;
@@ -1597,9 +1609,9 @@ pub(crate) fn sync_t19_ring_page(
     bytes[off + 0x18] = rows.len() as u8;
     bytes[off + 0x19] = 0x20;
     bytes[off + 0x1a] = 0;
-    bytes[off + 0x1b] = page_flags_for_table(19);
+    bytes[off + 0x1b] = page_flags_for_table(pdb::table::HISTORY);
     if let Some(page) = bytes.get_mut(off..off + page_size) {
-        apply_page_footer_convention(page, 19, rows.len());
+        apply_page_footer_convention(page, pdb::table::HISTORY, rows.len());
     }
     rebuild_sentinel_btrees_for_tables(bytes, &[19]);
 
@@ -1625,16 +1637,16 @@ struct T19LiveRow {
 /// goes on in a new one). `None` without a data page, or when its footer or
 /// rows don't fit the page.
 fn t19_live_rows(bytes: &[u8], page_size: usize) -> Option<Vec<T19LiveRow>> {
-    let (_ec, first, last) = table_ptr_fields(bytes, 19)?;
+    let (_ec, first, last) = table_ptr_fields(bytes, pdb::table::HISTORY)?;
     let chain = collect_chain_pages(bytes, page_size, first, last)?;
     let &page_idx = chain.get(1..)?.last()?;
     let off = page_offset(page_idx, page_size)?;
     let page = bytes.get(off..off + page_size)?;
-    let (nrs, _) = pdb_page::read_slot_counts(page)?;
-    if nrs == 0 || !pdb_page::footer_fits(page_size, nrs) {
+    let (nrs, _) = pdb::page::read_slot_counts(page)?;
+    if nrs == 0 || !pdb::page::footer_fits(page_size, nrs) {
         return None;
     }
-    pdb_page::row_slots(page)
+    pdb::page::row_slots(page)
         .into_iter()
         .map(|slot| {
             // The id (bytes 4..8) and the color (byte 9) lie in the row.
@@ -1715,33 +1727,6 @@ pub(crate) fn set_t19_background_color(
 
 // ── In-place t00 row mutation helpers ────────────────────────────────────────
 
-/// The fixed-width t00 fields a mutation can name (`changed_fields`), each
-/// with its bytes in the row ([`track_row_fields`] writes them).
-const TRACK_ROW_FIELDS: [(&str, std::ops::Range<usize>); 22] = [
-    ("content_link", 4..8),
-    ("sample_rate_hz", 8..12),
-    ("file_size_bytes", 16..20),
-    ("master_content_id", 20..24),
-    ("master_db_id", 24..28),
-    ("artwork_id", 28..32),
-    ("key_id", 32..36),
-    ("bitrate_kbps", 48..52),
-    ("track_number", 52..56),
-    ("tempo_x100", 56..60),
-    ("genre_id", 60..64),
-    ("album_id", 64..68),
-    ("artist_id", 68..72),
-    ("release_year", 80..82),
-    ("bit_depth", 82..84),
-    ("duration_seconds", 84..86),
-    ("file_type", 90..92),
-    ("color_id", 88..89),
-    ("rating", 89..90),
-    ("composer_id", 12..16),
-    ("label_id", 40..44),
-    ("remixer_id", 44..48),
-];
-
 /// The t00 string slots the writer owns, by the field that fills them (see
 /// [`track_string_slots`]). The others keep the bytes the row has.
 const TRACK_STRING_FIELDS: [(&str, usize); 11] = [
@@ -1758,7 +1743,8 @@ const TRACK_STRING_FIELDS: [(&str, usize); 11] = [
     ("file_path", 20),
 ];
 
-/// Patch the fixed-width fields of a t00 row that `fields` names with
+/// Patch the fixed-width fields of a t00 row that `fields` names
+/// (`changed_fields`, by their [`pdb::row::track_field::ALL`] names) with
 /// `desired`'s values, leaving every other byte as it is.
 fn patch_changed_track_scalars(
     patched: &mut [u8],
@@ -1766,7 +1752,7 @@ fn patch_changed_track_scalars(
     desired: &PdbTrackRowData,
 ) {
     let fresh = track_row_fields(desired);
-    for (field, range) in TRACK_ROW_FIELDS {
+    for (field, range) in pdb::row::track_field::ALL {
         if fields.contains(field) {
             patched[range.clone()].copy_from_slice(&fresh[range]);
         }
@@ -1789,8 +1775,8 @@ fn rebuild_track_row_preserving(
     let fields: std::collections::HashSet<&'static str> =
         mutation.changed_fields.iter().copied().collect();
     let slot_bytes = |source: &[u8], slot: usize| -> Option<Vec<u8>> {
-        let at = pdb_row::track_string_offset(source, slot)?;
-        let len = pdb_row::pdb_string_len(source, at)?;
+        let at = pdb::row::track_string_offset(source, slot)?;
+        let len = pdb::row::pdb_string_len(source, at)?;
         source.get(at..at + len).map(<[u8]>::to_vec)
     };
     let mut slots = Vec::with_capacity(21);
@@ -1826,7 +1812,7 @@ fn rebuild_track_row_preserving(
                 mutation.row.id
             ))
         })?;
-        pdb_row::set_track_string_offset(&mut out, index, offset);
+        pdb::row::set_track_string_offset(&mut out, index, offset);
         out.extend_from_slice(bytes);
     }
     Ok(out)
@@ -1847,7 +1833,10 @@ pub(super) fn build_same_size_track_row_patch(
         )));
     }
 
-    if pdb_row::misaligned_track_string_slots(row).next().is_some() {
+    if pdb::row::misaligned_track_string_slots(row)
+        .next()
+        .is_some()
+    {
         // Force the caller down the relocate path (full re-encode + tombstone + append) instead
         // of patching content back into the same misaligned slot bounds.
         return Ok(None);
@@ -1868,7 +1857,7 @@ pub(super) fn build_same_size_track_row_patch(
             // Slot 19 (filename) is followed by alignment padding to keep slot 20 (UTF-16
             // path) at a 4-byte aligned offset. Include that same padding in the desired
             // bytes so the same-size check passes.
-            let start = pdb_row::track_string_offset(&patched, 19).unwrap_or(0);
+            let start = pdb::row::track_string_offset(&patched, 19).unwrap_or(0);
             desired.resize((start + desired.len()).next_multiple_of(4) - start, 0);
         }
         if !patch_track_row_slot_bytes_if_len_matches(&mut patched, slot, &desired) {
@@ -1887,7 +1876,7 @@ pub(super) fn build_same_size_track_row_patch(
 fn mark_row_slot_inactive(
     bytes: &mut [u8],
     page_idx: u32,
-    slot: pdb_page::RowSlot,
+    slot: pdb::page::RowSlot,
     id_field_offset: usize,
     page_size: usize,
 ) -> BackendResult<()> {
@@ -1922,8 +1911,8 @@ fn mark_row_slot_inactive(
     }
 
     let page = &mut bytes[off..off + page_size];
-    if let Some((num_row_offsets, num_rows)) = pdb_page::read_slot_counts(page) {
-        pdb_page::write_slot_counts(page, num_row_offsets, num_rows.saturating_sub(1));
+    if let Some((num_row_offsets, num_rows)) = pdb::page::read_slot_counts(page) {
+        pdb::page::write_slot_counts(page, num_row_offsets, num_rows.saturating_sub(1));
     }
     // Tombstone state is tracked only in the row footer bitmasks; page_flags
     // must not be changed here (see tombstone policy in remove_ids_from_pdb).
@@ -1987,7 +1976,7 @@ fn live_heap_rows(
     bytes: &[u8],
     page_size: usize,
     pages: &[u32],
-) -> Vec<(u32, pdb_page::RowSlot, usize, usize)> {
+) -> Vec<(u32, pdb::page::RowSlot, usize, usize)> {
     let mut rows = Vec::new();
     for &page_idx in pages {
         let Some(off) = page_offset(page_idx, page_size) else {
@@ -2001,7 +1990,7 @@ fn live_heap_rows(
             continue;
         }
         let payload_len = used.min(page_size.saturating_sub(HEAP_START));
-        for slot in pdb_page::row_slots(page) {
+        for slot in pdb::page::row_slots(page) {
             if !slot.present || slot.end > payload_len || slot.start >= slot.end {
                 continue;
             }
@@ -2071,7 +2060,7 @@ pub(crate) fn patch_playlist_tree_sort_orders_in_place(
     require_whole_pages(bytes, page_size, WHAT)?;
     let desired_by_id: std::collections::HashMap<u32, &PdbPlaylistTreeSortOrderPatch> =
         patches.iter().map(|p| (p.id, p)).collect();
-    let chain = require_chain(bytes, page_size, 7, WHAT, "t07")?;
+    let chain = require_chain(bytes, page_size, pdb::table::PLAYLIST_TREE, WHAT, "t07")?;
 
     let mut patched_ids = std::collections::HashSet::<u32>::new();
     let mut patched_pages = std::collections::HashSet::<u32>::new();
@@ -2109,7 +2098,7 @@ pub(crate) fn mutate_tracks_in_place(
     require_whole_pages(bytes, page_size, WHAT)?;
     let desired_by_id: std::collections::HashMap<u32, &PdbTrackRowMutation> =
         mutations.iter().map(|m| (m.row.id, m)).collect();
-    let chain = require_chain(bytes, page_size, 0, WHAT, "t00")?;
+    let chain = require_chain(bytes, page_size, pdb::table::TRACKS, WHAT, "t00")?;
 
     let mut patched_ids = std::collections::HashSet::<u32>::new();
     let mut patched_pages = std::collections::HashSet::<u32>::new();
@@ -2145,7 +2134,13 @@ pub(crate) fn mutate_tracks_in_place(
         patched_pages.insert(page_idx);
     }
     require_all_found(&desired_by_id, &patched_ids, WHAT, "t00")?;
-    append_relocated_rows(bytes, 0, &replacement_rows, page_size, &mut patched_pages)?;
+    append_relocated_rows(
+        bytes,
+        pdb::table::TRACKS,
+        &replacement_rows,
+        page_size,
+        &mut patched_pages,
+    )?;
     stamp_changed_pages(bytes, page_size, patched_pages);
     Ok(patched_ids.len())
 }
@@ -2186,15 +2181,15 @@ pub(crate) fn realign_dictionary_rows_in_place(
     let mut patched_ids = std::collections::HashSet::<u32>::new();
     let mut patched_pages = std::collections::HashSet::<u32>::new();
     let mut replacement_rows = Vec::<Vec<u8>>::new();
-    let table_pages: Vec<u32> = pdb_page::data_pages(bytes)
-        .filter(|(_, page)| pdb_page::table_type(page) == Some(table_type))
+    let table_pages: Vec<u32> = pdb::page::data_pages(bytes)
+        .filter(|(_, page)| pdb::page::table_type(page) == Some(table_type))
         .map(|(index, _)| index)
         .collect();
     for page_idx in table_pages {
         let Some(off) = page_offset(page_idx, page_size) else {
             continue;
         };
-        let slots = pdb_page::row_slots(&bytes[off..off + page_size]);
+        let slots = pdb::page::row_slots(&bytes[off..off + page_size]);
         for slot in slots {
             if !slot.present {
                 continue;
@@ -2302,7 +2297,7 @@ pub(crate) fn apply_additive_diff(
             .iter()
             .filter(|k| !existing_identities.contains(&(k.playlist_id, k.track_id)))
             .map(|k| {
-                crate::service::export_helpers::encode_playlist_entry_row(
+                crate::pdb::encoding::encode_playlist_entry_row(
                     k.entry_index,
                     k.track_id,
                     k.playlist_id,
@@ -2310,7 +2305,12 @@ pub(crate) fn apply_additive_diff(
             })
             .collect();
         if !added_rows.is_empty() {
-            append_rows_to_chain_in_place(&mut out, 8, &added_rows, page_size)?;
+            append_rows_to_chain_in_place(
+                &mut out,
+                pdb::table::PLAYLIST_ENTRIES,
+                &added_rows,
+                page_size,
+            )?;
         }
     }
 
@@ -2360,8 +2360,8 @@ pub(crate) fn try_write_pdb_additive_in_place(
     };
 
     let mut bytes = apply_additive_diff(existing_bytes, &diff, page_size)?;
-    if let (Some(src), Some(dst)) = (existing_bytes.get(0x10..0x14), bytes.get_mut(0x10..0x14)) {
-        dst.copy_from_slice(src);
+    if let Some(compatibility) = pdb::file::compatibility(existing_bytes) {
+        pdb::file::set_compatibility(&mut bytes, compatibility);
     }
 
     // Rebuild sentinel B-trees for tt=0, tt=7, tt=19. The tt=19 (history_runtime)
@@ -2429,7 +2429,7 @@ pub(crate) fn append_genres_in_place<S: AsRef<str>>(
         .iter()
         .map(|(id, name)| encode_genre_row(*id, name.as_ref()))
         .collect();
-    append_rows_to_chain_in_place(bytes, 1, &rows, page_size)
+    append_rows_to_chain_in_place(bytes, pdb::table::GENRES, &rows, page_size)
 }
 
 /// One play-history session, the way a CDJ writes it: a fresh `t11` page
@@ -2449,7 +2449,7 @@ pub(crate) fn append_history_session_in_place(
     if new_session {
         append_rows_to_chain(
             bytes,
-            11,
+            pdb::table::HISTORY_PLAYLISTS,
             &[encode_genre_row(session_id, name)],
             page_size,
             FRESH_PAGES_ONLY,
@@ -2466,7 +2466,13 @@ pub(crate) fn append_history_session_in_place(
             })
         })
         .collect::<Vec<_>>();
-    append_rows_to_chain(bytes, 12, &rows, page_size, FRESH_PAGES_ONLY)?;
+    append_rows_to_chain(
+        bytes,
+        pdb::table::HISTORY_ENTRIES,
+        &rows,
+        page_size,
+        FRESH_PAGES_ONLY,
+    )?;
     Ok(())
 }
 
@@ -2480,7 +2486,7 @@ pub(crate) fn append_labels_in_place<S: AsRef<str>>(
         .iter()
         .map(|(id, name)| encode_label_row(*id, name.as_ref()))
         .collect();
-    append_rows_to_chain_in_place(bytes, 4, &rows, page_size)
+    append_rows_to_chain_in_place(bytes, pdb::table::LABELS, &rows, page_size)
 }
 
 /// t05 keys: id + duplicate id + name string.
@@ -2493,7 +2499,7 @@ pub(crate) fn append_keys_in_place<S: AsRef<str>>(
         .iter()
         .map(|(id, name)| encode_key_row(*id, name.as_ref()))
         .collect();
-    append_rows_to_chain_in_place(bytes, 5, &rows, page_size)
+    append_rows_to_chain_in_place(bytes, pdb::table::KEYS, &rows, page_size)
 }
 
 /// t02 artists: subtype 0x0060 near variant + id + name.
@@ -2502,12 +2508,12 @@ pub(crate) fn append_artists_in_place<S: AsRef<str>>(
     new: &[(u32, S)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
-    use crate::service::export_helpers::pdb_encoding::encode_artist_row;
+    use crate::pdb::encoding::encode_artist_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
         .map(|(id, name)| encode_artist_row(*id, name.as_ref()))
         .collect();
-    append_rows_to_chain_in_place(bytes, 2, &rows, page_size)
+    append_rows_to_chain_in_place(bytes, pdb::table::ARTISTS, &rows, page_size)
 }
 
 /// t03 albums: subtype 0x0080 near variant + artist_id + id + name.
@@ -2516,12 +2522,12 @@ pub(crate) fn append_albums_in_place<S: AsRef<str>>(
     new: &[(u32, S, u32)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
-    use crate::service::export_helpers::pdb_encoding::encode_album_row;
+    use crate::pdb::encoding::encode_album_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
         .map(|(id, name, artist_id)| encode_album_row(*id, name.as_ref(), *artist_id))
         .collect();
-    append_rows_to_chain_in_place(bytes, 3, &rows, page_size)
+    append_rows_to_chain_in_place(bytes, pdb::table::ALBUMS, &rows, page_size)
 }
 
 /// t13 artwork: id + path string.
@@ -2530,12 +2536,12 @@ pub(crate) fn append_artwork_in_place<S: AsRef<str>>(
     new: &[(u32, S)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
-    use crate::service::export_helpers::pdb_encoding::encode_artwork_row;
+    use crate::pdb::encoding::encode_artwork_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
         .map(|(id, path)| encode_artwork_row(*id, path.as_ref()))
         .collect();
-    append_rows_to_chain_in_place(bytes, 13, &rows, page_size)
+    append_rows_to_chain_in_place(bytes, pdb::table::ARTWORK, &rows, page_size)
 }
 
 /// t00 tracks: variable-length string heap with 21 string slots plus a
@@ -2548,15 +2554,15 @@ pub(crate) fn append_artwork_in_place<S: AsRef<str>>(
 /// itself, so the wrapper is just a thin row-encoding pass.
 pub(crate) fn append_tracks_in_place(
     bytes: &mut Vec<u8>,
-    new: &[crate::service::export_helpers::PdbTrackRowData],
+    new: &[crate::pdb::encoding::PdbTrackRowData],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
-    use crate::service::export_helpers::pdb_encoding::encode_track_row;
+    use crate::pdb::encoding::encode_track_row;
     let mut rows = Vec::<Vec<u8>>::with_capacity(new.len());
     for track in new {
         rows.push(encode_track_row(track)?);
     }
-    append_rows_to_chain_in_place(bytes, 0, &rows, page_size)
+    append_rows_to_chain_in_place(bytes, pdb::table::TRACKS, &rows, page_size)
 }
 
 /// t07 playlist_tree: parent_id + sort_order + id + is_folder + name.
@@ -2566,7 +2572,7 @@ pub(crate) fn append_playlist_tree_in_place<S: AsRef<str>>(
     new: &[(u32, u32, u32, bool, S)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
-    use crate::service::export_helpers::pdb_encoding::encode_playlist_tree_row;
+    use crate::pdb::encoding::encode_playlist_tree_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
         .map(|(id, parent_id, sort_order, is_folder, name)| {
@@ -2576,11 +2582,12 @@ pub(crate) fn append_playlist_tree_in_place<S: AsRef<str>>(
     let (tombstone_pages_reused, consumed) =
         append_rows_to_t07_tombstone_pages_in_place(bytes, &rows, page_size)?;
     if consumed >= rows.len() {
-        let (_ec, _first, last) = table_ptr_fields(bytes, 7).ok_or_else(|| {
-            BackendError::Internal(
-                "t07 append: table pointer missing after tombstone append".into(),
-            )
-        })?;
+        let (_ec, _first, last) =
+            table_ptr_fields(bytes, pdb::table::PLAYLIST_TREE).ok_or_else(|| {
+                BackendError::Internal(
+                    "t07 append: table pointer missing after tombstone append".into(),
+                )
+            })?;
         return Ok(AppendOutcome {
             pages_reused: tombstone_pages_reused,
             pages_appended: 0,
@@ -2588,7 +2595,12 @@ pub(crate) fn append_playlist_tree_in_place<S: AsRef<str>>(
         });
     }
 
-    let mut outcome = append_rows_to_chain_in_place(bytes, 7, &rows[consumed..], page_size)?;
+    let mut outcome = append_rows_to_chain_in_place(
+        bytes,
+        pdb::table::PLAYLIST_TREE,
+        &rows[consumed..],
+        page_size,
+    )?;
     outcome.pages_reused += tombstone_pages_reused;
     Ok(outcome)
 }

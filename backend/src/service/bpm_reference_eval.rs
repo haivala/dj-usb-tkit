@@ -35,7 +35,7 @@ use super::bpm_key::{
     AnalysisEngines, TEMPO_FAMILY, broad_tempo_candidate, find_tempo_peak, first_beat_secs,
     refine_bpm, refine_near_estimate, stratum_config, tempo_family_alternative, tempo_family_leads,
 };
-use crate::pdb_reader::parse_pdb;
+use crate::pdb::reader::parse_pdb;
 
 struct Reference {
     title: String,

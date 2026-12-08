@@ -99,7 +99,7 @@ pub(crate) struct RatingColourParity {
 
 pub(super) fn compare_rating_colour(
     conn: &rusqlite::Connection,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     edb_playlists: &HashMap<String, ExportDbPlaylist>,
 ) -> RatingColourParity {
     let pdb_by_path = parsed
@@ -151,13 +151,13 @@ pub(crate) struct FieldNoteParity {
 
 pub(super) fn compare_note_fields(
     conn: &rusqlite::Connection,
-    parsed: &crate::pdb_reader::ParsedPdb,
+    parsed: &crate::pdb::reader::ParsedPdb,
     edb_playlists: &HashMap<String, ExportDbPlaylist>,
 ) -> FieldNoteParity {
     // A file can have a PDB row per rekordbox library: the newest stands
     // for it. Ids never pair rows across the databases: rekordbox numbers
     // each on its own.
-    let mut pdb_by_path = HashMap::<String, &crate::pdb_reader::PdbTrackRow>::new();
+    let mut pdb_by_path = HashMap::<String, &crate::pdb::reader::PdbTrackRow>::new();
     for t in &parsed.tracks {
         let slot = pdb_by_path
             .entry(normalize_pdb_path_for_edb_lookup(&t.track_file_path))
@@ -204,8 +204,8 @@ pub(super) fn compare_note_fields(
 /// sessions, excluding the blank template/seed rows every fresh or
 /// never-played export ships in t17/t18 (see `is_named_history_playlist`).
 pub(super) fn count_named_history_rows(
-    playlists: &[crate::pdb_reader::PdbHistoryPlaylistRow],
-    entries: &[crate::pdb_reader::PdbHistoryEntryRow],
+    playlists: &[crate::pdb::reader::PdbHistoryPlaylistRow],
+    entries: &[crate::pdb::reader::PdbHistoryEntryRow],
 ) -> (usize, usize) {
     let named_history_ids = playlists
         .iter()

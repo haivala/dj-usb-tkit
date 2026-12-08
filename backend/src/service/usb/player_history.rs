@@ -4,7 +4,8 @@
 //! its sessions this way (`doc_media_demo` bin).
 
 use crate::error::{BackendError, BackendResult};
-use crate::pdb_reader::{parse_pdb_bytes, pdb_page_size};
+use crate::pdb::file::pdb_page_size;
+use crate::pdb::reader::parse_pdb_bytes;
 use std::path::Path;
 
 /// Appends the next "HISTORY NNN" session, its entries the PDB's tracks
@@ -41,7 +42,7 @@ pub fn append_player_history_session(usb_root: &Path, titles: &[String]) -> Back
         })
         .collect::<BackendResult<Vec<_>>>()?;
     let page_size = pdb_page_size(&bytes)?;
-    crate::pdb_writer::append_history_session_in_place(
+    crate::pdb::writer::append_history_session_in_place(
         &mut bytes, session_id, &name, true, &entries, page_size,
     )?;
     std::fs::write(&pdb_path, &bytes)?;

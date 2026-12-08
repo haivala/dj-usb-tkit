@@ -15,7 +15,7 @@ fn row_slots_handle_more_than_255_rows_on_a_page() {
     let row_refs: Vec<&[u8]> = rows.iter().map(|r| r.as_slice()).collect();
     let page = build_data_page(8, page_flags_for_table(8), 1, &row_refs, false);
 
-    let slots = pdb_page::row_slots(&page);
+    let slots = pdb::page::row_slots(&page);
 
     assert_eq!(
         slots.len(),
@@ -69,7 +69,7 @@ fn indexed_table_row_shift_by_id(
         let used_s = read_u16_le_at(page, 0x1e)? as usize;
         let payload_len = used_s.min(PAGE_SIZE.saturating_sub(HEAP_START));
         let payload = page.get(HEAP_START..HEAP_START + payload_len)?;
-        for (row_idx, slot) in pdb_page::row_slots(page).into_iter().enumerate() {
+        for (row_idx, slot) in pdb::page::row_slots(page).into_iter().enumerate() {
             if !slot.present || slot.end > payload.len() || slot.start >= slot.end {
                 continue;
             }
@@ -85,7 +85,7 @@ fn indexed_table_row_shift_by_id(
 fn playlist_tree_row_loc_by_id(
     bytes: &[u8],
     id: u32,
-) -> Option<(u32, usize, usize, pdb_page::RowSlot)> {
+) -> Option<(u32, usize, usize, pdb::page::RowSlot)> {
     let (_ec, first, last) = table_ptr_fields(bytes, 7)?;
     let chain = collect_chain_pages(bytes, PAGE_SIZE, first, last)?;
     for page_idx in chain.into_iter().skip(1) {
@@ -93,7 +93,7 @@ fn playlist_tree_row_loc_by_id(
         let page = bytes.get(off..off + PAGE_SIZE)?;
         let used_s = read_u16_le_at(page, 0x1e)? as usize;
         let payload_len = used_s.min(PAGE_SIZE.saturating_sub(HEAP_START));
-        for slot in pdb_page::row_slots(page) {
+        for slot in pdb::page::row_slots(page) {
             if slot.end > payload_len || slot.start >= slot.end {
                 continue;
             }
@@ -192,7 +192,7 @@ fn append_rows_to_chain_in_place_no_growth_when_capacity_available() {
         0x0004,
         "tranrf should hold only the appended row"
     );
-    assert!(crate::pdb_page::transaction_consistent(
+    assert!(crate::pdb::page::transaction_consistent(
         &bytes[last_off..last_off + PAGE_SIZE],
         3
     ));
@@ -206,8 +206,10 @@ fn append_rows_to_chain_in_place_no_growth_when_capacity_available() {
 #[test]
 fn append_rows_assigns_index_shift_on_reused_indexed_page() {
     let mut bytes = make_empty_pdb_with_artists(2);
-    let new_rows =
-        vec![crate::service::export_helpers::pdb_encoding::encode_artist_row(101, "Test Ártist Ä")];
+    let new_rows = vec![crate::pdb::encoding::encode_artist_row(
+        101,
+        "Test Ártist Ä",
+    )];
 
     append_rows_to_chain_in_place(&mut bytes, 2, &new_rows, PAGE_SIZE).unwrap();
 
@@ -556,7 +558,7 @@ fn make_pdb_with_seed(
 }
 
 fn parsed_table_row_count(bytes: &[u8], table_type: u32) -> usize {
-    crate::pdb_reader::parse_pdb_bytes(bytes)
+    crate::pdb::reader::parse_pdb_bytes(bytes)
         .map(|p| match table_type {
             1 => p.genres.len(),
             2 => p.artists.len(),
@@ -580,7 +582,7 @@ fn assert_first_unchanged(before: &[u8], after: &[u8], table_type: u32) {
 }
 
 fn assert_parsed_names(bytes: &[u8], table_type: u32, expected: &[(u32, &str)]) {
-    let parsed = crate::pdb_reader::parse_pdb_bytes(bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(bytes).unwrap();
     for (id, name) in expected {
         let actual = match table_type {
             1 => parsed.genres.get(id),
@@ -738,7 +740,7 @@ fn append_artwork_round_trips_through_parser() {
     )
     .unwrap();
     assert_first_unchanged(&before, &bytes, 13);
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
     // Artwork is stored as id -> path map under different field name.
     // Just verify parser found the new ids.
     let artwork_ids: std::collections::HashSet<u32> = parsed.artworks.keys().copied().collect();
@@ -749,7 +751,7 @@ fn append_artwork_round_trips_through_parser() {
 
 #[test]
 fn append_tracks_round_trips_through_parser() {
-    use crate::service::export_helpers::PdbTrackRowData;
+    use crate::pdb::encoding::PdbTrackRowData;
     let mk = |id: u32, title: &str, path: &str| PdbTrackRowData {
         composer_id: 0,
         label_id: 0,
@@ -829,7 +831,7 @@ fn append_tracks_round_trips_through_parser() {
     );
     assert_first_unchanged(&before, &bytes, 0);
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
     let parsed_ids: std::collections::HashSet<u32> = parsed.tracks.iter().map(|t| t.id).collect();
     for added_id in 10..=14 {
         assert!(
@@ -940,7 +942,7 @@ fn additive_diff_patches_existing_track_scalars_in_place() {
     let out = apply_additive_diff(&existing_bytes, &diff, PAGE_SIZE).expect("apply additive diff");
     assert_eq!(table_ptr_fields(&out, 0), Some(t00_ptr_before));
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&out).expect("parse patched pdb");
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&out).expect("parse patched pdb");
     let track = parsed.tracks.iter().find(|t| t.id == 1).expect("track 1");
     assert_eq!(track.key_id, 2);
     assert_eq!(track.duration_seconds, Some(180));
@@ -1033,7 +1035,7 @@ fn append_playlist_tree_preserves_transaction_tombstone_page() {
         0x0002,
         "the append replaces the delete as the page's last transaction"
     );
-    assert!(crate::pdb_page::transaction_consistent(
+    assert!(crate::pdb::page::transaction_consistent(
         &bytes[old_last_off..old_last_off + PAGE_SIZE],
         2
     ));
@@ -1048,7 +1050,7 @@ fn append_playlist_tree_preserves_transaction_tombstone_page() {
         "t07 appended row heap must stay 4-byte aligned"
     );
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
     assert!(!parsed.playlist_tree.iter().any(|row| row.id == 1));
     assert!(parsed.playlist_tree.iter().any(|row| row.id == 2));
 }
@@ -1162,7 +1164,7 @@ fn additive_diff_rejects_renamed_artist() {
 
 #[test]
 fn additive_diff_rejects_removed_track() {
-    use crate::service::export_helpers::PdbTrackRowData;
+    use crate::pdb::encoding::PdbTrackRowData;
     let mk_track = || PdbTrackRowData {
         composer_id: 0,
         label_id: 0,
@@ -1306,7 +1308,7 @@ fn playlist_tree_sort_patch_preserves_inactive_rows() {
         "inactive t07 row payload must remain byte-stable"
     );
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).expect("parse patched pdb");
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).expect("parse patched pdb");
     assert_eq!(
         parsed
             .playlist_tree
@@ -1353,7 +1355,7 @@ fn playlist_tree_place_patch_moves_a_row_to_another_folder_and_changes_nothing_e
     .expect("patch t07 place");
     assert_eq!(patched, 1);
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).expect("parse patched pdb");
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).expect("parse patched pdb");
     let top = parsed
         .playlist_tree
         .iter()
@@ -1406,7 +1408,7 @@ fn try_write_preserves_header_unknown_and_non_decreasing_seqdb() {
         "seqdb must not decrease"
     );
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&after).expect("parse patched pdb");
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&after).expect("parse patched pdb");
     assert_eq!(
         parsed
             .playlist_tree
@@ -1449,7 +1451,7 @@ fn mutate_tracks_in_place_keeps_header_seqdb_non_decreasing() {
     );
 }
 
-fn track_row_loc_by_id(bytes: &[u8], id: u32) -> Option<(u32, usize, usize, pdb_page::RowSlot)> {
+fn track_row_loc_by_id(bytes: &[u8], id: u32) -> Option<(u32, usize, usize, pdb::page::RowSlot)> {
     let (_ec, first, last) = table_ptr_fields(bytes, 0)?;
     let chain = collect_chain_pages(bytes, PAGE_SIZE, first, last)?;
     for page_idx in chain.into_iter().skip(1) {
@@ -1457,7 +1459,7 @@ fn track_row_loc_by_id(bytes: &[u8], id: u32) -> Option<(u32, usize, usize, pdb_
         let page = bytes.get(off..off + PAGE_SIZE)?;
         let used_s = read_u16_le_at(page, 0x1e)? as usize;
         let payload_len = used_s.min(PAGE_SIZE.saturating_sub(HEAP_START));
-        for slot in pdb_page::row_slots(page) {
+        for slot in pdb::page::row_slots(page) {
             if slot.end > payload_len || slot.start >= slot.end {
                 continue;
             }
@@ -1515,7 +1517,7 @@ fn mutate_tracks_in_place_zeroes_id_on_relocated_slot() {
          relocated row's id"
     );
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).expect("parse patched pdb");
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).expect("parse patched pdb");
     assert_eq!(
         parsed.tracks.iter().filter(|t| t.id == 1).count(),
         1,
@@ -1561,7 +1563,7 @@ fn relocated_track_row_keeps_the_fields_the_change_does_not_touch() {
     )
     .expect("mutate track");
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).expect("parse");
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).expect("parse");
     let track = parsed.tracks.iter().find(|t| t.id == 1).expect("track 1");
     assert_eq!(
         track.title,
@@ -1651,7 +1653,7 @@ fn mutate_tracks_in_place_fixes_preexisting_misaligned_title_slot() {
         track_row_loc_by_id(&bytes, 1).expect("track row loc");
     let off = page_offset(page_idx, PAGE_SIZE).expect("page offset");
     let page = bytes[off..off + PAGE_SIZE].to_vec();
-    let mut page_rows = pdb_page::present_rows(&page);
+    let mut page_rows = pdb::page::present_rows(&page);
     for candidate in page_rows.iter_mut() {
         if read_u32_le_at(candidate, 72) == Some(1) {
             *candidate = corrupt_track_row_title_alignment(candidate);
@@ -1689,7 +1691,7 @@ fn mutate_tracks_in_place_fixes_preexisting_misaligned_title_slot() {
         "row must be relocated and re-encoded with a correctly aligned slot"
     );
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).expect("parse fixed pdb");
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).expect("parse fixed pdb");
     assert_eq!(
         parsed
             .tracks
@@ -1731,7 +1733,7 @@ fn realign_dictionary_rows_in_place_fixes_misaligned_album_name() {
     let page_idx = chain[1];
     let off = page_offset(page_idx, PAGE_SIZE).expect("page offset");
     let page = bytes[off..off + PAGE_SIZE].to_vec();
-    let mut page_rows = pdb_page::present_rows(&page);
+    let mut page_rows = pdb::page::present_rows(&page);
     for candidate in page_rows.iter_mut() {
         if read_u32_le_at(candidate, 12) == Some(1) {
             *candidate = corrupt_album_row_name_alignment(candidate);
@@ -1751,7 +1753,7 @@ fn realign_dictionary_rows_in_place_fixes_misaligned_album_name() {
             let page = bytes.get(off..off + PAGE_SIZE).expect("page bytes");
             let used_s = read_u16_le_at(page, 30).unwrap_or(0) as usize;
             let payload_len = used_s.min(PAGE_SIZE.saturating_sub(HEAP_START));
-            for slot in pdb_page::row_slots(page) {
+            for slot in pdb::page::row_slots(page) {
                 if !slot.present || slot.end > payload_len || slot.start >= slot.end {
                     continue;
                 }
@@ -1774,8 +1776,7 @@ fn realign_dictionary_rows_in_place_fixes_misaligned_album_name() {
         "test setup must actually produce a misaligned album row"
     );
 
-    let fresh_row =
-        crate::service::export_helpers::pdb_encoding::encode_album_row(1, "Café Album", 1);
+    let fresh_row = crate::pdb::encoding::encode_album_row(1, "Café Album", 1);
     let patched =
         realign_dictionary_rows_in_place(&mut bytes, 3, 12, &[(1u32, fresh_row)], PAGE_SIZE)
             .expect("realign album row");
@@ -1791,7 +1792,7 @@ fn realign_dictionary_rows_in_place_fixes_misaligned_album_name() {
     );
     assert_eq!(fixed_row[fixed_name_offset], 0x90);
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).expect("parse fixed pdb");
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).expect("parse fixed pdb");
     assert_eq!(
         parsed.albums.get(&1).map(String::as_str),
         Some("Café Album"),
@@ -1801,7 +1802,7 @@ fn realign_dictionary_rows_in_place_fixes_misaligned_album_name() {
 
 #[test]
 fn same_size_track_row_patch_sanitizes_metadata_strings() {
-    use crate::service::export_helpers::pdb_encoding::encode_pdb_string;
+    use crate::pdb::encoding::encode_pdb_string;
 
     fn slot_bytes(row: &[u8], index: usize) -> &[u8] {
         let start_offset = 94 + index * 2;
@@ -1880,7 +1881,7 @@ fn same_size_track_row_patch_sanitizes_metadata_strings() {
 
 #[test]
 fn apply_additive_diff_grows_file_minimally() {
-    use crate::service::export_helpers::PdbTrackRowData;
+    use crate::pdb::encoding::PdbTrackRowData;
 
     // Build a PDB with 3 tracks + supporting dictionary rows.
     let mk_track = |id: u32, title: &str| PdbTrackRowData {
@@ -1975,15 +1976,16 @@ fn apply_additive_diff_grows_file_minimally() {
 
     // Topology-lock: tracks `first_page` must not move.
     let (_eb, first_before, _lb) =
-        crate::utils::table_ptr_fields(&existing_bytes, 0).expect("ptr before");
-    let (_ea, first_after, _la) = crate::utils::table_ptr_fields(&new_bytes, 0).expect("ptr after");
+        crate::pdb::file::table_ptr_fields(&existing_bytes, 0).expect("ptr before");
+    let (_ea, first_after, _la) =
+        crate::pdb::file::table_ptr_fields(&new_bytes, 0).expect("ptr after");
     assert_eq!(
         first_before, first_after,
         "tracks first_page must not move (topology-lock)"
     );
 
     // Parser sees both old and new tracks.
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&new_bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&new_bytes).unwrap();
     let ids: std::collections::HashSet<u32> = parsed.tracks.iter().map(|t| t.id).collect();
     for i in 1..=5 {
         assert!(
@@ -1997,7 +1999,7 @@ fn apply_additive_diff_grows_file_minimally() {
     );
 
     // Page-header conventions hold.
-    let mismatches = crate::pdb_reader::validate_pdb_page_conventions(&new_bytes);
+    let mismatches = crate::pdb::reader::validate_pdb_page_conventions(&new_bytes);
     assert!(
         mismatches.is_empty(),
         "convention mismatches: {:?}",
@@ -2025,7 +2027,7 @@ fn additive_diff_collects_new_playlist_tree_row() {
 
 #[test]
 fn additive_diff_accepts_empty_existing_pdb_for_first_export() {
-    use crate::service::export_helpers::PdbTrackRowData;
+    use crate::pdb::encoding::PdbTrackRowData;
 
     // Existing PDB has no tracks and a template-state t19 (mirrors the
     // `initialize_usb` template). The classifier must keep this in the
@@ -2090,7 +2092,7 @@ fn mirror_removal_leaves_tt8_pages_with_single_bit_tranrf() {
     // bug class as the tt=19 corruption fix, just for a different table
     // and a different trigger (removal, not synthesis). Fixed by routing
     // through the shared `apply_page_footer_convention`.
-    use crate::service::export_helpers::PdbTrackRowData;
+    use crate::pdb::encoding::PdbTrackRowData;
 
     let track = |id: u32| PdbTrackRowData {
         composer_id: 0,
@@ -2184,9 +2186,9 @@ fn mirror_removal_leaves_tt8_pages_with_single_bit_tranrf() {
             .expect("mirror export accepted");
 
     assert!(
-        crate::pdb_reader::validate_pdb_page_conventions(&after_prune).is_empty(),
+        crate::pdb::reader::validate_pdb_page_conventions(&after_prune).is_empty(),
         "mirror-pruned pdb violates page conventions: {:?}",
-        crate::pdb_reader::validate_pdb_page_conventions(&after_prune)
+        crate::pdb::reader::validate_pdb_page_conventions(&after_prune)
     );
     assert_eq!(collect_t08_entry_keys(&after_prune, PAGE_SIZE).len(), 8);
 
@@ -2211,7 +2213,7 @@ fn mirror_removal_leaves_tt8_pages_with_single_bit_tranrf() {
 
 #[test]
 fn additive_first_export_large_library_synthesizes_single_t19_row() {
-    use crate::service::export_helpers::PdbTrackRowData;
+    use crate::pdb::encoding::PdbTrackRowData;
 
     // Regression: a first export of a large library (559 tracks, matching
     // the real-world report this test is modeled on) to a freshly
@@ -2284,7 +2286,7 @@ fn additive_first_export_large_library_synthesizes_single_t19_row() {
 
 #[test]
 fn additive_first_export_preserves_template_menu_pages() {
-    use crate::service::export_helpers::PdbTrackRowData;
+    use crate::pdb::encoding::PdbTrackRowData;
 
     let (empty, before) = template_state_seed();
     let t16_before = table_ptr_fields(&before, 16).expect("t16 before");
@@ -2387,7 +2389,7 @@ fn additive_first_export_preserves_template_menu_pages() {
 
 #[test]
 fn additive_first_export_keeps_t07_on_initial_tail_candidate() {
-    use crate::service::export_helpers::PdbTrackRowData;
+    use crate::pdb::encoding::PdbTrackRowData;
 
     let mut empty = PdbData::empty();
     empty.colors = standard_colors();
@@ -2487,8 +2489,8 @@ fn additive_first_export_keeps_t07_on_initial_tail_candidate() {
     );
 }
 
-fn reposition_test_track(id: u32) -> crate::service::export_helpers::PdbTrackRowData {
-    use crate::service::export_helpers::PdbTrackRowData;
+fn reposition_test_track(id: u32) -> crate::pdb::encoding::PdbTrackRowData {
+    use crate::pdb::encoding::PdbTrackRowData;
     PdbTrackRowData {
         composer_id: 0,
         label_id: 0,
@@ -2832,7 +2834,7 @@ fn t19_newest_and_active_slot(bytes: &[u8]) -> (u32, usize) {
     let nrs = page[0x18] as usize;
     let mut newest = 0;
     let mut active = Vec::new();
-    for group in crate::pdb_page::footer_groups(PAGE_SIZE, nrs) {
+    for group in crate::pdb::page::footer_groups(PAGE_SIZE, nrs) {
         for j in 0..group.len {
             let row = HEAP_START + group.row_offset(page, j);
             newest = newest.max(read_u32_le_at(page, row + 4).unwrap());
@@ -2845,8 +2847,8 @@ fn t19_newest_and_active_slot(bytes: &[u8]) -> (u32, usize) {
     (newest, active[0])
 }
 
-fn t19_test_track(id: u32) -> crate::service::export_helpers::PdbTrackRowData {
-    crate::service::export_helpers::PdbTrackRowData {
+fn t19_test_track(id: u32) -> crate::pdb::encoding::PdbTrackRowData {
+    crate::pdb::encoding::PdbTrackRowData {
         composer_id: 0,
         label_id: 0,
         remixer_id: 0,
@@ -2911,9 +2913,9 @@ fn first_export_activates_template_t19_into_rekordbox_shape() {
     assert!(read_u32_le_at(&out, 0x14).unwrap() > read_u32_le_at(page, 0x10).unwrap());
     assert!(!t19_is_template_state(&out, PAGE_SIZE));
     assert!(
-        crate::pdb_reader::validate_pdb_page_conventions(&out).is_empty(),
+        crate::pdb::reader::validate_pdb_page_conventions(&out).is_empty(),
         "{:?}",
-        crate::pdb_reader::validate_pdb_page_conventions(&out)
+        crate::pdb::reader::validate_pdb_page_conventions(&out)
     );
 }
 
@@ -3053,9 +3055,9 @@ fn export_keeps_app_t19_ring_at_track_count() {
     let diff = compute_additive_diff(&second, &next, vec![]).expect("additive");
     assert_eq!(diff.sync_t19_ring, None);
     assert!(
-        crate::pdb_reader::validate_pdb_page_conventions(&second).is_empty(),
+        crate::pdb::reader::validate_pdb_page_conventions(&second).is_empty(),
         "{:?}",
-        crate::pdb_reader::validate_pdb_page_conventions(&second)
+        crate::pdb::reader::validate_pdb_page_conventions(&second)
     );
 }
 
@@ -3162,7 +3164,7 @@ fn changed_offsets(before: &[u8], bytes: &[u8]) -> Vec<usize> {
 fn t19_color_offsets(bytes: &[u8], page_idx: u32) -> Vec<usize> {
     let off = page_offset(page_idx, PAGE_SIZE).expect("t19 page offset");
     let page = &bytes[off..off + PAGE_SIZE];
-    crate::pdb_page::footer_slots(page, page[0x18] as usize)
+    crate::pdb::page::footer_slots(page, page[0x18] as usize)
         .map(|slot| off + HEAP_START + slot.heap_off + 9)
         .collect()
 }
@@ -3242,7 +3244,7 @@ fn background_color_patches_a_rekordbox_colored_page_in_place() {
     let off = t19_page_offset(&page);
     let slot1 = {
         let p = &page[off..off + PAGE_SIZE];
-        let group = crate::pdb_page::footer_groups(PAGE_SIZE, p[0x18] as usize)
+        let group = crate::pdb::page::footer_groups(PAGE_SIZE, p[0x18] as usize)
             .next()
             .expect("group 0");
         let slot1 = off + HEAP_START + group.row_offset(p, 1);
@@ -3389,9 +3391,9 @@ fn named_t19_ring_matches_rekordbox() {
         None
     );
     assert!(
-        crate::pdb_reader::validate_pdb_page_conventions(&out).is_empty(),
+        crate::pdb::reader::validate_pdb_page_conventions(&out).is_empty(),
         "{:?}",
-        crate::pdb_reader::validate_pdb_page_conventions(&out)
+        crate::pdb::reader::validate_pdb_page_conventions(&out)
     );
 }
 
@@ -3590,7 +3592,7 @@ fn fresh_writer_keeps_real_t19_history_rows() {
 }
 
 fn has_misaligned_slot(row: &[u8]) -> bool {
-    crate::pdb_row::misaligned_track_string_slots(row)
+    crate::pdb::row::misaligned_track_string_slots(row)
         .next()
         .is_some()
 }

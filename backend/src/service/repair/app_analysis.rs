@@ -314,7 +314,7 @@ impl LibraryIndex {
     fn find(
         &self,
         parsed: &ParsedPdb,
-        row: &crate::pdb_reader::PdbTrackRow,
+        row: &crate::pdb::reader::PdbTrackRow,
         app_master_db_id: Option<u32>,
         audio: Option<&Path>,
     ) -> Option<(&LibraryTrack, Option<crate::audio_encode::TranscodeFormat>)> {
@@ -447,7 +447,7 @@ impl<'a> WaveformCheck<'a> {
     /// minutes at 44.1 kHz), and the export log says a version up to 0.6.6
     /// exported it with no repair redrawing it since. The bundle alone can't
     /// tell: a stretched waveform has the right length and entry count.
-    fn maybe_stretched(&self, row: &crate::pdb_reader::PdbTrackRow) -> bool {
+    fn maybe_stretched(&self, row: &crate::pdb::reader::PdbTrackRow) -> bool {
         // The migration's test of which waveforms analysis cut, on the
         // stick's length and sample rate.
         crate::service::migrations::reached_decode_cap(
@@ -459,7 +459,7 @@ impl<'a> WaveformCheck<'a> {
     }
 
     /// Whether this app exported `row`, by the export log.
-    fn exported(&self, row: &crate::pdb_reader::PdbTrackRow) -> bool {
+    fn exported(&self, row: &crate::pdb::reader::PdbTrackRow) -> bool {
         self.exported
             .contains(&track_identity_key(&row.track_file_path, "", "", None))
     }
@@ -468,7 +468,7 @@ impl<'a> WaveformCheck<'a> {
     /// and the transcode format when the stick file is its transcode.
     fn library_track(
         &mut self,
-        row: &crate::pdb_reader::PdbTrackRow,
+        row: &crate::pdb::reader::PdbTrackRow,
     ) -> BackendResult<Option<(LibraryTrack, Option<crate::audio_encode::TranscodeFormat>)>> {
         if self.library.is_none() {
             self.library = Some(LibraryIndex::load(&self.library_conn)?);
@@ -487,7 +487,7 @@ impl<'a> WaveformCheck<'a> {
     /// rekordbox.
     fn library_source(
         &mut self,
-        row: &crate::pdb_reader::PdbTrackRow,
+        row: &crate::pdb::reader::PdbTrackRow,
     ) -> BackendResult<Option<(WaveformSource, bool)>> {
         Ok(self.library_track(row)?.and_then(|(track, transcode)| {
             let source =
@@ -502,7 +502,7 @@ impl<'a> WaveformCheck<'a> {
     /// one to the stick, and it was never stretched.
     pub(crate) fn stretched(
         &mut self,
-        row: &crate::pdb_reader::PdbTrackRow,
+        row: &crate::pdb::reader::PdbTrackRow,
     ) -> BackendResult<Option<WaveformSource>> {
         if !self.maybe_stretched(row) {
             return Ok(None);
@@ -519,7 +519,7 @@ impl<'a> WaveformCheck<'a> {
     /// drew it stretched.
     fn check(
         &mut self,
-        row: &crate::pdb_reader::PdbTrackRow,
+        row: &crate::pdb::reader::PdbTrackRow,
         dat: &Path,
     ) -> BackendResult<Option<(WaveformFault, WaveformSource)>> {
         // Only tracks this app exported: the rest came from rekordbox.
@@ -576,7 +576,7 @@ impl BackendService {
         let non_owners = ownership.non_owner_track_ids();
         fn get<'a>(
             updates: &'a mut std::collections::BTreeMap<u32, AppBundleUpdate>,
-            rows: &HashMap<u32, &crate::pdb_reader::PdbTrackRow>,
+            rows: &HashMap<u32, &crate::pdb::reader::PdbTrackRow>,
             id: u32,
             dat: &Path,
         ) -> Option<&'a mut AppBundleUpdate> {
@@ -607,7 +607,7 @@ impl BackendService {
 
         // Each other check is about a track's own bundle: a track that gets
         // a new one is left out of them.
-        let resolve = |row: &crate::pdb_reader::PdbTrackRow| {
+        let resolve = |row: &crate::pdb::reader::PdbTrackRow| {
             crate::service::usb::root::resolve_usb_side_path(usb_root, &row.anlz_path)
         };
         let outdated = findings
@@ -713,7 +713,7 @@ impl BackendService {
         let (mut pdb_bytes, parsed) = match &pdb_path {
             Some(path) => {
                 let bytes = std::fs::read(path)?;
-                let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes)?;
+                let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes)?;
                 (Some(bytes), parsed)
             }
             None => {
@@ -864,7 +864,7 @@ impl BackendService {
         }
 
         let mut outcome = AppBundleOutcome::default();
-        let mut mutations = Vec::<crate::pdb_writer::PdbTrackRowMutation>::new();
+        let mut mutations = Vec::<crate::pdb::writer::PdbTrackRowMutation>::new();
         // (track path, new USB-relative `.DAT` path) for the eDB.
         let mut moved = Vec::<(String, String)>::new();
         let mut meter = crate::progress::SpeedMeter::new();
@@ -961,7 +961,7 @@ impl BackendService {
                 };
                 let mut data = track_row_data_from_reader_row(row);
                 data.anlz_path = rel.clone();
-                mutations.push(crate::pdb_writer::PdbTrackRowMutation {
+                mutations.push(crate::pdb::writer::PdbTrackRowMutation {
                     row: data,
                     changed_fields: vec!["anlz_path"],
                 });
@@ -1060,7 +1060,7 @@ impl BackendService {
             && let (Some(path), Some(bytes)) = (&pdb_path, pdb_bytes.as_mut())
         {
             let page_size = pdb_page_size(bytes)?;
-            crate::pdb_writer::mutate_tracks_in_place(bytes, &mutations, page_size)?;
+            crate::pdb::writer::mutate_tracks_in_place(bytes, &mutations, page_size)?;
             std::fs::write(path, bytes)?;
         }
         // So no machine offers to replace them again.

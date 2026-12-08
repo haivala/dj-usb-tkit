@@ -131,7 +131,7 @@ fn match_moved_audio_does_not_relink_across_encodings() {
 }
 use crate::edb::ExportDbPlaylist;
 use crate::models::{DiagStatus, UsbParityPlaylistDetail};
-use crate::pdb_reader::{ParsedPdb, PdbHistoryEntryRow, PdbPlaylistTreeRow, PdbTrackRow};
+use crate::pdb::reader::{ParsedPdb, PdbHistoryEntryRow, PdbPlaylistTreeRow, PdbTrackRow};
 use crate::service::anlz::read_beatgrid_tempo_from_anlz;
 use crate::service::export_helpers::inspect_pdb_columns_playlist_order;
 use tempfile::tempdir;
@@ -215,7 +215,7 @@ fn strict_repair_playlist_keys_follow_pdb_order_with_edb_only_tail() {
         ExportDbPlaylist {
             playlist_id: 20,
             sort_order: 0,
-            path: crate::pdb_reader::PlaylistPath::top_level("Alpha"),
+            path: crate::pdb::reader::PlaylistPath::top_level("Alpha"),
             tracks: Vec::new(),
         },
     );
@@ -224,7 +224,7 @@ fn strict_repair_playlist_keys_follow_pdb_order_with_edb_only_tail() {
         ExportDbPlaylist {
             playlist_id: 10,
             sort_order: 1,
-            path: crate::pdb_reader::PlaylistPath::top_level("Zeta"),
+            path: crate::pdb::reader::PlaylistPath::top_level("Zeta"),
             tracks: Vec::new(),
         },
     );
@@ -233,7 +233,7 @@ fn strict_repair_playlist_keys_follow_pdb_order_with_edb_only_tail() {
         ExportDbPlaylist {
             playlist_id: 30,
             sort_order: 0,
-            path: crate::pdb_reader::PlaylistPath::top_level("Beta"),
+            path: crate::pdb::reader::PlaylistPath::top_level("Beta"),
             tracks: Vec::new(),
         },
     );
@@ -319,7 +319,7 @@ fn background_color_sets_both_databases_on_the_usb() {
     };
 
     let before = get();
-    let purple = Some(crate::pdb_writer::INIT_BACKGROUND_COLOR);
+    let purple = Some(crate::pdb::writer::INIT_BACKGROUND_COLOR);
     assert_eq!((before.pdb_color, before.edb_color), (purple, purple));
     assert!(before.writable);
 
@@ -334,7 +334,10 @@ fn background_color_sets_both_databases_on_the_usb() {
 
     // On the USB itself, not just the staged copies.
     let pdb = std::fs::read(vendor_pdb_path(&usb_root)).expect("read pdb");
-    assert_eq!(crate::pdb_writer::t19_background_color(&pdb, 4096), Some(5));
+    assert_eq!(
+        crate::pdb::writer::t19_background_color(&pdb, 4096),
+        Some(5)
+    );
     let conn = crate::edb::open_edb(
         &super::super::usb::vendor_compat::vendor_edb_path(&usb_root),
         &mut Vec::new(),
@@ -832,7 +835,7 @@ fn damaged_page_header_repair_restores_flags_and_live_count() {
     let bytes = std::fs::read(&pdb_path).unwrap();
     let page = &bytes[TEST_PAGE_SIZE..2 * TEST_PAGE_SIZE];
     assert_eq!(page[0x1b], 0x24);
-    assert_eq!(pdb_page::read_slot_counts(page), Some((4, 3)));
+    assert_eq!(pdb::page::read_slot_counts(page), Some((4, 3)));
     assert!(detect_pdb_damaged_page_headers(&bytes).is_empty());
 }
 
@@ -887,21 +890,21 @@ fn footer_transaction_reads_the_slot_count_past_255() {
 /// Build a small realistic PDB (via the real writer) with one track and one album, both
 /// carrying non-ASCII names, so their string slots are UTF-16 encoded.
 fn build_seed_pdb_bytes_for_alignment_test() -> Vec<u8> {
-    let mut data = crate::pdb_writer::PdbData::empty();
-    data.artists.push(crate::pdb_writer::PdbArtistRow {
+    let mut data = crate::pdb::writer::PdbData::empty();
+    data.artists.push(crate::pdb::writer::PdbArtistRow {
         id: 1,
         name: "Existing Artist".into(),
     });
-    data.albums.push(crate::pdb_writer::PdbAlbumRow {
+    data.albums.push(crate::pdb::writer::PdbAlbumRow {
         id: 1,
         name: "Café Album".into(),
         artist_id: 1,
     });
-    data.genres.push(crate::pdb_writer::PdbDictRow {
+    data.genres.push(crate::pdb::writer::PdbDictRow {
         id: 1,
         name: "Existing Genre".into(),
     });
-    data.keys.push(crate::pdb_writer::PdbKeyRow {
+    data.keys.push(crate::pdb::writer::PdbKeyRow {
         id: 1,
         name: "Am".into(),
     });
@@ -942,19 +945,18 @@ fn build_seed_pdb_bytes_for_alignment_test() -> Vec<u8> {
         color_id: None,
         rating: None,
     });
-    data.colors = crate::pdb_writer::standard_colors();
-    data.columns_raw_rows = crate::pdb_writer::standard_columns_raw();
-    crate::pdb_writer::write_pdb(&data).expect("write seed")
+    data.colors = crate::pdb::writer::standard_colors();
+    data.columns_raw_rows = crate::pdb::writer::standard_columns_raw();
+    crate::pdb::writer::write_pdb(&data).expect("write seed")
 }
 
 /// Corrupt the on-disk track row (id 1) and album row (id 1) to simulate a misaligned export:
 /// insert one byte before the UTF-16 string content and bump the recorded offset, breaking
 /// 4-byte alignment without changing the decoded content.
 fn corrupt_alignment_in_place(bytes: &mut [u8]) {
-    use crate::pdb_writer::rewrite_variable_page_rows_in_place;
-    use crate::utils::{
-        collect_chain, page_offset, read_u16_le_at, read_u32_le_at, table_ptr_fields,
-    };
+    use crate::pdb::file::{collect_chain, page_offset, table_ptr_fields};
+    use crate::pdb::writer::rewrite_variable_page_rows_in_place;
+    use crate::utils::{read_u16_le_at, read_u32_le_at};
     const PAGE_SIZE: usize = 4096;
 
     for (table_type, id_offset) in [(0u32, 72usize), (3u32, 12usize)] {
@@ -971,7 +973,7 @@ fn corrupt_alignment_in_place(bytes: &mut [u8]) {
                 continue;
             }
             let page = page_view.to_vec();
-            let mut rows = pdb_page::present_rows(&page);
+            let mut rows = pdb::page::present_rows(&page);
             let mut any_changed = false;
             for row in rows.iter_mut() {
                 if read_u32_le_at(row, id_offset) != Some(1) {
@@ -1071,7 +1073,7 @@ fn repair_usb_diagnostics_proposes_and_applies_string_alignment_fixes() {
         "no misaligned rows should remain after both repairs"
     );
 
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
     assert_eq!(
         parsed
             .tracks
@@ -1089,16 +1091,15 @@ fn repair_usb_diagnostics_proposes_and_applies_string_alignment_fixes() {
 /// Replace track 1's comment (string slot 16) with `comment` stored as long ASCII (`0x40`) at a
 /// misaligned row offset, as older builds wrote it, shifting the later slot offsets.
 fn store_long_ascii_comment_in_place(bytes: &mut [u8], comment: &str) {
-    use crate::pdb_writer::rewrite_variable_page_rows_in_place;
-    use crate::utils::{
-        collect_chain, page_offset, read_u16_le_at, read_u32_le_at, table_ptr_fields,
-    };
+    use crate::pdb::file::{collect_chain, page_offset, table_ptr_fields};
+    use crate::pdb::writer::rewrite_variable_page_rows_in_place;
+    use crate::utils::{read_u16_le_at, read_u32_le_at};
     const PAGE_SIZE: usize = 4096;
     let (_ec, first, last) = table_ptr_fields(bytes, 0).expect("t00 pointer");
     let chain = collect_chain(bytes, PAGE_SIZE, first, last).expect("t00 chain");
     for page_idx in chain.into_iter().skip(1) {
         let off = page_offset(page_idx, PAGE_SIZE).expect("page offset");
-        let mut rows = pdb_page::present_rows(&bytes[off..off + PAGE_SIZE]);
+        let mut rows = pdb::page::present_rows(&bytes[off..off + PAGE_SIZE]);
         let Some(row) = rows
             .iter_mut()
             .find(|row| read_u32_le_at(row, 72) == Some(1))
@@ -1166,7 +1167,7 @@ fn repair_realigns_misaligned_long_ascii_track_strings() {
     );
     assert!(detect_pdb_string_misalignment(&read_pdb_file(&pdb_path)).is_empty());
 
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
     let track = parsed.tracks.iter().find(|t| t.id == 1).expect("track 1");
     assert_eq!(track.dj_comment.as_deref(), Some(comment.as_str()));
     assert_eq!(track.title, "Café Track");
@@ -1229,8 +1230,9 @@ fn diagnostics_fail_misaligned_long_ascii_until_the_user_repairs() {
 /// flag such rows and the repair moves the name to 10 without changing it.
 #[test]
 fn artist_name_layout_repair_moves_ascii_name_to_rekordbox_offset() {
-    use crate::pdb_writer::rewrite_variable_page_rows_in_place;
-    use crate::utils::{collect_chain, read_u32_le_at, table_ptr_fields};
+    use crate::pdb::file::{collect_chain, table_ptr_fields};
+    use crate::pdb::writer::rewrite_variable_page_rows_in_place;
+    use crate::utils::read_u32_le_at;
     const PAGE_SIZE: usize = 4096;
     let mut bytes = build_seed_pdb_bytes_for_alignment_test();
     assert!(
@@ -1244,7 +1246,7 @@ fn artist_name_layout_repair_moves_ascii_name_to_rekordbox_offset() {
     for page_idx in chain.into_iter().skip(1) {
         let off = page_idx as usize * PAGE_SIZE;
         let page = bytes[off..off + PAGE_SIZE].to_vec();
-        let mut rows = pdb_page::present_rows(&page);
+        let mut rows = pdb::page::present_rows(&page);
         let mut changed = false;
         for row in rows.iter_mut() {
             if read_u32_le_at(row, 4) == Some(1) {
@@ -1284,7 +1286,7 @@ fn artist_name_layout_repair_moves_ascii_name_to_rekordbox_offset() {
         detect_pdb_string_misalignment(&read_pdb_file(&pdb_path)).is_empty(),
         "no artist row should be flagged after one repair pass"
     );
-    let parsed = crate::pdb_reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).expect("parse repaired pdb");
     assert_eq!(
         parsed.artists.get(&1).map(String::as_str),
         Some("Existing Artist")
@@ -1301,16 +1303,17 @@ fn album_string_alignment_repair_fixes_row_orphaned_from_live_t03_chain() {
     // chain by repointing the table's first/last pointers at a freshly-appended, empty page
     // instead -- simulating a later rewrite that grew the table onto a new page without
     // revisiting the old page's content.
-    let (ec, first, last) = crate::utils::table_ptr_fields(&bytes, 3).expect("t03 pointer present");
+    let (ec, first, last) =
+        crate::pdb::file::table_ptr_fields(&bytes, 3).expect("t03 pointer present");
     let new_page = (bytes.len() / PAGE_SIZE) as u32;
     bytes.extend(std::iter::repeat_n(0u8, PAGE_SIZE));
     assert!(
-        crate::utils::set_table_ptr_fields(&mut bytes, 3, ec, new_page, new_page),
+        crate::pdb::file::set_table_ptr_fields(&mut bytes, 3, ec, new_page, new_page),
         "repoint t03 first/last at the fresh empty page"
     );
     // Sanity: the orphaned page is unreachable from the new chain, but the row is still on
     // disk and still flagged by the raw scan.
-    assert!(crate::utils::collect_chain(&bytes, PAGE_SIZE, new_page, new_page).is_some());
+    assert!(crate::pdb::file::collect_chain(&bytes, PAGE_SIZE, new_page, new_page).is_some());
     assert_ne!(first, new_page);
     assert_ne!(last, new_page);
 
@@ -1573,7 +1576,7 @@ fn truncated_table_chain_repair_restores_last_and_ec_to_physical_reality() {
     );
     assert_eq!(p2_next, 3);
     assert!(
-        crate::utils::collect_chain(&bytes, TEST_PAGE_SIZE, 1, 2).is_some(),
+        crate::pdb::file::collect_chain(&bytes, TEST_PAGE_SIZE, 1, 2).is_some(),
         "chain must now walk cleanly to the corrected last page"
     );
     assert!(detect_pdb_truncated_table_chains(&read_pdb_file(&pdb_path)).is_empty());
@@ -1637,7 +1640,7 @@ fn truncated_table_chain_detected_past_trailing_blank_reserve_page() {
     assert_eq!(new_ec, 3);
     assert_eq!(new_last, 2);
     assert!(
-        crate::utils::collect_chain(&bytes, TEST_PAGE_SIZE, 1, 2).is_some(),
+        crate::pdb::file::collect_chain(&bytes, TEST_PAGE_SIZE, 1, 2).is_some(),
         "chain must now walk cleanly to the corrected last page"
     );
     assert!(detect_pdb_truncated_table_chains(&read_pdb_file(&pdb_path)).is_empty());
@@ -1698,7 +1701,7 @@ fn torn_growth_repair_zeroes_garbage_ec_page_and_truncates_tail() {
         "the reclaimed ec page must be all-zero"
     );
     let seqdb = u32::from_le_bytes(bytes[0x14..0x18].try_into().unwrap());
-    let max_seq = crate::pdb_writer::max_seqpage_in_file(&bytes, TEST_PAGE_SIZE);
+    let max_seq = crate::pdb::writer::max_seqpage_in_file(&bytes, TEST_PAGE_SIZE);
     assert!(
         seqdb > max_seq,
         "seqdb must stay strictly greater than max seqpage"
@@ -2078,7 +2081,7 @@ fn every_fix_but_bookkeeping_and_the_merge_has_its_own_symptom_line() {
 
 #[test]
 fn damaged_track_rows_pair_only_with_one_intact_twin_and_keep_the_played_or_earlier_row() {
-    let track = |id: u32, path: &str, size: u32| crate::pdb_reader::PdbTrackRow {
+    let track = |id: u32, path: &str, size: u32| crate::pdb::reader::PdbTrackRow {
         id,
         track_file_path: path.to_string(),
         title: "Some Title".to_string(),
@@ -2109,7 +2112,7 @@ fn damaged_track_rows_pair_only_with_one_intact_twin_and_keep_the_played_or_earl
             track(11, "/Contents/Artist F/S\0\0.mp3", 5000),
             track(12, "/Contents/Artist F/Six.mp3", 5000),
         ],
-        history_entries: vec![crate::pdb_reader::PdbHistoryEntryRow {
+        history_entries: vec![crate::pdb::reader::PdbHistoryEntryRow {
             track_id: Some(12),
             playlist_id: 1,
             entry_index: 1,
@@ -2164,10 +2167,10 @@ fn unindexed_playlist_name_is_the_typed_name_or_the_default() {
 /// "Opening" folder holding a "Warmup" playlist of its own track (same
 /// names, different tracks), an empty folder and a top-level playlist.
 fn write_folder_tree_pdb(usb_root: &Path) {
-    use crate::pdb_writer::{PdbArtistRow, PdbData, PdbPlaylistEntryRow, PdbPlaylistTreeRow};
+    use crate::pdb::writer::{PdbArtistRow, PdbData, PdbPlaylistEntryRow, PdbPlaylistTreeRow};
     let mut data = PdbData::empty();
-    data.colors = crate::pdb_writer::standard_colors();
-    data.columns_raw_rows = crate::pdb_writer::standard_columns_raw();
+    data.colors = crate::pdb::writer::standard_colors();
+    data.columns_raw_rows = crate::pdb::writer::standard_columns_raw();
     data.artists.push(PdbArtistRow {
         id: 1,
         name: "Fixture Artist".into(),
@@ -2238,22 +2241,22 @@ fn write_folder_tree_pdb(usb_root: &Path) {
         .to_vec();
     std::fs::write(
         vendor_pdb_path(usb_root),
-        crate::pdb_writer::write_pdb(&data).expect("write PDB"),
+        crate::pdb::writer::write_pdb(&data).expect("write PDB"),
     )
     .expect("store PDB");
 }
 
 /// Every folder and playlist of a playlist tree, by path.
 fn tree_paths(
-    rows: &[crate::pdb_reader::PdbPlaylistTreeRow],
+    rows: &[crate::pdb::reader::PdbPlaylistTreeRow],
 ) -> std::collections::BTreeSet<(String, bool)> {
-    let tree = crate::pdb_reader::PlaylistTree::new(rows);
+    let tree = crate::pdb::reader::PlaylistTree::new(rows);
     rows.iter()
         .map(|row| (tree.path(row).display(), row.is_folder))
         .collect()
 }
 
-fn edb_tree_of(usb_root: &Path) -> Vec<crate::pdb_reader::PdbPlaylistTreeRow> {
+fn edb_tree_of(usb_root: &Path) -> Vec<crate::pdb::reader::PdbPlaylistTreeRow> {
     let conn = staging::UsbDatabases::of(usb_root)
         .expect("databases")
         .open_edb_writable()
@@ -2261,8 +2264,8 @@ fn edb_tree_of(usb_root: &Path) -> Vec<crate::pdb_reader::PdbPlaylistTreeRow> {
     crate::edb::read_edb_playlist_tree(&conn).expect("eDB tree")
 }
 
-fn pdb_tree_of(usb_root: &Path) -> Vec<crate::pdb_reader::PdbPlaylistTreeRow> {
-    crate::pdb_reader::parse_pdb(&vendor_pdb_path(usb_root))
+fn pdb_tree_of(usb_root: &Path) -> Vec<crate::pdb::reader::PdbPlaylistTreeRow> {
+    crate::pdb::reader::parse_pdb(&vendor_pdb_path(usb_root))
         .expect("parse PDB")
         .playlist_tree
 }
@@ -2382,7 +2385,7 @@ fn strict_parity_keeps_same_named_playlists_in_other_folders() {
     // without touching Style A's.
     {
         let edb_rows = edb_tree_of(&usb_root);
-        let tree = crate::pdb_reader::PlaylistTree::new(&edb_rows);
+        let tree = crate::pdb::reader::PlaylistTree::new(&edb_rows);
         let style_b = edb_rows
             .iter()
             .find(|row| tree.path(row).display() == "Style B / Opening / Warmup")
@@ -2418,7 +2421,7 @@ fn strict_parity_merges_same_named_playlists_of_one_folder_into_the_first() {
     // case and punctuation), holding Track 2.
     {
         let edb_rows = edb_tree_of(&usb_root);
-        let tree = crate::pdb_reader::PlaylistTree::new(&edb_rows);
+        let tree = crate::pdb::reader::PlaylistTree::new(&edb_rows);
         let warmup = edb_rows
             .iter()
             .find(|row| tree.path(row).display() == "Style A / Opening / Warmup")
@@ -2464,7 +2467,7 @@ fn strict_parity_merges_same_named_playlists_of_one_folder_into_the_first() {
     );
     assert_eq!(edb, tree_paths(&pdb_tree_of(&usb_root)));
     let parsed = parse_pdb(&vendor_pdb_path(&usb_root)).expect("parse PDB");
-    let pdb_tree = crate::pdb_reader::PlaylistTree::new(&parsed.playlist_tree);
+    let pdb_tree = crate::pdb::reader::PlaylistTree::new(&parsed.playlist_tree);
     let warmup = parsed
         .playlist_tree
         .iter()
@@ -2499,7 +2502,7 @@ fn strict_parity_replaces_flattened_edb_copies_with_the_pdb_folders() {
     // Warmups merged into one top-level playlist holding both tracks.
     {
         let edb_rows = edb_tree_of(&usb_root);
-        let tree = crate::pdb_reader::PlaylistTree::new(&edb_rows);
+        let tree = crate::pdb::reader::PlaylistTree::new(&edb_rows);
         let id_of = |path: &str| {
             edb_rows
                 .iter()
@@ -3057,7 +3060,7 @@ fn history_session_appends_on_fresh_pages_like_a_cdj() {
     ];
     apply_pdb_history_sync(&mut bytes, &sessions).unwrap();
 
-    let parsed = crate::pdb_reader::parse_pdb_bytes(&bytes).unwrap();
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).unwrap();
     let names = parsed
         .history_playlists
         .iter()
@@ -3084,11 +3087,11 @@ fn history_session_appends_on_fresh_pages_like_a_cdj() {
                 let page = &bytes[idx * page_size..(idx + 1) * page_size];
                 crate::utils::read_u32_le_at(page, 8) == Some(tt)
                     && page[0x1b] & 0x40 == 0
-                    && pdb_page::read_slot_counts(page).is_some_and(|(n, _)| n > 0)
+                    && pdb::page::read_slot_counts(page).is_some_and(|(n, _)| n > 0)
             })
             .map(|idx| {
                 let page = &bytes[idx * page_size..(idx + 1) * page_size];
-                let rows = pdb_page::read_slot_counts(page).unwrap().0;
+                let rows = pdb::page::read_slot_counts(page).unwrap().0;
                 let u5 = u16::from_le_bytes([page[0x20], page[0x21]]);
                 let num_rl = u16::from_le_bytes([page[0x22], page[0x23]]);
                 (page[0x1b], rows, u5, num_rl)
@@ -3188,7 +3191,7 @@ fn a_folder_with_playlists_only_one_database_has_is_reported_by_its_playlists() 
     let (_td, usb_root, _data_dir, service) = folder_tree_stick_with_rebuilt_edb();
     // Style B, its Opening folder and their Warmup leave the eDB.
     let edb_rows = edb_tree_of(&usb_root);
-    let tree = crate::pdb_reader::PlaylistTree::new(&edb_rows);
+    let tree = crate::pdb::reader::PlaylistTree::new(&edb_rows);
     let ids = edb_rows
         .iter()
         .filter(|row| tree.path(row).display().starts_with("Style B"))

@@ -14,7 +14,7 @@ use crate::models::{
     FetchUsbHistoriesData, FetchUsbHistoriesRequest, FetchUsbTracksData, FetchUsbTracksRequest,
     UsbHistory, UsbHistoryCounts, UsbTrack, WarningEntry,
 };
-use crate::pdb_reader::{ParsedPdb, PdbHistoryEntryRow, PdbHistoryPlaylistRow, PdbHistoryRow};
+use crate::pdb::reader::{ParsedPdb, PdbHistoryEntryRow, PdbHistoryPlaylistRow};
 use crate::service::track_list::duration_totals;
 use crate::service::{BackendService, export_log};
 use crate::utils::warning_text;
@@ -146,22 +146,22 @@ pub(crate) fn select_history_rows(
 ) -> (Vec<PdbHistoryPlaylistRow>, Vec<PdbHistoryEntryRow>) {
     let t17_playlists = playlists
         .iter()
-        .filter(|row| row.source_table == 17)
+        .filter(|row| row.source_table == crate::pdb::table::CATEGORY_MENU)
         .cloned()
         .collect::<Vec<_>>();
     let t18_entries = entries
         .iter()
-        .filter(|row| row.source_table == 18)
+        .filter(|row| row.source_table == crate::pdb::table::SORT_MENU)
         .cloned()
         .collect::<Vec<_>>();
     let t11_playlists = playlists
         .iter()
-        .filter(|row| row.source_table == 11)
+        .filter(|row| row.source_table == crate::pdb::table::HISTORY_PLAYLISTS)
         .cloned()
         .collect::<Vec<_>>();
     let t12_entries = entries
         .iter()
-        .filter(|row| row.source_table == 12)
+        .filter(|row| row.source_table == crate::pdb::table::HISTORY_ENTRIES)
         .cloned()
         .collect::<Vec<_>>();
 
@@ -302,8 +302,6 @@ pub(crate) fn history_session_source<T>(
 #[derive(Debug, Clone)]
 pub(super) struct HistorySession {
     name: String,
-    /// The "NNN" of "HISTORY NNN".
-    name_number: Option<u32>,
     pub(super) tracks: Vec<UsbTrack>,
 }
 
@@ -327,12 +325,10 @@ pub(super) fn resolve_history_sessions(
                         .unwrap_or_else(|| unknown_history_track(track_id))
                 })
                 .collect::<Vec<_>>();
-            let name_number = parse_history_name_numeric_id(&stored.name);
             (
                 row_id,
                 HistorySession {
                     name: stored.name,
-                    name_number,
                     tracks,
                 },
             )
@@ -365,22 +361,6 @@ pub(super) fn merge_history_sessions(
             Some((number, (picked, source.label(), in_both)))
         })
         .collect()
-}
-
-/// The PDB's history dates (t19 rows) by session number.
-pub(super) fn history_dates_by_number(rows: &[PdbHistoryRow]) -> HashMap<u32, String> {
-    rows.iter().fold(HashMap::new(), |mut acc, row| {
-        let date = row
-            .date
-            .as_deref()
-            .map(sanitize_text)
-            .filter(|v| !v.is_empty());
-        let num = row.num.as_deref().and_then(parse_history_slot_id);
-        if let (Some(num), Some(date)) = (num, date) {
-            acc.entry(num).or_insert(date);
-        }
-        acc
-    })
 }
 
 /// A history entry whose track isn't in its database.
@@ -497,7 +477,7 @@ pub(super) fn with_usb_history_texts(data: &FetchUsbHistoriesData) -> FetchUsbHi
 }
 
 pub(super) fn build_history_track_date_index(
-    parsed_tracks: &[crate::pdb_reader::PdbTrackRow],
+    parsed_tracks: &[crate::pdb::reader::PdbTrackRow],
 ) -> HashMap<u32, String> {
     parsed_tracks
         .iter()
@@ -631,25 +611,15 @@ impl BackendService {
             &edb_history_entries,
             &edb_track_by_id,
         );
-        let history_date_by_num = pdb
-            .map(|parsed| history_dates_by_number(&parsed.history_rows))
-            .unwrap_or_default();
         let mut items = merge_history_sessions(pdb_sessions, edb_sessions)
             .into_iter()
             .map(|(number, (session, source, in_both))| {
-                let created_at = history_date_by_num
-                    .get(&number)
-                    .or_else(|| {
-                        session
-                            .name_number
-                            .and_then(|n| history_date_by_num.get(&n))
-                    })
-                    .cloned();
                 let (total_duration_ms, duration_unknown_count) = duration_totals(&session.tracks);
                 UsbHistory {
                     id: format!("usb-h-{number}"),
                     name: session.name,
-                    created_at,
+                    // Set from the export log and the tracks' dates below.
+                    created_at: None,
                     can_export_tracklist: !session.tracks.is_empty(),
                     track_count: session.tracks.len(),
                     tracks: session.tracks,
@@ -729,10 +699,10 @@ impl BackendService {
             counts: UsbHistoryCounts {
                 imported_playlists: items.len(),
                 imported_tracks,
-                pdb_t11_playlists: pdb_rows(11),
-                pdb_t12_entries: pdb_entries(12),
-                pdb_t17_playlists: pdb_rows(17),
-                pdb_t18_entries: pdb_entries(18),
+                pdb_t11_playlists: pdb_rows(crate::pdb::table::HISTORY_PLAYLISTS),
+                pdb_t12_entries: pdb_entries(crate::pdb::table::HISTORY_ENTRIES),
+                pdb_t17_playlists: pdb_rows(crate::pdb::table::CATEGORY_MENU),
+                pdb_t18_entries: pdb_entries(crate::pdb::table::SORT_MENU),
                 edb_history_rows: edb_history_playlists.len(),
                 edb_history_content_rows: edb_history_entries.len(),
             },
@@ -820,25 +790,6 @@ pub(crate) fn normalize_packed_id(raw: u32) -> u32 {
     if lo != 0 { lo } else { raw }
 }
 
-pub(crate) fn parse_history_slot_id(value: &str) -> Option<u32> {
-    let digits = value
-        .chars()
-        .filter(|c| c.is_ascii_digit())
-        .collect::<String>();
-    if digits.is_empty() {
-        return None;
-    }
-    digits.parse::<u32>().ok().filter(|v| *v > 0)
-}
-
-pub(crate) fn parse_history_name_numeric_id(value: &str) -> Option<u32> {
-    let trimmed = value.trim();
-    if !trimmed.to_ascii_uppercase().starts_with("HISTORY") {
-        return None;
-    }
-    parse_history_slot_id(trimmed)
-}
-
 pub(crate) fn decode_history_track_id(
     raw_playlist_field: u32,
     raw_second_field: u32,
@@ -874,20 +825,6 @@ pub(crate) fn decode_history_playlist_id(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_history_slot_id_extracts_numeric_value() {
-        assert_eq!(parse_history_slot_id("001"), Some(1));
-        assert_eq!(parse_history_slot_id("history 042"), Some(42));
-        assert_eq!(parse_history_slot_id("no-digits"), None);
-    }
-
-    #[test]
-    fn parse_history_name_numeric_id_only_accepts_history_names() {
-        assert_eq!(parse_history_name_numeric_id("HISTORY 007"), Some(7));
-        assert_eq!(parse_history_name_numeric_id("history 7"), Some(7));
-        assert_eq!(parse_history_name_numeric_id("Session 007"), None);
-    }
 
     #[test]
     fn is_named_history_playlist_accepts_real_session_name() {
@@ -967,33 +904,6 @@ mod tests {
         known.insert(0u32);
         // Zero candidates are skipped
         assert_eq!(decode_history_playlist_id(0, 0, &known), None);
-    }
-
-    #[test]
-    fn parse_slot_id_extracts_digits() {
-        assert_eq!(parse_history_slot_id("HISTORY 001"), Some(1));
-        assert_eq!(parse_history_slot_id("slot-42-end"), Some(42));
-    }
-
-    #[test]
-    fn parse_slot_id_empty() {
-        assert_eq!(parse_history_slot_id("no digits here"), None);
-    }
-
-    #[test]
-    fn parse_slot_id_zero_rejected() {
-        assert_eq!(parse_history_slot_id("slot 000"), None);
-    }
-
-    #[test]
-    fn parse_history_name_valid() {
-        assert_eq!(parse_history_name_numeric_id("HISTORY 001"), Some(1));
-        assert_eq!(parse_history_name_numeric_id("history 42"), Some(42));
-    }
-
-    #[test]
-    fn parse_history_name_not_history_prefix() {
-        assert_eq!(parse_history_name_numeric_id("playlist 1"), None);
     }
 
     #[test]

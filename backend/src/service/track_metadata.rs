@@ -22,7 +22,7 @@ use crate::models::{
     SaveUsbTrackMetadataEditsRequest, SharedValue, TrackMetadataValues, TracksMetadataSummary,
     UsbMetadataEditResult, UsbMetadataEditTrack,
 };
-use crate::pdb_reader::pdb_page_size;
+use crate::pdb::file::pdb_page_size;
 use crate::service::usb::root::resolve_usb_root;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
@@ -204,7 +204,7 @@ pub(super) fn usb_metadata(
 /// stick's PDB, else its eDB.
 struct UsbMetadataSource {
     databases: UsbDatabases,
-    pdb: Option<crate::pdb_reader::ParsedPdb>,
+    pdb: Option<crate::pdb::reader::ParsedPdb>,
     edb: Option<Connection>,
 }
 
@@ -299,8 +299,8 @@ fn edb_content_metadata(conn: &Connection, content_id: i64) -> BackendResult<Edi
 /// A PDB track row's genre, rating and release date: the date string, else
 /// just the year.
 fn pdb_row_metadata(
-    parsed: &crate::pdb_reader::ParsedPdb,
-    row: &crate::pdb_reader::PdbTrackRow,
+    parsed: &crate::pdb::reader::ParsedPdb,
+    row: &crate::pdb::reader::PdbTrackRow,
 ) -> EditableMetadata {
     EditableMetadata {
         genre: parsed
@@ -442,8 +442,8 @@ struct PdbMetadataPatch {
 /// `rows` (the edited tracks' rows, `None` where the PDB lacks one).
 fn build_pdb_metadata_patch(
     mut bytes: Vec<u8>,
-    parsed: &crate::pdb_reader::ParsedPdb,
-    rows: &[Option<&crate::pdb_reader::PdbTrackRow>],
+    parsed: &crate::pdb::reader::ParsedPdb,
+    rows: &[Option<&crate::pdb::reader::PdbTrackRow>],
     edits: &MetadataEdits,
 ) -> BackendResult<PdbMetadataPatch> {
     let page_size = pdb_page_size(&bytes)?;
@@ -463,7 +463,7 @@ fn build_pdb_metadata_patch(
                 Some(id) => id,
                 None => {
                     let new_id = parsed.genres.keys().copied().max().unwrap_or(0) + 1;
-                    crate::pdb_writer::append_genres_in_place(
+                    crate::pdb::writer::append_genres_in_place(
                         &mut bytes,
                         &[(new_id, name.as_str())],
                         page_size,
@@ -516,7 +516,7 @@ fn build_pdb_metadata_patch(
             release_dates.push(Some(pdb_row_metadata(parsed, row).release_date));
         }
         if !changed_fields.is_empty() {
-            mutations.push(crate::pdb_writer::PdbTrackRowMutation {
+            mutations.push(crate::pdb::writer::PdbTrackRowMutation {
                 row: data,
                 changed_fields,
             });
@@ -530,7 +530,7 @@ fn build_pdb_metadata_patch(
             release_dates,
         });
     }
-    crate::pdb_writer::mutate_tracks_in_place(&mut bytes, &mutations, page_size)?;
+    crate::pdb::writer::mutate_tracks_in_place(&mut bytes, &mutations, page_size)?;
     Ok(PdbMetadataPatch {
         write: Some(bytes),
         release_dates,

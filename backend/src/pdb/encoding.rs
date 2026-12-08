@@ -1,8 +1,53 @@
-//! PDB string encoding, row builders, and layout profiles.
+//! PDB rows built from their fields, and the DeviceSQL string encoder.
 
-use super::PdbTrackRowData;
 use crate::error::{BackendError, BackendResult};
 use crate::metadata::sanitize_metadata;
+
+/// One track row's fields, as the encoder writes them.
+#[derive(Debug, Clone)]
+pub struct PdbTrackRowData {
+    pub header_flags_u32: Option<u32>,
+    pub content_link: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub file_size_bytes: Option<u32>,
+    pub master_content_id: Option<u32>,
+    pub master_db_id: Option<u32>,
+    pub id: u32,
+    pub artist_id: u32,
+    pub album_id: u32,
+    pub artwork_id: u32,
+    pub key_id: u32,
+    pub genre_id: u32,
+    pub composer_id: u32,
+    pub label_id: u32,
+    pub remixer_id: u32,
+    pub bitrate_kbps: Option<u32>,
+    pub track_number: Option<u32>,
+    pub bpm: Option<f64>,
+    pub release_year: Option<u16>,
+    pub bit_depth: Option<u16>,
+    pub duration_seconds: Option<u32>,
+    pub file_type: Option<u16>,
+    pub isrc: Option<String>,
+    /// String slot 10, the date the player shows as "date added". rekordbox
+    /// writes the eDB's `dateCreated` here.
+    pub date_added: Option<String>,
+    /// String slot 15. rekordbox writes the eDB's `dateAdded` here. `None`
+    /// writes `date_added`.
+    pub analyze_date: Option<String>,
+    pub release_date: Option<String>,
+    pub dj_comment: Option<String>,
+    pub file_name: Option<String>,
+    pub publish_track_info_on: Option<bool>,
+    pub autoload_hotcues_on: Option<bool>,
+    /// Track colour (row byte 88; 1–8, the `colors` table ids). None/0 = no colour.
+    pub color_id: Option<u8>,
+    /// Star rating (row byte 89; 0–5).
+    pub rating: Option<u8>,
+    pub title: String,
+    pub anlz_path: String,
+    pub file_path: String,
+}
 
 pub fn encode_pdb_string(value: &str) -> Vec<u8> {
     if !value.is_ascii() {
@@ -31,7 +76,7 @@ pub fn encode_playlist_tree_row(
     is_folder: bool,
     name: &str,
 ) -> Vec<u8> {
-    use crate::pdb_row::{
+    use crate::pdb::row::{
         PLAYLIST_TREE_FOLDER_AT, PLAYLIST_TREE_ID_AT, PLAYLIST_TREE_NAME_AT,
         PLAYLIST_TREE_PARENT_AT, PLAYLIST_TREE_SORT_AT,
     };
@@ -50,7 +95,7 @@ pub fn encode_playlist_tree_row(
 }
 
 pub fn encode_playlist_entry_row(entry_index: u32, track_id: u32, playlist_id: u32) -> Vec<u8> {
-    use crate::pdb_row::{
+    use crate::pdb::row::{
         ENTRY_ROW_LEN, PLAYLIST_ENTRY_INDEX_AT, PLAYLIST_ENTRY_PLAYLIST_AT, PLAYLIST_ENTRY_TRACK_AT,
     };
     let mut row = vec![0u8; ENTRY_ROW_LEN];
@@ -64,108 +109,150 @@ pub fn encode_playlist_entry_row(entry_index: u32, track_id: u32, playlist_id: u
     row
 }
 
-pub fn encode_artwork_row(id: u32, path: &str) -> Vec<u8> {
-    let path_bytes = encode_pdb_string(path);
-    let mut row = vec![0u8; 4 + path_bytes.len()];
-    row[0..4].copy_from_slice(&id.to_le_bytes());
-    row[4..4 + path_bytes.len()].copy_from_slice(&path_bytes);
+/// An id and a name: genre and label rows (and artwork, whose name is its
+/// path, without the name's sanitizing).
+fn named_id_row(id: u32, name_bytes: &[u8]) -> Vec<u8> {
+    use crate::pdb::row::{NAMED_ID_AT, NAMED_NAME_AT};
+    let mut row = vec![0u8; NAMED_NAME_AT + name_bytes.len()];
+    row[NAMED_ID_AT..NAMED_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
+    row[NAMED_NAME_AT..].copy_from_slice(name_bytes);
     row
 }
 
-/// Where rekordbox puts a short-ASCII name in a near-variant (0x0060) artist row.
-pub(crate) const ARTIST_SHORT_ASCII_NAME_OFFSET: usize = 10;
+pub fn encode_artwork_row(id: u32, path: &str) -> Vec<u8> {
+    named_id_row(id, &encode_pdb_string(path))
+}
+
+pub(crate) fn encode_genre_row(id: u32, name: &str) -> Vec<u8> {
+    named_id_row(id, &encode_pdb_string(&sanitize_metadata(name)))
+}
+
+/// A label row is laid out as a genre row.
+pub(crate) fn encode_label_row(id: u32, name: &str) -> Vec<u8> {
+    encode_genre_row(id, name)
+}
 
 pub fn encode_artist_row(id: u32, name: &str) -> Vec<u8> {
+    use crate::pdb::row::{
+        ARTIST_CONST_3_AT, ARTIST_ID_AT, ARTIST_LONG_NAME_AT, ARTIST_NEAR_NAME_OFFSET_AT,
+        ARTIST_NEAR_SUBTYPE, ARTIST_SHORT_ASCII_NAME_AT, SUBTYPE_AT,
+    };
     let name_bytes = encode_pdb_string(&sanitize_metadata(name));
-    // Near variant (subtype 0x0060):
-    // subtype(2) + index_shift(2) + id(4) + const_3(1) + ofs_name_near(1) + [padding(2)] + name
-    // rekordbox puts a short ASCII name right after the header, at 10, and a UTF-16 name at
-    // the next 4-byte aligned offset, 12 (2 zero bytes at 10-11) — the same rule as album rows.
-    // MIPS-based player hardware freezes on a UTF-16 name at 10 (unaligned 4-byte header load).
-    // Engine DJ's own `export.pdb` import reads a short ASCII name only at 10: at 12 the artist
-    // comes out empty. A long ASCII name has the same 4-byte header as UTF-16 and takes the
-    // aligned 12 too.
-    let name_start = if name_bytes.first().is_some_and(|b| b & 1 == 1) {
-        ARTIST_SHORT_ASCII_NAME_OFFSET
+    // The near variant. rekordbox puts a short ASCII name right after the header and a
+    // UTF-16 name at the next 4-byte aligned offset (2 zero bytes before it) — the same rule
+    // as album rows. MIPS-based player hardware freezes on a UTF-16 name at 10 (unaligned
+    // 4-byte header load). Engine DJ's own `export.pdb` import reads a short ASCII name only
+    // at 10: at 12 the artist comes out empty. A long ASCII name has the same 4-byte header
+    // as UTF-16 and takes the aligned offset too.
+    let name_start = if is_long_form_pdb_string(&name_bytes) {
+        ARTIST_LONG_NAME_AT
     } else {
-        12usize
+        ARTIST_SHORT_ASCII_NAME_AT
     };
     let mut row = vec![0u8; name_start + name_bytes.len()];
-    row[0..2].copy_from_slice(&0x0060u16.to_le_bytes()); // subtype = near
-    // bytes 2-3: page-local index_shift; assigned by the page writer.
-    row[4..8].copy_from_slice(&id.to_le_bytes());
-    row[8] = 3; // const 3
-    row[9] = name_start as u8; // ofs_name_near
-    row[name_start..name_start + name_bytes.len()].copy_from_slice(&name_bytes);
+    row[SUBTYPE_AT..SUBTYPE_AT + 2].copy_from_slice(&ARTIST_NEAR_SUBTYPE.to_le_bytes());
+    // The index shift is set by the page writer.
+    row[ARTIST_ID_AT..ARTIST_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
+    row[ARTIST_CONST_3_AT] = 3;
+    row[ARTIST_NEAR_NAME_OFFSET_AT] = name_start as u8;
+    row[name_start..].copy_from_slice(&name_bytes);
     row
 }
 
+/// Set a track, artist or album row's page-local index shift for
+/// `row_slot`. Other tables' rows, and a subtype without one, are left as
+/// they are.
 pub(crate) fn apply_page_local_index_shift(table_type: u32, row: &mut [u8], row_slot: usize) {
-    if row.len() < 4 || !matches!(table_type, 0 | 2 | 3) {
-        return;
-    }
-
-    let subtype = u16::from_le_bytes([row[0], row[1]]);
-    let has_index_shift = match table_type {
-        0 => subtype == 0x0024,
-        2 => matches!(subtype, 0x0060 | 0x0064),
-        3 => matches!(subtype, 0x0080 | 0x0084),
+    use crate::pdb::row::{
+        ALBUM_FAR_SUBTYPE, ALBUM_NEAR_SUBTYPE, ARTIST_FAR_SUBTYPE, ARTIST_NEAR_SUBTYPE,
+        INDEX_SHIFT_AT, subtype,
+    };
+    use crate::pdb::table::{ALBUMS, ARTISTS, TRACKS};
+    let has_index_shift = match (table_type, subtype(row)) {
+        (TRACKS, Some(subtype)) => subtype == TRACK_SUBTYPE,
+        (ARTISTS, Some(subtype)) => matches!(subtype, ARTIST_NEAR_SUBTYPE | ARTIST_FAR_SUBTYPE),
+        (ALBUMS, Some(subtype)) => matches!(subtype, ALBUM_NEAR_SUBTYPE | ALBUM_FAR_SUBTYPE),
         _ => false,
     };
-    if !has_index_shift {
-        return;
+    if has_index_shift {
+        let shift = row_slot.saturating_mul(32).min(u16::MAX as usize) as u16;
+        row[INDEX_SHIFT_AT..INDEX_SHIFT_AT + 2].copy_from_slice(&shift.to_le_bytes());
     }
-
-    let shift = row_slot.saturating_mul(32).min(u16::MAX as usize) as u16;
-    row[2..4].copy_from_slice(&shift.to_le_bytes());
 }
 
+/// The track row subtype that carries an index shift.
+const TRACK_SUBTYPE: u16 = 0x0024;
+
 pub fn encode_album_row(id: u32, name: &str, artist_id: u32) -> Vec<u8> {
+    use crate::pdb::row::{
+        ALBUM_ARTIST_ID_AT, ALBUM_CONST_3_AT, ALBUM_ID_AT, ALBUM_LONG_NAME_AT,
+        ALBUM_NAME_OFFSET_AT, ALBUM_NEAR_SUBTYPE, ALBUM_SHORT_ASCII_NAME_AT, SUBTYPE_AT,
+    };
     let name_bytes = encode_pdb_string(&sanitize_metadata(name));
-    // Near variant (subtype 0x0080):
-    // subtype(2) + index_shift(2) + unknown(4) + artist_id(4) + id(4) + unknown(5) + ofs_name_near(1) + [padding] + name
-    //
-    // Reference exports place the name at offset 22 for ASCII content; this
-    // writer preserves that for byte-for-byte parity. Offset 22 is not
-    // 4-byte aligned (22 % 4 == 2), which is fine for the single-byte ASCII
-    // string header but not for the 4-byte DeviceSQL UTF-16 header
-    // (`0x90 [total_len: u16 LE] 0x00`). MIPS-based player hardware faults
-    // on an unaligned 4-byte load of that header — confirmed on real
-    // hardware for a non-ASCII album name at offset 22, freezing the
-    // player's Album browse menu — the same class of bug already fixed for
-    // the near-variant artist row (see `encode_artist_row`). Non-ASCII
-    // (UTF-16) names are padded 2 bytes to start at the next aligned
-    // offset, 24, instead, and so are long ASCII names (over 126 bytes),
-    // whose header is the same 4 bytes.
+    // The near variant. Reference exports place an ASCII name at 22, which
+    // isn't 4-byte aligned: fine for the one-byte short ASCII header, not
+    // for the 4-byte DeviceSQL UTF-16 header (`0x90 [total_len: u16 LE]
+    // 0x00`). MIPS-based player hardware faults on an unaligned 4-byte load
+    // of that header — confirmed on real hardware for a non-ASCII album
+    // name at 22, freezing the player's Album browse menu — the same class
+    // of bug as the near artist row (see `encode_artist_row`). Non-ASCII
+    // (UTF-16) names, and long ASCII names (over 126 bytes, the same 4-byte
+    // header), are padded 2 bytes to start at 24 instead.
     let name_start = if is_long_form_pdb_string(&name_bytes) {
-        24usize
+        ALBUM_LONG_NAME_AT
     } else {
-        22usize
+        ALBUM_SHORT_ASCII_NAME_AT
     };
     let mut row = vec![0u8; name_start + name_bytes.len()];
-    row[0..2].copy_from_slice(&0x0080u16.to_le_bytes()); // subtype = near
-    // bytes 2-3: page-local index_shift; assigned by the page writer.
-    // bytes 4-7: unknown = 0
-    row[8..12].copy_from_slice(&artist_id.to_le_bytes());
-    row[12..16].copy_from_slice(&id.to_le_bytes());
-    // bytes 16-19: unknown = 0
-    row[20] = 3; // const 3 at byte 0x14 (matches reference exports)
-    row[21] = name_start as u8; // ofs_name_near at byte 0x15
-    row[name_start..name_start + name_bytes.len()].copy_from_slice(&name_bytes);
+    row[SUBTYPE_AT..SUBTYPE_AT + 2].copy_from_slice(&ALBUM_NEAR_SUBTYPE.to_le_bytes());
+    // The index shift is set by the page writer; bytes 4..8 and 16..20 are 0.
+    row[ALBUM_ARTIST_ID_AT..ALBUM_ARTIST_ID_AT + 4].copy_from_slice(&artist_id.to_le_bytes());
+    row[ALBUM_ID_AT..ALBUM_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
+    row[ALBUM_CONST_3_AT] = 3; // matches reference exports
+    row[ALBUM_NAME_OFFSET_AT] = name_start as u8;
+    row[name_start..].copy_from_slice(&name_bytes);
     row
 }
 
 pub fn encode_key_row(id: u32, name: &str) -> Vec<u8> {
+    use crate::pdb::row::{KEY_ID_AT, KEY_ID_COPY_AT, KEY_NAME_AT};
     let name_bytes = encode_pdb_string(&sanitize_metadata(name));
-    // Key row: id(4) + id_duplicate(4) + name
-    let name_offset = 8usize;
-    let mut row = vec![0u8; name_offset + name_bytes.len()];
-    row[0..4].copy_from_slice(&id.to_le_bytes());
-    row[4..8].copy_from_slice(&id.to_le_bytes()); // duplicate id
-    row[name_offset..name_offset + name_bytes.len()].copy_from_slice(&name_bytes);
+    let mut row = vec![0u8; KEY_NAME_AT + name_bytes.len()];
+    row[KEY_ID_AT..KEY_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
+    row[KEY_ID_COPY_AT..KEY_ID_COPY_AT + 4].copy_from_slice(&id.to_le_bytes());
+    row[KEY_NAME_AT..].copy_from_slice(&name_bytes);
     row
 }
 
+pub(crate) fn encode_color_row(row: &crate::pdb::writer::PdbColorRow) -> Vec<u8> {
+    use crate::pdb::row::{COLOR_ID_AT, COLOR_ID_BYTE_AT, COLOR_NAME_AT};
+    let name_bytes = encode_pdb_string(&row.name);
+    let mut out = vec![0u8; COLOR_NAME_AT + name_bytes.len()];
+    out[COLOR_ID_BYTE_AT] = row.id as u8;
+    out[COLOR_ID_AT..COLOR_ID_AT + 2].copy_from_slice(&row.id.to_le_bytes());
+    out[COLOR_NAME_AT..].copy_from_slice(&name_bytes);
+    out
+}
+
+/// A 12-byte history entry row (t12, and t18 as the writer writes it): a
+/// t18 seed row read without a track gets track 0.
+pub(crate) fn encode_history_entry_row(row: &crate::pdb::reader::PdbHistoryEntryRow) -> Vec<u8> {
+    let mut out = vec![0u8; crate::pdb::row::ENTRY_ROW_LEN];
+    for (at, value) in [
+        (
+            crate::pdb::row::HISTORY_ENTRY_TRACK_AT,
+            row.track_id.unwrap_or(0),
+        ),
+        (crate::pdb::row::HISTORY_ENTRY_PLAYLIST_AT, row.playlist_id),
+        (crate::pdb::row::HISTORY_ENTRY_INDEX_AT, row.entry_index),
+    ] {
+        out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    out
+}
+
+/// A 12-byte history entry row (t12, and t18 as this writer writes it): a
+/// t18 seed row read without a track gets track 0.
 /// A t00 row's 21 string slots, encoded (see `docs/PDB.md` "Track row
 /// string slots"). The additive writer patches single slots from these.
 pub(crate) fn track_string_slots(track: &PdbTrackRowData) -> Vec<Vec<u8>> {
@@ -203,43 +290,71 @@ pub(crate) fn track_string_slots(track: &PdbTrackRowData) -> Vec<Vec<u8>> {
 /// A t00 row's fixed-width part (bytes `0..136`), its string offsets still
 /// zero. The additive writer patches single fields from it.
 pub(crate) fn track_row_fields(track: &PdbTrackRowData) -> Vec<u8> {
+    use crate::pdb::row::track_field as field;
     let mut row = vec![0u8; 136];
-    row[0..4].copy_from_slice(
-        &track
-            .header_flags_u32
-            .unwrap_or(0x0000_0024u32)
-            .to_le_bytes(),
+    let mut put = |at: std::ops::Range<usize>, bytes: &[u8]| row[at].copy_from_slice(bytes);
+    let header_flags = track.header_flags_u32.unwrap_or(0x0000_0024u32);
+    put(field::HEADER_FLAGS, &header_flags.to_le_bytes());
+    put(
+        field::CONTENT_LINK,
+        &track.content_link.unwrap_or(0).to_le_bytes(),
     );
-    row[4..8].copy_from_slice(&track.content_link.unwrap_or(0).to_le_bytes());
-    row[8..12].copy_from_slice(&track.sample_rate_hz.unwrap_or(0).to_le_bytes());
-    row[12..16].copy_from_slice(&track.composer_id.to_le_bytes());
-    row[16..20].copy_from_slice(&track.file_size_bytes.unwrap_or(0).to_le_bytes());
-    row[20..24].copy_from_slice(&track.master_content_id.unwrap_or(0).to_le_bytes());
-    row[24..28].copy_from_slice(&track.master_db_id.unwrap_or(0).to_le_bytes());
-    row[28..32].copy_from_slice(&track.artwork_id.to_le_bytes());
-    row[32..36].copy_from_slice(&track.key_id.to_le_bytes());
-    row[40..44].copy_from_slice(&track.label_id.to_le_bytes());
-    row[44..48].copy_from_slice(&track.remixer_id.to_le_bytes());
-    row[48..52].copy_from_slice(&track.bitrate_kbps.unwrap_or(0).to_le_bytes());
-    row[52..56].copy_from_slice(&track.track_number.unwrap_or(0).to_le_bytes());
+    put(
+        field::SAMPLE_RATE_HZ,
+        &track.sample_rate_hz.unwrap_or(0).to_le_bytes(),
+    );
+    put(field::COMPOSER_ID, &track.composer_id.to_le_bytes());
+    put(
+        field::FILE_SIZE_BYTES,
+        &track.file_size_bytes.unwrap_or(0).to_le_bytes(),
+    );
+    put(
+        field::MASTER_CONTENT_ID,
+        &track.master_content_id.unwrap_or(0).to_le_bytes(),
+    );
+    put(
+        field::MASTER_DB_ID,
+        &track.master_db_id.unwrap_or(0).to_le_bytes(),
+    );
+    put(field::ARTWORK_ID, &track.artwork_id.to_le_bytes());
+    put(field::KEY_ID, &track.key_id.to_le_bytes());
+    put(field::LABEL_ID, &track.label_id.to_le_bytes());
+    put(field::REMIXER_ID, &track.remixer_id.to_le_bytes());
+    put(
+        field::BITRATE_KBPS,
+        &track.bitrate_kbps.unwrap_or(0).to_le_bytes(),
+    );
+    put(
+        field::TRACK_NUMBER,
+        &track.track_number.unwrap_or(0).to_le_bytes(),
+    );
     let tempo_x100 = track
         .bpm
         .map(|v| (v * 100.0).round().max(0.0) as u32)
         .unwrap_or(0);
-    row[56..60].copy_from_slice(&tempo_x100.to_le_bytes());
-    row[60..64].copy_from_slice(&track.genre_id.to_le_bytes());
-    row[64..68].copy_from_slice(&track.album_id.to_le_bytes());
-    row[68..72].copy_from_slice(&track.artist_id.to_le_bytes());
-    row[72..76].copy_from_slice(&track.id.to_le_bytes());
-    row[80..82].copy_from_slice(&track.release_year.unwrap_or(0).to_le_bytes());
-    row[82..84].copy_from_slice(&track.bit_depth.unwrap_or(0).to_le_bytes());
+    put(field::TEMPO_X100, &tempo_x100.to_le_bytes());
+    put(field::GENRE_ID, &track.genre_id.to_le_bytes());
+    put(field::ALBUM_ID, &track.album_id.to_le_bytes());
+    put(field::ARTIST_ID, &track.artist_id.to_le_bytes());
+    put(field::ID, &track.id.to_le_bytes());
+    put(
+        field::RELEASE_YEAR,
+        &track.release_year.unwrap_or(0).to_le_bytes(),
+    );
+    put(
+        field::BIT_DEPTH,
+        &track.bit_depth.unwrap_or(0).to_le_bytes(),
+    );
     let duration_seconds = track.duration_seconds.unwrap_or(0).min(u16::MAX as u32) as u16;
-    row[84..86].copy_from_slice(&duration_seconds.to_le_bytes());
-    row[86..90].copy_from_slice(&PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89);
-    row[88] = track.color_id.unwrap_or(0);
-    row[89] = track.rating.unwrap_or(0).min(5);
-    row[90..92].copy_from_slice(&track.file_type.unwrap_or(0).to_le_bytes());
-    row[92..94].copy_from_slice(&PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93);
+    put(field::DURATION_SECONDS, &duration_seconds.to_le_bytes());
+    put(86..90, &PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89);
+    put(field::COLOR_ID, &[track.color_id.unwrap_or(0)]);
+    put(field::RATING, &[track.rating.unwrap_or(0).min(5)]);
+    put(
+        field::FILE_TYPE,
+        &track.file_type.unwrap_or(0).to_le_bytes(),
+    );
+    put(92..94, &PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93);
     row
 }
 
@@ -272,7 +387,7 @@ pub fn encode_track_row(track: &PdbTrackRowData) -> BackendResult<Vec<u8>> {
         )));
     }
     for (index, offset) in offsets.iter().enumerate() {
-        crate::pdb_row::set_track_string_offset(&mut row, index, *offset);
+        crate::pdb::row::set_track_string_offset(&mut row, index, *offset);
     }
     Ok(row)
 }
@@ -343,8 +458,8 @@ mod tests {
         title: &str,
         release_date: Option<&str>,
         file_path: &str,
-    ) -> super::super::PdbTrackRowData {
-        super::super::PdbTrackRowData {
+    ) -> super::PdbTrackRowData {
+        super::PdbTrackRowData {
             composer_id: 0,
             label_id: 0,
             remixer_id: 0,

@@ -20,7 +20,7 @@ use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging::{self, Level};
 use crate::models::{DiagCheck, DiagSection, DiagStatus, TrackCue, WarningEntry};
-use crate::pdb_reader::{
+use crate::pdb::reader::{
     ParsedPdb, PdbPlaylistEntryRow, PdbPlaylistTreeRow, PdbTrackRow, parse_pdb_bytes,
 };
 use crate::service::anlz_read::anlz_chunk_payload;

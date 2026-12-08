@@ -16,7 +16,7 @@
 //!
 //! This is the only place that knows the byte layout; callers that decide
 //! *which* bits to set (per-table conventions, tombstoning) live in
-//! `pdb_writer` and `service::repair`.
+//! `pdb::writer` and `service::repair`.
 
 use crate::utils::{read_u16_le_at, read_u32_le_at, write_u16_le_at};
 
@@ -325,12 +325,8 @@ pub const INDEX_PAGE_FLAG: u8 = 0x40;
 /// B-tree lists. Sealed pages (`0x24`) are reached through `next_page`.
 pub const ACTIVE_PAGE_FLAGS: u8 = 0x34;
 
-/// The page size in a PDB file's header, when it isn't 0 and the file holds
-/// the header page and at least one more.
-pub fn file_page_size(bytes: &[u8]) -> Option<usize> {
-    let size = usize::try_from(read_u32_le_at(bytes, 4)?).ok()?;
-    (size > 0 && bytes.len() >= size.checked_mul(2)?).then_some(size)
-}
+/// Page header offset of the next page in its table's chain.
+pub const NEXT_PAGE_AT: usize = 0x0c;
 
 /// A page's table type.
 pub fn table_type(page: &[u8]) -> Option<u32> {
@@ -363,15 +359,17 @@ pub fn is_data_page(page: &[u8]) -> bool {
 
 /// Every page of a PDB file after its header page, with its page number.
 /// None when the header's page size doesn't fit the file
-/// ([`file_page_size`]).
+/// ([`super::file::file_page_size`]).
 pub fn pages(bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
-    file_page_size(bytes).into_iter().flat_map(move |size| {
-        bytes
-            .chunks_exact(size)
-            .enumerate()
-            .skip(1)
-            .map(|(index, page)| (index as u32, page))
-    })
+    super::file::file_page_size(bytes)
+        .into_iter()
+        .flat_map(move |size| {
+            bytes
+                .chunks_exact(size)
+                .enumerate()
+                .skip(1)
+                .map(|(index, page)| (index as u32, page))
+        })
 }
 
 /// Whether the page at `index` carries that index in its header. Every page

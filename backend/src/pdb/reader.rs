@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::error::{BackendError, BackendResult};
+use super::table;
+use crate::error::BackendResult;
 
 #[derive(Debug, Clone, Default)]
 pub struct PdbTrackRow {
@@ -181,12 +182,6 @@ pub struct PdbHistoryEntryRow {
     pub source_table: u32,
 }
 
-#[derive(Debug, Clone)]
-pub struct PdbHistoryRow {
-    pub date: Option<String>,
-    pub num: Option<String>,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct ParsedPdb {
     pub tracks: Vec<PdbTrackRow>,
@@ -200,56 +195,16 @@ pub struct ParsedPdb {
     pub playlist_entries: Vec<PdbPlaylistEntryRow>,
     pub history_playlists: Vec<PdbHistoryPlaylistRow>,
     pub history_entries: Vec<PdbHistoryEntryRow>,
-    pub history_rows: Vec<PdbHistoryRow>,
+    /// The t19 rows as they are: the device's property rows (date, version,
+    /// device name, background colour), kept so a rewrite writes them back.
     pub history_raw_rows_bytes: Vec<Vec<u8>>,
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TableType {
-    Tracks,
-    Genres,
-    Artists,
-    Albums,
-    Labels,
-    Keys,
-    Artwork,
-    PlaylistTree,
-    PlaylistEntries,
-    HistoryPlaylistsAlt,
-    HistoryEntriesAlt,
-    HistoryPlaylists,
-    HistoryEntries,
-    History,
-    Other,
-}
-
-impl TableType {
-    fn from_u32(value: u32) -> Self {
-        match value {
-            0 => Self::Tracks,
-            1 => Self::Genres,
-            2 => Self::Artists,
-            3 => Self::Albums,
-            4 => Self::Labels,
-            5 => Self::Keys,
-            13 => Self::Artwork,
-            7 => Self::PlaylistTree,
-            8 => Self::PlaylistEntries,
-            11 => Self::HistoryPlaylistsAlt,
-            12 => Self::HistoryEntriesAlt,
-            17 => Self::HistoryPlaylists,
-            18 => Self::HistoryEntries,
-            19 => Self::History,
-            _ => Self::Other,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct PageInfo {
+struct PageInfo {
     page_index: u32,
-    table_type: TableType,
+    table_type: u32,
     nrs: u8,
     num_rl: u16,
 }
@@ -259,7 +214,6 @@ pub struct PdbDiagnostics {
     pub total_pages: usize,
     pub pages_with_num_rl_8191: usize,
     pub nrs_wrapping_pages: usize,
-    pub page_type_counts: HashMap<u32, usize>,
 }
 
 /// The PDB a dev tool was pointed at: `input` itself when it is a file, else
@@ -321,31 +275,31 @@ impl std::fmt::Display for PdbPageConventionMismatch {
 /// doesn't: the footer repair fixes these pages, and no write may add one
 /// (`pdb_write_problems`).
 ///
-/// Only data pages ([`pdb_page::is_data_page`]) are checked, and of those
+/// Only data pages ([`pdb::page::is_data_page`]) are checked, and of those
 /// not the ones whose footer would run into the row heap (the footer repairs
 /// leave those alone).
 pub fn validate_pdb_page_conventions(bytes: &[u8]) -> Vec<PdbPageConventionMismatch> {
-    use crate::pdb_page;
+    use crate::pdb;
 
     let mut mismatches = Vec::new();
-    for (index, page) in pdb_page::data_pages(bytes) {
-        let Some((slots, _)) = pdb_page::read_slot_counts(page) else {
+    for (index, page) in pdb::page::data_pages(bytes) {
+        let Some((slots, _)) = pdb::page::read_slot_counts(page) else {
             continue;
         };
         if slots == 0
-            || !pdb_page::footer_clear_of_heap(page, slots)
-            || pdb_page::transaction_consistent(page, slots)
+            || !pdb::page::footer_clear_of_heap(page, slots)
+            || pdb::page::transaction_consistent(page, slots)
         {
             continue;
         }
-        let groups: Vec<_> = pdb_page::footer_groups(page.len(), slots).collect();
+        let groups: Vec<_> = pdb::page::footer_groups(page.len(), slots).collect();
         let tranrf: Vec<u16> = groups.iter().map(|g| g.tranrf(page)).collect();
-        let (expected_u5, expected_num_rl) = pdb_page::transaction_fields(&groups, &tranrf)
-            .unwrap_or((pdb_page::PLACEHOLDER_FIELD, pdb_page::PLACEHOLDER_FIELD));
-        let (observed_u5, observed_num_rl) = pdb_page::read_transaction_header(page);
+        let (expected_u5, expected_num_rl) = pdb::page::transaction_fields(&groups, &tranrf)
+            .unwrap_or((pdb::page::PLACEHOLDER_FIELD, pdb::page::PLACEHOLDER_FIELD));
+        let (observed_u5, observed_num_rl) = pdb::page::read_transaction_header(page);
         mismatches.push(PdbPageConventionMismatch {
             page_index: index,
-            table_type: pdb_page::table_type(page).unwrap_or(0),
+            table_type: pdb::page::table_type(page).unwrap_or(0),
             trc: slots as u16,
             observed_u5,
             observed_num_rl,
@@ -356,134 +310,67 @@ pub fn validate_pdb_page_conventions(bytes: &[u8]) -> Vec<PdbPageConventionMisma
     mismatches
 }
 
-/// The page size from a PDB file header.
-pub fn pdb_page_size(bytes: &[u8]) -> BackendResult<usize> {
-    crate::utils::read_u32_le_at(bytes, 4)
-        .map(|v| v as usize)
-        .ok_or_else(|| BackendError::Internal("PDB too small to read page size".into()))
-}
-
 pub fn parse_pdb_track_debug_rows(path: &Path) -> BackendResult<Vec<PdbTrackDebugRow>> {
     let bytes = std::fs::read(path)?;
-    parse_pdb_track_debug_rows_bytes(&bytes)
-}
-
-pub fn parse_pdb_with_diagnostics(path: &Path) -> BackendResult<(ParsedPdb, PdbDiagnostics)> {
-    let bytes = std::fs::read(path)?;
-    check_len_page(&bytes)?;
-    let (out, diag) = parse_pdb_bytes_internal(&bytes, true);
-    Ok((out, diag))
-}
-
-fn dispatch_row(row: Vec<u8>, page_info: PageInfo, out: &mut ParsedPdb) {
-    match page_info.table_type {
-        TableType::Tracks => {
-            if let Some(v) = parse_track_row(&row) {
-                out.tracks.push(v);
-            } else {
-                out.warnings.push(format!(
-                    "failed to parse track row on page {}",
-                    page_info.page_index
-                ));
-            }
-        }
-        TableType::Genres => {
-            if let Some((id, name)) = parse_genre_row(&row) {
-                out.genres.insert(id, name);
-            }
-        }
-        TableType::Artists => {
-            if let Some((id, name)) = parse_artist_row(&row) {
-                out.artists.insert(id, name);
-            }
-        }
-        TableType::Albums => {
-            if let Some((id, name)) = parse_album_row(&row) {
-                out.albums.insert(id, name);
-            }
-        }
-        TableType::Labels => {
-            if let Some((id, name)) = parse_genre_row(&row) {
-                out.labels.insert(id, name);
-            }
-        }
-        TableType::Keys => {
-            if let Some((id, name)) = parse_key_row(&row) {
-                out.keys.insert(id, name);
-            }
-        }
-        TableType::Artwork => {
-            if let Some((id, path)) = parse_artwork_row(&row) {
-                out.artworks.insert(id, path);
-            }
-        }
-        TableType::PlaylistTree => {
-            if let Some(v) = parse_playlist_tree_row(&row) {
-                out.playlist_tree.push(v);
-            }
-        }
-        TableType::PlaylistEntries => {
-            if let Some(v) = crate::pdb_row::playlist_entry(&row) {
-                out.playlist_entries.push(v);
-            }
-        }
-        TableType::HistoryPlaylistsAlt => {
-            if let Some(v) = parse_history_playlist_row(&row, 11) {
-                out.history_playlists.push(v);
-            }
-        }
-        TableType::HistoryPlaylists => {
-            if let Some(v) = parse_history_playlist_row(&row, 17) {
-                out.history_playlists.push(v);
-            }
-        }
-        TableType::HistoryEntriesAlt => {
-            if let Some(v) = parse_history_entry_row(&row, 12) {
-                out.history_entries.push(v);
-            }
-        }
-        TableType::HistoryEntries => {
-            if let Some(v) = parse_history_entry_row(&row, 18) {
-                out.history_entries.push(v);
-            }
-        }
-        TableType::History => {
-            out.history_raw_rows_bytes.push(row.clone());
-            if let Some(v) = parse_history_row(&row) {
-                out.history_rows.push(v);
-            }
-        }
-        TableType::Other => {}
-    }
-}
-
-fn parse_pdb_track_debug_rows_bytes(bytes: &[u8]) -> BackendResult<Vec<PdbTrackDebugRow>> {
-    check_len_page(bytes)?;
-    Ok(crate::pdb_page::data_pages(bytes)
-        .filter(|(_, page)| crate::pdb_page::table_type(page) == Some(0))
-        .flat_map(|(_, page)| crate::pdb_page::present_rows(page))
+    super::file::pdb_page_size(&bytes)?;
+    Ok(crate::pdb::page::data_pages(&bytes)
+        .filter(|(_, page)| crate::pdb::page::table_type(page) == Some(table::TRACKS))
+        .flat_map(|(_, page)| crate::pdb::page::present_rows(page))
         .filter_map(|row| parse_track_debug_row(&row))
         .collect())
 }
 
-pub fn parse_pdb_bytes(bytes: &[u8]) -> BackendResult<ParsedPdb> {
-    check_len_page(bytes)?;
-    let (out, _) = parse_pdb_bytes_internal(bytes, false);
-    Ok(out)
+pub fn parse_pdb_with_diagnostics(path: &Path) -> BackendResult<(ParsedPdb, PdbDiagnostics)> {
+    let bytes = std::fs::read(path)?;
+    super::file::pdb_page_size(&bytes)?;
+    Ok(parse_pdb_bytes_internal(&bytes, true))
 }
 
-/// Fails unless the header has a page size; the pages themselves are read by
-/// [`crate::pdb_page::pages`], which leaves out what doesn't fit it.
-fn check_len_page(bytes: &[u8]) -> BackendResult<()> {
-    let len_page = read_u32_le(bytes, 4).ok_or_else(|| {
-        BackendError::Internal("invalid PDB header: missing len_page".to_string())
-    })?;
-    if len_page == 0 {
-        return Err(BackendError::Internal(
-            "invalid PDB header: len_page is zero".to_string(),
-        ));
+/// Read `row` into `out` by its page's table type (`docs/PDB.md`).
+fn dispatch_row(row: Vec<u8>, page_info: PageInfo, out: &mut ParsedPdb) {
+    use table::*;
+    match page_info.table_type {
+        TRACKS => match parse_track_row(&row) {
+            Some(track) => out.tracks.push(track),
+            None => out.warnings.push(format!(
+                "failed to parse track row on page {}",
+                page_info.page_index
+            )),
+        },
+        GENRES => out.genres.extend(named_id_row(&row)),
+        ARTISTS => out.artists.extend(parse_artist_row(&row)),
+        ALBUMS => out.albums.extend(parse_album_row(&row)),
+        LABELS => out.labels.extend(named_id_row(&row)),
+        KEYS => out.keys.extend(parse_key_row(&row)),
+        PLAYLIST_TREE => out.playlist_tree.extend(parse_playlist_tree_row(&row)),
+        PLAYLIST_ENTRIES => out
+            .playlist_entries
+            .extend(crate::pdb::row::playlist_entry(&row)),
+        ARTWORK => out.artworks.extend(id_and_string_row(&row)),
+        // History playlists and their entries: players write t11/t12,
+        // rekordbox's seed rows are t17/t18.
+        HISTORY_PLAYLISTS | CATEGORY_MENU => {
+            out.history_playlists
+                .extend(
+                    id_and_string_row(&row).map(|(id, name)| PdbHistoryPlaylistRow {
+                        id,
+                        name,
+                        source_table: page_info.table_type,
+                    }),
+                )
+        }
+        HISTORY_ENTRIES | SORT_MENU => out
+            .history_entries
+            .extend(parse_history_entry_row(&row, page_info.table_type)),
+        HISTORY => out.history_raw_rows_bytes.push(row),
+        _ => {}
     }
-    Ok(())
+}
+
+pub fn parse_pdb_bytes(bytes: &[u8]) -> BackendResult<ParsedPdb> {
+    super::file::pdb_page_size(bytes)?;
+    let (out, _) = parse_pdb_bytes_internal(bytes, false);
+    Ok(out)
 }
 
 fn parse_pdb_bytes_internal(
@@ -494,21 +381,19 @@ fn parse_pdb_bytes_internal(
     let mut diag = PdbDiagnostics::default();
 
     if collect_diagnostics {
-        for (_, page) in crate::pdb_page::pages(bytes) {
+        for (_, page) in crate::pdb::page::pages(bytes) {
             diag.total_pages += 1;
-            let raw_type = read_u32_le(page, 8).unwrap_or(9999);
-            *diag.page_type_counts.entry(raw_type).or_insert(0) += 1;
             if parse_page_info(page).is_some_and(|info| info.num_rl == 8191) {
                 diag.pages_with_num_rl_8191 += 1;
             }
         }
     }
 
-    for (_, page) in crate::pdb_page::data_pages(bytes) {
+    for (_, page) in crate::pdb::page::data_pages(bytes) {
         let Some(page_info) = parse_page_info(page) else {
             continue;
         };
-        let rows = crate::pdb_page::present_rows(page);
+        let rows = crate::pdb::page::present_rows(page);
         if collect_diagnostics && rows.len() > page_info.nrs as usize {
             diag.nrs_wrapping_pages += 1;
         }
@@ -523,152 +408,72 @@ fn parse_pdb_bytes_internal(
 fn parse_page_info(page: &[u8]) -> Option<PageInfo> {
     Some(PageInfo {
         page_index: read_u32_le(page, 4)?,
-        table_type: TableType::from_u32(read_u32_le(page, 8)?),
+        table_type: crate::pdb::page::table_type(page)?,
         nrs: read_u8(page, 24)?,
         num_rl: read_u16_le(page, 34)?,
     })
 }
 
 fn parse_track_row(row: &[u8]) -> Option<PdbTrackRow> {
-    let header_flags = read_u32_le(row, 0)?;
-    let content_link = read_u32_le(row, 4).filter(|v| *v > 0);
-    let sample_rate_hz = read_u32_le(row, 8).filter(|v| *v > 0);
-    let file_size_bytes = read_u32_le(row, 16).filter(|v| *v > 0);
-    let master_content_id = read_u32_le(row, 20).filter(|v| *v > 0);
-    let master_db_id = read_u32_le(row, 24).filter(|v| *v > 0);
-    let artist_id = read_u32_le(row, 68)?;
-    let album_id = read_u32_le(row, 64)?;
-    let artwork_id = read_u32_le(row, 28)?;
-    let key_id = read_u32_le(row, 32)?;
-    let genre_id = read_u32_le(row, 60).unwrap_or(0);
-    let composer_id = read_u32_le(row, 12).unwrap_or(0);
-    let label_id = read_u32_le(row, 40).unwrap_or(0);
-    let remixer_id = read_u32_le(row, 44).unwrap_or(0);
-    let color_id = row.get(88).copied().unwrap_or(0);
-    let rating = row.get(89).copied().unwrap_or(0);
-    let id = read_u32_le(row, 72)?;
-    let bitrate_kbps = read_u32_le(row, 48).filter(|v| *v > 0);
-    let track_number = read_u32_le(row, 52)?;
-    let tempo_x100 = read_u32_le(row, 56)?;
-    let release_year = read_u16_le(row, 80).filter(|v| *v > 0);
-    let bit_depth = read_u16_le(row, 82).filter(|v| *v > 0);
-    // Legacy PDB track rows encode duration as u16 seconds at offset 84.
-    let duration_seconds = read_u16_le(row, 84).map(|v| v as u32).filter(|v| *v > 0);
-    let file_type = read_u16_le(row, 90).filter(|v| *v > 0);
-
+    use crate::pdb::row::track_field::{self as field, read};
+    let positive = |at| read(row, at).filter(|v| *v > 0);
     let offsets = track_string_offsets(row);
-
-    let title = decode_range_string_slot(row, &offsets, 17, 18);
-    let anlz_path = decode_range_string_slot(row, &offsets, 14, 15);
-    let track_file_path = offsets
-        .get(20)
-        .copied()
-        .and_then(|offset| get_string_from_pdb(row, offset as usize))
-        .unwrap_or_default();
-    let isrc = decode_track_string_slot(row, &offsets, 0).filter(|value| !value.is_empty());
-    let date_added = decode_track_string_slot(row, &offsets, 10).filter(|value| !value.is_empty());
-    let analyze_date = offsets
-        .get(15)
-        .copied()
-        .filter(|&offset| offset != 0)
-        .and_then(|offset| get_string_from_pdb(row, offset as usize))
-        .filter(|value| !value.is_empty());
-    let release_date =
-        decode_track_string_slot(row, &offsets, 11).filter(|value| !value.is_empty());
-    let dj_comment = decode_track_string_slot(row, &offsets, 16).filter(|value| !value.is_empty());
-    let file_name = decode_track_string_slot(row, &offsets, 19).filter(|value| !value.is_empty());
-    let publish_track_info =
-        decode_track_string_slot(row, &offsets, 6).filter(|value| !value.is_empty());
-    let autoload_hotcues =
-        decode_track_string_slot(row, &offsets, 7).filter(|value| !value.is_empty());
-
+    let text = |slot| decode_track_string_slot(row, &offsets, slot).filter(|v| !v.is_empty());
     Some(PdbTrackRow {
-        header_flags,
-        content_link,
-        sample_rate_hz,
-        file_size_bytes,
-        master_content_id,
-        master_db_id,
-        id,
-        artist_id,
-        album_id,
-        artwork_id,
-        key_id,
-        genre_id,
-        composer_id,
-        label_id,
-        remixer_id,
-        color_id,
-        rating,
-        bitrate_kbps,
-        track_number,
-        tempo_x100,
-        release_year,
-        bit_depth,
-        duration_seconds,
-        file_type,
-        isrc,
-        date_added,
-        analyze_date,
-        release_date,
-        dj_comment,
-        file_name,
-        publish_track_info,
-        autoload_hotcues,
-        title,
-        anlz_path,
-        track_file_path,
+        header_flags: read(row, field::HEADER_FLAGS)?,
+        content_link: positive(field::CONTENT_LINK),
+        sample_rate_hz: positive(field::SAMPLE_RATE_HZ),
+        file_size_bytes: positive(field::FILE_SIZE_BYTES),
+        master_content_id: positive(field::MASTER_CONTENT_ID),
+        master_db_id: positive(field::MASTER_DB_ID),
+        id: read(row, field::ID)?,
+        artist_id: read(row, field::ARTIST_ID)?,
+        album_id: read(row, field::ALBUM_ID)?,
+        artwork_id: read(row, field::ARTWORK_ID)?,
+        key_id: read(row, field::KEY_ID)?,
+        genre_id: read(row, field::GENRE_ID).unwrap_or(0),
+        composer_id: read(row, field::COMPOSER_ID).unwrap_or(0),
+        label_id: read(row, field::LABEL_ID).unwrap_or(0),
+        remixer_id: read(row, field::REMIXER_ID).unwrap_or(0),
+        color_id: read(row, field::COLOR_ID).unwrap_or(0) as u8,
+        rating: read(row, field::RATING).unwrap_or(0) as u8,
+        bitrate_kbps: positive(field::BITRATE_KBPS),
+        track_number: read(row, field::TRACK_NUMBER)?,
+        tempo_x100: read(row, field::TEMPO_X100)?,
+        release_year: positive(field::RELEASE_YEAR).map(|v| v as u16),
+        bit_depth: positive(field::BIT_DEPTH).map(|v| v as u16),
+        duration_seconds: positive(field::DURATION_SECONDS),
+        file_type: positive(field::FILE_TYPE).map(|v| v as u16),
+        isrc: text(0),
+        date_added: text(10),
+        analyze_date: text(15),
+        release_date: text(11),
+        dj_comment: text(16),
+        file_name: text(19),
+        publish_track_info: text(6),
+        autoload_hotcues: text(7),
+        title: decode_range_string_slot(row, &offsets, 17),
+        anlz_path: decode_range_string_slot(row, &offsets, 14),
+        track_file_path: text(20).unwrap_or_default(),
     })
 }
 
 fn parse_track_debug_row(row: &[u8]) -> Option<PdbTrackDebugRow> {
-    let id = read_u32_le(row, 72)?;
+    use crate::pdb::row::track_field;
+    let id = track_field::read(row, track_field::ID)?;
     let offsets = track_string_offsets(row);
 
-    let mut fixed_fields = HashMap::<String, String>::new();
-    insert_field(&mut fixed_fields, "header_flags_u32", read_u32_le(row, 0));
-    insert_field(&mut fixed_fields, "content_link_u32", read_u32_le(row, 4));
-    insert_field(&mut fixed_fields, "sample_rate_hz", read_u32_le(row, 8));
-    insert_field(&mut fixed_fields, "file_size_bytes", read_u32_le(row, 16));
-    insert_field(
-        &mut fixed_fields,
-        "master_content_id_u32",
-        read_u32_le(row, 20),
-    );
-    insert_field(&mut fixed_fields, "master_db_id_u32", read_u32_le(row, 24));
-    insert_field(&mut fixed_fields, "artwork_id", read_u32_le(row, 28));
-    insert_field(&mut fixed_fields, "key_id", read_u32_le(row, 32));
-    insert_field(&mut fixed_fields, "bitrate_kbps", read_u32_le(row, 48));
-    insert_field(&mut fixed_fields, "track_number", read_u32_le(row, 52));
-    insert_field(&mut fixed_fields, "tempo_x100", read_u32_le(row, 56));
-    insert_field(&mut fixed_fields, "album_id", read_u32_le(row, 64));
-    insert_field(&mut fixed_fields, "artist_id", read_u32_le(row, 68));
-    insert_field(&mut fixed_fields, "track_id", read_u32_le(row, 72));
-    insert_field(&mut fixed_fields, "release_year_u16", read_u16_le(row, 80));
-    insert_field(&mut fixed_fields, "bit_depth_u16", read_u16_le(row, 82));
-    insert_field(
-        &mut fixed_fields,
-        "duration_seconds_u16",
-        read_u16_le(row, 84),
-    );
-    insert_field(&mut fixed_fields, "file_type_u16", read_u16_le(row, 90));
-    fixed_fields.insert("unknown_fixed_00_27_hex".to_string(), hex_slice(row, 0, 28));
-    fixed_fields.insert(
-        "unknown_fixed_36_51_hex".to_string(),
-        hex_slice(row, 36, 52),
-    );
-    fixed_fields.insert(
-        "unknown_fixed_60_63_hex".to_string(),
-        hex_slice(row, 60, 64),
-    );
-    fixed_fields.insert(
-        "unknown_fixed_76_83_hex".to_string(),
-        hex_slice(row, 76, 84),
-    );
-    fixed_fields.insert(
-        "unknown_fixed_86_93_hex".to_string(),
-        hex_slice(row, 86, 94),
-    );
+    let mut fixed_fields: HashMap<String, String> = track_field::ALL
+        .into_iter()
+        .map(|(name, at)| {
+            let value = track_field::read(row, at).map(|v| v.to_string());
+            (name.to_string(), value.unwrap_or_default())
+        })
+        .collect();
+    for at in track_field::UNKNOWN {
+        let name = format!("unknown_{}_{}_hex", at.start, at.end - 1);
+        fixed_fields.insert(name, hex_slice(row, at));
+    }
 
     let string_slots = offsets
         .iter()
@@ -685,69 +490,60 @@ fn parse_track_debug_row(row: &[u8]) -> Option<PdbTrackDebugRow> {
     Some(PdbTrackDebugRow {
         id,
         row_len: row.len(),
-        raw_hex: hex_slice(row, 0, row.len()),
+        raw_hex: hex_slice(row, 0..row.len()),
         fixed_fields,
-        fixed_block_hex: hex_slice(row, 0, 94),
+        fixed_block_hex: hex_slice(row, 0..94),
         string_slots,
     })
 }
 
-/// Parse genre/label rows: id(u32) + pdb_string.
-/// This matches the format written by `encode_genre_row` / `encode_label_row`.
-fn parse_genre_row(row: &[u8]) -> Option<(u32, String)> {
-    let id = read_u32_le(row, 0)?;
-    let name = get_string_from_pdb(row, 4).unwrap_or_default();
-    if name.is_empty() {
-        return None;
-    }
-    Some((id, name))
+/// An id (u32 at 0) and a string at 4: artwork rows, history playlist
+/// rows, and genre and label rows (`encode_genre_row` / `encode_label_row`).
+fn id_and_string_row(row: &[u8]) -> Option<(u32, String)> {
+    use crate::pdb::row::{NAMED_ID_AT, NAMED_NAME_AT};
+    let id = read_u32_le(row, NAMED_ID_AT)?;
+    Some((
+        id,
+        get_string_from_pdb(row, NAMED_NAME_AT).unwrap_or_default(),
+    ))
+}
+
+/// A genre or label row; one without a name is left out.
+fn named_id_row(row: &[u8]) -> Option<(u32, String)> {
+    id_and_string_row(row).filter(|(_, name)| !name.is_empty())
 }
 
 fn parse_artist_row(row: &[u8]) -> Option<(u32, String)> {
-    let id = read_u32_le(row, 4)?;
+    let id = crate::pdb::row::artist_id(row)?;
     let name = get_string_from_pdb(row, artist_name_offset(row)?).unwrap_or_default();
     Some((id, name))
 }
 
 fn parse_album_row(row: &[u8]) -> Option<(u32, String)> {
-    let id = read_u32_le(row, 12)?;
+    let id = crate::pdb::row::album_id(row)?;
     let name = get_string_from_pdb(row, album_name_offset(row)).unwrap_or_default();
     Some((id, name))
 }
 
 fn parse_key_row(row: &[u8]) -> Option<(u32, String)> {
-    let id = read_u32_le(row, 0)?;
-    let name = get_string_from_pdb(row, 8).unwrap_or_default();
+    let id = read_u32_le(row, crate::pdb::row::KEY_ID_AT)?;
+    let name = get_string_from_pdb(row, crate::pdb::row::KEY_NAME_AT).unwrap_or_default();
     Some((id, name))
 }
 
-fn parse_artwork_row(row: &[u8]) -> Option<(u32, String)> {
-    let id = read_u32_le(row, 0)?;
-    let path = get_string_from_pdb(row, 4).unwrap_or_default();
-    Some((id, path))
-}
-
 fn parse_playlist_tree_row(row: &[u8]) -> Option<PdbPlaylistTreeRow> {
-    let fields = crate::pdb_row::playlist_tree_fields(row)?;
+    let fields = crate::pdb::row::playlist_tree_fields(row)?;
     Some(PdbPlaylistTreeRow {
         parent_id: fields.parent_id,
         sort_order: fields.sort_order,
         id: fields.id,
         is_folder: fields.is_folder,
-        name: get_string_from_pdb(row, crate::pdb_row::PLAYLIST_TREE_NAME_AT).unwrap_or_default(),
-    })
-}
-
-fn parse_history_playlist_row(row: &[u8], source_table: u32) -> Option<PdbHistoryPlaylistRow> {
-    Some(PdbHistoryPlaylistRow {
-        id: read_u32_le(row, 0)?,
-        name: get_string_from_pdb(row, 4).unwrap_or_default(),
-        source_table,
+        name: get_string_from_pdb(row, crate::pdb::row::PLAYLIST_TREE_NAME_AT).unwrap_or_default(),
     })
 }
 
 fn parse_history_entry_row(row: &[u8], source_table: u32) -> Option<PdbHistoryEntryRow> {
-    use crate::pdb_row::{
+    use crate::pdb::row::{
         ENTRY_ROW_LEN, HISTORY_ENTRY_INDEX_AT, HISTORY_ENTRY_PLAYLIST_AT, HISTORY_ENTRY_TRACK_AT,
     };
     if row.len() >= ENTRY_ROW_LEN {
@@ -760,27 +556,16 @@ fn parse_history_entry_row(row: &[u8], source_table: u32) -> Option<PdbHistoryEn
     }
     Some(PdbHistoryEntryRow {
         track_id: None,
-        playlist_id: read_u32_le(row, 0)?,
-        entry_index: read_u32_le(row, 4)?,
+        playlist_id: read_u32_le(row, crate::pdb::row::SHORT_HISTORY_ENTRY_PLAYLIST_AT)?,
+        entry_index: read_u32_le(row, crate::pdb::row::SHORT_HISTORY_ENTRY_INDEX_AT)?,
         source_table,
     })
 }
 
-fn parse_history_row(row: &[u8]) -> Option<PdbHistoryRow> {
-    let date = get_string_range(row, 10, 20).map(|v| v.trim_end_matches('\0').to_string());
-    let num = get_string_range(row, 32, 36).map(|v| v.trim_end_matches('\0').to_string());
-    Some(PdbHistoryRow { date, num })
-}
-
-// Decode a range string slot (title=17, anlz_path=14).
-//
-// The slot occupies row[start..end] where start=offsets[slot] and
-// end=offsets[slot+1]. The first byte is a PDB string header when written
-// by our encoder, but may be a raw type byte (0) in legacy rows. We try the
-// self-describing `get_string_from_pdb` path first (which handles ASCII and
-// UTF-16LE headers); if that returns None we fall back to reading the raw bytes
-// after the first byte so legacy rows are still decoded correctly.
-fn decode_range_string_slot(row: &[u8], offsets: &[u16], slot: usize, next_slot: usize) -> String {
+/// The title (slot 17) or the analysis path (slot 14). A kind byte the
+/// string decoder doesn't know reads as raw bytes up to the next slot, as
+/// legacy rows held them.
+fn decode_range_string_slot(row: &[u8], offsets: &[u16], slot: usize) -> String {
     let start = match offsets.get(slot).copied().filter(|&s| s != 0) {
         Some(s) => s as usize,
         None => return String::new(),
@@ -788,27 +573,17 @@ fn decode_range_string_slot(row: &[u8], offsets: &[u16], slot: usize, next_slot:
     if let Some(s) = get_string_from_pdb(row, start) {
         return s;
     }
-    let end = offsets.get(next_slot).copied().unwrap_or(0) as usize;
+    let end = offsets.get(slot + 1).copied().unwrap_or(0) as usize;
     get_string_range(row, start.saturating_add(1), end).unwrap_or_default()
 }
 
 fn decode_track_string_slot(row: &[u8], offsets: &[u16], index: usize) -> Option<String> {
+    let offset = *offsets.get(index)? as usize;
     match index {
-        0 => {
-            let offset = *offsets.get(index)? as usize;
-            decode_isrc_slot(row, offset)
-        }
-        14 => Some(decode_range_string_slot(row, offsets, 14, 15)),
-        17 => Some(decode_range_string_slot(row, offsets, 17, 18)),
-        15 | 18 => None,
-        _ => {
-            let offset = *offsets.get(index)? as usize;
-            if offset == 0 {
-                None
-            } else {
-                get_string_from_pdb(row, offset)
-            }
-        }
+        0 => decode_isrc_slot(row, offset),
+        14 | 17 => Some(decode_range_string_slot(row, offsets, index)),
+        _ if offset == 0 => None,
+        _ => get_string_from_pdb(row, offset),
     }
 }
 
@@ -845,14 +620,14 @@ fn decode_isrc_slot(row: &[u8], offset: usize) -> Option<String> {
 
 fn raw_track_string_slot_hex(row: &[u8], offsets: &[u16], index: usize) -> String {
     match index {
-        14 | 15 | 17 | 18 => {
+        14 | 17 => {
             let Some(start) = offsets.get(index).copied() else {
                 return String::new();
             };
             let Some(end) = offsets.get(index + 1).copied() else {
                 return String::new();
             };
-            hex_slice(row, start as usize, end as usize)
+            hex_slice(row, start as usize..end as usize)
         }
         _ => {
             let Some(offset) = offsets.get(index).copied() else {
@@ -863,20 +638,13 @@ fn raw_track_string_slot_hex(row: &[u8], offsets: &[u16], index: usize) -> Strin
             if len == 0 {
                 return String::new();
             }
-            hex_slice(row, offset, offset.saturating_add(len))
+            hex_slice(row, offset..offset.saturating_add(len))
         }
     }
 }
 
-fn insert_field(map: &mut HashMap<String, String>, key: &str, value: Option<impl ToString>) {
-    map.insert(
-        key.to_string(),
-        value.map(|v| v.to_string()).unwrap_or_default(),
-    );
-}
-
-fn hex_slice(row: &[u8], start: usize, end: usize) -> String {
-    crate::utils::hex(row.get(start..end).unwrap_or(&[]))
+fn hex_slice(row: &[u8], at: std::ops::Range<usize>) -> String {
+    crate::utils::hex(row.get(at).unwrap_or(&[]))
 }
 
 fn get_string_range(row: &[u8], start: usize, end: usize) -> Option<String> {
@@ -891,7 +659,7 @@ fn get_string_range(row: &[u8], start: usize, end: usize) -> Option<String> {
     )
 }
 
-use crate::pdb_row::{
+use crate::pdb::row::{
     TRACK_STRING_SLOT_LABELS, album_name_offset, artist_name_offset, get_string_from_pdb,
     pdb_string_len, track_string_offsets,
 };
@@ -924,8 +692,8 @@ mod tests {
     ///     (read from end of page backward)
     /// A page's rows as `parse_pdb_bytes` reads them.
     fn page_rows(page: &[u8]) -> Vec<Vec<u8>> {
-        if crate::pdb_page::is_data_page(page) {
-            crate::pdb_page::present_rows(page)
+        if crate::pdb::page::is_data_page(page) {
+            crate::pdb::page::present_rows(page)
         } else {
             Vec::new()
         }
@@ -939,7 +707,7 @@ mod tests {
         page[4..8].copy_from_slice(&1u32.to_le_bytes()); // page_index = 1
         page[8..12].copy_from_slice(&table_type.to_le_bytes());
         // Packed row-slot count at 0x18..0x1b (bits 0-12 = num_row_offsets),
-        // matching `build_data_page` in pdb_writer/fresh.rs. `page[24]` (0x18) is
+        // matching `build_data_page` in pdb/writer/fresh.rs. `page[24]` (0x18) is
         // still `nrs` for tests that read it directly and deliberately expect
         // it to wrap at 256.
         let packed = (n as u32) & 0x1FFF;
@@ -1182,10 +950,10 @@ mod tests {
         // past its count aren't read, here or by the writers and repairs.
         let rows: Vec<&[u8]> = vec![b"AAAA", b"BBBB", b"CCCC"];
         let mut page = build_page(4096, 0, &rows);
-        crate::pdb_page::write_slot_counts(&mut page, 2, 2);
+        crate::pdb::page::write_slot_counts(&mut page, 2, 2);
         // The last counted slot runs to the end of the used heap.
         assert_eq!(page_rows(&page), [b"AAAA".to_vec(), b"BBBBCCCC".to_vec()]);
-        assert_eq!(crate::pdb_page::row_slots(&page).len(), 2);
+        assert_eq!(crate::pdb::page::row_slots(&page).len(), 2);
     }
 
     #[test]
@@ -1258,7 +1026,7 @@ mod tests {
     ) -> Vec<u8> {
         // Fixed header: 94 bytes + 21 offsets (42 bytes) = 136 bytes minimum
         let title_bytes = title.as_bytes();
-        let path_pdb = crate::service::export_helpers::encode_pdb_string(file_path);
+        let path_pdb = crate::pdb::encoding::encode_pdb_string(file_path);
 
         // String data starts at offset 136
         let string_start = 136usize;
@@ -1298,7 +1066,7 @@ mod tests {
 
     #[test]
     fn roundtrip_playlist_tree_row() {
-        use crate::service::export_helpers::encode_playlist_tree_row;
+        use crate::pdb::encoding::encode_playlist_tree_row;
 
         let encoded = encode_playlist_tree_row(42, 0, 5, false, "My Playlist");
         let page = build_page(4096, 7, &[&encoded]);
@@ -1316,7 +1084,7 @@ mod tests {
 
     #[test]
     fn roundtrip_playlist_tree_row_folder() {
-        use crate::service::export_helpers::encode_playlist_tree_row;
+        use crate::pdb::encoding::encode_playlist_tree_row;
 
         let encoded = encode_playlist_tree_row(10, 1, 3, true, "DJ Sets");
         let page = build_page(4096, 7, &[&encoded]);
@@ -1334,7 +1102,7 @@ mod tests {
 
     #[test]
     fn roundtrip_playlist_entry_row() {
-        use crate::service::export_helpers::encode_playlist_entry_row;
+        use crate::pdb::encoding::encode_playlist_entry_row;
 
         let encoded = encode_playlist_entry_row(0, 100, 42);
         let page = build_page(4096, 8, &[&encoded]);
@@ -1350,7 +1118,7 @@ mod tests {
 
     #[test]
     fn roundtrip_multiple_playlist_entries() {
-        use crate::service::export_helpers::encode_playlist_entry_row;
+        use crate::pdb::encoding::encode_playlist_entry_row;
 
         let entries: Vec<Vec<u8>> = (0..5)
             .map(|i| encode_playlist_entry_row(i, 100 + i, 42))
@@ -1415,12 +1183,12 @@ mod tests {
         assert_eq!(
             track
                 .fixed_fields
-                .get("duration_seconds_u16")
+                .get("duration_seconds")
                 .map(String::as_str),
             Some("222")
         );
         assert_eq!(track.string_slots.len(), 21);
-        assert_eq!(track.string_slots[17].label, "title_start");
+        assert_eq!(track.string_slots[17].label, "title");
         assert!(!track.string_slots[17].raw_hex.is_empty());
         assert_eq!(
             track.string_slots[17].decoded_value.as_deref(),
@@ -1434,7 +1202,7 @@ mod tests {
         assert!(
             track
                 .fixed_fields
-                .get("unknown_fixed_36_51_hex")
+                .get("unknown_36_39_hex")
                 .is_some_and(|value| !value.is_empty())
         );
         assert!(!track.fixed_block_hex.is_empty());
@@ -1493,7 +1261,7 @@ mod tests {
 
     #[test]
     fn isrc_encode_decode_round_trip_non_empty() {
-        use crate::service::export_helpers::encode_pdb_track_isrc_slot;
+        use crate::pdb::encoding::encode_pdb_track_isrc_slot;
         let isrc = "TCAIR2414262";
         let encoded = encode_pdb_track_isrc_slot(Some(isrc));
         let mut row = vec![0u8; 180];
@@ -1504,7 +1272,7 @@ mod tests {
 
     #[test]
     fn isrc_encode_decode_round_trip_empty() {
-        use crate::service::export_helpers::encode_pdb_track_isrc_slot;
+        use crate::pdb::encoding::encode_pdb_track_isrc_slot;
         let encoded = encode_pdb_track_isrc_slot(None);
         assert_eq!(encoded, vec![0x03], "empty ISRC must encode to [0x03]");
         let mut row = vec![0u8; 180];
@@ -1534,17 +1302,11 @@ mod tests {
 
         let track = parse_track_debug_row(&row).expect("parse debug track row");
         assert_eq!(
-            track
-                .fixed_fields
-                .get("header_flags_u32")
-                .map(String::as_str),
+            track.fixed_fields.get("header_flags").map(String::as_str),
             Some("2097188")
         );
         assert_eq!(
-            track
-                .fixed_fields
-                .get("content_link_u32")
-                .map(String::as_str),
+            track.fixed_fields.get("content_link").map(String::as_str),
             Some("788224")
         );
         assert_eq!(
@@ -1561,15 +1323,12 @@ mod tests {
         assert_eq!(
             track
                 .fixed_fields
-                .get("master_content_id_u32")
+                .get("master_content_id")
                 .map(String::as_str),
             Some("53153510")
         );
         assert_eq!(
-            track
-                .fixed_fields
-                .get("master_db_id_u32")
-                .map(String::as_str),
+            track.fixed_fields.get("master_db_id").map(String::as_str),
             Some("3313263539")
         );
         assert_eq!(
@@ -1577,26 +1336,23 @@ mod tests {
             Some("320")
         );
         assert_eq!(
-            track
-                .fixed_fields
-                .get("release_year_u16")
-                .map(String::as_str),
+            track.fixed_fields.get("release_year").map(String::as_str),
             Some("2021")
         );
         assert_eq!(
-            track.fixed_fields.get("bit_depth_u16").map(String::as_str),
+            track.fixed_fields.get("bit_depth").map(String::as_str),
             Some("16")
         );
         assert_eq!(
-            track.fixed_fields.get("file_type_u16").map(String::as_str),
+            track.fixed_fields.get("file_type").map(String::as_str),
             Some("1")
         );
     }
 
     #[test]
     fn encode_track_row_populates_known_observed_string_slots() {
-        let row = crate::service::export_helpers::encode_track_row(
-            &crate::service::export_helpers::PdbTrackRowData {
+        let row = crate::pdb::encoding::encode_track_row(
+            &crate::pdb::encoding::PdbTrackRowData {
                 composer_id: 0,
                 label_id: 0,
                 remixer_id: 0,
@@ -1674,45 +1430,43 @@ mod tests {
 
     #[test]
     fn encode_track_row_applies_reference_defaults_for_unresolved_slots_and_bytes() {
-        let row = crate::service::export_helpers::encode_track_row(
-            &crate::service::export_helpers::PdbTrackRowData {
-                composer_id: 0,
-                label_id: 0,
-                remixer_id: 0,
-                header_flags_u32: None,
-                content_link: None,
-                sample_rate_hz: None,
-                file_size_bytes: None,
-                master_content_id: None,
-                master_db_id: None,
-                id: 7,
-                artist_id: 0,
-                album_id: 0,
-                artwork_id: 0,
-                key_id: 0,
-                genre_id: 0,
-                bitrate_kbps: None,
-                track_number: Some(1),
-                bpm: None,
-                release_year: None,
-                bit_depth: None,
-                duration_seconds: None,
-                file_type: Some(1),
-                isrc: None,
-                date_added: None,
-                analyze_date: None,
-                release_date: None,
-                dj_comment: None,
-                file_name: Some("default.mp3".to_string()),
-                publish_track_info_on: None,
-                autoload_hotcues_on: None,
-                color_id: None,
-                rating: None,
-                title: "Default".to_string(),
-                anlz_path: String::new(),
-                file_path: "/Contents/Default/default.mp3".to_string(),
-            },
-        )
+        let row = crate::pdb::encoding::encode_track_row(&crate::pdb::encoding::PdbTrackRowData {
+            composer_id: 0,
+            label_id: 0,
+            remixer_id: 0,
+            header_flags_u32: None,
+            content_link: None,
+            sample_rate_hz: None,
+            file_size_bytes: None,
+            master_content_id: None,
+            master_db_id: None,
+            id: 7,
+            artist_id: 0,
+            album_id: 0,
+            artwork_id: 0,
+            key_id: 0,
+            genre_id: 0,
+            bitrate_kbps: None,
+            track_number: Some(1),
+            bpm: None,
+            release_year: None,
+            bit_depth: None,
+            duration_seconds: None,
+            file_type: Some(1),
+            isrc: None,
+            date_added: None,
+            analyze_date: None,
+            release_date: None,
+            dj_comment: None,
+            file_name: Some("default.mp3".to_string()),
+            publish_track_info_on: None,
+            autoload_hotcues_on: None,
+            color_id: None,
+            rating: None,
+            title: "Default".to_string(),
+            anlz_path: String::new(),
+            file_path: "/Contents/Default/default.mp3".to_string(),
+        })
         .expect("encode track row");
         let track = parse_track_debug_row(&row).expect("parse debug track row");
 
@@ -1733,29 +1487,36 @@ mod tests {
         assert_eq!(
             track
                 .fixed_fields
-                .get("unknown_fixed_36_51_hex")
+                .get("unknown_36_39_hex")
                 .map(String::as_str),
-            Some("00000000000000000000000000000000")
+            Some("00000000")
         );
         assert_eq!(
             track
                 .fixed_fields
-                .get("unknown_fixed_76_83_hex")
+                .get("unknown_76_79_hex")
                 .map(String::as_str),
-            Some("0000000000000000")
+            Some("00000000")
         );
         assert_eq!(
             track
                 .fixed_fields
-                .get("unknown_fixed_86_93_hex")
+                .get("unknown_86_87_hex")
                 .map(String::as_str),
-            Some("2900000001000300")
+            Some("2900")
+        );
+        assert_eq!(
+            track
+                .fixed_fields
+                .get("unknown_92_93_hex")
+                .map(String::as_str),
+            Some("0300")
         );
     }
 
     #[test]
     fn parse_pdb_bytes_does_not_drop_real_pages_when_header_last_page_is_stale() {
-        use crate::service::export_helpers::{encode_playlist_entry_row, encode_playlist_tree_row};
+        use crate::pdb::encoding::{encode_playlist_entry_row, encode_playlist_tree_row};
 
         let track_row = build_track_row(7, "Title", "/Contents/A.mp3");
         let tree_row = encode_playlist_tree_row(1, 0, 1, false, "Test");
@@ -1815,7 +1576,7 @@ mod tests {
 
     #[test]
     fn roundtrip_full_pdb_tracks_and_playlists() {
-        use crate::service::export_helpers::{encode_playlist_entry_row, encode_playlist_tree_row};
+        use crate::pdb::encoding::{encode_playlist_entry_row, encode_playlist_tree_row};
 
         // Build tracks
         let track1 = build_track_row(1, "Track One", "/Contents/A/B/one.mp3");
