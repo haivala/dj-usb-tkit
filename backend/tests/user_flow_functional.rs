@@ -831,7 +831,7 @@ fn save_track_analysis_edits_bakes_cues_and_first_beat_into_cached_anlz() {
     });
     assert!(save.ok, "save failed: {save:?}");
     let save = save.data.expect("save data");
-    assert!(save.anlz_regenerated, "cache should have been rewritten");
+    // Not "… (analysis cache not updated)": the cache was rewritten.
     assert_eq!(save.status_text, "Saved 2 cues");
 
     for path in [Path::new(&dat_path), ext_path.as_path()] {
@@ -1400,6 +1400,23 @@ fn only_exported_ext(usb: &Path) -> PathBuf {
     ext_files.pop().unwrap()
 }
 
+/// The stick's cues for `usb_track`, as the USB cue editor reads them.
+fn usb_editor_cues(
+    backend: &BackendCommands,
+    usb: &Path,
+    usb_track: &backend::models::UsbTrack,
+) -> Vec<backend::models::TrackCue> {
+    backend
+        .get_usb_track_detail(GetUsbTrackDetailRequest {
+            usb_root: usb.to_string_lossy().to_string(),
+            usb_analysis_path_raw: usb_track.usb_analysis_path_raw.clone().unwrap(),
+            usb_media_path_raw: None,
+        })
+        .data
+        .expect("usb detail")
+        .cues
+}
+
 fn open_usb_edb(usb: &Path) -> rusqlite::Connection {
     let conn = rusqlite::Connection::open(
         usb.join("PIONEER")
@@ -1509,12 +1526,7 @@ fn save_usb_track_analysis_edits_writes_device_and_local_master() {
         )
         .data
         .expect("usb save");
-    assert!(
-        saved.anlz_updated && saved.edb_updated && saved.local_updated,
-        "{saved:?}"
-    );
-    assert_eq!(saved.cues.len(), 1);
-    assert_eq!(saved.cues[0].position_ms, 3_500);
+    assert!(saved.local_track.is_some(), "{saved:?}");
     assert_eq!(saved.status_text, "Saved 1 cue to USB");
 
     // On-device ANLZ carries the new cue (memory + hot).
@@ -1688,8 +1700,14 @@ fn export_converts_a_track_the_stick_cant_play_and_keeps_its_timing() {
         )
         .data
         .expect("usb save");
-    assert_eq!(saved.local_track_id.as_deref(), Some(track_id.as_str()));
-    assert_eq!(saved.cues[0].position_ms, 3_500);
+    assert_eq!(
+        saved.local_track.map(|t| t.id).as_deref(),
+        Some(track_id.as_str())
+    );
+    assert_eq!(
+        usb_editor_cues(&backend, &usb, &usb_track)[0].position_ms,
+        3_500
+    );
     let local_positions: Vec<i64> = local_db
         .prepare("SELECT position_ms FROM track_cues WHERE track_id = ?1")
         .unwrap()
@@ -1919,10 +1937,6 @@ fn save_usb_track_analysis_edits_bpm_and_key_keep_pdb_edb_anlz_and_library_in_sy
     });
     assert!(saved.ok, "usb save failed: {saved:?}");
     let saved = saved.data.expect("usb save data");
-    assert_eq!(saved.local_track_id.as_deref(), Some(track_id.as_str()));
-    assert_eq!(saved.key.as_deref(), Some("G#m"));
-    assert_eq!(saved.key_display.as_deref(), Some("1A"));
-    assert_eq!(saved.key_color, Some(0));
     // The edited rows come back whole, as the track tables show them: the
     // stick's row read back from the stick, and the library track's.
     let stick_row = saved.track.as_ref().expect("saved stick row");
@@ -2794,7 +2808,10 @@ fn usb_memory_cue_edits_reach_the_stick_the_library_and_a_re_export() {
     );
     assert!(saved.ok, "usb save failed: {saved:?}");
     let saved = saved.data.expect("save data");
-    assert_eq!(saved.local_track_id.as_deref(), Some(track_id.as_str()));
+    assert_eq!(
+        saved.local_track.map(|t| t.id).as_deref(),
+        Some(track_id.as_str())
+    );
 
     let s = |v: &str| v.to_string();
     let expected_memory = vec![
@@ -3148,8 +3165,8 @@ fn save_usb_track_analysis_edits_empty_list_clears_device_and_local() {
         )
         .data
         .expect("usb save");
-    assert!(saved.local_updated);
-    assert!(saved.cues.is_empty());
+    assert!(saved.local_track.is_some());
+    assert!(usb_editor_cues(&backend, &usb, &usb_track).is_empty());
 
     assert!(
         read_cues_from_anlz(&fs::read(only_exported_ext(&usb)).unwrap()).is_empty(),
@@ -3286,12 +3303,11 @@ fn playback_start_cue_is_a_memory_point_only_and_round_trips_local_and_usb() {
         )
         .data
         .expect("usb save");
-    assert!(saved.local_updated);
+    assert!(saved.local_track.is_some());
     // On the device it now coincides with the hot cue's own memory point, so
     // only that pair is written (and read back)…
     assert_eq!(
-        saved
-            .cues
+        usb_editor_cues(&backend, &usb, &usb_track)
             .iter()
             .map(|c| (c.position_ms, c.playback_start))
             .collect::<Vec<_>>(),

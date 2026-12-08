@@ -9,7 +9,7 @@ use super::SETTING_UI_KEY_NOTATION;
 use crate::error::BackendResult;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum KeyNotation {
+pub(crate) enum KeyNotation {
     #[default]
     Classic,
     Camelot,
@@ -17,7 +17,7 @@ pub enum KeyNotation {
 
 impl KeyNotation {
     /// Parse the persisted setting value; anything unknown is Classic.
-    pub fn from_setting(value: &str) -> Self {
+    pub(crate) fn from_setting(value: &str) -> Self {
         match value.trim() {
             "camelot" => Self::Camelot,
             _ => Self::Classic,

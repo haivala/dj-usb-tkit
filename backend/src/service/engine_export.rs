@@ -7,7 +7,7 @@
 
 use super::BackendService;
 use super::anlz::pqtz_beats;
-use super::cues::{DEFAULT_HOTCUE_COLOR_ID, HOTCUE_PALETTE, collapse_anlz_cues};
+use super::cues::{DEFAULT_HOTCUE_COLOR_ID, collapse_anlz_cues, palette_entry};
 use super::key_notation::camelot_position;
 use super::usb::identity::read_usb_engine_library;
 use super::usb::staging;
@@ -562,17 +562,11 @@ fn engine_track(
 /// The rekordbox palette colour as ARGB. A Mixstream Pro snaps some colours
 /// to its own palette on import; those use its values.
 fn engine_cue_argb(cue: &TrackCue) -> [u8; 4] {
-    let id = cue.color_id.unwrap_or(DEFAULT_HOTCUE_COLOR_ID);
-    let rgb = HOTCUE_PALETTE
-        .iter()
-        .find(|e| e.id == id)
-        .or_else(|| {
-            HOTCUE_PALETTE
-                .iter()
-                .find(|e| e.id == DEFAULT_HOTCUE_COLOR_ID)
-        })
-        .map(|e| e.rgb)
-        .unwrap_or((0x4E, 0xB6, 0x48));
+    let rgb = cue
+        .color_id
+        .and_then(palette_entry)
+        .or_else(|| palette_entry(DEFAULT_HOTCUE_COLOR_ID))
+        .map_or((0x4E, 0xB6, 0x48), |e| e.rgb);
     let (r, g, b) = match rgb {
         (0xE1, 0x24, 0x24) => (0xE1, 0x25, 0x25),
         (0x2A, 0x5B, 0xD8) => (0x2F, 0x5F, 0xD9),

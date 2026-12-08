@@ -20,7 +20,7 @@ use super::anlz::{
     read_cues_from_anlz, read_first_beat_from_anlz,
 };
 use super::export_helpers::{key_names_match, load_table_columns_tx, write_edb_cues_for_content};
-use super::key_notation::{self, KeyNotation, key_display_fields, key_notation_setting};
+use super::key_notation::{self, KeyNotation, key_notation_setting};
 use super::track_matching::{content_fingerprint_key, pdb_track_fingerprint};
 use super::transcode_export::transcode_offset_for_usb_file;
 use super::usb::staging::{DbKind, SessionBackup, UsbDatabases};
@@ -78,10 +78,7 @@ pub fn import_anlz_cues_for_track(
         None => 0,
     };
 
-    let ext_path = dat_path.with_extension("EXT");
-    let bytes = std::fs::read(&ext_path)
-        .or_else(|_| std::fs::read(dat_path))
-        .unwrap_or_default();
+    let bytes = read_bundle_cue_bytes(dat_path);
     if bytes.is_empty() {
         return Ok(());
     }
@@ -90,7 +87,7 @@ pub fn import_anlz_cues_for_track(
     for cue in &mut cues {
         cue.position_ms = cue.position_ms.saturating_sub(shift);
     }
-    insert_track_cues(tx, track_id, &cues, "usb")?;
+    replace_track_cues(tx, track_id, &cues, "usb")?;
 
     // Seed the beat-grid anchor when the local row doesn't have one.
     let local_first_beat: Option<i64> = tx
@@ -112,9 +109,17 @@ pub fn import_anlz_cues_for_track(
     Ok(())
 }
 
+/// The bytes of an ANLZ bundle that carry its cues: the `.EXT` (colour and
+/// comment) when there is one, else the `.DAT`, else nothing.
+fn read_bundle_cue_bytes(dat_path: &Path) -> Vec<u8> {
+    std::fs::read(dat_path.with_extension("EXT"))
+        .or_else(|_| std::fs::read(dat_path))
+        .unwrap_or_default()
+}
+
 /// True when the local track already carries cues -- imports never overwrite
 /// them (local edits always win).
-pub fn track_has_cues(conn: &Connection, track_id: &str) -> BackendResult<bool> {
+fn track_has_cues(conn: &Connection, track_id: &str) -> BackendResult<bool> {
     let existing: i64 = conn.query_row(
         "SELECT COUNT(1) FROM track_cues WHERE track_id = ?1",
         params![track_id],
@@ -123,16 +128,21 @@ pub fn track_has_cues(conn: &Connection, track_id: &str) -> BackendResult<bool> 
     Ok(existing > 0)
 }
 
-/// Append `cues` to the track's `track_cues` rows, `sort_order` = list order,
-/// and record where the track's cues came from (`tracks.cue_source`:
-/// `'rekordbox'`, `'mixxx'`, `'usb'`; the cue editor writes `'user'`).
-pub fn insert_track_cues(
+/// Replace the track's `track_cues` rows with `cues`, `sort_order` = list
+/// order, and record where the track's cues came from (`tracks.cue_source`:
+/// `'rekordbox'`, `'mixxx'`, `'usb'`; the cue editor writes `'user'`, even
+/// for an emptied list, so an import asks before filling it again).
+pub(crate) fn replace_track_cues(
     conn: &Connection,
     track_id: &str,
     cues: &[TrackCue],
     source: &str,
 ) -> BackendResult<()> {
     let now = now();
+    conn.execute(
+        "DELETE FROM track_cues WHERE track_id = ?1",
+        params![track_id],
+    )?;
     conn.execute(
         "UPDATE tracks SET cue_source = ?1 WHERE id = ?2",
         params![source, track_id],
@@ -306,20 +316,6 @@ pub(super) fn track_not_in_usb_database(media_path: &str) -> BackendError {
     ))
 }
 
-/// The staged PDB's bytes (`bytes`, parsed as `parsed`) with the t00 tempo
-/// and/or key of the track `row` set to `bpm` / `key` -- the same values the
-/// USB save writes to the ANLZ beat grid and eDB `content`, so the three never
-/// disagree (older CDJs read the PDB). See [`build_pdb_tracks_patch`].
-fn build_pdb_track_patch(
-    bytes: Vec<u8>,
-    parsed: &crate::pdb_reader::ParsedPdb,
-    row: &crate::pdb_reader::PdbTrackRow,
-    bpm: Option<f64>,
-    key: Option<&str>,
-) -> BackendResult<Option<Vec<u8>>> {
-    build_pdb_tracks_patch(bytes, parsed, &[(row, bpm, key)])
-}
-
 /// The staged PDB's bytes (`bytes`, parsed as `parsed`) with each given
 /// track row's t00 tempo and/or key set. Tempo uses export's
 /// `round(bpm*100)`; a key the PDB doesn't have yet gets one new t05 row,
@@ -490,7 +486,7 @@ pub const HOTCUE_PALETTE: &[HotcuePaletteEntry] = &[
 /// Default cue colour index applied when the UI omits one.
 pub const DEFAULT_HOTCUE_COLOR_ID: u8 = 5;
 
-pub fn palette_entry(color_id: u8) -> Option<HotcuePaletteEntry> {
+pub(crate) fn palette_entry(color_id: u8) -> Option<HotcuePaletteEntry> {
     HOTCUE_PALETTE.iter().copied().find(|e| e.id == color_id)
 }
 
@@ -679,7 +675,7 @@ pub const KEY_OPTIONS: &[&str] = &[
 /// [`KEY_OPTIONS`] as the cue editor's picker shows them: majors, then minors.
 /// Values stay classic (what a save sends); labels follow `notation`, and in
 /// Camelot notation each group is in wheel order (1B, 2B, …).
-pub fn key_option_groups(notation: KeyNotation) -> Vec<KeyOptionGroup> {
+fn key_option_groups(notation: KeyNotation) -> Vec<KeyOptionGroup> {
     let group = |label: &str, minor: bool| {
         let mut keys: Vec<&str> = KEY_OPTIONS
             .iter()
@@ -717,26 +713,17 @@ fn normalize_key_input(key: &str) -> BackendResult<String> {
     Ok(trimmed.to_string())
 }
 
-/// A validated, normalised cue point ready to be persisted.
-#[derive(Debug, Clone)]
-struct NormalizedCue {
-    position_ms: u32,
-    color_id: Option<u8>,
-    name: Option<String>,
-    playback_start: bool,
-    memory: bool,
-}
-
 /// Validate a cue-list edit. Hot cues are capped at [`MAX_HOT_CUES`]; memory
 /// cues have no limit and an optional colour (no default). At most one
 /// playback-start cue is allowed, it carries no name or colour, it is dropped
 /// when there is no other cue (hot or memory), pulled back to the earliest hot
 /// cue when it lies after it, and is returned first. A memory cue at a hot cue's or the
 /// start cue's position is dropped: that cue's memory point already sits there.
+/// Each cue gets a fresh id.
 fn normalize_cues(
     inputs: &[TrackCueInput],
     duration_ms: Option<u64>,
-) -> BackendResult<Vec<NormalizedCue>> {
+) -> BackendResult<Vec<TrackCue>> {
     if inputs.iter().any(|c| c.playback_start && c.memory) {
         return Err(BackendError::Internal(
             "a cue can't be both a memory cue and the playback start".to_string(),
@@ -770,7 +757,8 @@ fn normalize_cues(
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         if input.playback_start {
-            out.push(NormalizedCue {
+            out.push(TrackCue {
+                id: Uuid::now_v7().to_string(),
                 position_ms: input.position_ms.min(max_pos),
                 color_id: None,
                 name: None,
@@ -787,7 +775,8 @@ fn normalize_cues(
             None if input.memory => None,
             None => Some(DEFAULT_HOTCUE_COLOR_ID),
         };
-        out.push(NormalizedCue {
+        out.push(TrackCue {
+            id: Uuid::now_v7().to_string(),
             position_ms: input.position_ms.min(max_pos),
             color_id,
             name,
@@ -828,21 +817,43 @@ fn normalize_cues(
     Ok(out)
 }
 
-impl NormalizedCue {
-    fn to_track_cue(&self) -> TrackCue {
-        TrackCue {
-            id: Uuid::now_v7().to_string(),
-            position_ms: self.position_ms,
-            color_id: self.color_id,
-            name: self.name.clone(),
-            playback_start: self.playback_start,
-            memory: self.memory,
-        }
-    }
+/// A validated analysis edit: the key in canonical spelling and the cue list
+/// normalised (see [`normalize_cues`]).
+struct ValidAnalysisEdits {
+    key: Option<String>,
+    cues: Option<Vec<TrackCue>>,
 }
 
-fn normalized_to_track_cues(cues: &[NormalizedCue]) -> Vec<TrackCue> {
-    cues.iter().map(NormalizedCue::to_track_cue).collect()
+/// Validate a first-beat / BPM / key / cue-list edit against the track's
+/// duration, before anything is written. Shared by the local and USB saves.
+fn validate_analysis_edits(
+    first_beat_ms: Option<u32>,
+    duration_ms: Option<u64>,
+    bpm: Option<f64>,
+    key: Option<&str>,
+    cues: Option<&[TrackCueInput]>,
+) -> BackendResult<ValidAnalysisEdits> {
+    if let Some(first_beat_ms) = first_beat_ms
+        && let Some(dur) = duration_ms.filter(|d| *d > 0)
+        && u64::from(first_beat_ms) >= dur
+    {
+        return Err(BackendError::Internal(
+            "firstBeatMs must be less than the track duration".to_string(),
+        ));
+    }
+    if let Some(bpm) = bpm
+        && !(bpm > 0.0 && bpm <= 999.0)
+    {
+        return Err(BackendError::Validation(
+            tr::track_detail_cues_error_bpm_range(),
+        ));
+    }
+    Ok(ValidAnalysisEdits {
+        key: key.map(normalize_key_input).transpose()?,
+        cues: cues
+            .map(|inputs| normalize_cues(inputs, duration_ms))
+            .transpose()?,
+    })
 }
 
 /// Apply a first-beat / cue-list / bpm / key edit to the local master in
@@ -855,62 +866,34 @@ fn apply_local_analysis_edits_tx(
     tx: &rusqlite::Transaction<'_>,
     track_id: &str,
     first_beat_ms: Option<u32>,
-    cues: Option<&[NormalizedCue]>,
+    cues: Option<&[TrackCue]>,
     bpm: Option<f64>,
     key: Option<&str>,
     now: &str,
 ) -> BackendResult<()> {
     if let Some(first_beat_ms) = first_beat_ms {
         tx.execute(
-            "UPDATE tracks SET first_beat_ms = ?1, first_beat_ms_source = 'user', updated_at = ?2 WHERE id = ?3",
-            params![i64::from(first_beat_ms), now, track_id],
+            "UPDATE tracks SET first_beat_ms = ?1, first_beat_ms_source = 'user' WHERE id = ?2",
+            params![i64::from(first_beat_ms), track_id],
         )?;
     }
 
     if let Some(bpm) = bpm {
         tx.execute(
-            "UPDATE tracks SET bpm = ?1, bpm_analyzer = 'user', updated_at = ?2 WHERE id = ?3",
-            params![bpm, now, track_id],
+            "UPDATE tracks SET bpm = ?1, bpm_analyzer = 'user' WHERE id = ?2",
+            params![bpm, track_id],
         )?;
     }
 
     if let Some(key) = key {
         tx.execute(
-            "UPDATE tracks SET tonality = ?1, tonality_source = 'user', updated_at = ?2 WHERE id = ?3",
-            params![key, now, track_id],
+            "UPDATE tracks SET tonality = ?1, tonality_source = 'user' WHERE id = ?2",
+            params![key, track_id],
         )?;
     }
 
     if let Some(cues) = cues {
-        tx.execute(
-            "DELETE FROM track_cues WHERE track_id = ?1",
-            params![track_id],
-        )?;
-        // Even an emptied list is the user's choice: an import asks before
-        // filling it again.
-        tx.execute(
-            "UPDATE tracks SET cue_source = 'user' WHERE id = ?1",
-            params![track_id],
-        )?;
-        for (index, cue) in cues.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO track_cues
-                   (id, track_id, position_ms, color_id, name, sort_order, is_playback_start,
-                    is_memory, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-                params![
-                    Uuid::now_v7().to_string(),
-                    track_id,
-                    i64::from(cue.position_ms),
-                    cue.color_id.map(i64::from),
-                    cue.name,
-                    index as i64,
-                    cue.playback_start,
-                    cue.memory,
-                    now,
-                ],
-            )?;
-        }
+        replace_track_cues(tx, track_id, cues, "user")?;
     }
 
     if first_beat_ms.is_some() || cues.is_some() || bpm.is_some() || key.is_some() {
@@ -1058,102 +1041,42 @@ impl BackendService {
             .ok_or_else(|| BackendError::NotFound(tr::error_track_not_found(&track_id)))?
             .map(|v| v.max(0) as u64);
 
-        if let Some(first_beat_ms) = req.first_beat_ms
-            && let Some(dur) = duration_ms.filter(|d| *d > 0)
-            && u64::from(first_beat_ms) >= dur
-        {
-            return Err(BackendError::Internal(
-                "firstBeatMs must be less than the track duration".to_string(),
-            ));
-        }
+        let edits = validate_analysis_edits(
+            req.first_beat_ms,
+            duration_ms,
+            req.bpm,
+            req.key.as_deref(),
+            req.cues.as_deref(),
+        )?;
 
-        if let Some(bpm) = req.bpm
-            && !(bpm > 0.0 && bpm <= 999.0)
-        {
-            return Err(BackendError::Validation(
-                tr::track_detail_cues_error_bpm_range(),
-            ));
-        }
-
-        let key = req.key.as_deref().map(normalize_key_input).transpose()?;
-
-        let normalized = match req.cues.as_deref() {
-            Some(inputs) => Some(normalize_cues(inputs, duration_ms)?),
-            None => None,
-        };
-
-        let now = now();
         let tx = conn.transaction()?;
         apply_local_analysis_edits_tx(
             &tx,
             &track_id,
             req.first_beat_ms,
-            normalized.as_deref(),
+            edits.cues.as_deref(),
             req.bpm,
-            key.as_deref(),
-            &now,
+            edits.key.as_deref(),
+            &now(),
         )?;
         tx.commit()?;
 
         // Bake the edits into the cached local ANLZ bundle so the local
         // `.DAT`/`.EXT` already carry them (export then only injects the
-        // USB-relative PPTH). A filesystem failure here is logged, not fatal:
-        // the edits are persisted and get re-applied at the next
-        // analysis/export.
-        let anlz_regenerated = match self.regenerate_cached_anlz_analysis_edits(&track_id) {
-            Ok(regenerated) => regenerated,
-            Err(err) => {
-                logging::debug(
-                    "cues",
-                    format!(
-                        "could not rewrite cached ANLZ for {track_id}: {err}",
-                        err = err.english()
-                    ),
-                );
-                false
-            }
-        };
+        // USB-relative PPTH).
+        let anlz_regenerated = self.regenerate_cached_anlz_or_log(&track_id);
 
         let conn = self.db.connect()?;
-        let cues = load_track_cues(&conn, &track_id)?;
-        let (first_beat_ms, bpm, bpm_analyzer, key, key_source) = conn.query_row(
-            "SELECT first_beat_ms, bpm, bpm_analyzer, tonality, tonality_source FROM tracks WHERE id = ?1",
-            params![track_id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<i64>>(0)?.map(|v| v.max(0) as u32),
-                    row.get::<_, Option<f64>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                ))
-            },
-        )?;
-
-        let (key_display, key_color) =
-            key_display_fields(key.as_deref(), key_notation_setting(&conn)?);
+        let cue_count = load_track_cues(&conn, &track_id)?.len();
         let track = super::library::track_rows(&conn, std::slice::from_ref(&track_id))?
             .pop()
             .ok_or_else(|| BackendError::NotFound(tr::error_track_not_found(&track_id)))?;
         let status_text = if anlz_regenerated {
-            tr::track_detail_cues_saved(cues.len()).render()
+            tr::track_detail_cues_saved(cue_count).render()
         } else {
-            tr::track_detail_cues_saved_no_cache(cues.len()).render()
+            tr::track_detail_cues_saved_no_cache(cue_count).render()
         };
-        Ok(SaveTrackAnalysisEditsData {
-            track_id,
-            first_beat_ms,
-            cues,
-            bpm,
-            bpm_analyzer,
-            key,
-            key_source,
-            key_display,
-            key_color,
-            anlz_regenerated,
-            track,
-            status_text,
-        })
+        Ok(SaveTrackAnalysisEditsData { track, status_text })
     }
 
     /// Read cue points + beat-grid anchor + colour waveform straight off an
@@ -1272,26 +1195,13 @@ impl BackendService {
         }
 
         // 3. Validate + normalise the incoming edits.
-        if let Some(first_beat_ms) = req.first_beat_ms
-            && let Some(dur) = req.duration_ms.filter(|d| *d > 0)
-            && u64::from(first_beat_ms) >= dur
-        {
-            return Err(BackendError::Internal(
-                "firstBeatMs must be less than the track duration".to_string(),
-            ));
-        }
-        if let Some(bpm) = req.bpm
-            && !(bpm > 0.0 && bpm <= 999.0)
-        {
-            return Err(BackendError::Validation(
-                tr::track_detail_cues_error_bpm_range(),
-            ));
-        }
-        let key = req.key.as_deref().map(normalize_key_input).transpose()?;
-        let normalized = match req.cues.as_deref() {
-            Some(inputs) => Some(normalize_cues(inputs, req.duration_ms)?),
-            None => None,
-        };
+        let edits = validate_analysis_edits(
+            req.first_beat_ms,
+            req.duration_ms,
+            req.bpm,
+            req.key.as_deref(),
+            req.cues.as_deref(),
+        )?;
 
         // 4. Locate the track in each database the stick has *before*
         //    writing anything, so a track in neither blocks cleanly. A track
@@ -1321,18 +1231,18 @@ impl BackendService {
         // next export. Build the patch before writing anything.
         let pdb_patch = match (&pdb, location.pdb_row) {
             (Some((bytes, parsed)), Some(row)) => {
-                build_pdb_track_patch(bytes.clone(), parsed, row, req.bpm, key.as_deref())?
+                build_pdb_tracks_patch(bytes.clone(), parsed, &[(row, req.bpm, edits.key.as_deref())])?
             }
             _ => None,
         };
         let gaps = location.gaps();
 
-        // The cue list to write onto the device, only when this is a cue edit
-        // (an empty list clears). A BPM/key/first-beat-only save leaves the
-        // device's cue chunks and eDB `cue` rows exactly as they are: reading
-        // them back through the app's cue model would change cues it can't
-        // represent (e.g. rekordbox memory cues).
-        let new_cues: Option<Vec<TrackCue>> = normalized.as_deref().map(normalized_to_track_cues);
+        // The cue list is written onto the device only when this is a cue
+        // edit (an empty list clears). A BPM/key/first-beat-only save leaves
+        // the device's cue chunks and eDB `cue` rows exactly as they are:
+        // reading them back through the app's cue model would change cues it
+        // can't represent (e.g. rekordbox memory cues).
+        let new_cues = edits.cues.as_deref();
 
         // 5. ANLZ write, in place on the device.
         on_progress(
@@ -1340,7 +1250,7 @@ impl BackendService {
             USB_SAVE_STEPS,
             &tr::track_detail_cues_progress_writing_analysis_files().render(),
         );
-        let anlz_cues = new_cues.as_deref().map(anlz_cues_from_track_cues);
+        let anlz_cues = new_cues.map(anlz_cues_from_track_cues);
         rewrite_anlz_bundle_files(
             dat_path,
             &AnlzAnalysisEdits {
@@ -1381,15 +1291,14 @@ impl BackendService {
                     .flatten()
                     .unwrap_or(0);
                 let first_beat_ms = req.first_beat_ms.map(|ms| ms.saturating_sub(shift));
-                let local_cues = normalized.as_ref().map(|cues| {
+                let local_cues = new_cues.map(|cues| {
                     cues.iter()
-                        .map(|cue| NormalizedCue {
+                        .map(|cue| TrackCue {
                             position_ms: cue.position_ms.saturating_sub(shift),
                             ..cue.clone()
                         })
                         .collect::<Vec<_>>()
                 });
-                let now = now();
                 let tx = conn.transaction()?;
                 apply_local_analysis_edits_tx(
                     &tx,
@@ -1397,19 +1306,11 @@ impl BackendService {
                     first_beat_ms,
                     local_cues.as_deref(),
                     req.bpm,
-                    key.as_deref(),
-                    &now,
+                    edits.key.as_deref(),
+                    &now(),
                 )?;
                 tx.commit()?;
-                if let Err(err) = self.regenerate_cached_anlz_analysis_edits(&track_id) {
-                    logging::debug(
-                        "cues",
-                        format!(
-                            "could not rewrite cached ANLZ for {track_id}: {err}",
-                            err = err.english()
-                        ),
-                    );
-                }
+                self.regenerate_cached_anlz_or_log(&track_id);
                 Some(track_id)
             }
             None => {
@@ -1435,7 +1336,7 @@ impl BackendService {
         {
             let tx = edb_conn.transaction()?;
             let content_columns = load_table_columns_tx(&tx, "content")?;
-            if let Some(cues) = new_cues.as_deref() {
+            if let Some(cues) = new_cues {
                 write_edb_cues_for_content(&tx, content_id, cues, &content_columns)?;
                 if !cues.is_empty() && content_columns.contains("cueUpdateCount") {
                     tx.execute(
@@ -1453,7 +1354,7 @@ impl BackendService {
                     params![bpmx100, content_id],
                 )?;
             }
-            if let Some(key) = key.as_deref()
+            if let Some(key) = edits.key.as_deref()
                 && content_columns.contains("key_id")
             {
                 let key_id = find_key_id_by_name(&tx, Some(key))?;
@@ -1475,11 +1376,8 @@ impl BackendService {
             USB_SAVE_STEPS,
             &tr::job_save_usb_track_analysis_edits_completed().render(),
         );
-        // 8. Re-read the device bundle for the response.
-        let bytes = std::fs::read(dat_path.with_extension("EXT"))
-            .or_else(|_| std::fs::read(dat_path))
-            .unwrap_or_default();
-        let (key_display, key_color) = key_display_fields(key.as_deref(), self.key_notation()?);
+        // 8. The edited rows, read back for the response.
+        let cue_count = collapse_anlz_cues(&read_bundle_cue_bytes(dat_path)).len();
         let track = self
             .usb_track_rows(&usb_root, std::slice::from_ref(&req.usb_media_path_raw))?
             .pop()
@@ -1490,24 +1388,10 @@ impl BackendService {
             }
             None => None,
         };
-        let cues = collapse_anlz_cues(&bytes);
-        let status_text = tr::track_detail_cues_saved_usb(cues.len()).render();
         Ok(SaveUsbTrackAnalysisEditsData {
-            first_beat_ms: read_first_beat_from_anlz(&bytes),
-            cues,
-            bpm: req.bpm,
-            bpm_analyzer: req.bpm.map(|_| "user".to_string()),
-            key: key.clone(),
-            key_source: key.map(|_| "user".to_string()),
-            key_display,
-            key_color,
-            anlz_updated: true,
-            edb_updated: content_id.is_some(),
-            local_updated: local_track_id.is_some(),
-            local_track_id,
             track,
             local_track,
-            status_text,
+            status_text: tr::track_detail_cues_saved_usb(cue_count).render(),
         })
     }
 
@@ -1585,6 +1469,23 @@ impl BackendService {
             .is_match()
             .then_some(resolved.track_id)
             .flatten()
+    }
+
+    /// [`Self::regenerate_cached_anlz_analysis_edits`], with a filesystem
+    /// failure logged, not fatal: the edits are persisted and get re-applied
+    /// at the next analysis/export. True when the bundle was rewritten.
+    fn regenerate_cached_anlz_or_log(&self, track_id: &str) -> bool {
+        self.regenerate_cached_anlz_analysis_edits(track_id)
+            .unwrap_or_else(|err| {
+                logging::debug(
+                    "cues",
+                    format!(
+                        "could not rewrite cached ANLZ for {track_id}: {err}",
+                        err = err.english()
+                    ),
+                );
+                false
+            })
     }
 
     /// Rewrite the cached local ANLZ bundle (`.DAT`/`.EXT`) for a track so it
@@ -1843,13 +1744,19 @@ mod tests {
     }
 
     #[test]
-    fn normalized_to_track_cues_preserves_normalized_fields_with_fresh_ids() {
-        let normalized =
-            normalize_cues(&[named_input(2000, Some(3), Some("Build"))], None).expect("ok");
-        let cues = normalized_to_track_cues(&normalized);
+    fn normalize_gives_each_cue_a_fresh_id() {
+        let cues = normalize_cues(
+            &[
+                named_input(2000, Some(3), Some("Build")),
+                named_input(4000, None, None),
+            ],
+            None,
+        )
+        .expect("ok");
 
-        assert_eq!(cues.len(), 1);
+        assert_eq!(cues.len(), 2);
         assert!(!cues[0].id.is_empty());
+        assert_ne!(cues[0].id, cues[1].id);
         assert_eq!(cues[0].position_ms, 2000);
         assert_eq!(cues[0].color_id, Some(3));
         assert_eq!(cues[0].name.as_deref(), Some("Build"));

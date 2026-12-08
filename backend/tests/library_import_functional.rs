@@ -708,7 +708,6 @@ fn saving_edits_never_writes_into_rekordbox_anlz_files() {
         }]),
     });
     assert!(saved.ok, "save edits: {saved:?}");
-    assert!(!saved.data.expect("save data").anlz_regenerated);
     assert_eq!(fs::read(anlz_dir.join("ANLZ0000.DAT")).unwrap(), dat);
     assert_eq!(fs::read(anlz_dir.join("ANLZ0000.EXT")).unwrap(), ext);
 }

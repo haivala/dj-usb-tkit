@@ -131,26 +131,6 @@ pub struct SaveTrackAnalysisEditsRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveTrackAnalysisEditsData {
-    pub track_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_beat_ms: Option<u32>,
-    pub cues: Vec<TrackCue>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bpm: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bpm_analyzer: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_source: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_display: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_color: Option<u8>,
-    /// Whether the cached local ANLZ bundle was successfully rewritten with the
-    /// new cues / beat grid. `false` when the track has no analysis cache yet
-    /// (the edits are still persisted and applied at the next analysis/export).
-    pub anlz_regenerated: bool,
     /// The track's whole library row after the save, for the track tables.
     pub track: Track,
     /// "Saved 3 cues", noting when the analysis cache wasn't updated.
@@ -229,35 +209,14 @@ pub struct SaveUsbTrackAnalysisEditsRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveUsbTrackAnalysisEditsData {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_beat_ms: Option<u32>,
-    pub cues: Vec<TrackCue>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bpm: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bpm_analyzer: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_source: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_display: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_color: Option<u8>,
-    pub anlz_updated: bool,
-    pub edb_updated: bool,
-    /// `false` only when no local `tracks` row could be matched.
-    pub local_updated: bool,
-    /// The local `tracks` row the save also wrote (resolved by the backend,
-    /// not just the request's hint), so the UI can refresh that library track
-    /// and the app playlists that contain it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub local_track_id: Option<String>,
     /// The edited file's whole stick row after the save, for the USB track
     /// tables (absent when no playlist or history lists the file).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub track: Option<UsbTrack>,
-    /// `local_track_id`'s whole library row after the save.
+    /// The library track the save also wrote (resolved by the backend, not
+    /// just the request's hint), whole after the save, so the UI can refresh
+    /// it and the app playlists that contain it. Absent when no library
+    /// track matched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_track: Option<Track>,
     /// "Saved 3 cues to USB".

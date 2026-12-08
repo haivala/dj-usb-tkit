@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, params};
 use uuid::Uuid;
 
-use super::cues::insert_track_cues;
+use super::cues::replace_track_cues;
 use super::import_conflicts::{
     ConflictedTrack, CueAction, DifferingFields, ExternalTrackData, LocalTrackData, cue_action,
     differing_fields, import_conflicts, load_local_track_data, track_file_paths,
@@ -385,11 +385,7 @@ impl<S: ExternalSource> TrackImporter<S> {
                 )?;
             }
             CueAction::Write => {
-                tx.execute(
-                    "DELETE FROM track_cues WHERE track_id = ?1",
-                    params![track_id],
-                )?;
-                insert_track_cues(tx, &track_id, &extras.cues, S::LIBRARY)?;
+                replace_track_cues(tx, &track_id, &extras.cues, S::LIBRARY)?;
                 self.cue_tracks += 1;
             }
         }

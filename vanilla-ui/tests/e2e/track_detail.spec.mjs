@@ -136,15 +136,6 @@ function installTrackDetailMock(page, opts = {}) {
           const cues = r.cues ?? [];
           return backend.ok({
             track: withKeyLabel(t),
-            trackId: t.id,
-            firstBeatMs: r.firstBeatMs ?? null,
-            cues,
-            bpm: t.bpm,
-            bpmAnalyzer: t.bpmAnalyzer, bpmSourceText: t.bpmSourceText,
-            key: t.key,
-            keySource: r.key != null ? "user" : null,
-            ...(opts.camelot && r.key === "F#m" ? { keyDisplay: "11A", keyColor: 10 } : {}),
-            anlzRegenerated: true,
             statusText: `Saved ${cues.length} ${cues.length === 1 ? "cue" : "cues"}`,
           });
         }
@@ -338,16 +329,10 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
           Object.assign(localTrack, saved);
           const cues = r.cues ?? [];
           return backend.ok({
-            ...saved,
-            // The edited rows, whole, as the backend answers.
+            // The edited rows, whole, as the backend answers (it resolves the
+            // library track itself, not only the hint).
             track: { ...usbTrack },
             localTrack: { ...localTrack },
-            firstBeatMs: r.firstBeatMs ?? null,
-            cues,
-            keySource: r.key != null ? "user" : null,
-            anlzUpdated: true, edbUpdated: true, localUpdated: true,
-            // The backend resolves the library track itself (not only the hint).
-            localTrackId: "local-1",
             statusText: `Saved ${cues.length} ${cues.length === 1 ? "cue" : "cues"} to USB`,
           });
         }

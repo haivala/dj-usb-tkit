@@ -1107,17 +1107,17 @@ fn save_track_analysis_edits_persists_cues_and_first_beat_and_validates() {
         ]),
     });
     assert!(save.ok, "save failed: {save:?}");
-    let save_data = save.data.expect("save data");
-    assert_eq!(save_data.cues.len(), 3);
-    assert_eq!(save_data.first_beat_ms, Some(321));
 
     // get_track_detail round-trips them in insert order.
-    let detail = backend
-        .get_track_detail(GetTrackDetailRequest {
-            track_id: track_id.clone(),
-        })
-        .data
-        .expect("detail data");
+    let track_detail = || {
+        backend
+            .get_track_detail(GetTrackDetailRequest {
+                track_id: track_id.clone(),
+            })
+            .data
+            .expect("detail data")
+    };
+    let detail = track_detail();
     assert_eq!(detail.first_beat_ms, Some(321));
     assert_eq!(detail.cues.len(), 3);
     // The editor's hot-cue slots are the save's limit.
@@ -1150,7 +1150,9 @@ fn save_track_analysis_edits_persists_cues_and_first_beat_and_validates() {
         cues: None,
     });
     assert!(just_beat.ok, "beat-only save failed: {just_beat:?}");
-    assert_eq!(just_beat.data.expect("data").cues.len(), 3);
+    let detail = track_detail();
+    assert_eq!(detail.first_beat_ms, Some(654));
+    assert_eq!(detail.cues.len(), 3);
 
     // More than 8 cue points is rejected.
     let too_many = backend.save_track_analysis_edits(SaveTrackAnalysisEditsRequest {
@@ -1182,7 +1184,7 @@ fn save_track_analysis_edits_persists_cues_and_first_beat_and_validates() {
         with_memory.ok,
         "8 hot + 20 memory cues failed: {with_memory:?}"
     );
-    let saved = with_memory.data.expect("data").cues;
+    let saved = track_detail().cues;
     assert_eq!(saved.iter().filter(|c| c.memory).count(), 20);
     assert_eq!(saved.iter().filter(|c| c.is_hot()).count(), 8);
 

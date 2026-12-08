@@ -127,7 +127,7 @@ impl Library {
                 key: None,
             })
             .expect("save bpm");
-        assert_eq!(saved.bpm, Some(128.0));
+        assert_eq!(saved.track.bpm, Some(128.0));
         let playlist_id = self
             .svc
             .create_playlist(CreatePlaylistRequest {
