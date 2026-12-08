@@ -1800,6 +1800,50 @@ fn browse_source_files_lists_only_switched_on_present_folders() {
 }
 
 #[test]
+fn adding_or_removing_a_folder_does_not_walk_the_other_folders_again() {
+    let (_dir, service) = test_service();
+    let kept = tempfile::tempdir().expect("kept folder");
+    let added = tempfile::tempdir().expect("added folder");
+    copy_audio_fixture(kept.path(), "formats/track_format_wav.wav", "a.wav");
+    copy_audio_fixture(added.path(), "formats/track_format_wav.wav", "c.wav");
+    let kept_str = kept.path().to_string_lossy().to_string();
+    let added_str = added.path().to_string_lossy().to_string();
+    set_library_sources(&service, &[&kept_str], false, false);
+    let listed = || -> Vec<String> {
+        let mut names: Vec<String> = service
+            .browse_source_files(BrowseSourceFilesRequest {
+                limit: 100,
+                ..Default::default()
+            })
+            .expect("browse source files")
+            .items
+            .into_iter()
+            .map(|track| file_name(&track.file_path))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(listed(), ["a.wav"]);
+
+    // A file the kept folder's listing doesn't have yet: it shows only once
+    // that folder is walked again.
+    copy_audio_fixture(kept.path(), "formats/track_format_wav.wav", "b.wav");
+    service
+        .add_source_folders(AddSourceFoldersRequest {
+            paths: vec![added_str.clone()],
+        })
+        .expect("add folder");
+    assert_eq!(listed(), ["a.wav", "c.wav"]);
+
+    service
+        .remove_source_folder(RemoveSourceFolderRequest {
+            path: added_str.clone(),
+        })
+        .expect("remove folder");
+    assert_eq!(listed(), ["a.wav"]);
+}
+
+#[test]
 fn browse_source_files_lists_a_subfolders_tracks_once() {
     let (_dir, service) = test_service();
     let parent = tempfile::tempdir().expect("parent");

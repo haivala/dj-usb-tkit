@@ -663,10 +663,10 @@ pub(super) fn library_length_known(track: &Track) -> bool {
 }
 
 impl BackendService {
-    /// The source folders may have changed outside the app: the next library
-    /// listing walks them again.
-    pub(crate) fn forget_source_folder_listings(&self) {
-        self.library_scan_cache.forget_listings();
+    /// `roots` may have changed: the next library listing walks them again,
+    /// and only them.
+    pub(crate) fn forget_source_folder_listings(&self, roots: &[String]) {
+        self.library_scan_cache.forget_listings(roots);
     }
 
     /// Walks the source folders again in the background, the library pages
@@ -736,7 +736,8 @@ impl BackendService {
             });
         }
 
-        self.library_scan_cache.forget_listings();
+        // Only the scanned folders: the others' listings stay as they are.
+        self.library_scan_cache.forget_listings(&existing_roots);
         let mut scanned = scan_audio_files(&existing_roots)?;
         // Sorted so the copy kept of two identical new files is always the same one.
         scanned.sort_by(|a, b| a.path.cmp(&b.path));

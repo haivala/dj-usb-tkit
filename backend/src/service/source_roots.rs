@@ -356,6 +356,7 @@ impl BackendService {
         if respell(&sources.roots).is_none() {
             return Ok(());
         }
+        let roots_before = sources.roots.clone();
         let mut conn = self.db.connect()?;
         let tx = conn.transaction()?;
         let mut removed = Vec::new();
@@ -373,8 +374,21 @@ impl BackendService {
         sources.save(&tx)?;
         forget_removed_tracks(&tx, &self.db.data_dir(), &removed)?;
         tx.commit()?;
-        self.forget_source_folder_listings();
+        self.forget_changed_source_folder_listings(&roots_before, &sources.roots);
         Ok(())
+    }
+
+    /// Forgets the listings of the folders that are in only one of `before`
+    /// and `after`: a removed or renamed folder's. A folder in both keeps
+    /// its listing.
+    fn forget_changed_source_folder_listings(&self, before: &[String], after: &[String]) {
+        let changed = before
+            .iter()
+            .filter(|root| !after.contains(root))
+            .chain(after.iter().filter(|root| !before.contains(root)))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.forget_source_folder_listings(&changed);
     }
 
     /// The source chips' view of `sources`. Each folder's analyzed status is
@@ -679,10 +693,12 @@ impl BackendService {
         super::track_copies::respell_copies(&tx, &old_root, &new_root)?;
 
         let mut sources = LibrarySources::load(&tx)?;
+        let roots_before = sources.roots.clone();
         sources.relocate(&old_root, &new_root, missing_at_new_root + conflicts == 0);
         sources.save(&tx)?;
         tx.commit()?;
-        self.forget_source_folder_listings();
+        // The new folder's listing goes with the indexing below.
+        self.forget_changed_source_folder_listings(&roots_before, &sources.roots);
 
         let unresolved = missing_at_new_root + conflicts;
         let relocated = if unresolved > 0 {
@@ -740,7 +756,7 @@ impl BackendService {
                 tr::library_error_folder_not_configured(&root),
             ));
         };
-        sources.roots.remove(index);
+        let removed_root = sources.roots.remove(index);
         sources.save(&tx)?;
 
         let escaped = root
@@ -794,7 +810,7 @@ impl BackendService {
         }
         super::transcode::sweep_orphan_transcodes(&tx)?;
         tx.commit()?;
-        self.forget_source_folder_listings();
+        self.forget_source_folder_listings(&[removed_root]);
         Ok(RemoveSourceFolderData {
             sources: self.library_sources_data(&conn, &sources)?,
             removed,

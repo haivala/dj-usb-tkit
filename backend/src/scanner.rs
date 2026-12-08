@@ -224,10 +224,11 @@ impl std::fmt::Debug for ListingSinkSlot {
 
 /// What the library view knows about the source folders, shared across
 /// `browse_source_files` pages, select-all and the analysis baseline:
-/// - each folder's file listing, kept until `forget_listings` (a library scan,
-///   or a background refresh when the app window regains focus -- the
-///   folders only change from outside the app), so paging and select-all
-///   don't walk the disk;
+/// - each folder's file listing, kept until `forget_listings` names it (a
+///   scan of that folder, or its removal, relocation or respelling) or a
+///   background refresh when the app window regains focus finds it changed
+///   -- the folders only change from outside the app --, so paging and
+///   select-all don't walk the disk;
 /// - per-file tag reads, and whether two files hold the same bytes, reused
 ///   while the files' size and modification time are unchanged.
 #[derive(Debug, Default)]
@@ -415,13 +416,19 @@ impl ScanCache {
         }
     }
 
-    /// The next listing walks the folders again. Tag reads are kept: they're
-    /// checked against each file's size and modification time.
-    pub fn forget_listings(&self) {
-        self.listings
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+    /// The next listing walks `roots` again. Other folders keep their
+    /// listings: a folder's listing is the files under it, whatever other
+    /// folders there are. Tag reads are kept: they're checked against each
+    /// file's size and modification time.
+    pub fn forget_listings(&self, roots: &[String]) {
+        if roots.is_empty() {
+            return;
+        }
+        let mut listings = self.listings.lock().unwrap_or_else(|e| e.into_inner());
+        for root in roots {
+            listings.remove(root);
+        }
+        drop(listings);
         self.version.fetch_add(1, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
@@ -509,7 +516,7 @@ impl ScanCache {
     }
 
     /// The audio files under `source_roots`, walking only folders not
-    /// listed since the last `forget_listings`.
+    /// listed since `forget_listings` last named them.
     pub fn list_audio_files(
         &self,
         source_roots: &[String],
@@ -1929,7 +1936,7 @@ mod tests {
                 .and_then(|t| t.wav_extensible_kind)
         };
         let scan_audio_files_cached = |roots: &[String], cache: &ScanCache| {
-            cache.forget_listings();
+            cache.forget_listings(roots);
             cache
                 .list_audio_files(roots, &mut ListingProgress::silent())?
                 .iter()
@@ -1937,7 +1944,7 @@ mod tests {
                 .collect::<BackendResult<Vec<_>>>()
         };
         let is_scanned = |cache: &ScanCache| {
-            cache.forget_listings();
+            cache.forget_listings(&roots);
             cache
                 .list_audio_files(&roots, &mut ListingProgress::silent())
                 .unwrap()
@@ -2123,7 +2130,7 @@ mod tests {
         assert!(!cache.refresh_listings().unwrap());
 
         // A forgotten folder isn't listed again by a refresh.
-        cache.forget_listings();
+        cache.forget_listings(&roots);
         assert!(!cache.refresh_listings().unwrap());
         assert!(cache.listings.lock().unwrap().is_empty());
     }
@@ -2151,7 +2158,7 @@ mod tests {
             1
         );
 
-        cache.forget_listings();
+        cache.forget_listings(&roots);
         assert_eq!(
             cache
                 .list_audio_files(&roots, &mut ListingProgress::silent())
@@ -2159,6 +2166,39 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn forgetting_a_folder_keeps_the_other_folders_listings() {
+        let kept = tempdir().unwrap();
+        let forgotten = tempdir().unwrap();
+        let kept_root = kept.path().to_string_lossy().to_string();
+        let forgotten_root = forgotten.path().to_string_lossy().to_string();
+        let roots = [kept_root.clone(), forgotten_root.clone()];
+        fs::write(kept.path().join("a.wav"), make_minimal_wav()).unwrap();
+        fs::write(forgotten.path().join("a.wav"), make_minimal_wav()).unwrap();
+        let cache = ScanCache::default();
+        let listed = |cache: &ScanCache| {
+            cache
+                .list_audio_files(&roots, &mut ListingProgress::silent())
+                .unwrap()
+                .len()
+        };
+        assert_eq!(listed(&cache), 2);
+
+        fs::write(kept.path().join("b.wav"), make_minimal_wav()).unwrap();
+        fs::write(forgotten.path().join("b.wav"), make_minimal_wav()).unwrap();
+        let generation = cache.listings_generation();
+        cache.forget_listings(std::slice::from_ref(&forgotten_root));
+        // Only the forgotten folder is walked again.
+        assert_eq!(listed(&cache), 3);
+        // A listing in progress still learns a folder was forgotten.
+        assert_ne!(cache.listings_generation(), generation);
+
+        // Naming no folder changes nothing.
+        let version = cache.listings_version();
+        cache.forget_listings(&[]);
+        assert_eq!(cache.listings_version(), version);
     }
 
     #[test]
