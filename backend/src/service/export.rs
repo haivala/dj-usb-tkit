@@ -2749,7 +2749,7 @@ impl BackendService {
                         tree_rows
                             .iter()
                             .find(|row| i64::from(row.id) == written.playlist_id)
-                            .map(|row| tree.folders(row.parent_id).into_iter().cloned().collect())
+                            .map(|row| tree.folder_rows(row.parent_id))
                             .unwrap_or_else(|| run.folders.clone())
                     })
                 })

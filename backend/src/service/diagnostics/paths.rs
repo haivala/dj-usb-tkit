@@ -25,6 +25,34 @@ pub(crate) fn track_identity_key(
     "unknown".to_string()
 }
 
+/// A PDB track row's identity key; its id is the last fallback.
+pub(crate) fn pdb_track_identity_key(
+    parsed: &crate::pdb::reader::ParsedPdb,
+    track: &crate::pdb::reader::PdbTrackRow,
+) -> String {
+    let artist = parsed
+        .artists
+        .get(&track.artist_id)
+        .map(String::as_str)
+        .unwrap_or("");
+    track_identity_key(
+        &track.track_file_path,
+        &track.title,
+        artist,
+        Some(&track.id.to_string()),
+    )
+}
+
+/// An eDB track's identity key; its id is the last fallback.
+pub(crate) fn edb_track_identity_key(track: &crate::models::UsbTrack) -> String {
+    track_identity_key(
+        track.identity_path(),
+        &track.title,
+        &track.artist,
+        Some(&track.id),
+    )
+}
+
 /// Build a meta-key string from title and artist (same format as track_identity_key fallback).
 pub(crate) fn build_meta_key(title: &str, artist: &str) -> String {
     format!(

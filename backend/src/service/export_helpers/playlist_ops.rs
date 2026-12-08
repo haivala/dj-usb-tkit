@@ -76,14 +76,7 @@ pub fn remove_playlist_from_edb(
         return Ok(0);
     }
     for playlist_id in &ids {
-        tx.execute(
-            "DELETE FROM playlist_content WHERE playlist_id = ?1",
-            params![playlist_id],
-        )?;
-        tx.execute(
-            "DELETE FROM playlist WHERE playlist_id = ?1",
-            params![playlist_id],
-        )?;
+        crate::edb::delete_edb_playlist(&tx, *playlist_id)?;
     }
 
     // Delete content rows for exclusive tracks

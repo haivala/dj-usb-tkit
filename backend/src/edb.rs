@@ -1437,6 +1437,22 @@ pub fn ensure_edb_folder_path(
 /// Numbers each folder's children, folders and playlists together, 0..n in
 /// their current order (`sequenceNo`, then id), as rekordbox numbers them.
 /// Returns the rows changed.
+/// Removes the eDB playlist `playlist_id` and its entries; the playlist
+/// rows removed (0 or 1).
+pub(crate) fn delete_edb_playlist(
+    conn: &rusqlite::Connection,
+    playlist_id: i64,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "DELETE FROM playlist_content WHERE playlist_id = ?1",
+        rusqlite::params![playlist_id],
+    )?;
+    conn.execute(
+        "DELETE FROM playlist WHERE playlist_id = ?1",
+        rusqlite::params![playlist_id],
+    )
+}
+
 pub fn renumber_edb_playlist_siblings(conn: &rusqlite::Connection) -> BackendResult<usize> {
     let mut rows = read_edb_playlist_tree(conn)?;
     rows.sort_by_key(|row| (row.parent_id, row.sort_order, row.id));

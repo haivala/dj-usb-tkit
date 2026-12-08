@@ -13,9 +13,10 @@ use super::anlz_seek::{SeekIndexSkip, seek_index_for_audio_reporting};
 use super::cues::collapse_anlz_cues;
 use super::diagnostics::{
     AnalysisOwnership, BpmKeyMismatch, Findings, RepairReport, audio_path_key, build_meta_key,
-    collect_edb_audio_paths, detect_bpm_key_mismatches, normalize_analysis_path_for_identity,
-    normalize_pdb_path_for_edb_lookup, scan_analysis_ownership, scan_audio_presence,
-    track_identity_key, with_findings,
+    collect_edb_audio_paths, detect_bpm_key_mismatches, edb_track_identity_key,
+    normalize_analysis_path_for_identity, normalize_pdb_path_for_edb_lookup,
+    pdb_track_identity_key, scan_analysis_ownership, scan_audio_presence, track_identity_key,
+    with_findings,
 };
 use super::export::APP_CONTENT_LINK_ID;
 use super::export_helpers::{

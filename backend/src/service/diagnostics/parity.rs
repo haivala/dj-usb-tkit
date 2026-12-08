@@ -197,20 +197,7 @@ pub(crate) fn build_usb_parity_comparison(
     let track_key_by_id = parsed
         .tracks
         .iter()
-        .map(|t| {
-            let artist = parsed
-                .artists
-                .get(&t.artist_id)
-                .map(String::as_str)
-                .unwrap_or("");
-            let key = track_identity_key(
-                &t.track_file_path,
-                &t.title,
-                artist,
-                Some(&t.id.to_string()),
-            );
-            (t.id, key)
-        })
+        .map(|t| (t.id, pdb_track_identity_key(parsed, t)))
         .collect::<HashMap<_, _>>();
 
     let pdb_track_detail_by_id = parsed
@@ -332,12 +319,7 @@ pub(crate) fn build_usb_parity_comparison(
         let mut meta_by_track_key = HashMap::<String, String>::new();
         let mut analysis_by_track_key = HashMap::<String, String>::new();
         for track in &playlist.tracks {
-            let key = track_identity_key(
-                track.identity_path(),
-                &track.title,
-                &track.artist,
-                Some(&track.id),
-            );
+            let key = edb_track_identity_key(track);
             add_cross_keys(
                 &key,
                 &track.title,

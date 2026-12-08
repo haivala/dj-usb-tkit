@@ -70,6 +70,18 @@ impl<'a> PlaylistTree<'a> {
         chain
     }
 
+    /// [`Self::folders`], as owned rows.
+    pub fn folder_rows(&self, parent_id: u32) -> Vec<PdbPlaylistTreeRow> {
+        self.folders(parent_id).into_iter().cloned().collect()
+    }
+
+    /// `folder` with the folders it sits in, outermost first.
+    pub fn folder_path(&self, folder: &PdbPlaylistTreeRow) -> Vec<PdbPlaylistTreeRow> {
+        let mut path = self.folder_rows(folder.parent_id);
+        path.push(folder.clone());
+        path
+    }
+
     /// `row`'s path in the tree.
     pub fn path(&self, row: &PdbPlaylistTreeRow) -> PlaylistPath {
         PlaylistPath {

@@ -688,14 +688,7 @@ pub(super) fn merge_strict_parity_playlists(
             .map(String::as_str)
             .unwrap_or("")
     };
-    let pdb_identity = |t: &crate::pdb::reader::PdbTrackRow| {
-        track_identity_key(
-            &t.track_file_path,
-            &t.title,
-            artist_name(t),
-            Some(&t.id.to_string()),
-        )
-    };
+    let pdb_identity = |t: &crate::pdb::reader::PdbTrackRow| pdb_track_identity_key(parsed, t);
     let pdb_track_by_key: HashMap<String, &crate::pdb::reader::PdbTrackRow> =
         parsed.tracks.iter().map(|t| (pdb_identity(t), t)).collect();
     let pdb_track_by_analysis: HashMap<String, &crate::pdb::reader::PdbTrackRow> = parsed
@@ -741,11 +734,7 @@ pub(super) fn merge_strict_parity_playlists(
             playlist_id: leaf.id,
             sort_order: leaf.sort_order,
             name: leaf.name.clone(),
-            folders: pdb_tree
-                .folders(leaf.parent_id)
-                .into_iter()
-                .cloned()
-                .collect(),
+            folders: pdb_tree.folder_rows(leaf.parent_id),
             entries,
         };
         pdb_playlists_by_key
@@ -771,13 +760,7 @@ pub(super) fn merge_strict_parity_playlists(
         edb_tree
             .iter()
             .find(|row| !row.is_folder && i64::from(row.id) == playlist.playlist_id)
-            .map(|row| {
-                edb_tree_index
-                    .folders(row.parent_id)
-                    .into_iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
+            .map(|row| edb_tree_index.folder_rows(row.parent_id))
             .unwrap_or_default()
     };
 
@@ -847,12 +830,7 @@ pub(super) fn merge_strict_parity_playlists(
         // eDB members first, in the eDB's order: the kept playlist's, then
         // the ones merged into it.
         for edb_track in edb_same.iter().flat_map(|pl| pl.tracks.iter()) {
-            let ident = track_identity_key(
-                edb_track.identity_path(),
-                &edb_track.title,
-                &edb_track.artist,
-                Some(&edb_track.id),
-            );
+            let ident = edb_track_identity_key(edb_track);
             if !seen.insert(ident.clone()) {
                 continue;
             }
@@ -1228,25 +1206,16 @@ fn collect_merge_write(
     // Every PDB folder in the eDB, empty ones too.
     let pdb_tree = crate::usb_playlist_path::PlaylistTree::new(&parsed.playlist_tree);
     for folder in parsed.playlist_tree.iter().filter(|row| row.is_folder) {
-        let mut path = pdb_tree
-            .folders(folder.parent_id)
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>();
-        path.push(folder.clone());
-        crate::edb::ensure_edb_folder_path(&tx, &path, crate::edb::PlaylistPlacement::AsGiven)?;
+        crate::edb::ensure_edb_folder_path(
+            &tx,
+            &pdb_tree.folder_path(folder),
+            crate::edb::PlaylistPlacement::AsGiven,
+        )?;
     }
     let edb_results = write_edb_playlists_in_tx(&tx, &edb_writes)?;
     // Playlists merged into another of their folder go.
     for id in merged.iter().flat_map(|m| m.absorbed_edb.iter()) {
-        tx.execute(
-            "DELETE FROM playlist_content WHERE playlist_id = ?1",
-            rusqlite::params![id],
-        )?;
-        result.same_name_playlists_merged += tx.execute(
-            "DELETE FROM playlist WHERE playlist_id = ?1",
-            rusqlite::params![id],
-        )?;
+        result.same_name_playlists_merged += crate::edb::delete_edb_playlist(&tx, *id)?;
     }
     // The writers take the PDB's sort orders; the eDB numbers each folder
     // 0..n, as rekordbox does. The order stays the PDB's.
@@ -1258,15 +1227,7 @@ fn collect_merge_write(
     let edb_folder_paths = edb_tree
         .iter()
         .filter(|row| row.is_folder)
-        .map(|folder| {
-            let mut path = edb_tree_index
-                .folders(folder.parent_id)
-                .into_iter()
-                .cloned()
-                .collect::<Vec<_>>();
-            path.push(folder.clone());
-            path
-        })
+        .map(|folder| edb_tree_index.folder_path(folder))
         .collect::<Vec<_>>();
     let mut build =
         build_pdb_for_playlists(usb_root, &pdb_writes, t19_property, true, &edb_folder_paths)?;
