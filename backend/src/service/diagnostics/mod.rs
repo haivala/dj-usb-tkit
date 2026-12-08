@@ -19,7 +19,7 @@ use crate::service::usb::history::is_named_history_playlist;
 use crate::service::usb::root::resolve_usb_root;
 use crate::service::usb::stick_files::collect_contents_files;
 use crate::service::usb::text::{canonicalize_playlist_name, repair_utf8_mojibake};
-use crate::utils::{counted, read_u8_at, read_u16_le_at, read_u32_le_at};
+use crate::utils::counted;
 use std::collections::{HashMap, HashSet};
 
 mod analysis_ownership;

@@ -11,16 +11,26 @@ pub(super) fn first_data_page_signal(
 ) -> Option<PlayerPageSignal> {
     let page = *chain.get(1)?;
     let off = page_offset(page, page_size)?;
-    let rowpf_off = off + page_size - 4;
-    let tranrf_off = off + page_size - 2;
+    // Fields past the file's end read as 0.
+    let bytes_of_page = bytes
+        .get(off..off.saturating_add(page_size))
+        .unwrap_or_default();
+    let slot_byte = |at: usize| {
+        bytes_of_page
+            .get(pdb::page::SLOT_COUNTS_AT + at)
+            .copied()
+            .unwrap_or(0)
+    };
+    // The footer group at the page's end (slots 0-15).
+    let group0 = pdb::page::footer_groups(bytes_of_page.len(), pdb::page::GROUP_SLOTS).next();
     Some(PlayerPageSignal {
         page,
-        seq: read_u32_le_at(bytes, off + pdb::page::SEQPAGE_AT).unwrap_or(0),
-        nrs: read_u8_at(bytes, off + pdb::page::SLOT_COUNTS_AT).unwrap_or(0),
-        u3: read_u8_at(bytes, off + pdb::page::SLOT_COUNTS_AT + 1).unwrap_or(0),
-        num_rl: read_u16_le_at(bytes, off + pdb::page::NUM_RL_AT).unwrap_or(0),
-        rowpf0: read_u16_le_at(bytes, rowpf_off).unwrap_or(0),
-        tranrf0: read_u16_le_at(bytes, tranrf_off).unwrap_or(0),
+        seq: pdb::page::seqpage(bytes_of_page).unwrap_or(0),
+        nrs: slot_byte(0),
+        u3: slot_byte(1),
+        num_rl: pdb::page::read_transaction_header(bytes_of_page).1,
+        rowpf0: group0.map_or(0, |group| group.rowpf(bytes_of_page)),
+        tranrf0: group0.map_or(0, |group| group.tranrf(bytes_of_page)),
     })
 }
 

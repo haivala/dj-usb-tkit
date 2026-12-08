@@ -349,37 +349,23 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             return;
         };
         page.fill(0);
-
-        let nrs = rows.len();
-        let mut payload = Vec::<u8>::new();
-        let mut offsets = Vec::<u16>::with_capacity(nrs);
-        for row in rows {
-            offsets.push(payload.len() as u16);
-            payload.extend_from_slice(row);
-        }
-        let used_s = payload.len();
-        let free_s = PAGE_SIZE
-            .saturating_sub(pdb::page::HEAP_START)
-            .saturating_sub(used_s)
-            .saturating_sub(pdb::page::footer_size(nrs));
-
         pdb::page::set_page_index(page, page_idx);
         pdb::page::set_table_type(page, table_type);
         pdb::page::set_next_page(page, next_page);
         pdb::page::set_seqpage(page, seq);
-        pdb::page::write_slot_counts(page, nrs, nrs);
         pdb::page::set_page_flags(page, pdb::page::SEALED_PAGE_FLAGS);
-        pdb::page::set_heap_sizes(page, used_s as u16, free_s as u16);
-        pdb::page::write_transaction_header(page, nrs as u16, 0);
-
-        page[pdb::page::HEAP_START..pdb::page::HEAP_START + used_s].copy_from_slice(&payload);
-
-        pdb::page::write_footer(page, &offsets, |group| {
-            (
-                rowpf_words.get(group.index).copied().unwrap_or(0),
-                tranrf_words.get(group.index).copied().unwrap_or(0),
-            )
-        });
+        let rows: Vec<Vec<u8>> = rows.iter().map(|row| row.to_vec()).collect();
+        if !crate::pdb::writer::rewrite_variable_page_rows_in_place(
+            bytes, page_idx, &rows, PAGE_SIZE,
+        ) {
+            return;
+        }
+        // rekordbox's own rowpf/tranrf bits for the template rows.
+        let page = &mut bytes[base..base + PAGE_SIZE];
+        for group in pdb::page::footer_groups(PAGE_SIZE, rows.len()) {
+            group.set_rowpf(page, rowpf_words.get(group.index).copied().unwrap_or(0));
+            group.set_tranrf(page, tranrf_words.get(group.index).copied().unwrap_or(0));
+        }
     }
 
     // Row order and u4 values match reference exporter history_playlist_rows constants.

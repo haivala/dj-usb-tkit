@@ -70,10 +70,6 @@ fn background_color_note(pdb: Option<u8>, edb: Option<u8>, reason: Option<&str>)
     }
 }
 
-fn page_size_of(pdb: &[u8]) -> usize {
-    crate::utils::read_u32_le_at(pdb, 4).unwrap_or(0) as usize
-}
-
 /// The eDB's color, `None` without a `property` row.
 fn edb_background_color(conn: &rusqlite::Connection) -> Option<u8> {
     conn.query_row(
@@ -101,7 +97,12 @@ fn background_color_refusal(has_a_place: bool, writable: bool) -> Option<Text> {
 /// whichever have one.
 fn read_background_colors(usb_root: &Path, pdb: &[u8]) -> UsbBackgroundColorData {
     let pdb_color = (!pdb.is_empty())
-        .then(|| crate::pdb::t19::t19_background_color(pdb, page_size_of(pdb)))
+        .then(|| {
+            crate::pdb::t19::t19_background_color(
+                pdb,
+                crate::pdb::file::pdb_page_size(pdb).unwrap_or(0),
+            )
+        })
         .flatten();
     let edb_color = staging::UsbDatabases::present(usb_root)
         .ok()
@@ -194,7 +195,7 @@ impl BackendService {
         // The PDB change stays in memory until the eDB one has succeeded.
         if before.pdb_color.is_some() {
             session.will_write(staging::DbKind::Pdb)?;
-            let page_size = page_size_of(&pdb.bytes);
+            let page_size = crate::pdb::file::pdb_page_size(&pdb.bytes).unwrap_or(0);
             pdb.patch(|bytes| {
                 crate::pdb::t19::set_t19_background_color(bytes, page_size, req.color)
             })?;

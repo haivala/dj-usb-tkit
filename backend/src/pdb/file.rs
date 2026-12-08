@@ -207,6 +207,35 @@ pub fn collect_chain(bytes: &[u8], page_size: usize, first: u32, last: u32) -> O
     None
 }
 
+/// The data pages of `table_type`'s chain that hold live rows (the ones
+/// `rowpf` marks present), and those rows in chain order. Empty without the
+/// table or with only its index page; `None` when its chain is broken.
+pub fn chain_live_rows(
+    bytes: &[u8],
+    page_size: usize,
+    table_type: u32,
+) -> Option<(Vec<u32>, Vec<Vec<u8>>)> {
+    let Some((_ec, first, last)) = table_ptr_fields(bytes, table_type) else {
+        return Some((Vec::new(), Vec::new()));
+    };
+    let chain = collect_chain(bytes, page_size, first, last)?;
+    let mut pages = Vec::new();
+    let mut rows = Vec::new();
+    for page_idx in chain.into_iter().skip(1) {
+        let Some(page) = page_offset(page_idx, page_size)
+            .and_then(|off| bytes.get(off..off.checked_add(page_size)?))
+        else {
+            continue;
+        };
+        let page_rows = super::page::present_rows(page);
+        if !page_rows.is_empty() {
+            pages.push(page_idx);
+            rows.extend(page_rows);
+        }
+    }
+    Some((pages, rows))
+}
+
 /// Walk a PDB page chain from `first` to `last` (lenient).
 ///
 /// Returns whatever pages were collected before the first error or cycle,

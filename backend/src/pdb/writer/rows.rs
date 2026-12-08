@@ -122,3 +122,31 @@ pub(crate) fn rewrite_variable_page_rows_in_place(
     pdb::page::write_footer_all_present(page, &row_offsets);
     true
 }
+
+/// Put all of `rows` on the first of a chain's `data_pages`, in order, and
+/// empty the others, keeping the chain as it is. An error when the rows don't
+/// fit one page or a page can't be rewritten.
+pub(crate) fn replace_chain_rows(
+    bytes: &mut [u8],
+    page_size: usize,
+    data_pages: &[u32],
+    rows: &[Vec<u8>],
+) -> BackendResult<()> {
+    let Some((&first, later)) = data_pages.split_first() else {
+        return Ok(());
+    };
+    if !rewrite_variable_page_rows_in_place(bytes, first, rows, page_size) {
+        return Err(BackendError::Internal(format!(
+            "PDB chain rewrite failed: {} rows do not fit on page {first}",
+            rows.len()
+        )));
+    }
+    for &page_idx in later {
+        if !rewrite_variable_page_rows_in_place(bytes, page_idx, &[], page_size) {
+            return Err(BackendError::Internal(format!(
+                "PDB chain rewrite failed: could not empty page {page_idx}"
+            )));
+        }
+    }
+    Ok(())
+}

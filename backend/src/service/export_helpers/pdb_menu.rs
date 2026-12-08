@@ -4,107 +4,19 @@ use crate::pdb;
 use std::path::Path;
 
 use crate::error::{BackendError, BackendResult};
-use crate::pdb::file::{collect_chain as collect_chain_pages, page_offset, table_ptr_fields};
-use crate::pdb::writer::rewrite_variable_page_rows_in_place;
-use crate::utils::read_u16_le_at;
+use crate::pdb::file::{collect_chain as collect_chain_pages, table_ptr_fields};
+use crate::pdb::writer::replace_chain_rows;
 
-fn load_pdb_t16_rows(bytes: &[u8], page_size: usize) -> BackendResult<(Vec<u32>, Vec<Vec<u8>>)> {
-    load_live_table_rows(bytes, page_size, pdb::table::COLUMNS)
-}
-
-/// A table's data pages and live rows: only rows the page footer marks present.
-fn load_live_table_rows(
-    bytes: &[u8],
-    page_size: usize,
-    table: u32,
-) -> BackendResult<(Vec<u32>, Vec<Vec<u8>>)> {
-    let Some((_ec16, first16, last16)) = table_ptr_fields(bytes, table) else {
-        return Ok((Vec::new(), Vec::new()));
+/// `table`'s live rows in a PDB image, empty when the image has no pages or
+/// the table no rows.
+fn live_table_rows(bytes: &[u8], table: u32) -> BackendResult<Vec<Vec<u8>>> {
+    let Some(page_size) = pdb::file::file_page_size(bytes) else {
+        return Ok(Vec::new());
     };
-    let chain16 = collect_chain_pages(bytes, page_size, first16, last16).ok_or_else(|| {
-        BackendError::Internal("PDB columns patch failed: invalid t16 chain".to_string())
+    let (_pages, rows) = pdb::file::chain_live_rows(bytes, page_size, table).ok_or_else(|| {
+        BackendError::Internal(format!("PDB t{table:02} has a broken page chain"))
     })?;
-    if chain16.len() <= 1 {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let mut data_pages = Vec::<u32>::new();
-    let mut rows = Vec::<Vec<u8>>::new();
-    for page_idx in chain16.iter().skip(1).copied() {
-        let Some(off) = page_offset(page_idx, page_size) else {
-            continue;
-        };
-        let Some(page) = bytes.get(off..off + page_size) else {
-            continue;
-        };
-        let used_s = read_u16_le_at(page, 30).unwrap_or(0) as usize;
-        if used_s == 0 {
-            continue;
-        }
-        let payload_len = used_s.min(page_size.saturating_sub(40));
-        let Some(payload) = page.get(40..40 + payload_len) else {
-            continue;
-        };
-        let mut page_rows = Vec::<Vec<u8>>::new();
-        for slot in crate::pdb::page::row_slots(page) {
-            if !slot.present || slot.end > payload_len || slot.start >= slot.end {
-                continue;
-            }
-            page_rows.push(payload[slot.start..slot.end].to_vec());
-        }
-        if !page_rows.is_empty() {
-            data_pages.push(page_idx);
-            rows.extend(page_rows);
-        }
-    }
-    Ok((data_pages, rows))
-}
-
-fn rewrite_pdb_t16_rows(
-    bytes: &mut [u8],
-    page_size: usize,
-    data_pages: &[u32],
-    rows: &[Vec<u8>],
-) -> BackendResult<()> {
-    if data_pages.is_empty() {
-        return Ok(());
-    }
-    let mut cursor = 0usize;
-    for (idx, page_idx) in data_pages.iter().copied().enumerate() {
-        let pages_left = data_pages.len() - idx;
-        let rows_left = rows.len().saturating_sub(cursor);
-        let mut page_rows = Vec::<Vec<u8>>::new();
-        if rows_left > 0 {
-            let target = rows_left.div_ceil(pages_left).max(1);
-            for row in rows.iter().skip(cursor).take(target) {
-                page_rows.push(row.clone());
-            }
-            while !rewrite_variable_page_rows_in_place(bytes, page_idx, &page_rows, page_size) {
-                if page_rows.is_empty() {
-                    break;
-                }
-                let _ = page_rows.pop();
-            }
-            if page_rows.is_empty() {
-                return Err(BackendError::Internal(format!(
-                    "PDB columns patch failed: unable to fit any rows on t16 page {}",
-                    page_idx
-                )));
-            }
-        }
-        if !rewrite_variable_page_rows_in_place(bytes, page_idx, &page_rows, page_size) {
-            return Err(BackendError::Internal(format!(
-                "PDB columns patch failed: could not rewrite t16 page {}",
-                page_idx
-            )));
-        }
-        cursor += page_rows.len();
-    }
-    if cursor < rows.len() {
-        return Err(BackendError::Internal(
-            "PDB columns patch failed: t16 rows exceeded existing page capacity".to_string(),
-        ));
-    }
-    Ok(())
+    Ok(rows)
 }
 
 /// The PDB string at `offset` in `row` ([`crate::pdb::row::raw_pdb_string`])
@@ -135,11 +47,7 @@ pub struct PdbT16Row {
 /// rejected sticks whose t16 row count changed even when older players
 /// accepted the result.
 pub fn load_pdb_t16_rows_from_bytes(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
-    let page_size = 4096usize;
-    if bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
-        return None;
-    }
-    let (_pages, rows) = load_pdb_t16_rows(bytes, page_size).ok()?;
+    let rows = live_table_rows(bytes, pdb::table::COLUMNS).ok()?;
     if rows.is_empty() { None } else { Some(rows) }
 }
 
@@ -161,12 +69,7 @@ pub fn load_pdb_t16_raw(usb_root: &Path) -> BackendResult<Vec<Vec<u8>>> {
         return Ok(Vec::new());
     };
     let bytes = std::fs::read(&pdb_path)?;
-    let page_size = 4096usize;
-    if bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
-        return Ok(Vec::new());
-    }
-    let (_pages, rows) = load_pdb_t16_rows(&bytes, page_size)?;
-    Ok(rows)
+    live_table_rows(&bytes, pdb::table::COLUMNS)
 }
 
 /// Load decoded PDB t16 rows for a USB root. PDB is the source older players
@@ -212,11 +115,7 @@ pub fn load_pdb_t17_live_rows(usb_root: &Path) -> BackendResult<Vec<[u8; 8]>> {
         return Ok(Vec::new());
     };
     let bytes = std::fs::read(&pdb_path)?;
-    let page_size = 4096usize;
-    if bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
-        return Ok(Vec::new());
-    }
-    let (_pages, rows) = load_live_table_rows(&bytes, page_size, pdb::table::CATEGORY_MENU)?;
+    let rows = live_table_rows(&bytes, pdb::table::CATEGORY_MENU)?;
     Ok(rows
         .iter()
         .filter_map(|row| <[u8; 8]>::try_from(row.as_slice()).ok())
@@ -237,10 +136,9 @@ pub fn patch_pdb_t17_category_snapshot(
         return Ok(false);
     };
     let before = std::fs::read(&pdb_path)?;
-    let page_size = 4096usize;
-    if before.len() < page_size || before.len() % page_size != 0 {
+    let Some(page_size) = pdb::file::file_page_size(&before) else {
         return Ok(false);
-    }
+    };
     let Some((_ec, first, last)) = table_ptr_fields(&before, pdb::table::CATEGORY_MENU) else {
         return Ok(false);
     };
@@ -255,15 +153,7 @@ pub fn patch_pdb_t17_category_snapshot(
     let mut bytes = before.clone();
     // Every row on the first page, as a fresh stick has them, so rows keep their
     // order. Rekordbox may have put a row on a later page: that page empties.
-    let (first_page, later_pages) = data_pages.split_at(1);
-    rewrite_pdb_t16_rows(&mut bytes, page_size, first_page, &row_vecs)?;
-    for page_idx in later_pages {
-        if !rewrite_variable_page_rows_in_place(&mut bytes, *page_idx, &[], page_size) {
-            return Err(BackendError::Internal(format!(
-                "PDB t17 category patch failed: could not empty page {page_idx}"
-            )));
-        }
-    }
+    replace_chain_rows(&mut bytes, page_size, &data_pages, &row_vecs)?;
     if bytes == before {
         return Ok(false);
     }
