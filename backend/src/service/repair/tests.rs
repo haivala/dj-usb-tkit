@@ -42,16 +42,18 @@ fn match_moved_audio_pairs_by_fingerprint_then_file_name() {
 
 #[test]
 fn fix_outcomes_record_runs_each_found_fix_and_skips_the_rest() {
-    use super::run::{Detail, FixOutcomes, OutcomeKind};
+    use super::run::{ApplyProgress, Detail, FixOutcomes, OutcomeKind};
     use crate::i18n::tr;
 
     let mut outcomes = FixOutcomes::default();
+    let mut emit = |_, _, _: &str| {};
+    let mut progress = ApplyProgress::new(&mut emit, (0, 100), &[]);
     let ok = || Ok(Detail::File("fixed 2 rows".to_string()));
-    outcomes.record(tr::repair_fix_header(), true, ok);
-    outcomes.record(tr::repair_fix_bpm_key(), true, || {
+    outcomes.record_with_progress(&mut progress, tr::repair_fix_header(), true, |_| ok());
+    outcomes.record_with_progress(&mut progress, tr::repair_fix_bpm_key(), true, |_| {
         Err(BackendError::Internal("disk full".to_string()))
     });
-    outcomes.record(tr::repair_fix_relink(), false, ok);
+    outcomes.record_with_progress(&mut progress, tr::repair_fix_relink(), false, |_| ok());
 
     assert_eq!(
         outcomes.lines(OutcomeKind::Applied),
@@ -67,14 +69,16 @@ fn fix_outcomes_record_runs_each_found_fix_and_skips_the_rest() {
 
 #[test]
 fn fix_outcomes_event_log_names_a_fix_without_its_file_format_detail() {
-    use super::run::{Detail, FixOutcomes, OutcomeKind};
+    use super::run::{ApplyProgress, Detail, FixOutcomes, OutcomeKind};
     use crate::i18n::tr;
 
     let mut outcomes = FixOutcomes::default();
-    outcomes.record(tr::repair_fix_page_headers(), true, || {
+    let mut emit = |_, _, _: &str| {};
+    let mut progress = ApplyProgress::new(&mut emit, (0, 100), &[]);
+    outcomes.record_with_progress(&mut progress, tr::repair_fix_page_headers(), true, |_| {
         Ok(Detail::File("patched 3 pages".to_string()))
     });
-    outcomes.record(tr::repair_fix_relink(), true, || {
+    outcomes.record_with_progress(&mut progress, tr::repair_fix_relink(), true, |_| {
         Ok(Detail::Text(tr::repair_outcome_detail_relinked(1)))
     });
     let mut warnings = Vec::new();

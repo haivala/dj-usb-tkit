@@ -40,7 +40,7 @@ pub(super) fn fix_symptom(fix_id: &str) -> Option<Symptom> {
 fn fix_count(fix_id: &str, found: &DetectedRepairs) -> usize {
     match fix_id {
         PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID => found.pdb_empty_duplicate_playlists.len(),
-        PDB_ARTIST_NAME_LAYOUT_FIX_ID => found.pdb_misaligned_artist_ids.len(),
+        PDB_ARTIST_NAME_LAYOUT_FIX_ID => found.pdb_misaligned.artists.len(),
         SYNC_HISTORY_FIX_ID => (found.history_sync.pdb.len() + found.history_sync.edb.len()).max(1),
         RELINK_MOVED_AUDIO_FIX_ID => found.moved_audio_relinks.len(),
         UNINDEXED_AUDIO_PLAYLIST_FIX_ID => found.unindexed_audio_files.len(),
