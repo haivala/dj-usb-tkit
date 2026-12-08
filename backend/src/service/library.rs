@@ -1017,7 +1017,10 @@ impl BackendService {
             }
         }
 
-        let scanned_paths = unique_paths(&scanned);
+        let scanned_paths = scanned
+            .iter()
+            .map(|t| t.path.as_str())
+            .collect::<HashSet<_>>();
         let mut removed_tracks = Vec::<(String, Option<String>)>::new();
         let configured_roots = LibrarySources::load(&tx)?.roots;
         for root in &existing_roots {

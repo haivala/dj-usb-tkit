@@ -40,7 +40,7 @@
 ## Unreleased
 
 - **Fix:** Importing from a rekordbox library that uses Cloud Library Sync no longer skips tracks as not found when rekordbox stores their path relative to the Dropbox folder; the import looks for them in the Dropbox folder the Dropbox app has set up on this computer.
-- **Chore:** Code cleanup before 1.0.0: the eDB writer adds its rows and looks up names one way, Repair USB's detect and apply phases run as named steps, the PDB writer encodes a track row one way whether it adds or changes it, and the cue editor's library and USB saves check and store edits one way.
+- **Chore:** Code cleanup before 1.0.0: the eDB writer adds its rows and looks up names one way, Repair USB's detect and apply phases run as named steps, the PDB writer encodes a track row one way whether it adds or changes it, the cue editor's library and USB saves check and store edits one way, and the folder scan reads a new file's tags and audio properties in one pass instead of two.
 
 ## 0.7.8
 

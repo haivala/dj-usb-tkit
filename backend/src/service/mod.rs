@@ -107,7 +107,7 @@ use crate::models::{
     TrackMatch, WarningEntry,
 };
 use crate::player::PlaybackController;
-use crate::scanner::{ScanCache, scan_audio_files, unique_paths};
+use crate::scanner::{ScanCache, scan_audio_files};
 use crate::wav_format::WavFormatIssue;
 use base64::Engine;
 use chrono::Utc;

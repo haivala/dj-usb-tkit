@@ -13,7 +13,7 @@ use lofty::iff::aiff::AiffFile;
 use lofty::iff::wav::WavFile;
 use lofty::mpeg::MpegFile;
 use lofty::prelude::Accessor;
-use lofty::probe::{Probe, read_from_path};
+use lofty::probe::read_from_path;
 use lofty::tag::{ItemKey, Tag};
 use walkdir::WalkDir;
 
@@ -26,8 +26,12 @@ use crate::i18n::tr;
 use crate::logging::{self, Level};
 use crate::wav_format::{WavFormatIssue, detect_wav_format_issue};
 
+/// What one read of a file's tags and audio properties gives.
 #[derive(Default)]
 struct EmbeddedMetadata {
+    sample_rate_hz: Option<u32>,
+    bit_depth: Option<u8>,
+    bitrate_kbps: Option<u32>,
     title: Option<String>,
     artist: Option<String>,
     album: Option<String>,
@@ -91,7 +95,7 @@ pub struct ListedAudioFile {
 /// single byte of one makes macOS download the whole file; its metadata
 /// (this flag, size, times) comes without a download.
 #[cfg(target_os = "macos")]
-pub fn is_cloud_only(metadata: &std::fs::Metadata) -> bool {
+fn is_cloud_only(metadata: &std::fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
     const SF_DATALESS: u32 = 0x4000_0000;
     metadata.st_flags() & SF_DATALESS != 0
@@ -103,7 +107,7 @@ pub fn is_cloud_only(metadata: &std::fs::Metadata) -> bool {
 /// (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`). Its attributes, size and times
 /// come without a download.
 #[cfg(windows)]
-pub fn is_cloud_only(metadata: &std::fs::Metadata) -> bool {
+fn is_cloud_only(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
     metadata.file_attributes() & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0
@@ -112,7 +116,7 @@ pub fn is_cloud_only(metadata: &std::fs::Metadata) -> bool {
 /// Whether the file's bytes are only in the cloud: Linux sync clients keep
 /// every file on disk.
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn is_cloud_only(_metadata: &std::fs::Metadata) -> bool {
+fn is_cloud_only(_metadata: &std::fs::Metadata) -> bool {
     false
 }
 
@@ -446,7 +450,7 @@ impl ScanCache {
     /// Walks every listed folder again and replaces the listings that
     /// changed, while pages keep using the old ones. True when one did.
     /// A folder forgotten meanwhile is left to the next listing.
-    pub fn refresh_listings(&self) -> BackendResult<bool> {
+    fn refresh_listings(&self) -> BackendResult<bool> {
         let generation = self.listings_generation();
         let roots = self
             .listings
@@ -980,7 +984,7 @@ impl ScannedTrack {
 }
 
 /// The earlier of two optional Unix-second timestamps.
-pub fn earliest_file_time(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+fn earliest_file_time(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
@@ -1004,7 +1008,6 @@ pub fn scan_audio_file(path: &Path) -> BackendResult<ScannedTrack> {
         metadata.created().ok(),
     );
     let meta = read_embedded_metadata(path);
-    let (sample_rate_hz, bit_depth, bitrate_kbps) = read_audio_technical_metadata(path);
 
     Ok(ScannedTrack {
         title: meta.title.unwrap_or(from_path.title),
@@ -1012,9 +1015,9 @@ pub fn scan_audio_file(path: &Path) -> BackendResult<ScannedTrack> {
         album: meta.album.or(from_path.album),
         track_number: meta.track_number.or(from_path.track_number),
         tonality: meta.tonality,
-        sample_rate_hz,
-        bit_depth,
-        bitrate_kbps,
+        sample_rate_hz: meta.sample_rate_hz,
+        bit_depth: meta.bit_depth,
+        bitrate_kbps: meta.bitrate_kbps,
         wav_extensible_kind: read_wav_extensible_kind(path),
         disc_number: meta.disc_number,
         subtitle: meta.subtitle,
@@ -1030,7 +1033,7 @@ pub fn scan_audio_file(path: &Path) -> BackendResult<ScannedTrack> {
 
 /// What a file's path and metadata say without opening it: the name-based
 /// artist, title, album and track number a file without tags gets.
-pub fn track_from_path(
+fn track_from_path(
     path: &Path,
     len: u64,
     modified: Option<SystemTime>,
@@ -1067,18 +1070,6 @@ pub fn track_from_path(
     }
 }
 
-fn read_audio_technical_metadata(path: &Path) -> (Option<u32>, Option<u8>, Option<u32>) {
-    let tagged = match Probe::open(path).and_then(|p| p.read()) {
-        Ok(file) => file,
-        Err(_) => return (None, None, None),
-    };
-    let props = tagged.properties();
-    let sample_rate_hz = props.sample_rate();
-    let bit_depth = props.bit_depth();
-    let bitrate_kbps = props.audio_bitrate();
-    (sample_rate_hz, bit_depth, bitrate_kbps)
-}
-
 /// Detects a WAVE_FORMAT_EXTENSIBLE issue for `.wav`/`.wave` files only -
 /// `lofty`'s properties don't expose the raw format tag, so this parses the
 /// RIFF `fmt ` chunk directly. Other formats don't have this issue.
@@ -1087,10 +1078,6 @@ fn read_wav_extensible_kind(path: &Path) -> Option<WavFormatIssue> {
         return None;
     }
     detect_wav_format_issue(path)
-}
-
-pub fn unique_paths(tracks: &[ScannedTrack]) -> HashSet<&str> {
-    tracks.iter().map(|t| t.path.as_str()).collect()
 }
 
 fn infer_artist_title(path: &Path) -> (String, String) {
@@ -1218,18 +1205,24 @@ fn read_id3v2_user_date(path: &Path) -> Option<String> {
     }
 }
 
+/// The file's tags and audio properties, from one parse of the file.
 fn read_embedded_metadata(path: &Path) -> EmbeddedMetadata {
     let tagged = match read_from_path(path) {
         Ok(file) => file,
         Err(_) => return EmbeddedMetadata::default(),
     };
+    let props = tagged.properties();
+    let mut out = EmbeddedMetadata {
+        sample_rate_hz: props.sample_rate(),
+        bit_depth: props.bit_depth(),
+        bitrate_kbps: props.audio_bitrate(),
+        ..EmbeddedMetadata::default()
+    };
 
     let tags = tagged.tags();
     if tags.is_empty() {
-        return EmbeddedMetadata::default();
+        return out;
     }
-
-    let mut out = EmbeddedMetadata::default();
 
     for tag in tags {
         if out.title.is_none() {
@@ -1350,8 +1343,6 @@ fn tag_item_text(tag: &Tag, key: ItemKey) -> Option<String> {
     clean_tag_text(tag.get_string(key))
 }
 
-/// A date tag as `YYYY-MM-DD`, `YYYY-MM` or `YYYY`, which is what export
-/// expects.
 /// The year tag (or, without one, the recording date) when it starts with four
 /// digits after any leading whitespace, as lofty's own `year()` read it before
 /// 0.25 replaced it with a date accessor that prefers the recording date.
@@ -1367,6 +1358,8 @@ fn tag_year(tag: &Tag) -> Option<u32> {
     year_of_tag_date(raw)
 }
 
+/// A date tag as `YYYY-MM-DD`, `YYYY-MM` or `YYYY`, which is what export
+/// expects ([`normalize_tag_date`]).
 fn tag_date(tag: &Tag, key: ItemKey) -> Option<String> {
     tag_item_text(tag, key)
         .as_deref()
@@ -2232,90 +2225,6 @@ mod tests {
         assert_eq!(track.format_ext.as_deref(), Some("wav"));
     }
 
-    // --- unique_paths ---
-
-    #[test]
-    fn unique_paths_deduplicates() {
-        let tracks = vec![
-            ScannedTrack {
-                path: "/a.mp3".to_string(),
-                title: "A".to_string(),
-                artist: "X".to_string(),
-                album: None,
-                track_number: None,
-                tonality: None,
-                file_size_bytes: None,
-                file_modified_at: None,
-                file_created_at: None,
-                format_ext: None,
-                sample_rate_hz: None,
-                bit_depth: None,
-                bitrate_kbps: None,
-                wav_extensible_kind: None,
-                disc_number: None,
-                subtitle: None,
-                comment: None,
-                isrc: None,
-                release_year: None,
-                release_date: None,
-                recorded_date: None,
-                genre: None,
-            },
-            ScannedTrack {
-                path: "/a.mp3".to_string(),
-                title: "A".to_string(),
-                artist: "X".to_string(),
-                album: None,
-                track_number: None,
-                tonality: None,
-                file_size_bytes: None,
-                file_modified_at: None,
-                file_created_at: None,
-                format_ext: None,
-                sample_rate_hz: None,
-                bit_depth: None,
-                bitrate_kbps: None,
-                wav_extensible_kind: None,
-                disc_number: None,
-                subtitle: None,
-                comment: None,
-                isrc: None,
-                release_year: None,
-                release_date: None,
-                recorded_date: None,
-                genre: None,
-            },
-            ScannedTrack {
-                path: "/b.mp3".to_string(),
-                title: "B".to_string(),
-                artist: "Y".to_string(),
-                album: None,
-                track_number: None,
-                tonality: None,
-                file_size_bytes: None,
-                file_modified_at: None,
-                file_created_at: None,
-                format_ext: None,
-                sample_rate_hz: None,
-                bit_depth: None,
-                bitrate_kbps: None,
-                wav_extensible_kind: None,
-                disc_number: None,
-                subtitle: None,
-                comment: None,
-                isrc: None,
-                release_year: None,
-                release_date: None,
-                recorded_date: None,
-                genre: None,
-            },
-        ];
-        let paths = unique_paths(&tracks);
-        assert_eq!(paths.len(), 2);
-        assert!(paths.contains("/a.mp3"));
-        assert!(paths.contains("/b.mp3"));
-    }
-
     #[test]
     fn date_in_four_letter_txxx_frame_gives_date_and_year() {
         use lofty::config::WriteOptions;
@@ -2365,10 +2274,5 @@ mod tests {
         }
         assert_eq!(year_of_tag_date("2009-10-18"), Some(2009));
         assert_eq!(year_of_tag_date("0000"), None);
-    }
-
-    #[test]
-    fn unique_paths_empty() {
-        assert!(unique_paths(&[]).is_empty());
     }
 }
