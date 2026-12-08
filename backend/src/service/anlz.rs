@@ -147,7 +147,7 @@ pub fn analysis_bundle_paths_for_track(usb_root: &Path, track_path: &str) -> Anl
 
 /// [`analysis_bundle_paths_for_track`] for an export that writes its bundles
 /// later: `planned` holds the `.DAT`s already picked (keyed to their
-/// track's `audio_path_key`), which count as taken though not written yet.
+/// track's `usb_path_key`), which count as taken though not written yet.
 /// The pick joins them.
 pub fn planned_analysis_bundle_paths_for_track(
     usb_root: &Path,
@@ -158,7 +158,7 @@ pub fn planned_analysis_bundle_paths_for_track(
     let Some(dir) = canonical.dat_path.parent() else {
         return canonical;
     };
-    let key = super::diagnostics::audio_path_key(track_path);
+    let key = super::diagnostics::usb_path_key(track_path);
     let paths = (0..10_000u32)
         .map(|n| dir.join(format!("ANLZ{n:04}.DAT")))
         .find(|dat| match planned.get(dat) {
@@ -166,7 +166,7 @@ pub fn planned_analysis_bundle_paths_for_track(
             None => {
                 !dat.is_file()
                     || super::diagnostics::bundle_ppth(dat)
-                        .is_some_and(|ppth| super::diagnostics::audio_path_key(&ppth) == key)
+                        .is_some_and(|ppth| super::diagnostics::usb_path_key(&ppth) == key)
             }
         })
         .map_or(canonical, AnlzBundlePaths::from_dat);
@@ -179,7 +179,7 @@ pub fn planned_analysis_bundle_paths_for_track(
 /// track's.
 pub fn analysis_bundle_claimable(dat: &Path, track_path: &str) -> bool {
     super::diagnostics::bundle_ppth(dat).is_none_or(|ppth| {
-        super::diagnostics::audio_path_key(&ppth) == super::diagnostics::audio_path_key(track_path)
+        super::diagnostics::usb_path_key(&ppth) == super::diagnostics::usb_path_key(track_path)
     })
 }
 
@@ -2143,7 +2143,7 @@ mod tests {
         let AnlzBundlePaths { dat_path: dat0, .. } =
             canonical_analysis_bundle_paths(usb.path(), track);
         let slot = |n: &str| dat0.with_file_name(format!("ANLZ{n}.DAT"));
-        let other = super::super::diagnostics::audio_path_key("/Contents/Other/Other.mp3");
+        let other = super::super::diagnostics::usb_path_key("/Contents/Other/Other.mp3");
 
         let mut planned = HashMap::from([(slot("0000"), other)]);
         let pick =
@@ -2151,7 +2151,7 @@ mod tests {
         assert_eq!(pick, slot("0001"));
         assert_eq!(
             planned.get(&slot("0001")),
-            Some(&super::super::diagnostics::audio_path_key(track)),
+            Some(&super::super::diagnostics::usb_path_key(track)),
             "the pick is planned too"
         );
         // The same track again (in a second playlist): its own planned bundle.

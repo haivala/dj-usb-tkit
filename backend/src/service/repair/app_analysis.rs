@@ -618,7 +618,7 @@ impl BackendService {
         let mp3_missing = findings
             .mp3_missing_seek
             .iter()
-            .map(|m| (audio_path_key(&m.track_path), m))
+            .map(|m| (usb_path_key(&m.track_path), m))
             .collect::<HashMap<_, _>>();
         let mut waveforms = WaveformCheck::new(self, usb_root, parsed, app_master_db_id)?;
         for row in &parsed.tracks {
@@ -637,7 +637,7 @@ impl BackendService {
             {
                 update.grid = true;
             }
-            if let Some(target) = mp3_missing.get(&audio_path_key(&row.track_file_path))
+            if let Some(target) = mp3_missing.get(&usb_path_key(&row.track_file_path))
                 && let Some(update) = get(&mut updates, &rows, row.id, &dat)
             {
                 update.mp3_seek = Some((*target).clone());
@@ -1111,7 +1111,7 @@ fn repoint_edb_analysis_paths(
 ) -> BackendResult<()> {
     let new_by_key = moved
         .iter()
-        .map(|(track, rel)| (audio_path_key(track), rel))
+        .map(|(track, rel)| (usb_path_key(track), rel))
         .collect::<HashMap<_, _>>();
     let tx = conn.transaction()?;
     let targets = {
@@ -1122,7 +1122,7 @@ fn repoint_edb_analysis_paths(
         let mut targets = Vec::<(i64, String)>::new();
         for row in rows {
             let (content_id, path) = row?;
-            if let Some(rel) = new_by_key.get(&audio_path_key(&path)) {
+            if let Some(rel) = new_by_key.get(&usb_path_key(&path)) {
                 targets.push((content_id, (*rel).clone()));
             }
         }

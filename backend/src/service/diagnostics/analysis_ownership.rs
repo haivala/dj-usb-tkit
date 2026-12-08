@@ -34,7 +34,7 @@ pub(crate) fn bundle_ppth(dat: &Path) -> Option<String> {
 /// Whether every file of the bundle at `dat` (`.DAT`, `.EXT`, `.2EX`, as
 /// far as they exist) names `track_path` in its `PPTH`.
 fn bundle_fully_named(dat: &Path, track_path: &str) -> bool {
-    let key = audio_path_key(track_path);
+    let key = usb_path_key(track_path);
     [
         dat.to_path_buf(),
         dat.with_extension("EXT"),
@@ -42,7 +42,7 @@ fn bundle_fully_named(dat: &Path, track_path: &str) -> bool {
     ]
     .iter()
     .filter(|file| file.is_file())
-    .all(|file| file_ppth(file).is_some_and(|ppth| audio_path_key(&ppth) == key))
+    .all(|file| file_ppth(file).is_some_and(|ppth| usb_path_key(&ppth) == key))
 }
 
 /// A bundle more than one track uses, or one whose `PPTH` names another track.
@@ -124,7 +124,7 @@ pub(crate) fn scan_analysis_ownership(
     let track_keys = parsed
         .tracks
         .iter()
-        .map(|t| audio_path_key(&t.track_file_path))
+        .map(|t| usb_path_key(&t.track_file_path))
         .collect::<HashSet<_>>();
 
     let mut out = AnalysisOwnership::default();
@@ -134,15 +134,15 @@ pub(crate) fn scan_analysis_ownership(
         } else {
             None
         };
-        let ppth_key = ppth.as_deref().map(audio_path_key);
+        let ppth_key = ppth.as_deref().map(usb_path_key);
         let named = |t: &&crate::pdb::reader::PdbTrackRow| {
-            ppth_key.as_deref() == Some(audio_path_key(&t.track_file_path).as_str())
+            ppth_key.as_deref() == Some(usb_path_key(&t.track_file_path).as_str())
         };
         // The rows by the audio file they name: rows of one file are one track.
         let mut files = BTreeMap::<String, Vec<&crate::pdb::reader::PdbTrackRow>>::new();
         for track in &tracks {
             files
-                .entry(audio_path_key(&track.track_file_path))
+                .entry(usb_path_key(&track.track_file_path))
                 .or_default()
                 .push(*track);
         }

@@ -23,24 +23,41 @@ use chrono::NaiveDate;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-/// `audio_path_key`s of the tracks in a play history: the PDB's history
+/// The PDB track ids in a play history.
+pub(crate) fn pdb_history_track_ids(parsed: &ParsedPdb) -> HashSet<u32> {
+    parsed
+        .history_entries
+        .iter()
+        .filter_map(|e| e.track_id)
+        .collect()
+}
+
+/// The eDB content ids in a play history; none without `history_content`.
+pub(crate) fn edb_history_content_ids(
+    conn: &rusqlite::Connection,
+) -> crate::error::BackendResult<HashSet<i64>> {
+    if !crate::edb::table_exists(conn, "history_content") {
+        return Ok(HashSet::new());
+    }
+    let mut stmt = conn.prepare("SELECT DISTINCT content_id FROM history_content")?;
+    let ids = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+    Ok(ids.flatten().collect())
+}
+
+/// `usb_path_key`s of the tracks in a play history: the PDB's history
 /// entries and the eDB's `history_content` rows, both databases always. A
 /// track in either history is never removed, whatever removes tracks.
 pub(crate) fn played_track_path_keys(
     parsed: &ParsedPdb,
     edb_conn: Option<&rusqlite::Connection>,
 ) -> HashSet<String> {
-    use crate::service::diagnostics::audio_path_key;
-    let history_ids = parsed
-        .history_entries
-        .iter()
-        .filter_map(|e| e.track_id)
-        .collect::<HashSet<_>>();
+    use crate::service::diagnostics::usb_path_key;
+    let history_ids = pdb_history_track_ids(parsed);
     let mut keys = parsed
         .tracks
         .iter()
         .filter(|t| history_ids.contains(&t.id))
-        .map(|t| audio_path_key(&t.track_file_path))
+        .map(|t| usb_path_key(&t.track_file_path))
         .collect::<HashSet<_>>();
     if let Some(conn) = edb_conn
         && crate::edb::table_exists(conn, "history_content")
@@ -50,7 +67,7 @@ pub(crate) fn played_track_path_keys(
         )
         && let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0))
     {
-        keys.extend(rows.flatten().map(|p| audio_path_key(&p)));
+        keys.extend(rows.flatten().map(|p| usb_path_key(&p)));
     }
     keys
 }
@@ -82,7 +99,7 @@ pub(crate) fn unshared_played_tracks(
     conn: &rusqlite::Connection,
 ) -> BackendResult<UnsharedPlayedTracks> {
     use crate::edb::table_exists;
-    use crate::service::diagnostics::audio_path_key;
+    use crate::service::diagnostics::usb_path_key;
     let mut out = UnsharedPlayedTracks::default();
     if !table_exists(conn, "content") {
         return Ok(out);
@@ -94,12 +111,12 @@ pub(crate) fn unshared_played_tracks(
     };
     let edb_keys = edb_paths
         .iter()
-        .map(|p| audio_path_key(p))
+        .map(|p| usb_path_key(p))
         .collect::<HashSet<_>>();
     let pdb_keys = parsed
         .tracks
         .iter()
-        .map(|t| audio_path_key(&t.track_file_path))
+        .map(|t| usb_path_key(&t.track_file_path))
         .collect::<HashSet<_>>();
 
     let track_by_id = parsed
@@ -114,7 +131,7 @@ pub(crate) fn unshared_played_tracks(
         let Some(track) = entry.track_id.and_then(|id| track_by_id.get(&id)) else {
             continue;
         };
-        let key = audio_path_key(&track.track_file_path);
+        let key = usb_path_key(&track.track_file_path);
         if !key.is_empty() && !edb_keys.contains(&key) && seen.insert(key) {
             out.pdb.push(track.id);
         }
@@ -132,7 +149,7 @@ pub(crate) fn unshared_played_tracks(
             })?
             .collect::<Result<Vec<_>, _>>()?;
         for (content_id, path) in rows {
-            let key = audio_path_key(&path);
+            let key = usb_path_key(&path);
             if !key.is_empty() && !pdb_keys.contains(&key) && seen.insert(key) {
                 out.edb.push(content_id);
             }

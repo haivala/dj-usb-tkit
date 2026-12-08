@@ -41,7 +41,6 @@ usb-progress-order-edit-engine = USB : mise à jour de la bibliothèque Engine 
 usb-progress-resolving-playlist-identifiers = USB : recherche des identifiants de playlists
 usb-progress-analyzing-shared-tracks = USB : analyse des playlists et des morceaux partagés
 usb-progress-deleting-exclusive-track-files = USB : suppression des fichiers propres à la playlist
-usb-progress-cleaning-edb = USB : nettoyage de l'eDB
 usb-progress-cleaning-empty-directories = USB : nettoyage des dossiers vides
 usb-progress-finalizing = USB : finalisation
 usb-progress-playlist-removal-completed = USB : suppression de la playlist terminée
@@ -121,7 +120,6 @@ usb-playlists-warning-files-missing = { $count ->
 }
 usb-playlists-warning-file-deleted = supprimé : { $path }
 usb-playlists-warning-edb-removal-skipped = Suppression de la playlist dans l'eDB ignorée : l'eDB n'a pas pu être ouverte
-usb-playlists-warning-pdb-removal-skipped = Suppression de la playlist dans la PDB ignorée : PDB manquante
 usb-playlists-remove-failed = Échec du retrait de la playlist USB : { $error }
 
 usb-order-edit-editing = Modification de l'ordre : rien n'a encore changé

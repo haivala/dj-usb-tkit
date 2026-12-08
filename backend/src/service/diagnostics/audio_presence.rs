@@ -10,13 +10,28 @@ use std::path::Path;
 
 use super::*;
 
-/// Match key of an audio path: the trailing-space alias trimmed (see
-/// `normalize_path_for_strict_presence_match`) and lowercased, because
-/// FAT32/exFAT resolve paths case-insensitively. Distinct files whose names
-/// differ only by a `-1`/`-2` suffix keep distinct keys: rekordbox writes a
-/// second copy of a track under such a name.
-pub(crate) fn audio_path_key(path: &str) -> String {
-    contents_path_match_key(&normalize_path_for_strict_presence_match(path))
+/// The match key of a path on the stick, as a database, a manifest or a
+/// folder walk gives it: mojibake repaired, `/` separators, cut to its
+/// `/Contents/…` part, the trailing-space alias of the file name trimmed
+/// (see `normalize_path_for_strict_presence_match`), rooted at `/` and
+/// lowercased, because FAT32/exFAT resolve paths case-insensitively.
+/// Distinct files whose names differ only by a `-1`/`-2` suffix keep
+/// distinct keys: rekordbox writes a second copy of a track under such a
+/// name.
+///
+/// The one key every comparison of stick paths uses: the PDB and eDB meet
+/// at files through it (play history, `HeldElsewhere`, the repairs,
+/// parity, indexed-vs-on-USB audio), and so do the export, the purge and
+/// the mirror prune. String work only, no file is read; to reach the file,
+/// resolve the path (`resolve_usb_side_path`). Never shown: display keeps
+/// the path as stored.
+pub(crate) fn usb_path_key(path: &str) -> String {
+    let normalized = normalize_path_for_strict_presence_match(path);
+    if normalized.is_empty() || normalized.starts_with('/') {
+        normalized.to_ascii_lowercase()
+    } else {
+        format!("/{normalized}").to_ascii_lowercase()
+    }
 }
 
 /// Indexed vs on-USB audio, from `scan_audio_presence`.
@@ -32,9 +47,9 @@ pub(crate) struct AudioPresence {
 }
 
 impl AudioPresence {
-    /// `audio_path_key` of every missing path.
+    /// `usb_path_key` of every missing path.
     pub(crate) fn missing_keys(&self) -> HashSet<String> {
-        self.missing.iter().map(|p| audio_path_key(p)).collect()
+        self.missing.iter().map(|p| usb_path_key(p)).collect()
     }
 }
 
@@ -56,9 +71,7 @@ pub(crate) fn scan_audio_presence(
     {
         let normalized = normalize_path_for_strict_presence_match(path);
         if !normalized.is_empty() {
-            indexed
-                .entry(contents_path_match_key(&normalized))
-                .or_insert(normalized);
+            indexed.entry(usb_path_key(path)).or_insert(normalized);
         }
     }
     let mut on_usb_keys = HashSet::<String>::new();
@@ -66,7 +79,7 @@ pub(crate) fn scan_audio_presence(
         ..AudioPresence::default()
     };
     for file in collect_contents_files(usb_root) {
-        let key = audio_path_key(&file);
+        let key = usb_path_key(&file);
         if key.is_empty() {
             continue;
         }

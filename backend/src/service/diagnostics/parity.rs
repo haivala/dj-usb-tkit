@@ -161,7 +161,7 @@ pub(crate) fn build_usb_parity_comparison(
         if meta != "meta:|" {
             meta_by_track_key.insert(key.to_string(), meta);
         }
-        let analysis = normalize_analysis_path_for_identity(analysis_path);
+        let analysis = usb_path_key(analysis_path);
         if !analysis.is_empty() {
             analysis_by_track_key.insert(key.to_string(), analysis);
         }
@@ -668,10 +668,10 @@ pub(crate) fn build_usb_parity_comparison(
                 dictionary_id_issue_tracks += 1;
             }
 
-            let media_path_mismatch = normalize_track_path_for_identity(&pdb_detail.media_path)
-                != normalize_track_path_for_identity(edb_media_path);
-            let analysis_path_mismatch = normalize_usb_path_for_parity(&pdb_detail.analysis_path)
-                != normalize_usb_path_for_parity(edb_analysis_path.unwrap_or(""));
+            let media_path_mismatch =
+                usb_path_key(&pdb_detail.media_path) != usb_path_key(edb_media_path);
+            let analysis_path_mismatch = usb_path_key(&pdb_detail.analysis_path)
+                != usb_path_key(edb_analysis_path.unwrap_or(""));
             if media_path_mismatch || analysis_path_mismatch {
                 path_mismatch_tracks += 1;
             }
@@ -682,11 +682,11 @@ pub(crate) fn build_usb_parity_comparison(
             if artwork_mismatch {
                 artwork_mismatch_tracks += 1;
             }
-            let edb_lookup_path = normalize_pdb_path_for_edb_lookup(edb_media_path);
-            if rating_colour.mismatched_paths.contains(&edb_lookup_path) {
+            let path_key = usb_path_key(edb_media_path);
+            if rating_colour.mismatched_paths.contains(&path_key) {
                 rating_colour_mismatch_tracks += 1;
             }
-            if field_notes.mismatched_paths.contains(&edb_lookup_path) {
+            if field_notes.mismatched_paths.contains(&path_key) {
                 field_note_tracks += 1;
             }
 

@@ -486,7 +486,7 @@ pub(crate) fn diagnose_analysis_integrity(
         let mut path_refs = HashSet::<String>::new();
         let mut tracks_with_ref = 0usize;
         for track in &parsed.tracks {
-            let path = normalize_analysis_path_for_identity(&track.anlz_path);
+            let path = usb_path_key(&track.anlz_path);
             if path.is_empty() {
                 continue;
             }
@@ -523,9 +523,7 @@ pub(crate) fn diagnose_analysis_integrity(
                     track.id.clone()
                 };
                 analysis_by_content_id.entry(key).or_insert_with(|| {
-                    normalize_analysis_path_for_identity(
-                        track.usb_analysis_path_any().unwrap_or_default(),
-                    )
+                    usb_path_key(track.usb_analysis_path_any().unwrap_or_default())
                 });
             }
         }

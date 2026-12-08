@@ -253,9 +253,9 @@ fn pick_paths<Id: Copy + Eq + std::hash::Hash>(
 /// damaged strings.
 struct StringSources<'a> {
     usb_root: &'a Path,
-    /// Intact rows of the other database, by `audio_path_key`.
+    /// Intact rows of the other database, by `usb_path_key`.
     other_by_path: HashMap<String, &'a HashMap<&'static str, String>>,
-    /// Analysis bundles by the `audio_path_key` of their `PPTH`; read on
+    /// Analysis bundles by the `usb_path_key` of their `PPTH`; read on
     /// first use.
     bundles: std::cell::OnceCell<HashMap<String, String>>,
 }
@@ -264,7 +264,7 @@ impl StringSources<'_> {
     fn bundle_for(&self, path: &str) -> Option<String> {
         self.bundles
             .get_or_init(|| analysis_bundles_by_track(self.usb_root))
-            .get(&audio_path_key(path))
+            .get(&usb_path_key(path))
             .cloned()
     }
 
@@ -278,7 +278,7 @@ impl StringSources<'_> {
         path_changed: bool,
         twin: Option<&HashMap<&'static str, String>>,
     ) -> BTreeMap<&'static str, Option<String>> {
-        let other = self.other_by_path.get(&audio_path_key(path));
+        let other = self.other_by_path.get(&usb_path_key(path));
         let undamaged = |strings: Option<&&HashMap<&'static str, String>>, field: &str| {
             strings
                 .and_then(|strings| strings.get(field))
@@ -321,7 +321,7 @@ impl StringSources<'_> {
     }
 }
 
-/// Every analysis bundle's `.DAT`, USB-relative, by the `audio_path_key` of
+/// Every analysis bundle's `.DAT`, USB-relative, by the `usb_path_key` of
 /// the track its `PPTH` names.
 fn analysis_bundles_by_track(usb_root: &Path) -> HashMap<String, String> {
     let anlz_root = crate::service::usb::vendor_compat::vendor_root_dir(usb_root)
@@ -340,7 +340,7 @@ fn analysis_bundles_by_track(usb_root: &Path) -> HashMap<String, String> {
             let ppth = crate::service::diagnostics::bundle_ppth(entry.path())?;
             let rel = entry.path().strip_prefix(usb_root).ok()?;
             Some((
-                audio_path_key(&ppth),
+                usb_path_key(&ppth),
                 format!("/{}", rel.to_string_lossy().replace('\\', "/")),
             ))
         })
@@ -357,11 +357,11 @@ fn unowned_files<Id>(
     let owned: HashSet<String> = rows
         .iter()
         .filter(|r| !r.path().is_empty() && !has_nul_run(r.path()))
-        .map(|r| audio_path_key(r.path()))
+        .map(|r| usb_path_key(r.path()))
         .collect();
     contents
         .iter()
-        .filter(|path| !owned.contains(&audio_path_key(path)))
+        .filter(|path| !owned.contains(&usb_path_key(path)))
         .filter_map(|path| {
             let size = std::fs::metadata(usb_root.join(path.trim_start_matches('/')))
                 .ok()?
@@ -474,7 +474,7 @@ impl TrackRebuilds {
                     .iter()
                     .filter_map(|r| r.values.get("file_path").cloned().flatten()),
             )
-            .map(|p| audio_path_key(&p))
+            .map(|p| usb_path_key(&p))
             .collect()
     }
 
@@ -490,7 +490,7 @@ impl TrackRebuilds {
 
 /// Finds the damaged rows to rebuild. `twinned` are the rows
 /// `detect_nul_damaged_tracks` merges into a twin instead; `missing_keys`
-/// the `audio_path_key`s of indexed paths with no file on the stick.
+/// the `usb_path_key`s of indexed paths with no file on the stick.
 pub(super) fn detect_track_rebuilds(
     usb_root: &Path,
     parsed: &ParsedPdb,
@@ -540,12 +540,10 @@ pub(super) fn detect_track_rebuilds(
     );
     pdb_targets.extend(kept_twin_targets(&pdb_rows, &twinned.pdb_twins));
     edb_targets.extend(kept_twin_targets(&edb_rows, &twinned.edb_twins));
-    let pdb_history: HashSet<u32> = parsed
-        .history_entries
-        .iter()
-        .filter_map(|e| e.track_id)
-        .collect();
-    let edb_history = edb.map(edb_history_ids).unwrap_or_default();
+    let pdb_history = crate::service::usb::history::pdb_history_track_ids(parsed);
+    let edb_history = edb
+        .and_then(|conn| crate::service::usb::history::edb_history_content_ids(conn).ok())
+        .unwrap_or_default();
     let pdb_left = leftovers(
         &pdb_rows,
         &pdb_targets,
@@ -589,19 +587,6 @@ pub(super) fn detect_track_rebuilds(
         edb_removed: edb_left.removed,
         kept_for_history,
     }
-}
-
-/// The eDB content ids in a play history.
-fn edb_history_ids(conn: &rusqlite::Connection) -> HashSet<i64> {
-    if !table_exists(conn, "history_content") {
-        return HashSet::new();
-    }
-    conn.prepare("SELECT DISTINCT content_id FROM history_content")
-        .and_then(|mut stmt| {
-            let ids = stmt.query_map([], |row| row.get::<_, i64>(0))?;
-            Ok(ids.flatten().collect())
-        })
-        .unwrap_or_default()
 }
 
 /// The damaged rows no twin and no rebuild takes, by what happens to them
@@ -707,7 +692,7 @@ fn targets_for<'a, Id: Copy + Eq + std::hash::Hash, Other>(
     // A path the crash emptied is as lost as one with NUL runs.
     let path_lost = |r: &RowFacts<Id>| {
         r.path().is_empty()
-            || (has_nul_run(r.path()) && missing_keys.contains(&audio_path_key(r.path())))
+            || (has_nul_run(r.path()) && missing_keys.contains(&usb_path_key(r.path())))
     };
     let file_there = |r: &RowFacts<Id>| usb_root.join(r.path().trim_start_matches('/')).is_file();
     let mut targets = Vec::new();
@@ -729,7 +714,7 @@ fn targets_for<'a, Id: Copy + Eq + std::hash::Hash, Other>(
             // the missing-audio fixes treat both databases' rows alike.
             let missing_in_other = || {
                 other_db_twin(row, other_rows)
-                    .filter(|p| row.path().is_empty() && missing_keys.contains(&audio_path_key(p)))
+                    .filter(|p| row.path().is_empty() && missing_keys.contains(&usb_path_key(p)))
                     .map(str::to_string)
             };
             if let Some(path) = picked.get(&row.id).cloned().or_else(missing_in_other) {
@@ -777,7 +762,7 @@ fn kept_twin_targets<'a, Id: Copy + Eq + std::hash::Hash>(
         .collect()
 }
 
-/// Every row of `rows` by the `audio_path_key` of the file it names: its own
+/// Every row of `rows` by the `usb_path_key` of the file it names: its own
 /// path when undamaged, else the one its rebuild found.
 fn rows_by_path<'a, Id: Copy + Eq + std::hash::Hash>(
     rows: &'a [RowFacts<Id>],
@@ -793,7 +778,7 @@ fn rows_by_path<'a, Id: Copy + Eq + std::hash::Hash>(
                 .get(&r.id)
                 .copied()
                 .or_else(|| (!r.path().is_empty() && !has_nul_run(r.path())).then(|| r.path()))?;
-            Some((audio_path_key(path), &r.strings))
+            Some((usb_path_key(path), &r.strings))
         })
         .collect()
 }
@@ -907,20 +892,14 @@ pub(super) fn apply_edb_track_rebuilds(
     Ok(updated)
 }
 
-/// Deletes the eDB `content` rows of `removed` and their playlist entries.
-/// Returns the rows deleted.
+/// Deletes the eDB tracks of `removed` (`delete_edb_tracks`). Returns the
+/// rows deleted.
 pub(super) fn apply_edb_track_removals(
     tx: &rusqlite::Transaction<'_>,
     removed: &[RowRebuild<i64>],
 ) -> BackendResult<usize> {
-    let mut deleted = 0;
-    for row in removed {
-        deleted += crate::edb::delete_edb_content(tx, row.id)?.1;
-    }
-    if deleted > 0 {
-        sync_property_content_count(tx)?;
-    }
-    Ok(deleted)
+    let ids = removed.iter().map(|row| row.id).collect::<Vec<_>>();
+    Ok(delete_edb_tracks(tx, &ids)?.1)
 }
 
 #[cfg(test)]

@@ -120,7 +120,7 @@ pub fn write_edb_playlists_in_tx(
             for row in rows {
                 let (content_id, maybe_path) = row?;
                 if let Some(path) = maybe_path {
-                    let key = canonicalize_track_path_identity(&path);
+                    let key = usb_path_key(&path);
                     if !key.is_empty() {
                         prev_content_id_by_path.entry(key).or_insert(content_id);
                     }
@@ -154,7 +154,7 @@ pub fn write_edb_playlists_in_tx(
         let content_columns = load_table_columns_tx(tx, "content")?;
 
         for track in &manifest.tracks {
-            let track_path_key = canonicalize_track_path_identity(&track.exported_path);
+            let track_path_key = usb_path_key(&track.exported_path);
             let (content_id, inserted, updated) = upsert_edb_content(
                 tx,
                 track,
@@ -326,6 +326,58 @@ fn upsert_edb_content(
         write_edb_cues_for_content(tx, content_id, &track.cues, content_columns)?;
     }
     Ok((content_id, inserted, updated))
+}
+
+/// Deletes the eDB tracks `content_ids`: their `content` rows, their
+/// playlist entries and the `image` rows only they used; the `property`
+/// row's track count follows. Returns the playlist entries and the rows
+/// deleted.
+pub(crate) fn delete_edb_tracks(
+    conn: &rusqlite::Connection,
+    content_ids: &[i64],
+) -> BackendResult<(usize, usize)> {
+    use rusqlite::OptionalExtension;
+    let image = crate::edb::content_image_column(conn);
+    let has_image = image != "NULL";
+    let mut images = std::collections::BTreeSet::<i64>::new();
+    if has_image {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {image} FROM content c WHERE c.content_id = ?1"
+        ))?;
+        for content_id in content_ids {
+            if let Some(Some(image_id)) = stmt
+                .query_row(params![content_id], |row| row.get::<_, Option<i64>>(0))
+                .optional()?
+                && image_id != 0
+            {
+                images.insert(image_id);
+            }
+        }
+    }
+    let (mut entries, mut rows) = (0, 0);
+    for content_id in content_ids {
+        let (e, r) = crate::edb::delete_edb_content(conn, *content_id)?;
+        entries += e;
+        rows += r;
+    }
+    if has_image {
+        let mut used = conn.prepare(&format!(
+            "SELECT 1 FROM content c WHERE {image} = ?1 LIMIT 1"
+        ))?;
+        for image_id in images {
+            if used
+                .query_row(params![image_id], |_| Ok(()))
+                .optional()?
+                .is_none()
+            {
+                conn.execute("DELETE FROM image WHERE image_id = ?1", params![image_id])?;
+            }
+        }
+    }
+    if rows > 0 {
+        sync_property_content_count(conn)?;
+    }
+    Ok((entries, rows))
 }
 
 /// Sets the `property` row's `numberOfContents` to the eDB's `content` row

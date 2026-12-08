@@ -4,7 +4,7 @@ use super::*;
 
 /// Audio paths the eDB `content` table indexes, as written (`path`, or
 /// `FolderPath` + `FileNameL` in older schemas). Match them with
-/// `audio_path_key`.
+/// `usb_path_key`.
 pub(crate) fn collect_edb_audio_paths(conn: &rusqlite::Connection) -> Vec<String> {
     if !table_exists(conn, "content") {
         return Vec::new();
@@ -93,7 +93,7 @@ pub(crate) struct RatingColourParity {
     pub(super) mismatched_tracks: usize,
     pub(super) rating_mismatches: usize,
     pub(super) colour_mismatches: usize,
-    /// `normalize_pdb_path_for_edb_lookup` paths of the mismatched tracks.
+    /// `usb_path_key`s of the mismatched tracks.
     pub(super) mismatched_paths: HashSet<String>,
 }
 
@@ -105,21 +105,16 @@ pub(super) fn compare_rating_colour(
     let pdb_by_path = parsed
         .tracks
         .iter()
-        .map(|t| {
-            (
-                normalize_pdb_path_for_edb_lookup(&t.track_file_path),
-                (t.rating, t.color_id),
-            )
-        })
+        .map(|t| (usb_path_key(&t.track_file_path), (t.rating, t.color_id)))
         .collect::<HashMap<_, _>>();
     let playlist_paths = edb_playlists
         .values()
         .flat_map(|playlist| playlist.tracks.iter())
-        .map(|track| normalize_pdb_path_for_edb_lookup(track.identity_path()))
+        .map(|track| usb_path_key(track.identity_path()))
         .collect::<HashSet<_>>();
     let mut out = RatingColourParity::default();
     for (path, edb) in crate::edb::read_rating_colour_by_path(conn) {
-        let key = normalize_pdb_path_for_edb_lookup(&path);
+        let key = usb_path_key(&path);
         if !playlist_paths.contains(&key) {
             continue;
         }
@@ -145,7 +140,7 @@ pub(crate) struct FieldNoteParity {
     pub(super) mismatched_tracks: usize,
     /// Tracks per differing field.
     pub(super) by_field: std::collections::BTreeMap<&'static str, usize>,
-    /// `normalize_pdb_path_for_edb_lookup` paths of the mismatched tracks.
+    /// `usb_path_key`s of the mismatched tracks.
     pub(super) mismatched_paths: HashSet<String>,
 }
 
@@ -160,7 +155,7 @@ pub(super) fn compare_note_fields(
     let mut pdb_by_path = HashMap::<String, &crate::pdb::reader::PdbTrackRow>::new();
     for t in &parsed.tracks {
         let slot = pdb_by_path
-            .entry(normalize_pdb_path_for_edb_lookup(&t.track_file_path))
+            .entry(usb_path_key(&t.track_file_path))
             .or_insert(t);
         if t.id > slot.id {
             *slot = t;
@@ -170,7 +165,7 @@ pub(super) fn compare_note_fields(
     let playlist_paths = edb_playlists
         .values()
         .flat_map(|playlist| playlist.tracks.iter())
-        .map(|track| normalize_pdb_path_for_edb_lookup(track.identity_path()))
+        .map(|track| usb_path_key(track.identity_path()))
         .collect::<HashSet<_>>();
     let mut out = FieldNoteParity::default();
     let rows = crate::service::export_helpers::read_edb_content_fields(conn).unwrap_or_default();
@@ -178,7 +173,7 @@ pub(super) fn compare_note_fields(
         let Some(path) = edb.path.as_deref() else {
             continue;
         };
-        let key = normalize_pdb_path_for_edb_lookup(path);
+        let key = usb_path_key(path);
         if !playlist_paths.contains(&key) {
             continue;
         }

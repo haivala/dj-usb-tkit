@@ -11,13 +11,12 @@
 //! is never deleted, nor counted as deleted: it is the library's music.
 
 use super::BackendService;
+use super::export_helpers::playlist_ops::edb_content_files;
 use super::export_helpers::{
-    ExportManifest, ExportTrackData, analysis_bundle_path_variants, artwork_size_variants,
-    canonicalize_track_path_identity, collect_manifest_referenced_paths,
-    exported_media_target_path, usb_relative_path,
+    ExportManifest, ExportTrackData, collect_manifest_referenced_paths, exported_media_target_path,
+    track_row_files, usb_path_key, usb_relative_path,
 };
 use super::track_matching::{ContentFingerprint, content_fingerprint_key};
-use super::usb::cache::usb_track_size_key;
 use super::usb::root::{canonicalize_or_self, resolve_usb_side_path};
 use super::usb::staging::{self, DbKind, UsbDatabases, UsbDatabasesExt};
 use super::usb::track_facts::UsbTrackFacts;
@@ -46,24 +45,43 @@ pub(crate) struct PurgeSummary {
 /// The library's source folders that hold part of the stick, or the whole
 /// of it: the purge deletes nothing in them.
 #[derive(Debug, Default)]
-pub(crate) struct SourceFoldersOnStick(Vec<PathBuf>);
+pub(crate) struct SourceFoldersOnStick {
+    /// The stick's root, resolved on disk once.
+    stick: PathBuf,
+    roots: Vec<PathBuf>,
+}
 
 impl SourceFoldersOnStick {
     pub(crate) fn read(conn: &rusqlite::Connection, usb_root: &Path) -> BackendResult<Self> {
         let stick = canonicalize_or_self(usb_root.to_path_buf());
-        Ok(Self(
-            super::source_roots::LibrarySources::load(conn)?
-                .roots
-                .iter()
-                .map(|root| canonicalize_or_self(PathBuf::from(root)))
-                .filter(|root| root.starts_with(&stick) || stick.starts_with(root))
-                .collect(),
-        ))
+        let roots = super::source_roots::LibrarySources::load(conn)?
+            .roots
+            .iter()
+            .map(|root| canonicalize_or_self(PathBuf::from(root)))
+            .filter(|root| root.starts_with(&stick) || stick.starts_with(root))
+            .collect();
+        Ok(Self { stick, roots })
     }
 
     /// Whether `path` (resolved on the stick) is in one of them.
     fn hold(&self, path: &Path) -> bool {
-        self.0.iter().any(|root| path.starts_with(root))
+        self.roots.iter().any(|root| path.starts_with(root))
+    }
+
+    /// [`Self::hold`] for a path a database stores, without a disk lookup
+    /// per path: resolved by name, a path on the stick placed under the
+    /// stick's resolved root.
+    fn hold_stored(&self, usb_root: &Path, stored: &str) -> bool {
+        if self.roots.is_empty() {
+            return false;
+        }
+        let Some(path) = super::usb::root::resolve_usb_side_path_lexical(usb_root, stored) else {
+            return false;
+        };
+        match path.strip_prefix(usb_root) {
+            Ok(rel) => self.hold(&self.stick.join(rel)),
+            Err(_) => self.hold(&path),
+        }
     }
 }
 
@@ -98,7 +116,7 @@ pub(crate) fn tracks_purged(
         );
         for path in [target.as_path(), source] {
             if let Some(relative) = usb_relative_path(usb_root, path) {
-                paths.insert(canonicalize_track_path_identity(&relative));
+                paths.insert(usb_path_key(&relative));
             }
         }
     }
@@ -111,8 +129,7 @@ pub(crate) fn tracks_purged(
                     .fingerprint
                     .as_ref()
                     .is_none_or(|fingerprint| !fingerprints.contains(fingerprint))
-                && resolve_usb_side_path(usb_root, &fact.path)
-                    .is_none_or(|path| !sources.hold(&path))
+                && !sources.hold_stored(usb_root, &fact.path)
         })
         .fold((0, 0), |(count, bytes), (_, fact)| {
             (count + 1, bytes + u64::from(fact.size.unwrap_or(0)))
@@ -269,54 +286,50 @@ pub(crate) fn start_from_empty_databases(
     Ok(())
 }
 
-/// Every file the stick's databases point at (tracks, their analysis
-/// bundles, their artwork with its `_m` size), as `usb_track_size_key`s.
+/// Every file any row of the stick's databases names (`track_row_files` of
+/// each track row, both sizes of each artwork row, linked to a track or
+/// not), as `usb_path_key`s. Every row counts, held by a playlist or
+/// not, so no row is left naming a deleted file.
 fn files_in_use(usb_root: &Path) -> BackendResult<HashSet<String>> {
-    let mut in_use = HashSet::new();
-    let mut add = |path: &str| {
-        let path = path.trim();
-        if !path.is_empty() {
-            in_use.insert(usb_track_size_key(path));
-        }
-    };
+    let mut rows = Vec::<Vec<String>>::new();
     let databases = UsbDatabases::present(usb_root)?;
     if let Some(pdb) = databases.pdb() {
         let parsed: ParsedPdb = crate::pdb::reader::parse_pdb(pdb)?;
-        for track in &parsed.tracks {
-            add(&track.track_file_path);
-            for variant in analysis_bundle_path_variants(&track.anlz_path) {
-                add(&variant);
-            }
-        }
-        for artwork in parsed.artworks.values() {
-            for variant in artwork_size_variants(artwork) {
-                add(&variant);
-            }
-        }
+        rows.extend(parsed.tracks.iter().map(|track| {
+            track_row_files(
+                Some(&track.track_file_path),
+                Some(&track.anlz_path),
+                parsed.artworks.get(&track.artwork_id).map(String::as_str),
+            )
+        }));
+        rows.extend(
+            parsed
+                .artworks
+                .values()
+                .map(|artwork| track_row_files(None, None, Some(artwork))),
+        );
     }
     if let Some(conn) = databases.as_ref().and_then(UsbDatabases::open_edb_writable) {
-        let mut paths = Vec::<String>::new();
-        for sql in [
-            "SELECT path FROM content WHERE path IS NOT NULL",
-            "SELECT analysisDataFilePath FROM content WHERE analysisDataFilePath IS NOT NULL",
-            "SELECT path FROM image WHERE path IS NOT NULL",
-        ] {
-            let mut stmt = conn.prepare(sql)?;
-            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-            for row in rows {
-                paths.push(row?);
-            }
-        }
-        for path in &paths {
-            for variant in analysis_bundle_path_variants(path) {
-                add(&variant);
-            }
-            for variant in artwork_size_variants(path) {
-                add(&variant);
+        rows.extend(
+            edb_content_files(&conn)?
+                .into_iter()
+                .map(|(_, path, analysis, artwork)| {
+                    track_row_files(path.as_deref(), analysis.as_deref(), artwork.as_deref())
+                }),
+        );
+        if crate::edb::table_exists(&conn, "image") {
+            let mut stmt = conn.prepare("SELECT path FROM image WHERE path IS NOT NULL")?;
+            let images = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            for image in images {
+                rows.push(track_row_files(None, None, Some(&image?)));
             }
         }
     }
-    Ok(in_use)
+    Ok(rows
+        .iter()
+        .flatten()
+        .map(|path| usb_path_key(path.trim()))
+        .collect())
 }
 
 /// What [`delete_unused_files`] deleted.
@@ -341,7 +354,7 @@ pub(crate) fn delete_unused_files(
     if let Some(missing) = manifests
         .iter()
         .flat_map(|manifest| collect_manifest_referenced_paths(usb_root, manifest))
-        .find(|path| !in_use.contains(&usb_track_size_key(path)))
+        .find(|path| !in_use.contains(&usb_path_key(path)))
     {
         return Err(BackendError::Internal(format!(
             "purge deleted nothing: the USB's databases don't point at {missing}, which the export wrote"
@@ -373,7 +386,7 @@ pub(crate) fn delete_unused_files(
             let Some(relative) = usb_relative_path(usb_root, entry.path()) else {
                 continue;
             };
-            if in_use.contains(&usb_track_size_key(&relative)) {
+            if in_use.contains(&usb_path_key(&relative)) {
                 continue;
             }
             let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);

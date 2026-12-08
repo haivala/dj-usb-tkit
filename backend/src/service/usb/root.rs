@@ -119,6 +119,9 @@ pub(crate) fn resolve_usb_root(requested_root: Option<&str>) -> BackendResult<Pa
 /// `/PIONEER/…` and `/.PIONEER/…` (or bare relative paths) resolve under
 /// `usb_root`, as written, and must stay inside it; absolute paths, `file://` URLs and Windows drive paths pass
 /// through. `None` for an empty path or one that escapes `usb_root`.
+/// Reads the stick (`canonicalize`, a lookup per path component): use it to
+/// reach the file; for a key in a loop over every track use
+/// [`resolve_usb_side_path_lexical`].
 pub(crate) fn resolve_usb_side_path(usb_root: &Path, raw: &str) -> Option<PathBuf> {
     resolve_usb_side_path_with(usb_root, raw, canonicalize_or_self)
 }

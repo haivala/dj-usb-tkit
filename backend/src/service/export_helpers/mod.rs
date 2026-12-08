@@ -43,7 +43,7 @@ pub use export_paths::{
     limit_contents_file_name_with_suffix, normalize_owned_export_path,
     plan_analysis_bundle_for_track, plan_artwork_for_player, prune_stale_export_owned_files,
     sanitize_contents_component, sanitize_contents_file_name, sanitize_filename_component,
-    stable_u32_hash, to_usb_relative_path, truncate_component, usb_relative_path,
+    stable_u32_hash, to_usb_relative_path, track_row_files, truncate_component, usb_relative_path,
     write_analysis_bundle,
 };
 #[cfg(test)]
@@ -55,10 +55,9 @@ pub use pdb_menu::{
 #[cfg(test)]
 pub(crate) use playlist_ops::remove_playlist_and_tracks_from_pdb;
 pub use playlist_ops::{
-    MirrorOrphanCleanup, PdbTrackRemoval, edb_playlist_exclusive_tracks,
-    remove_orphaned_dropped_tracks_from_dbs, remove_playlist_and_tracks_from_pdb_in,
-    remove_playlist_from_edb, remove_tracks_from_pdb, verify_edb_content,
-    verify_edb_content_with_conn, verify_pdb_content,
+    MirrorOrphanCleanup, PdbTrackRemoval, PlaylistRemoval, remove_orphaned_dropped_tracks_from_dbs,
+    remove_playlists_in, remove_tracks_from_pdb, verify_edb_content, verify_edb_content_with_conn,
+    verify_pdb_content,
 };
 
 use crate::error::{BackendError, BackendResult};
@@ -72,57 +71,10 @@ use std::path::Path;
 
 #[cfg(test)]
 use super::usb::vendor_compat::{USB_VENDOR_DB_DIR, USB_VENDOR_ROOT_DIR};
+pub(crate) use crate::service::diagnostics::usb_path_key;
 use crate::service::usb::text::{
     canonicalize_playlist_name, dictionary_name_key, repair_utf8_mojibake,
 };
-
-pub(crate) fn canonicalize_track_path_identity(value: &str) -> String {
-    let normalized = repair_utf8_mojibake(value.trim()).replace('\\', "/");
-    if normalized.is_empty() {
-        return String::new();
-    }
-
-    // Trim trailing whitespace from the stem so alias filenames (e.g. "Track .mp3"
-    // written by some DJ software) resolve to the same key as their originals.
-    let normalized = if let Some(dot) = normalized.rfind('.') {
-        let stem = normalized[..dot].trim_end_matches(' ');
-        format!("{stem}{}", &normalized[dot..])
-    } else {
-        normalized
-    };
-
-    let lower = normalized.to_ascii_lowercase();
-    if let Some(idx) = lower.rfind("/contents/") {
-        lower[idx..].to_string()
-    } else if lower.starts_with("contents/") {
-        format!("/{lower}")
-    } else {
-        lower
-    }
-}
-
-/// A track path as written, for matching it exactly before falling back to
-/// [`canonicalize_track_path_identity`]: rekordbox can list two files whose
-/// paths differ only in case (`Song (Mix).mp3`, `Song (MIX).mp3`), each with
-/// its own rows and analysis file. Only separators, surrounding blanks and
-/// anything before `/Contents/` are normalized; case is kept.
-pub(crate) fn exact_track_path_identity(value: &str) -> String {
-    let normalized = repair_utf8_mojibake(value.trim()).replace('\\', "/");
-    let lower = normalized.to_ascii_lowercase();
-    if let Some(idx) = lower.rfind("/contents/") {
-        normalized[idx..].to_string()
-    } else if lower.starts_with("contents/") {
-        format!("/{normalized}")
-    } else {
-        normalized
-    }
-}
-
-fn canonicalize_artwork_path_lookup(value: &str) -> String {
-    repair_utf8_mojibake(value.trim())
-        .replace('\\', "/")
-        .to_ascii_lowercase()
-}
 
 #[derive(Debug, Clone, Default)]
 pub struct ExportManifest {
@@ -195,25 +147,6 @@ pub struct LocalAnalysisResult {
 
 // Re-export from anlz module
 pub use super::anlz::WaveformData;
-
-/// Result of removing a playlist from PDB with track/artwork cleanup.
-#[derive(Debug, Clone)]
-pub struct PlaylistRemovalPdbResult {
-    pub removed_playlist_count: usize,
-    pub exclusive_tracks: Vec<ExclusiveTrackInfo>,
-    /// The artwork files only these tracks use (small size; the medium
-    /// variant is derived), as the database stores them.
-    pub exclusive_artwork_paths: Vec<String>,
-    pub shared_track_count: usize,
-}
-
-/// Info about a track that is exclusive to the removed playlist(s).
-#[derive(Debug, Clone)]
-pub struct ExclusiveTrackInfo {
-    pub track_file_path: String,
-    pub anlz_path: String,
-    pub artwork_id: u32,
-}
 
 #[derive(Debug, Clone)]
 pub struct WriteExportLibraryDbResult {

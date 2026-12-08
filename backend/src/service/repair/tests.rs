@@ -2030,8 +2030,8 @@ fn played_track_path_keys_cover_pdb_history_tracks_only() {
         ..ParsedPdb::default()
     };
     let keys = crate::service::usb::history::played_track_path_keys(&parsed, None);
-    assert!(keys.contains(&audio_path_key("/Contents/ARTIST/Played.mp3")));
-    assert!(!keys.contains(&audio_path_key("/Contents/Artist/Never Played.mp3")));
+    assert!(keys.contains(&usb_path_key("/Contents/ARTIST/Played.mp3")));
+    assert!(!keys.contains(&usb_path_key("/Contents/Artist/Never Played.mp3")));
 }
 
 #[test]
@@ -2127,7 +2127,7 @@ fn damaged_track_rows_pair_only_with_one_intact_twin_and_keep_the_played_or_earl
         "/Contents/Artist F/S\0\0.mp3",
     ]
     .iter()
-    .map(|p| audio_path_key(p))
+    .map(|p| usb_path_key(p))
     .collect();
 
     let found = detect_nul_damaged_tracks(&parsed, None, &missing_keys);

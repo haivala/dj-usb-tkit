@@ -11,8 +11,7 @@
 
 use super::*;
 use crate::service::export_helpers::{
-    EdbContentFields, canonicalize_track_path_identity, exact_track_path_identity,
-    is_placeholder_date, read_edb_content_fields,
+    EdbContentFields, is_placeholder_date, read_edb_content_fields, usb_path_key,
 };
 
 #[derive(Debug, Default, Clone)]
@@ -72,7 +71,7 @@ pub(crate) fn rebuild_missing_database(
 }
 
 pub(super) fn edb_track_analysis_key(track: &crate::models::UsbTrack) -> String {
-    normalize_analysis_path_for_identity(track.usb_analysis_path_any().unwrap_or_default())
+    usb_path_key(track.usb_analysis_path_any().unwrap_or_default())
 }
 
 pub(crate) fn playlist_requires_strict_upgrade(detail: &UsbParityPlaylistDetail) -> bool {
@@ -357,7 +356,7 @@ pub(super) struct FileRows<'a> {
 /// path ignoring case when no file has the exact one.
 struct FilesByPath<'a> {
     exact: HashMap<String, FileRows<'a>>,
-    /// `canonicalize_track_path_identity` key -> the exact paths under it.
+    /// `usb_path_key` key -> the exact paths under it.
     folded: HashMap<String, Vec<String>>,
 }
 
@@ -369,14 +368,14 @@ impl<'a> FilesByPath<'a> {
         let mut exact = HashMap::<String, FileRows<'a>>::new();
         for row in edb_rows.values() {
             if let Some(path) = row.path.as_deref() {
-                let key = exact_track_path_identity(path);
+                let key = crate::service::diagnostics::normalize_contents_path(path);
                 if !key.is_empty() {
                     exact.entry(key).or_default().edb.push(row);
                 }
             }
         }
         for track in &parsed.tracks {
-            let key = exact_track_path_identity(&track.track_file_path);
+            let key = crate::service::diagnostics::normalize_contents_path(&track.track_file_path);
             if !key.is_empty() {
                 exact.entry(key).or_default().pdb.push(track);
             }
@@ -386,7 +385,7 @@ impl<'a> FilesByPath<'a> {
             rows.edb.sort_by_key(|r| std::cmp::Reverse(r.content_id));
             rows.pdb.sort_by_key(|t| std::cmp::Reverse(t.id));
             folded
-                .entry(canonicalize_track_path_identity(key))
+                .entry(usb_path_key(key))
                 .or_default()
                 .push(key.clone());
         }
@@ -397,16 +396,10 @@ impl<'a> FilesByPath<'a> {
     /// whose path matches ignoring case (none when several do).
     fn get(&self, path: &str) -> Option<&FileRows<'a>> {
         self.exact
-            .get(&exact_track_path_identity(path))
-            .or_else(|| {
-                match self
-                    .folded
-                    .get(&canonicalize_track_path_identity(path))?
-                    .as_slice()
-                {
-                    [only] => self.exact.get(only),
-                    _ => None,
-                }
+            .get(&crate::service::diagnostics::normalize_contents_path(path))
+            .or_else(|| match self.folded.get(&usb_path_key(path))?.as_slice() {
+                [only] => self.exact.get(only),
+                _ => None,
             })
     }
 }
@@ -695,7 +688,7 @@ pub(super) fn merge_strict_parity_playlists(
         .tracks
         .iter()
         .filter_map(|t| {
-            let key = normalize_analysis_path_for_identity(&t.anlz_path);
+            let key = usb_path_key(&t.anlz_path);
             (!key.is_empty()).then_some((key, t))
         })
         .collect();

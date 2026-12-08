@@ -1793,16 +1793,8 @@ impl Apply<'_, '_, '_> {
                     let ids: HashSet<u32> =
                         track_rebuilds.pdb_removed.iter().map(|r| r.id).collect();
                     self.pdb.on_file(|| {
-                        let removal = remove_tracks_from_pdb(usb_root, &ids)?;
-                        // Fewer tracks: tt=19 follows the new count, as the
-                        // merge's removal does.
-                        let pdb_path = staging::required_pdb(usb_root)?;
-                        let mut bytes = std::fs::read(&pdb_path)?;
                         let t19 = crate::service::export_helpers::edb_t19_property(usb_root);
-                        if apply_pdb_t19_template_state_repair(&mut bytes, t19.as_ref())? {
-                            std::fs::write(&pdb_path, &bytes)?;
-                        }
-                        Ok(removal.track_rows)
+                        Ok(remove_tracks_from_pdb(usb_root, &ids, t19.as_ref())?.track_rows)
                     })?
                 };
                 Ok(Detail::File(format!(
@@ -2725,15 +2717,15 @@ fn sort_out_audio(
         detect_track_rebuilds(usb_root, parsed, edb_conn, &damaged_tracks, &missing_keys);
     let rebuilt_keys = track_rebuilds
         .old_paths()
-        .map(audio_path_key)
+        .map(usb_path_key)
         .collect::<HashSet<_>>();
     damaged_tracks
         .without_twin
-        .retain(|p| !rebuilt_keys.contains(&audio_path_key(p)));
+        .retain(|p| !rebuilt_keys.contains(&usb_path_key(p)));
     let merged_keys = damaged_tracks
         .merged_paths
         .iter()
-        .map(|p| audio_path_key(p))
+        .map(|p| usb_path_key(p))
         .chain(rebuilt_keys)
         .collect::<HashSet<_>>();
     missing_keys.retain(|key| !merged_keys.contains(key));
@@ -2789,15 +2781,15 @@ fn sort_out_audio(
     let missing_audio_track_ids = parsed
         .tracks
         .iter()
-        .filter(|t| missing_keys.contains(&audio_path_key(&t.track_file_path)))
+        .filter(|t| missing_keys.contains(&usb_path_key(&t.track_file_path)))
         .map(|t| t.id)
         .collect::<HashSet<u32>>();
     let mut missing_audio_paths = presence.missing.clone();
-    missing_audio_paths.retain(|p| !merged_keys.contains(&audio_path_key(p)));
+    missing_audio_paths.retain(|p| !merged_keys.contains(&usb_path_key(p)));
     let mut unindexed_audio_files = presence.unindexed.clone();
     // The files rebuilt rows name again.
     let claimed = track_rebuilds.claimed_paths();
-    unindexed_audio_files.retain(|p| !claimed.contains(&audio_path_key(p)));
+    unindexed_audio_files.retain(|p| !claimed.contains(&usb_path_key(p)));
 
     // A copy of an indexed file sitting next to it is not a new track: offer
     // to delete it rather than add the same track to a playlist a second
@@ -2849,9 +2841,9 @@ fn sort_out_audio(
     unindexed_audio_files.retain(|p| !relinked_files.contains(p.as_str()));
     let relinked_keys = moved_audio_relinks
         .iter()
-        .map(|r| audio_path_key(&r.old_path))
+        .map(|r| usb_path_key(&r.old_path))
         .collect::<HashSet<_>>();
-    missing_audio_paths.retain(|p| !relinked_keys.contains(&audio_path_key(p)));
+    missing_audio_paths.retain(|p| !relinked_keys.contains(&usb_path_key(p)));
 
     // A track in a history playlist is never removed, even when its file is
     // gone: the history is the record of what was played. Listed for the
@@ -2859,7 +2851,7 @@ fn sort_out_audio(
     let history_keys = crate::service::usb::history::played_track_path_keys(parsed, edb_conn);
     let (in_history, removable): (Vec<String>, Vec<String>) = missing_audio_paths
         .into_iter()
-        .partition(|p| history_keys.contains(&audio_path_key(p)));
+        .partition(|p| history_keys.contains(&usb_path_key(p)));
     if !in_history.is_empty() {
         p.unsupported(
             tr::repair_unsupported_history_audio(in_history.len()),

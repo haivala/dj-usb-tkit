@@ -598,7 +598,7 @@ struct EdbContentFacts {
     bit_depth: Option<u16>,
 }
 
-/// [`EdbContentFacts`] by `canonicalize_track_path_identity` of each
+/// [`EdbContentFacts`] by `usb_path_key` of each
 /// `content` row's path. Empty without a readable eDB. A later row for the
 /// same path takes over its names only where it has one, its identity always.
 fn read_edb_content_facts(
@@ -701,7 +701,7 @@ fn read_edb_content_facts(
         bit_depth,
     ) in rows.flatten()
     {
-        let path_key = canonicalize_track_path_identity(&path);
+        let path_key = usb_path_key(&path);
         if path_key.is_empty() {
             continue;
         }
@@ -796,11 +796,9 @@ impl PdbRows {
             labels: Dictionary::seeded(names(|p| &p.labels), dictionary_name_key, |id, name| {
                 PdbDictRow { id, name }
             }),
-            artwork: Dictionary::seeded(
-                names(|p| &p.artworks),
-                canonicalize_artwork_path_lookup,
-                |id, path| PdbArtworkRow { id, path },
-            ),
+            artwork: Dictionary::seeded(names(|p| &p.artworks), usb_path_key, |id, path| {
+                PdbArtworkRow { id, path }
+            }),
         };
         let mut rows = Self {
             dictionaries,
@@ -823,7 +821,7 @@ impl PdbRows {
             .map(|track| (track.id, track.header_flags))
             .collect::<HashMap<u32, u32>>();
         for track in &parsed.tracks {
-            let path_key = canonicalize_track_path_identity(&track.track_file_path);
+            let path_key = usb_path_key(&track.track_file_path);
             if !path_key.is_empty() {
                 rows.track_id_by_path.insert(path_key, track.id);
             }
@@ -1023,14 +1021,14 @@ impl Dictionaries {
         {
             let relative =
                 to_usb_relative_path(usb_root, art_path).unwrap_or_else(|| art_path.to_string());
-            let key = canonicalize_artwork_path_lookup(&relative);
+            let key = usb_path_key(&relative);
             // Parity needs artwork to resolve on both sides, not the same
             // file: a track not exported from the library keeps the artwork
             // its row already has.
             row.artwork_id = self
                 .artwork
                 .kept(row.artwork_id, |p| {
-                    !track.from_library || canonicalize_artwork_path_lookup(p) == key
+                    !track.from_library || usb_path_key(p) == key
                 })
                 .unwrap_or_else(|| {
                     self.artwork
@@ -1306,7 +1304,7 @@ pub(crate) fn build_pdb_for_playlists(
 
         for (idx, track) in write.manifest.tracks.iter().enumerate() {
             // Already USB-relative (set by the export's manifest builder).
-            let path_key = canonicalize_track_path_identity(&track.exported_path);
+            let path_key = usb_path_key(&track.exported_path);
             let edb = edb_facts.get(&path_key);
             let known_id = track
                 .pdb_track_id

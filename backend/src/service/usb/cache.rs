@@ -108,7 +108,7 @@ pub(crate) struct UsbTrackSizes {
     /// By `content_fingerprint_key` (recorded size, title, artist), so a local
     /// track is found by its data wherever its file landed.
     pub by_fingerprint: HashSet<ContentFingerprint>,
-    /// Recorded size by `usb_track_size_key` of the track file.
+    /// Recorded size by `usb_path_key` of the track file.
     pub by_path: HashMap<String, u64>,
 }
 
@@ -125,9 +125,11 @@ impl UsbTrackSizes {
         match fingerprint {
             Some(fingerprint) => self.by_fingerprint.contains(fingerprint),
             None => {
-                target_relative()
-                    .and_then(|rel| self.by_path.get(&usb_track_size_key(&rel)).copied())
-                    == Some(size)
+                target_relative().and_then(|rel| {
+                    self.by_path
+                        .get(&crate::service::diagnostics::usb_path_key(&rel))
+                        .copied()
+                }) == Some(size)
             }
         }
     }
@@ -156,15 +158,6 @@ pub(crate) type BeatGridCache = std::sync::Mutex<
         Arc<Option<Vec<OutdatedBeatGrid>>>,
     )>,
 >;
-
-/// Lookup key for a file under the USB root: its root-relative path with `/`
-/// separators, lowercased (FAT32 and exFAT names are case-insensitive).
-pub(crate) fn usb_track_size_key(relative_path: &str) -> String {
-    relative_path
-        .replace('\\', "/")
-        .trim_start_matches('/')
-        .to_lowercase()
-}
 
 impl BackendService {
     /// Staged-file signature key for the parse cache. Also forces the local
@@ -362,9 +355,10 @@ impl BackendService {
             if let Some(fingerprint) = fact.fingerprint {
                 sizes.by_fingerprint.insert(fingerprint);
             }
-            sizes
-                .by_path
-                .insert(usb_track_size_key(&fact.path), u64::from(size));
+            sizes.by_path.insert(
+                crate::service::diagnostics::usb_path_key(&fact.path),
+                u64::from(size),
+            );
         }
         let sizes = Arc::new(sizes);
         if let Ok(mut guard) = self.usb_track_sizes_cache.lock() {

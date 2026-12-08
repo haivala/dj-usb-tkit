@@ -34,7 +34,7 @@ fn ids_by_path(rows: impl IntoIterator<Item = (u32, String)>) -> HashMap<String,
     rows.sort_by_key(|(id, _)| *id);
     let mut out = HashMap::new();
     for (id, path) in rows {
-        out.entry(audio_path_key(&path)).or_insert(id);
+        out.entry(usb_path_key(&path)).or_insert(id);
     }
     out
 }
@@ -68,7 +68,7 @@ impl TrackIdMap {
         let across = |paths: &[(u32, String)], other: &HashMap<String, u32>| {
             paths
                 .iter()
-                .filter_map(|(id, path)| Some((*id, *other.get(&audio_path_key(path))?)))
+                .filter_map(|(id, path)| Some((*id, *other.get(&usb_path_key(path))?)))
                 .collect::<HashMap<_, _>>()
         };
         Ok(Self {

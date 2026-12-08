@@ -177,7 +177,7 @@ impl BackendService {
                 parsed
                     .tracks
                     .iter()
-                    .map(|t| audio_path_key(&t.track_file_path))
+                    .map(|t| usb_path_key(&t.track_file_path))
                     .filter(|p| !p.is_empty())
                     .collect::<HashSet<_>>()
             })
@@ -186,7 +186,7 @@ impl BackendService {
             .map(|c| {
                 collect_edb_audio_paths(c)
                     .iter()
-                    .map(|p| audio_path_key(p))
+                    .map(|p| usb_path_key(p))
                     .filter(|p| !p.is_empty())
                     .collect::<HashSet<_>>()
             })
@@ -514,7 +514,7 @@ impl BackendService {
                 parsed
                     .tracks
                     .iter()
-                    .filter(|t| normalize_analysis_path_for_identity(&t.anlz_path).is_empty())
+                    .filter(|t| usb_path_key(&t.anlz_path).is_empty())
                     .count()
             }),
             rating_colour_mismatches,

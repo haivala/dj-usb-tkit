@@ -2197,7 +2197,7 @@ fn remove_playlist_and_tracks_from_pdb_allows_removing_last_playlist() {
         &mut warnings,
     )
     .expect("remove last playlist from pdb");
-    assert_eq!(result.removed_playlist_count, 1);
+    assert_eq!(result.pdb_playlists, 1);
 
     let pdb_size_after = std::fs::metadata(&pdb_path).unwrap().len();
     assert_eq!(
@@ -2222,8 +2222,52 @@ fn remove_playlist_and_tracks_from_pdb_allows_removing_last_playlist() {
         parsed.tracks.is_empty(),
         "tracks should be empty after removing last playlist"
     );
-    assert_eq!(result.exclusive_tracks.len(), 1);
+    assert_eq!(result.exclusive_track_paths.len(), 1);
     assert_eq!(result.shared_track_count, 0);
+}
+
+/// Artwork a kept track still uses stays when a playlist goes with the
+/// track that also used it; the removed track's own files go.
+#[test]
+fn remove_playlist_keeps_artwork_a_kept_track_shares() {
+    let dir = tempdir().unwrap();
+    let usb_root = dir.path();
+    crate::service::usb::initialize::initialize_usb(usb_root).expect("initialize usb skeleton");
+    let artwork = "/PIONEER/Artwork/00001/shared.jpg";
+    for (id, name, title, file) in [
+        ("pl-a", "Playlist A", "Song One", "a1.mp3"),
+        ("pl-b", "Playlist B", "Song Three", "a3.mp3"),
+    ] {
+        let track_id = format!("t-{file}");
+        let playlist = ExportPlaylistData {
+            id: id.to_string(),
+            name: name.to_string(),
+            tracks: vec![make_test_track(&track_id, title, file)],
+        };
+        let mut manifest = make_test_manifest(id, name, usb_root, &[(&track_id, title, file)]);
+        manifest.tracks[0].artwork_path = Some(artwork.to_string());
+        write_pdb(usb_root, &playlist, &manifest, true, None, None).expect("export playlist");
+    }
+
+    let result = remove_playlist_and_tracks_from_pdb(
+        usb_root,
+        None,
+        &[String::from("Playlist B")],
+        &mut Vec::new(),
+    )
+    .expect("remove playlist B");
+
+    assert_eq!(result.exclusive_track_paths.len(), 1);
+    assert!(
+        result.stale_files.iter().any(|f| f.ends_with("a3.mp3")),
+        "the removed track's audio goes: {:?}",
+        result.stale_files
+    );
+    assert!(
+        !result.stale_files.iter().any(|f| f.contains("shared")),
+        "the kept track's artwork stays: {:?}",
+        result.stale_files
+    );
 }
 
 #[test]
@@ -2317,14 +2361,18 @@ fn remove_playlist_cleans_exclusive_tracks_preserves_shared() {
     )
     .expect("remove playlist B");
 
-    assert_eq!(result.removed_playlist_count, 1);
+    assert_eq!(result.pdb_playlists, 1);
     assert_eq!(result.shared_track_count, 1, "t2 is shared");
-    assert_eq!(result.exclusive_tracks.len(), 1, "t3 is exclusive to B");
+    assert_eq!(
+        result.exclusive_track_paths.len(),
+        1,
+        "t3 is exclusive to B"
+    );
     assert!(
         result
-            .exclusive_tracks
+            .exclusive_track_paths
             .iter()
-            .any(|t| t.track_file_path.contains("a3.mp3")),
+            .any(|path| path.contains("a3.mp3")),
         "exclusive track should be a3.mp3"
     );
 
@@ -2453,9 +2501,9 @@ fn remove_playlist_fully_shared_preserves_all_tracks() {
     )
     .expect("remove playlist B");
 
-    assert_eq!(result.removed_playlist_count, 1);
+    assert_eq!(result.pdb_playlists, 1);
     assert_eq!(result.shared_track_count, 2, "both tracks are shared");
-    assert_eq!(result.exclusive_tracks.len(), 0, "no exclusive tracks");
+    assert_eq!(result.exclusive_track_paths.len(), 0, "no exclusive tracks");
 
     let pdb_size_after = std::fs::metadata(&pdb_path).unwrap().len();
     assert_eq!(
@@ -2514,8 +2562,8 @@ fn remove_playlist_preserves_pdb_page_count_with_many_entries() {
         &mut warnings,
     )
     .expect("remove big playlist");
-    assert_eq!(result.removed_playlist_count, 1);
-    assert_eq!(result.exclusive_tracks.len(), 20);
+    assert_eq!(result.pdb_playlists, 1);
+    assert_eq!(result.exclusive_track_paths.len(), 20);
 
     let pdb_size_after = std::fs::metadata(&pdb_path).unwrap().len();
     assert_eq!(
@@ -2623,10 +2671,10 @@ fn remove_playlist_and_tracks_from_pdb_keeps_history_referenced_tracks() {
     )
     .expect("remove playlist");
 
-    assert_eq!(result.removed_playlist_count, 1);
+    assert_eq!(result.pdb_playlists, 1);
     assert_eq!(result.shared_track_count, 1);
     assert!(
-        result.exclusive_tracks.is_empty(),
+        result.exclusive_track_paths.is_empty(),
         "history-referenced track must not be treated as exclusive"
     );
 

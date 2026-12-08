@@ -3059,6 +3059,97 @@ fn usb_order_edit_refuses_changes_while_it_saves() {
     );
 }
 
+/// The two databases out of step: a playlist only the eDB has still holds
+/// b.mp3, so removing "My Playlist" (in both) keeps b.mp3's file and its
+/// rows in both databases, and removes the tracks nothing else holds.
+#[test]
+fn playlist_removal_keeps_a_track_only_an_edb_playlist_still_holds() {
+    let (_dir, service) = test_service();
+    let (_usb, root, _) = connected_order_edit_usb(&service);
+    let only_b = [("t2", "Song B", "b.mp3")];
+    let playlist = crate::edb::ExportPlaylistData {
+        id: "pl-2".to_string(),
+        name: "Only In eDB".to_string(),
+        tracks: only_b
+            .iter()
+            .map(|(id, title, filename)| make_export_track(id, title, filename))
+            .collect(),
+    };
+    let manifest = make_export_manifest("pl-2", "Only In eDB", &root, &only_b);
+    let mut session = UsbWriteSession::without_service(&root);
+    write_edb_playlists_in(
+        &mut session,
+        &[EdbPlaylistWrite {
+            playlist: &playlist,
+            manifest: &manifest,
+            mirror_playlist_entries: true,
+            identity: None,
+            placement: PlaylistPlacement::MoveToFront,
+            folders: None,
+        }],
+    )
+    .expect("write the eDB-only playlist");
+    session.commit().expect("commit the eDB-only playlist");
+    crate::service::usb::staging::write_back_if_changed(
+        &root,
+        crate::service::usb::staging::DbKind::Edb,
+    )
+    .expect("write the edb back");
+
+    let pdb_path = crate::service::usb::vendor_compat::vendor_pdb_path(&root);
+    let parsed = crate::pdb::reader::parse_pdb(&pdb_path).unwrap();
+    assert_eq!(parsed.tracks.len(), 3);
+    for track in &parsed.tracks {
+        let path = root.join(track.track_file_path.trim_start_matches('/'));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"audio").unwrap();
+    }
+    let audio = |name: &str| {
+        let track = parsed
+            .tracks
+            .iter()
+            .find(|t| file_name_of(&t.track_file_path) == name)
+            .unwrap_or_else(|| panic!("{name} in the PDB"));
+        root.join(track.track_file_path.trim_start_matches('/'))
+    };
+
+    service
+        .remove_usb_playlist_with_progress(
+            crate::models::RemoveUsbPlaylistRequest {
+                usb_root: root_text(&root),
+                playlist_id: None,
+                playlist_name: "My Playlist".into(),
+            },
+            |_, _, _| {},
+        )
+        .expect("remove the playlist");
+
+    assert!(audio("b.mp3").is_file(), "the eDB playlist's track stays");
+    assert!(!audio("a.mp3").exists() && !audio("c.mp3").exists());
+    let pdb_files = crate::pdb::reader::parse_pdb(&pdb_path)
+        .unwrap()
+        .tracks
+        .iter()
+        .map(|t| file_name_of(&t.track_file_path))
+        .collect::<Vec<_>>();
+    assert_eq!(pdb_files, ["b.mp3"]);
+    let conn = crate::edb::open_edb_from_usb_root(&root, &mut Vec::new()).expect("open edb");
+    let edb_files = conn
+        .prepare("SELECT path FROM content ORDER BY path")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|path| file_name_of(&path.unwrap()))
+        .collect::<Vec<_>>();
+    assert_eq!(edb_files, ["b.mp3"]);
+    let count: i64 = conn
+        .query_row("SELECT numberOfContents FROM property", [], |row| {
+            row.get(0)
+        })
+        .expect("property row");
+    assert_eq!(count, 1, "the eDB's track count follows the removal");
+}
+
 #[test]
 fn failed_playlist_removal_keeps_both_databases_and_audio_for_retry() {
     let cache = tempfile::tempdir().unwrap();

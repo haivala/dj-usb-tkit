@@ -589,6 +589,17 @@ pub(crate) fn content_column_or_null(conn: &rusqlite::Connection, column: &str) 
     ContentColumns::of(conn).or_null(column)
 }
 
+/// `c.<column>` of the `content` table's artwork reference
+/// (`imageFilePath_id`, else older eDBs' `image_id`), or `NULL` when the eDB
+/// has no such column or no `image` table.
+pub(crate) fn content_image_column(conn: &rusqlite::Connection) -> String {
+    if table_exists(conn, "image") {
+        ContentColumns::of(conn).image()
+    } else {
+        "NULL".to_string()
+    }
+}
+
 /// A `releaseYear` value as a track's year: none for 0 (no year).
 fn edb_release_year(value: Option<i64>) -> Option<u32> {
     value

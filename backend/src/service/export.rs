@@ -3,16 +3,16 @@
 use super::export_helpers::{
     AnalysisBundlePlan, EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData,
     ExportTrackData, FileCloser, PdbPlaylistWrite, PlaylistPlacement, WriteExportPdbResult,
-    analysis_bundle_claimable, analysis_bundle_path_variants, canonicalize_track_path_identity,
-    collect_manifest_owned_paths, collect_manifest_referenced_paths, copy_if_different,
-    copy_wav_normalized_if_needed, ensure_analysis_bundle_ppth, export_artwork_for_player,
-    export_owned_files_setting_key, exported_media_target_path,
-    exported_media_target_path_with_ordinal, filter_prunable_stale_paths_for_playlist,
-    is_safe_export_owned_path, normalize_owned_export_path, plan_analysis_bundle_for_track,
-    plan_artwork_for_player, prune_stale_export_owned_files,
-    remove_orphaned_dropped_tracks_from_dbs, stable_u32_hash, to_usb_relative_path,
-    usb_relative_path, verify_edb_content, verify_edb_content_with_conn, verify_pdb_content,
-    write_analysis_bundle, write_edb_playlists_in, write_pdb_playlists_in,
+    analysis_bundle_claimable, analysis_bundle_path_variants, collect_manifest_owned_paths,
+    collect_manifest_referenced_paths, copy_if_different, copy_wav_normalized_if_needed,
+    ensure_analysis_bundle_ppth, export_artwork_for_player, export_owned_files_setting_key,
+    exported_media_target_path, exported_media_target_path_with_ordinal,
+    filter_prunable_stale_paths_for_playlist, is_safe_export_owned_path,
+    normalize_owned_export_path, plan_analysis_bundle_for_track, plan_artwork_for_player,
+    prune_stale_export_owned_files, remove_orphaned_dropped_tracks_from_dbs, stable_u32_hash,
+    to_usb_relative_path, usb_path_key, usb_relative_path, verify_edb_content,
+    verify_edb_content_with_conn, verify_pdb_content, write_analysis_bundle,
+    write_edb_playlists_in, write_pdb_playlists_in,
 };
 use super::export_log::{append_export_log_record, build_export_log_record};
 use super::track_matching::{ContentFingerprint, content_fingerprint_key};
@@ -117,9 +117,7 @@ fn resolve_collision_free_media_target(
             return true;
         }
         occupied
-            .get(&canonicalize_track_path_identity(
-                &candidate.to_string_lossy(),
-            ))
+            .get(&usb_path_key(&candidate.to_string_lossy()))
             .is_some_and(|occupant| {
                 let (occupant_size, occupant_fingerprint) = (&occupant.size, &occupant.fingerprint);
                 if occupant_size.is_none() && occupant_fingerprint.is_none() {
@@ -936,10 +934,8 @@ impl TrackPlanner<'_> {
                 if !same_format_extension(&source.to_string_lossy(), candidate) {
                     return None;
                 }
-                if computed_target_relative
-                    .as_deref()
-                    .map(canonicalize_track_path_identity)
-                    == Some(canonicalize_track_path_identity(candidate))
+                if computed_target_relative.as_deref().map(usb_path_key)
+                    == Some(usb_path_key(candidate))
                 {
                     return None;
                 }
@@ -1133,7 +1129,7 @@ impl TrackPlanner<'_> {
             .filter(claimable)
             .or_else(|| {
                 self.existing_analysis_by_path
-                    .get(&canonicalize_track_path_identity(exported_path))
+                    .get(&usb_path_key(exported_path))
                     .cloned()
                     .filter(claimable)
             });
@@ -2832,6 +2828,7 @@ impl BackendService {
         let referenced_by_export = runs
             .iter()
             .flat_map(|run| collect_manifest_referenced_paths(usb_root, &run.manifest))
+            .map(|path| usb_path_key(&path))
             .collect::<HashSet<_>>();
         for run in runs.iter_mut() {
             let owned_setting_key = export_owned_files_setting_key(usb_root, &run.playlist.id);
@@ -2841,16 +2838,33 @@ impl BackendService {
             // to its file under another name, e.g. after two same-named
             // tracks swapped places), so it is never stale while referenced
             // and is still pruned once the track leaves the playlist.
-            let referenced = collect_manifest_referenced_paths(usb_root, &run.manifest);
+            // The lists hold paths, for the prune to delete by; they compare
+            // by `usb_path_key`.
+            let keys = |paths: &HashSet<String>| {
+                paths
+                    .iter()
+                    .map(|path| usb_path_key(path))
+                    .collect::<HashSet<_>>()
+            };
+            let referenced = keys(&collect_manifest_referenced_paths(usb_root, &run.manifest));
             let current_owned = collect_manifest_owned_paths(usb_root, &run.manifest)
                 .into_iter()
-                .chain(previous_owned.intersection(&referenced).cloned())
+                .chain(
+                    previous_owned
+                        .iter()
+                        .filter(|path| referenced.contains(&usb_path_key(path)))
+                        .cloned(),
+                )
                 .collect::<HashSet<_>>();
             // A purge deletes every file nothing uses after the commit.
             if options.prune_stale && !purge {
+                let current = keys(&current_owned);
                 let stale = previous_owned
-                    .difference(&current_owned)
-                    .filter(|path| !referenced_by_export.contains(*path))
+                    .iter()
+                    .filter(|path| {
+                        let key = usb_path_key(path);
+                        !current.contains(&key) && !referenced_by_export.contains(&key)
+                    })
                     .cloned()
                     .collect::<Vec<_>>();
                 run.prunable =
@@ -3372,7 +3386,6 @@ mod tests {
         ExportManifest, ExportManifestTrack, ExportPlaylistData, ExportTrackData,
         exported_media_target_path,
     };
-    use crate::service::usb::cache::usb_track_size_key;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use tempfile::tempdir;
@@ -4847,9 +4860,12 @@ mod tests {
         );
         let rel = target.strip_prefix(&usb_root).expect("under usb root");
         let on_usb = UsbTrackSizes {
-            by_path: [(usb_track_size_key(&rel.to_string_lossy()), 2_000)]
-                .into_iter()
-                .collect(),
+            by_path: [(
+                crate::service::diagnostics::usb_path_key(&rel.to_string_lossy()),
+                2_000,
+            )]
+            .into_iter()
+            .collect(),
             ..Default::default()
         };
 

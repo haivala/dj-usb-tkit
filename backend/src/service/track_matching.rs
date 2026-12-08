@@ -15,6 +15,28 @@ use std::path::Path;
 /// lookup key, not proof that two files contain the same recording.
 pub(crate) type ContentFingerprint = (u32, String, String);
 
+/// The `ContentFingerprint` of a track's recorded size, title and artist;
+/// none without a positive size or a title.
+///
+/// Built from those fields alone, no file is read: cheap on any stick. It
+/// is not a file's identity: rekordbox's suffix copies (`Track.mp3`,
+/// `Track-1.mp3`) are the same bytes and share one, and a row without a
+/// size or title has none.
+///
+/// When: to pair two records of one track whose paths can't be compared,
+/// as the step after the path match, never instead of it:
+/// - a track and a file already on the stick under another path (export's
+///   reuse and collision checks in `export.rs`, `UsbTrackSizes` in
+///   `usb/cache.rs`, the purge's count of tracks it deletes);
+/// - a USB row and its library track (`cues.rs`, `repair/app_analysis.rs`);
+/// - a row whose file is gone and an unindexed file that moved
+///   (`repair/run.rs`);
+/// - one database's row and the other's (`usb/track_facts.rs`, the mirror
+///   export's cleanup of dropped tracks in `playlist_ops.rs`).
+///
+/// Never within one database (it would merge suffix copies, which are
+/// separate on purpose), and never to choose a file to delete: files are
+/// chosen by path and `HeldElsewhere`.
 pub(crate) fn content_fingerprint_key(
     file_size_bytes: Option<i64>,
     title: &str,

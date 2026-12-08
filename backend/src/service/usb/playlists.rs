@@ -17,11 +17,7 @@ use crate::models::{
 };
 use crate::pdb::reader::ParsedPdb;
 use crate::service::BackendService;
-use crate::service::export_helpers::{
-    analysis_bundle_path_variants, artwork_size_variants, edb_playlist_exclusive_tracks,
-    prune_stale_export_owned_files, remove_playlist_and_tracks_from_pdb_in,
-    remove_playlist_from_edb,
-};
+use crate::service::export_helpers::{prune_stale_export_owned_files, remove_playlists_in};
 use crate::service::track_list::duration_totals;
 use crate::utils::{counted, warning_text};
 use std::collections::{HashMap, HashSet};
@@ -461,29 +457,26 @@ impl BackendService {
         }
         push_usb_stage_timing("resolve playlist identifiers", &mut stage_started);
 
-        // Stage 2: Remove playlist + detect shared tracks in PDB (10-30%)
+        // Stage 2: Remove the playlist and the tracks nothing else holds
+        // from both databases (10-80%)
         on_progress(
             10,
             100,
             &tr::usb_progress_analyzing_shared_tracks().render(),
         );
-        // Without a PDB, the eDB says which tracks only this playlist holds.
-        let pdb_result = if session.databases()?.pdb().is_some() {
-            remove_playlist_and_tracks_from_pdb_in(
-                &mut session,
-                req.playlist_id.as_deref(),
-                &name_candidates,
-                &mut warnings,
-            )?
-        } else {
-            edb_playlist_exclusive_tracks(&mut session, &name_candidates)?
-        };
-        push_usb_stage_timing("remove playlist and tracks from PDB", &mut stage_started);
+        let removal = remove_playlists_in(
+            &mut session,
+            req.playlist_id.as_deref(),
+            &name_candidates,
+            &mut warnings,
+        )?;
+        push_usb_stage_timing("remove playlist and tracks", &mut stage_started);
 
-        let removed_pdb = pdb_result.removed_playlist_count;
-        let tracks_removed = pdb_result.exclusive_tracks.len();
-        let tracks_kept_shared = pdb_result.shared_track_count;
-
+        let removed_pdb = removal.pdb_playlists;
+        let removed_edb = removal.edb_playlists;
+        let tracks_removed = removal.exclusive_track_paths.len();
+        let tracks_kept_shared = removal.shared_track_count;
+        let stale_paths = removal.stale_files;
         if tracks_kept_shared > 0 {
             warnings.push(logging::log_text(
                 Level::Info,
@@ -492,58 +485,6 @@ impl BackendService {
                 &tr::usb_playlists_warning_shared_tracks_kept(tracks_kept_shared),
             ));
         }
-
-        // Stage 3: Collect the files to delete after the database commit (30-65%)
-        let mut stale_paths = Vec::<String>::new();
-        let mut exclusive_track_file_paths = Vec::<String>::new();
-
-        for track in &pdb_result.exclusive_tracks {
-            // Audio file
-            if !track.track_file_path.is_empty() {
-                stale_paths.push(track.track_file_path.clone());
-                exclusive_track_file_paths.push(track.track_file_path.clone());
-            }
-            // ANLZ bundle (.DAT/.EXT/.2EX)
-            if !track.anlz_path.is_empty() {
-                for variant in analysis_bundle_path_variants(&track.anlz_path) {
-                    stale_paths.push(variant);
-                }
-            }
-        }
-
-        for art_path in &pdb_result.exclusive_artwork_paths {
-            stale_paths.extend(artwork_size_variants(art_path));
-        }
-        // Artwork files for exclusive artwork_ids
-        let exclusive_artwork_ids: std::collections::HashSet<u32> = pdb_result
-            .exclusive_tracks
-            .iter()
-            .filter(|t| t.artwork_id != 0)
-            .map(|t| t.artwork_id)
-            .collect();
-        // Read artwork paths from parsed PDB artworks map
-        if !exclusive_artwork_ids.is_empty()
-            && let Some(pdb_path) = session.databases()?.pdb()
-            && let Ok(staged) = self.parsed_staged_pdb(pdb_path)
-            && let parsed = &staged.parsed
-        {
-            for art_id in &exclusive_artwork_ids {
-                if let Some(art_path) = parsed.artworks.get(art_id) {
-                    stale_paths.extend(artwork_size_variants(art_path));
-                }
-            }
-        }
-
-        // Stage 4: Remove from eDB (65-80%)
-        on_progress(65, 100, &tr::usb_progress_cleaning_edb().render());
-        let removed_edb = remove_playlist_from_edb(
-            &mut session,
-            &name_candidates,
-            &exclusive_track_file_paths,
-            &mut warnings,
-        )?;
-        push_usb_stage_timing("remove playlist from eDB", &mut stage_started);
-
         if removed_edb == 0 && removed_pdb == 0 {
             return Err(BackendError::NotFound(tr::error_usb_playlist_not_found(
                 &name,

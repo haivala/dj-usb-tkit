@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::service::export_helpers::canonicalize_track_path_identity;
+use crate::service::export_helpers::usb_path_key;
 use crate::service::track_matching::{
     ContentFingerprint, content_fingerprint_key, pdb_track_fingerprint,
 };
@@ -30,7 +30,7 @@ pub(crate) struct UsbTrackFact {
 
 #[derive(Debug, Default)]
 pub(crate) struct UsbTrackFacts {
-    /// Keyed by `canonicalize_track_path_identity` (case-insensitive, as
+    /// Keyed by `usb_path_key` (case-insensitive, as
     /// FAT32/exFAT are).
     pub by_path: HashMap<String, UsbTrackFact>,
     /// The one path a fingerprint points at; `None` when several paths share
@@ -69,7 +69,7 @@ impl UsbTrackFacts {
     /// The PDB identity of the row at `path`.
     pub(crate) fn identity_at(&self, path: &str) -> Option<&UsbTrackIdentity> {
         self.by_path
-            .get(&canonicalize_track_path_identity(path))
+            .get(&usb_path_key(path))
             .and_then(|fact| fact.identity.as_ref())
     }
 
@@ -90,7 +90,7 @@ impl UsbTrackFacts {
                 );
             }
             self.by_path.insert(
-                canonicalize_track_path_identity(&track.track_file_path),
+                usb_path_key(&track.track_file_path),
                 UsbTrackFact {
                     path: track.track_file_path.clone(),
                     size: track.file_size_bytes,
@@ -124,7 +124,7 @@ impl UsbTrackFacts {
             }
             let fact = self
                 .by_path
-                .entry(canonicalize_track_path_identity(&row.path))
+                .entry(usb_path_key(&row.path))
                 .or_insert_with(|| UsbTrackFact {
                     path: row.path,
                     ..UsbTrackFact::default()
@@ -245,11 +245,11 @@ pub(crate) fn record_existing_usb_path_by_fingerprint(
     fingerprint: ContentFingerprint,
     path: &str,
 ) {
-    let path_key = canonicalize_track_path_identity(path);
+    let path_key = usb_path_key(path);
     lookup
         .entry(fingerprint)
         .and_modify(|existing| {
-            if existing.as_deref().map(canonicalize_track_path_identity) != Some(path_key.clone()) {
+            if existing.as_deref().map(usb_path_key) != Some(path_key.clone()) {
                 *existing = None;
             }
         })

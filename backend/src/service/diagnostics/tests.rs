@@ -2,8 +2,8 @@ use super::{
     DISPLAY_EDB, DISPLAY_LAYOUT, DISPLAY_LOW_LEVEL, DISPLAY_PDB, DISPLAY_PLAYLISTS,
     ExportDbPlaylist, FieldNoteParity, RatingColourParity, T19_TEMPLATE_STATE_LABEL,
     build_usb_parity_comparison, compare_rating_colour, count_named_history_rows,
-    diagnose_analysis_integrity, diagnose_contents_integrity, normalize_pdb_path_for_edb_lookup,
-    normalize_track_path_for_identity, regroup_sections, track_identity_key,
+    diagnose_analysis_integrity, diagnose_contents_integrity, regroup_sections, track_identity_key,
+    usb_path_key,
 };
 use crate::models::UsbParityPlaylistDetail;
 use std::collections::{HashMap, HashSet};
@@ -251,25 +251,22 @@ fn track_identity_prefers_contents_path_for_absolute_usb_path() {
         "Artist",
         Some("2002"),
     );
-    let expected = format!(
-        "path:{}",
-        normalize_track_path_for_identity("/Contents/Artist/Track.mp3")
-    );
+    let expected = format!("path:{}", usb_path_key("/Contents/Artist/Track.mp3"));
     assert_eq!(key, expected);
 }
 
 #[test]
 fn track_identity_path_matches_relative_contents_path() {
-    let abs = normalize_track_path_for_identity("/tmp/workspace/USB/Contents/Artist/Track.mp3");
-    let rel = normalize_track_path_for_identity("/Contents/Artist/Track.mp3");
+    let abs = usb_path_key("/tmp/workspace/USB/Contents/Artist/Track.mp3");
+    let rel = usb_path_key("/Contents/Artist/Track.mp3");
     assert_eq!(abs, rel);
 }
 
 #[test]
-fn normalize_pdb_path_extracts_contents_segment() {
+fn normalize_contents_path_extracts_contents_segment() {
     let value = "/mnt/Somewhere/USB/Contents/Artist/Album/Track.mp3";
     assert_eq!(
-        normalize_pdb_path_for_edb_lookup(value),
+        super::normalize_contents_path(value),
         "/Contents/Artist/Album/Track.mp3"
     );
 }
@@ -503,7 +500,7 @@ fn parity_comparison_notes_a_rating_or_colour_difference_without_failing() {
         mismatched_tracks: 1,
         rating_mismatches: 1,
         colour_mismatches: 0,
-        mismatched_paths: HashSet::from(["/Contents/Artist/Track.mp3".to_string()]),
+        mismatched_paths: HashSet::from([super::usb_path_key("/Contents/Artist/Track.mp3")]),
     };
 
     let (checks, summary_rows, details, overall) = build_usb_parity_comparison(
@@ -1392,8 +1389,7 @@ fn parity_report_treats_empty_artist_as_unknown_artist_for_gate() {
 
 #[test]
 fn normalize_track_path_for_identity_strips_backslash_and_lowercases() {
-    let result =
-        super::normalize_track_path_for_identity("\\PIONEER\\Contents\\Artist\\Album\\track.mp3");
+    let result = super::usb_path_key("\\PIONEER\\Contents\\Artist\\Album\\track.mp3");
     // canonicalize_playlist_name strips non-alphanumeric, lowercases
     assert!(
         result.contains("contents"),
@@ -1408,9 +1404,7 @@ fn normalize_track_path_for_identity_strips_backslash_and_lowercases() {
 
 #[test]
 fn normalize_track_path_for_identity_extracts_contents_segment() {
-    let result = super::normalize_track_path_for_identity(
-        "/mnt/usb/PIONEER/Contents/Artist/Album/track.mp3",
-    );
+    let result = super::usb_path_key("/mnt/usb/PIONEER/Contents/Artist/Album/track.mp3");
     assert!(
         result.starts_with("/contents/"),
         "should start with '/contents/', got: {result}"
@@ -1423,15 +1417,40 @@ fn normalize_track_path_for_identity_extracts_contents_segment() {
 
 #[test]
 fn normalize_track_path_for_identity_handles_empty() {
-    assert_eq!(super::normalize_track_path_for_identity(""), "");
-    assert_eq!(super::normalize_track_path_for_identity("  "), "");
+    assert_eq!(super::usb_path_key(""), "");
+    assert_eq!(super::usb_path_key("  "), "");
+}
+
+/// One key for every comparison of stick paths: spellings of one file
+/// meet, suffix copies stay apart.
+#[test]
+fn usb_path_key_meets_spellings_of_one_file_only() {
+    let key = super::usb_path_key("/Contents/Artist/Track.mp3");
+    for same in [
+        "Contents/Artist/Track.mp3",
+        "/Contents/ARTIST/track.MP3",
+        "\\Contents\\Artist\\Track.mp3",
+        "/media/stick/Contents/Artist/Track.mp3",
+        "/Contents/Artist/Track .mp3",
+    ] {
+        assert_eq!(super::usb_path_key(same), key, "{same}");
+    }
+    assert_ne!(super::usb_path_key("/Contents/Artist/Track-1.mp3"), key);
+    assert_eq!(
+        super::usb_path_key("PIONEER/Artwork/00001/a1.jpg"),
+        super::usb_path_key("/PIONEER/Artwork/00001/a1.jpg")
+    );
+    // A stick has one vendor folder (`.PIONEER` on HFS+): a row naming the
+    // other one names a file that isn't there.
+    assert_ne!(
+        super::usb_path_key("/.PIONEER/USBANLZ/P001/0000A/ANLZ0000.DAT"),
+        super::usb_path_key("/PIONEER/USBANLZ/P001/0000A/ANLZ0000.DAT")
+    );
 }
 
 #[test]
-fn normalize_pdb_path_for_edb_lookup_preserves_case() {
-    let result = super::normalize_pdb_path_for_edb_lookup(
-        "/mnt/usb/PIONEER/Contents/Artist/Album/Track.MP3",
-    );
+fn normalize_contents_path_preserves_case() {
+    let result = super::normalize_contents_path("/mnt/usb/PIONEER/Contents/Artist/Album/Track.MP3");
     assert!(
         result.starts_with("/Contents/"),
         "expected /Contents/ prefix, got: {result}"
@@ -1443,8 +1462,8 @@ fn normalize_pdb_path_for_edb_lookup_preserves_case() {
 }
 
 #[test]
-fn normalize_pdb_path_for_edb_lookup_strips_backslash() {
-    let result = super::normalize_pdb_path_for_edb_lookup("\\PIONEER\\Contents\\Artist\\track.mp3");
+fn normalize_contents_path_strips_backslash() {
+    let result = super::normalize_contents_path("\\PIONEER\\Contents\\Artist\\track.mp3");
     assert!(!result.contains('\\'), "backslashes should be stripped");
     // The rfind looks for /contents/ (lowercased), then slices the original
     assert!(
@@ -1454,8 +1473,8 @@ fn normalize_pdb_path_for_edb_lookup_strips_backslash() {
 }
 
 #[test]
-fn normalize_pdb_path_for_edb_lookup_handles_bare_contents() {
-    let result = super::normalize_pdb_path_for_edb_lookup("Contents/Artist/track.mp3");
+fn normalize_contents_path_handles_bare_contents() {
+    let result = super::normalize_contents_path("Contents/Artist/track.mp3");
     assert_eq!(result, "/Contents/Artist/track.mp3");
 }
 

@@ -78,7 +78,6 @@ usb-progress-order-edit-engine = USB: Updating the Engine DJ library
 usb-progress-resolving-playlist-identifiers = USB: Resolving playlist identifiers
 usb-progress-analyzing-shared-tracks = USB: Analyzing playlists and shared tracks
 usb-progress-deleting-exclusive-track-files = USB: Deleting exclusive track files
-usb-progress-cleaning-edb = USB: Cleaning eDB
 usb-progress-cleaning-empty-directories = USB: Cleaning empty directories
 usb-progress-finalizing = USB: Finalizing
 usb-progress-playlist-removal-completed = USB: Playlist removal completed
@@ -192,7 +191,6 @@ usb-playlists-warning-file-deleted = deleted: { $path }
 # Removing a playlist left a database unchanged. For the eDB, why it couldn't be opened is
 # logged just before.
 usb-playlists-warning-edb-removal-skipped = eDB playlist removal skipped: the eDB couldn't be opened
-usb-playlists-warning-pdb-removal-skipped = PDB playlist removal skipped: PDB missing
 # The status line when removing a playlist from the USB fails. $error: why it failed.
 usb-playlists-remove-failed = Remove USB playlist failed: { $error }
 

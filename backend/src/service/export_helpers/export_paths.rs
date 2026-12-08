@@ -5,6 +5,7 @@ use super::super::usb::vendor_compat::{
     USB_ARTWORK_DIR, USB_CONTENTS_PREFIX, VendorDir, vendor_root_dir,
 };
 use super::deferred_close::FileCloser;
+use super::playlist_ops::{HeldElsewhere, edb_playlist_ids_named, pdb_playlist_ids_named};
 use super::{ExportManifest, ExportTrackData};
 use crate::edb::table_exists;
 use crate::error::{BackendError, BackendResult};
@@ -13,7 +14,7 @@ use crate::logging::{self, Level};
 use crate::models::WarningEntry;
 use crate::pdb::reader::parse_pdb;
 use crate::pdb::text::{MAX_GRAPHEME_CLUSTER_CHARS, cap_grapheme_clusters, cap_script_diversity};
-use crate::service::usb::root::resolve_usb_side_path;
+use crate::service::usb::root::{resolve_usb_side_path, resolve_usb_side_path_lexical};
 use crate::service::usb::staging::{UsbDatabases, UsbDatabasesExt};
 use crate::service::usb::text::{canonicalize_playlist_name, sanitize_text};
 use crate::utils::counted;
@@ -758,50 +759,6 @@ pub fn export_owned_files_setting_key(usb_root: &Path, playlist_id: &str) -> Str
     format!("{SETTING_EXPORT_OWNED_FILES_PREFIX}:{root_key}:{playlist_id}")
 }
 
-fn insert_if_owned_path(owned: &mut HashSet<String>, usb_root: &Path, path: &str) {
-    if let Some(normalized) = normalize_owned_export_path(usb_root, path) {
-        owned.insert(normalized);
-    }
-}
-
-/// The stale paths another playlist or the play history still uses, so the
-/// prune keeps them.
-struct StaleProtection<'a> {
-    usb_root: &'a Path,
-    stale: HashSet<String>,
-    protected: HashSet<String>,
-}
-
-impl StaleProtection<'_> {
-    fn protect(&mut self, normalized: String) {
-        if self.stale.contains(&normalized) {
-            self.protected.insert(normalized);
-        }
-    }
-
-    /// A track's audio file, analysis bundle (every member) and artwork
-    /// (both sizes), each as the database names it.
-    fn track(&mut self, media: Option<&str>, analysis: Option<&str>, artwork: Option<&str>) {
-        let usb_root = self.usb_root;
-        if let Some(path) = media.and_then(|p| normalize_owned_export_path(usb_root, p)) {
-            self.protect(path);
-        }
-        for variant in analysis
-            .map(analysis_bundle_path_variants)
-            .unwrap_or_default()
-        {
-            if let Some(path) = normalize_owned_export_path(usb_root, &variant) {
-                self.protect(path);
-            }
-        }
-        if let Some(path) = artwork.and_then(|p| normalize_owned_export_path(usb_root, p)) {
-            for variant in artwork_size_variants(&path) {
-                self.protect(variant);
-            }
-        }
-    }
-}
-
 fn as_usb_relative_path(trimmed: &str) -> String {
     if trimmed.starts_with('/') {
         trimmed.replace('\\', "/")
@@ -829,156 +786,67 @@ fn collect_manifest_paths(
     manifest: &ExportManifest,
     owned_only: bool,
 ) -> HashSet<String> {
-    let mut owned = HashSet::<String>::new();
-    for track in &manifest.tracks {
-        if track.owns_exported_media || !owned_only {
-            insert_if_owned_path(&mut owned, usb_root, &track.exported_path);
-        }
-        if (track.owns_artwork || !owned_only)
-            && let Some(path) = track.artwork_path.as_deref()
-            && let Some(normalized) = normalize_owned_export_path(usb_root, path)
-        {
-            // Also claim the _m (medium) variant
-            owned.extend(artwork_size_variants(&normalized));
-        }
-        if (track.owns_waveform || !owned_only)
-            && let Some(path) = track.waveform_path.as_deref()
-        {
-            for bundle_path in analysis_bundle_path_variants(path) {
-                if let Some(normalized) = normalize_owned_export_path(usb_root, &bundle_path) {
-                    owned.insert(normalized);
-                }
-            }
-        }
-    }
-    owned
+    manifest
+        .tracks
+        .iter()
+        .flat_map(|track| {
+            track_row_files(
+                (track.owns_exported_media || !owned_only).then_some(track.exported_path.as_str()),
+                track
+                    .waveform_path
+                    .as_deref()
+                    .filter(|_| track.owns_waveform || !owned_only),
+                track
+                    .artwork_path
+                    .as_deref()
+                    .filter(|_| track.owns_artwork || !owned_only),
+            )
+        })
+        .filter_map(|file| normalize_owned_export_path(usb_root, &file))
+        .collect()
 }
 
+/// The `stale_paths` (files this playlist's earlier export wrote and this one
+/// no longer points at) that may be deleted: those no other playlist and no
+/// play history still uses, in either database (`HeldElsewhere`).
 pub fn filter_prunable_stale_paths_for_playlist(
     usb_root: &Path,
     playlist_name: &str,
     stale_paths: &[String],
 ) -> BackendResult<Vec<String>> {
-    let mut protection = StaleProtection {
-        usb_root,
-        stale: stale_paths
-            .iter()
-            .filter_map(|path| normalize_owned_export_path(usb_root, path))
-            .collect(),
-        protected: HashSet::new(),
-    };
-    if protection.stale.is_empty() {
+    if stale_paths
+        .iter()
+        .all(|path| normalize_owned_export_path(usb_root, path).is_none())
+    {
         return Ok(Vec::new());
     }
-    let wanted_name = canonicalize_playlist_name(playlist_name);
-
+    let names = [playlist_name.to_string()];
     let databases = UsbDatabases::present(usb_root)?;
-    if let Some(conn) = databases.as_ref().and_then(UsbDatabases::open_edb_writable)
-        && table_exists(&conn, "playlist")
-        && table_exists(&conn, "playlist_content")
-        && table_exists(&conn, "content")
-    {
-        let mut current_playlist_ids = HashSet::<i64>::new();
-        let mut stmt = conn.prepare("SELECT playlist_id, name, attribute FROM playlist")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2).unwrap_or(0),
-            ))
-        })?;
-        for row in rows {
-            let (playlist_id, name, attribute) = row?;
-            if attribute == 0 && canonicalize_playlist_name(&name) == wanted_name {
-                current_playlist_ids.insert(playlist_id);
-            }
-        }
-
-        let image = if table_exists(&conn, "image") {
-            (
-                "img.path",
-                "LEFT JOIN image img ON img.image_id = c.image_id",
-            )
-        } else {
-            ("NULL", "")
-        };
-        let mut sql = format!(
-            "SELECT pc.playlist_id, c.path, c.analysisDataFilePath, {} \
-             FROM playlist_content pc JOIN content c ON c.content_id = pc.content_id {}",
-            image.0, image.1
-        );
-        // A track in the eDB's play history stays, like the PDB's below
-        // (-1: in no playlist, so never the one being mirrored).
-        if table_exists(&conn, "history_content") {
-            sql.push_str(&format!(
-                " UNION ALL SELECT -1, c.path, c.analysisDataFilePath, {} \
-                 FROM history_content hc JOIN content c ON c.content_id = hc.content_id {}",
-                image.0, image.1
-            ));
-        }
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
-        })?;
-        for row in rows {
-            let (playlist_id, content_path, analysis_path, image_path) = row?;
-            if current_playlist_ids.contains(&playlist_id) {
-                continue;
-            }
-            protection.track(
-                content_path.as_deref(),
-                analysis_path.as_deref(),
-                image_path.as_deref(),
-            );
-        }
-    }
-
-    if let Some(pdb_path) = databases.pdb() {
-        let parsed = parse_pdb(pdb_path)?;
-        let current_playlist_ids = parsed
-            .playlist_tree
-            .iter()
-            .filter(|row| !row.is_folder && canonicalize_playlist_name(&row.name) == wanted_name)
-            .map(|row| row.id)
-            .collect::<HashSet<_>>();
-        let track_by_id = parsed
-            .tracks
-            .iter()
-            .map(|track| (track.id, track))
-            .collect::<HashMap<_, _>>();
-
-        // Tracks in other playlists, and tracks with device play history even
-        // when no playlist holds them any more, matching remove_usb_playlist's
-        // history guard (see remove_playlist_and_tracks_from_pdb).
-        let in_other_playlists = parsed
-            .playlist_entries
-            .iter()
-            .filter(|entry| !current_playlist_ids.contains(&entry.playlist_id))
-            .map(|entry| entry.track_id);
-        let played = parsed.history_entries.iter().filter_map(|he| he.track_id);
-        for track_id in in_other_playlists.chain(played) {
-            let Some(track) = track_by_id.get(&track_id).copied() else {
-                continue;
-            };
-            protection.track(
-                Some(&track.track_file_path),
-                Some(&track.anlz_path),
-                parsed.artworks.get(&track.artwork_id).map(String::as_str),
-            );
-        }
-    }
-    let protected = protection.protected;
+    let parsed = databases.pdb().map(parse_pdb).transpose()?;
+    let pdb_targets = parsed
+        .as_ref()
+        .map(|parsed| pdb_playlist_ids_named(parsed, &names))
+        .unwrap_or_default();
+    let edb = databases.as_ref().and_then(UsbDatabases::open_edb_writable);
+    let edb_targets = match &edb {
+        Some(conn) if table_exists(conn, "playlist") => edb_playlist_ids_named(conn, &names)?
+            .into_iter()
+            .collect::<HashSet<_>>(),
+        _ => HashSet::new(),
+    };
+    let held = HeldElsewhere::read(
+        usb_root,
+        parsed.as_ref().map(|parsed| (parsed, &pdb_targets)),
+        edb.as_ref().map(|conn| (conn, &edb_targets)),
+    )?;
+    let mut protected = HashSet::<String>::new();
 
     let mut prunable = stale_paths
         .iter()
         .filter_map(|path| {
             let normalized = normalize_owned_export_path(usb_root, path)?;
-            if protected.contains(&normalized) {
+            if held.holds_file(&normalized) {
+                protected.insert(normalized);
                 None
             } else {
                 Some(path.clone())
@@ -1074,6 +942,12 @@ pub fn prune_stale_export_owned_files(
     })
 }
 
+/// The USB-relative form (`/Contents/…`, `/PIONEER/…`) of a path a
+/// database or manifest names, or `None` for an empty path or one with a
+/// `..`. String work only (`resolve_usb_side_path_lexical`), so it serves as
+/// a key in loops over every row of a large stick. A step that touches the
+/// file resolves it on the stick itself (`resolve_usb_side_path`), as the
+/// prune's delete and the manifest check do.
 pub fn normalize_owned_export_path(usb_root: &Path, path: &str) -> Option<String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -1085,7 +959,7 @@ pub fn normalize_owned_export_path(usb_root: &Path, path: &str) -> Option<String
     {
         return None;
     }
-    if let Some(abs) = resolve_usb_side_path(usb_root, trimmed) {
+    if let Some(abs) = resolve_usb_side_path_lexical(usb_root, trimmed) {
         return usb_relative_path(usb_root, &abs).or_else(|| Some(as_usb_relative_path(trimmed)));
     }
     None
@@ -1119,6 +993,28 @@ pub fn analysis_bundle_path_variants(path: &str) -> Vec<String> {
         ];
     }
     vec![normalized]
+}
+
+/// The files a track row names, as written: its audio, its analysis
+/// bundle's members and both sizes of its artwork.
+pub fn track_row_files(
+    audio: Option<&str>,
+    analysis: Option<&str>,
+    artwork: Option<&str>,
+) -> Vec<String> {
+    fn present(path: Option<&str>) -> Option<&str> {
+        path.filter(|p| !p.trim().is_empty())
+    }
+    present(audio)
+        .map(str::to_string)
+        .into_iter()
+        .chain(
+            present(analysis)
+                .into_iter()
+                .flat_map(analysis_bundle_path_variants),
+        )
+        .chain(present(artwork).into_iter().flat_map(artwork_size_variants))
+        .collect()
 }
 
 #[cfg(test)]

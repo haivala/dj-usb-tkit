@@ -319,7 +319,7 @@ fn track_identity_key(
     artist: &str,
     id_fallback: Option<&str>,
 ) -> String {
-    let path = normalize_track_path_for_identity(file_path);
+    let path = usb_path_key(file_path);
     if !path.is_empty() {
         return format!("path:{path}");
     }
@@ -340,7 +340,7 @@ fn track_identity_key(
     "unknown".to_string()
 }
 
-fn normalize_track_path_for_identity(value: &str) -> String {
+fn usb_path_key(value: &str) -> String {
     let normalized = value.trim().replace('\\', "/");
     if normalized.is_empty() {
         return String::new();

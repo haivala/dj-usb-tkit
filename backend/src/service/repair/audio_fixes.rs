@@ -86,10 +86,10 @@ pub(super) struct DuplicateAudioCopy {
     pub(super) original_path: String,
 }
 
-/// Folder part of `audio_path_key`, so files compare as the presence scan
+/// Folder part of `usb_path_key`, so files compare as the presence scan
 /// compares them.
 fn folder_match_key(path: &str) -> String {
-    let key = audio_path_key(path);
+    let key = usb_path_key(path);
     key.rsplit_once('/')
         .map(|(folder, _)| folder.to_string())
         .unwrap_or_default()
@@ -810,7 +810,7 @@ impl BackendService {
             let has = |c: &str| columns.iter().any(|col| col == c);
             let new_by_old = relinks
                 .iter()
-                .map(|r| (normalize_pdb_path_for_edb_lookup(&r.old_path), &r.new_path))
+                .map(|r| (usb_path_key(&r.old_path), &r.new_path))
                 .collect::<HashMap<_, _>>();
             let tx = conn.transaction()?;
             let targets = {
@@ -822,9 +822,7 @@ impl BackendService {
                 let mut targets = Vec::<(i64, String)>::new();
                 for row in rows {
                     let (content_id, path) = row?;
-                    if let Some(new_path) =
-                        new_by_old.get(&normalize_pdb_path_for_edb_lookup(&path))
-                    {
+                    if let Some(new_path) = new_by_old.get(&usb_path_key(&path)) {
                         targets.push((content_id, (*new_path).clone()));
                     }
                 }
@@ -1132,7 +1130,7 @@ impl BackendService {
     /// eDB `content` rows and their `playlist_content` links, PDB playlist
     /// entries, track rows and now-unused artwork rows. `missing_paths` are
     /// the presence scan's missing paths minus history tracks, matched with
-    /// `audio_path_key`. Returns (content rows, playlist links, PDB removal).
+    /// `usb_path_key`. Returns (content rows, playlist links, PDB removal).
     pub(super) fn apply_fix_remove_missing_audio_references(
         &self,
         usb_root: &std::path::Path,
@@ -1149,7 +1147,7 @@ impl BackendService {
         let mut t19_property = None;
         let missing_keys = missing_paths
             .iter()
-            .map(|p| audio_path_key(p))
+            .map(|p| usb_path_key(p))
             .collect::<HashSet<_>>();
 
         if let Some(mut handle) = EdbRw::shared_or_open(edb_conn, usb_root) {
@@ -1165,20 +1163,15 @@ impl BackendService {
                     let mut ids = Vec::<i64>::new();
                     for row in rows {
                         let (content_id, path) = row?;
-                        if missing_keys.contains(&audio_path_key(&path)) {
+                        if missing_keys.contains(&usb_path_key(&path)) {
                             ids.push(content_id);
                         }
                     }
                     ids
                 };
-                for content_id in content_ids_to_remove {
-                    let (entries, rows) = crate::edb::delete_edb_content(&tx, content_id)?;
-                    removed_db_playlist_links += entries;
-                    removed_db_content += rows;
-                }
-            }
-            if removed_db_content > 0 {
-                sync_property_content_count(&tx)?;
+                let (entries, rows) = delete_edb_tracks(&tx, &content_ids_to_remove)?;
+                removed_db_playlist_links += entries;
+                removed_db_content += rows;
             }
             t19_property = t19_property_from_conn(&tx);
             tx.commit()?;
@@ -1198,24 +1191,18 @@ impl BackendService {
         let missing_track_ids = parse_pdb(&staging::required_pdb(usb_root)?)?
             .tracks
             .iter()
-            .filter(|t| missing_keys.contains(&audio_path_key(&t.track_file_path)))
+            .filter(|t| missing_keys.contains(&usb_path_key(&t.track_file_path)))
             .map(|t| t.id)
             .collect::<HashSet<_>>();
-        let removed_pdb = remove_tracks_from_pdb(usb_root, &missing_track_ids).map_err(|err| {
-            BackendError::Internal(format!(
-                "eDB rows removed, but the PDB could not be updated: {err}",
-                err = err.english()
-            ))
-        })?;
-        // Fewer tracks: tt=19 follows the new count in this same pass, as an
-        // export's write does (a no-op on a page rekordbox or a player wrote).
-        if removed_pdb.track_rows > 0 {
-            let pdb_path = staging::required_pdb(usb_root)?;
-            let mut bytes = std::fs::read(&pdb_path)?;
-            if apply_pdb_t19_template_state_repair(&mut bytes, t19_property.as_ref())? {
-                std::fs::write(&pdb_path, &bytes)?;
-            }
-        }
+        let removed_pdb =
+            remove_tracks_from_pdb(usb_root, &missing_track_ids, t19_property.as_ref()).map_err(
+                |err| {
+                    BackendError::Internal(format!(
+                        "eDB rows removed, but the PDB could not be updated: {err}",
+                        err = err.english()
+                    ))
+                },
+            )?;
 
         Ok((removed_db_content, removed_db_playlist_links, removed_pdb))
     }

@@ -34,7 +34,7 @@ use crate::service::BackendService;
 use crate::service::diagnostics::{
     FieldNoteParity, RatingColourParity, build_usb_parity_comparison,
 };
-use crate::service::export_helpers::canonicalize_track_path_identity;
+use crate::service::export_helpers::usb_path_key;
 use crate::service::repair::write_edb_playlist_track_order;
 use crate::usb_playlist_path::{PlaylistPath, PlaylistTree};
 use crate::utils::warning_text;
@@ -128,7 +128,7 @@ pub(crate) fn apply_pending_order<T>(
 /// A track row's key in a pending track order: its media path, as both
 /// databases' paths compare.
 pub(crate) fn track_order_key(track: &UsbTrack) -> String {
-    canonicalize_track_path_identity(track.identity_path())
+    usb_path_key(track.identity_path())
 }
 
 /// Moves `rows[from]` to just before `rows[before]`, or to the end.
@@ -882,12 +882,7 @@ impl BackendService {
             let path_of: HashMap<u32, String> = parsed
                 .tracks
                 .iter()
-                .map(|track| {
-                    (
-                        track.id,
-                        canonicalize_track_path_identity(&track.track_file_path),
-                    )
-                })
+                .map(|track| (track.id, usb_path_key(&track.track_file_path)))
                 .collect();
             for (playlist_id, order) in &pending.tracks {
                 let Some(pdb_id) = pdb_playlist_id(playlist_id) else {
@@ -975,9 +970,7 @@ impl BackendService {
                     .into_iter()
                     .collect();
                 updated += write_edb_playlist_track_order(&tx, &names, |rows| {
-                    apply_pending_order(rows, order, |(_, _, path)| {
-                        canonicalize_track_path_identity(path)
-                    });
+                    apply_pending_order(rows, order, |(_, _, path)| usb_path_key(path));
                 })?;
             }
             updated += write_edb_playlist_places(&tx, &edb_places)?;

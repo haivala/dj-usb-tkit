@@ -12,17 +12,16 @@ use super::anlz::{
 use super::anlz_seek::{SeekIndexSkip, seek_index_for_audio_reporting};
 use super::cues::collapse_anlz_cues;
 use super::diagnostics::{
-    AnalysisOwnership, BpmKeyMismatch, Findings, RepairReport, audio_path_key, build_meta_key,
+    AnalysisOwnership, BpmKeyMismatch, Findings, RepairReport, build_meta_key,
     collect_edb_audio_paths, detect_bpm_key_mismatches, edb_track_identity_key,
-    normalize_analysis_path_for_identity, normalize_pdb_path_for_edb_lookup,
     pdb_track_identity_key, scan_analysis_ownership, scan_audio_presence, track_identity_key,
-    with_findings,
+    usb_path_key, with_findings,
 };
 use super::export::APP_CONTENT_LINK_ID;
 use super::export_helpers::{
     EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData, PdbPlaylistWrite,
-    PdbTrackRemoval, PlaylistPlacement, build_pdb_for_playlists, load_table_columns,
-    remove_tracks_from_pdb, sync_property_content_count, t19_property_from_conn, table_exists,
+    PdbTrackRemoval, PlaylistPlacement, build_pdb_for_playlists, delete_edb_tracks,
+    load_table_columns, remove_tracks_from_pdb, t19_property_from_conn, table_exists,
     usb_relative_path, write_edb_playlists_in_tx,
 };
 use super::track_matching::{

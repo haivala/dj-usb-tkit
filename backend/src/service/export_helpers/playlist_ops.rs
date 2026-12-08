@@ -1,8 +1,9 @@
 //! Playlist and track removal from eDB and PDB, content verification.
 
+use super::edb_export::delete_edb_tracks;
+use super::pdb_export::t19_property_from_conn;
 use super::{
-    ExclusiveTrackInfo, ExportManifest, ExportPlaylistData, PlaylistRemovalPdbResult,
-    canonicalize_track_path_identity, normalize_owned_export_path,
+    ExportManifest, ExportPlaylistData, normalize_owned_export_path, track_row_files, usb_path_key,
 };
 use crate::edb::{open_edb_from_usb_root, preferred_export_playlist_row_id, table_exists};
 use crate::error::{BackendError, BackendResult};
@@ -10,13 +11,13 @@ use crate::i18n::tr;
 use crate::logging::{self, Level};
 use crate::models::WarningEntry;
 use crate::pdb;
-use crate::pdb::reader::parse_pdb;
-use crate::service::track_matching::{ContentFingerprint, pdb_track_fingerprint};
+use crate::pdb::reader::{ParsedPdb, PdbTrackRow, parse_pdb};
+use crate::service::track_matching::pdb_track_fingerprint;
 use crate::service::usb::staging::{UsbDatabases, UsbDatabasesExt, UsbWriteSession};
 use crate::service::usb::text::canonicalize_playlist_name;
 use crate::utils::counted;
 use rusqlite::{OptionalExtension, params};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 fn parse_usb_playlist_numeric_id(raw: Option<&str>) -> Option<u32> {
@@ -41,67 +42,8 @@ fn verify_optional_export_asset_exists(
     Ok(())
 }
 
-pub fn remove_playlist_from_edb(
-    session: &mut UsbWriteSession<'_>,
-    name_candidates: &[String],
-    exclusive_track_paths: &[String],
-    warnings: &mut Vec<WarningEntry>,
-) -> BackendResult<usize> {
-    // A USB without an eDB has nothing to remove.
-    if session.databases()?.edb().is_none() {
-        return Ok(0);
-    }
-    let Some(conn) = session.edb()? else {
-        // One that has it but can't be opened is worth a warning (how the
-        // open failed is in the log file).
-        warnings.push(logging::log_text(
-            Level::Warn,
-            "usb-import",
-            "usb.remove.edb-open-failed",
-            &tr::usb_playlists_warning_edb_removal_skipped(),
-        ));
-        return Ok(0);
-    };
-    let tx = conn.transaction()?;
-    if !table_exists(&tx, "playlist") || !table_exists(&tx, "playlist_content") {
-        logging::debug(
-            "usb-import",
-            "eDB playlist removal skipped: missing playlist tables",
-        );
-        return Ok(0);
-    }
-
-    let ids = edb_playlist_ids_named(&tx, name_candidates)?;
-    if ids.is_empty() {
-        return Ok(0);
-    }
-    for playlist_id in &ids {
-        crate::edb::delete_edb_playlist(&tx, *playlist_id)?;
-    }
-
-    // Delete content rows for exclusive tracks
-    if !exclusive_track_paths.is_empty() && table_exists(&tx, "content") {
-        for path in exclusive_track_paths {
-            let deleted = tx.execute("DELETE FROM content WHERE path = ?1", params![path])?;
-            if deleted > 0 {
-                logging::debug("usb-import", format!("removed content row: {path}"));
-            }
-        }
-        // Also clean up image rows that are no longer referenced
-        if table_exists(&tx, "image") {
-            let _ = tx.execute(
-                "DELETE FROM image WHERE image_id NOT IN (SELECT DISTINCT image_id FROM content WHERE image_id IS NOT NULL)",
-                [],
-            );
-        }
-    }
-
-    tx.commit()?;
-    Ok(ids.len())
-}
-
 /// The eDB's playlists (not folders) named one of `name_candidates`.
-fn edb_playlist_ids_named(
+pub(crate) fn edb_playlist_ids_named(
     conn: &rusqlite::Connection,
     name_candidates: &[String],
 ) -> BackendResult<Vec<i64>> {
@@ -122,313 +64,399 @@ fn edb_playlist_ids_named(
     Ok(ids)
 }
 
-/// The tracks only the named playlist(s) hold, from the eDB's playlist and
-/// history membership: what a stick without a PDB removes with them. Read
-/// before [`remove_playlist_from_edb`] drops the membership. Artwork no
-/// other track uses comes as `exclusive_artwork_paths`; `artwork_id` is 0.
-pub fn edb_playlist_exclusive_tracks(
-    session: &mut UsbWriteSession<'_>,
+/// The PDB playlists (not folders) named any of `name_candidates`.
+pub(crate) fn pdb_playlist_ids_named(
+    parsed: &ParsedPdb,
     name_candidates: &[String],
-) -> BackendResult<PlaylistRemovalPdbResult> {
-    let mut result = PlaylistRemovalPdbResult {
-        removed_playlist_count: 0,
-        exclusive_tracks: Vec::new(),
-        exclusive_artwork_paths: Vec::new(),
-        shared_track_count: 0,
-    };
-    let Some(conn) = session.edb()? else {
-        return Ok(result);
-    };
-    if !["playlist", "playlist_content", "content"]
+) -> HashSet<u32> {
+    let wanted = name_candidates
         .iter()
-        .all(|table| table_exists(conn, table))
-    {
-        return Ok(result);
-    }
-    let ids = edb_playlist_ids_named(conn, name_candidates)?
-        .into_iter()
+        .map(|n| canonicalize_playlist_name(n))
         .collect::<HashSet<_>>();
-    if ids.is_empty() {
-        return Ok(result);
+    parsed
+        .playlist_tree
+        .iter()
+        .filter(|row| !row.is_folder && wanted.contains(&canonicalize_playlist_name(&row.name)))
+        .map(|row| row.id)
+        .collect()
+}
+
+/// What still holds tracks once some playlists (the targets) are left out:
+/// every other playlist and the play history. Each database answers by its
+/// own ids (PDB track ids, eDB content ids), never the other's: the two meet
+/// only at the files their held rows name, since rekordbox gives each row of
+/// each database a file of its own (`Track.mp3`, `Track-1.mp3`). A row is
+/// held when its own database holds it, or when a held row of either
+/// database names its audio file. Playlist removal, the mirror prune and the
+/// mirror's row cleanup all keep what this holds.
+#[derive(Debug, Default)]
+pub(crate) struct HeldElsewhere {
+    pdb_track_ids: HashSet<u32>,
+    edb_content_ids: HashSet<i64>,
+    /// `usb_path_key` of every held row's audio file.
+    audio_keys: HashSet<String>,
+    /// `usb_path_key` of every file a held row names (audio, analysis
+    /// bundle members, both artwork sizes), USB-relative first
+    /// (`normalize_owned_export_path`).
+    files: HashSet<String>,
+}
+
+impl HeldElsewhere {
+    /// `pdb` and `edb`: each database the stick has, with its target
+    /// playlist ids (empty: every playlist counts).
+    pub(crate) fn read(
+        usb_root: &Path,
+        pdb: Option<(&ParsedPdb, &HashSet<u32>)>,
+        edb: Option<(&rusqlite::Connection, &HashSet<i64>)>,
+    ) -> BackendResult<Self> {
+        let mut held = Self::default();
+        if let Some((parsed, targets)) = pdb {
+            held.pdb_track_ids = parsed
+                .playlist_entries
+                .iter()
+                .filter(|e| !targets.contains(&e.playlist_id))
+                .map(|e| e.track_id)
+                .chain(crate::service::usb::history::pdb_history_track_ids(parsed))
+                .collect();
+            for track in &parsed.tracks {
+                if held.pdb_track_ids.contains(&track.id) {
+                    held.add_files(
+                        usb_root,
+                        Some(&track.track_file_path),
+                        Some(&track.anlz_path),
+                        parsed.artworks.get(&track.artwork_id).map(String::as_str),
+                    );
+                }
+            }
+        }
+        if let Some((conn, targets)) = edb
+            && table_exists(conn, "content")
+        {
+            if table_exists(conn, "playlist_content") {
+                let mut stmt =
+                    conn.prepare("SELECT playlist_id, content_id FROM playlist_content")?;
+                let rows =
+                    stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+                for (playlist_id, content_id) in rows.flatten() {
+                    if !targets.contains(&playlist_id) {
+                        held.edb_content_ids.insert(content_id);
+                    }
+                }
+            }
+            held.edb_content_ids
+                .extend(crate::service::usb::history::edb_history_content_ids(conn)?);
+            for (content_id, path, analysis, artwork) in edb_content_files(conn)? {
+                if held.edb_content_ids.contains(&content_id) {
+                    held.add_files(
+                        usb_root,
+                        path.as_deref(),
+                        analysis.as_deref(),
+                        artwork.as_deref(),
+                    );
+                }
+            }
+        }
+        Ok(held)
     }
-    let mut target = HashSet::<i64>::new();
-    let mut elsewhere = HashSet::<i64>::new();
-    {
-        let mut stmt = conn.prepare("SELECT playlist_id, content_id FROM playlist_content")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
-        for (playlist_id, content_id) in rows.flatten() {
-            if ids.contains(&playlist_id) {
-                target.insert(content_id);
-            } else {
-                elsewhere.insert(content_id);
+
+    fn add_files(
+        &mut self,
+        usb_root: &Path,
+        audio: Option<&str>,
+        analysis: Option<&str>,
+        artwork: Option<&str>,
+    ) {
+        if let Some(audio) = audio.filter(|p| !p.trim().is_empty()) {
+            self.audio_keys.insert(usb_path_key(audio));
+        }
+        for file in track_row_files(audio, analysis, artwork) {
+            if let Some(normalized) = normalize_owned_export_path(usb_root, &file) {
+                self.files.insert(usb_path_key(&normalized));
             }
         }
     }
-    // History tracks stay, like the PDB's.
-    if table_exists(conn, "history_content") {
-        let mut stmt = conn.prepare("SELECT content_id FROM history_content")?;
-        elsewhere.extend(stmt.query_map([], |row| row.get::<_, i64>(0))?.flatten());
-    }
-    let shared = target.intersection(&elsewhere).count();
-    let exclusive = target
-        .difference(&elsewhere)
-        .copied()
-        .collect::<HashSet<_>>();
-    result.shared_track_count = shared;
 
-    let image_fk = if crate::edb::content_column_or_null(conn, "imageFilePath_id") == "NULL" {
-        "image_id"
-    } else {
-        "imageFilePath_id"
+    pub(crate) fn holds_pdb_track(&self, track: &PdbTrackRow) -> bool {
+        self.pdb_track_ids.contains(&track.id)
+            || self
+                .audio_keys
+                .contains(&usb_path_key(&track.track_file_path))
+    }
+
+    pub(crate) fn holds_edb_content(&self, content_id: i64, path: &str) -> bool {
+        self.edb_content_ids.contains(&content_id)
+            || (!path.trim().is_empty() && self.audio_keys.contains(&usb_path_key(path)))
+    }
+
+    /// `normalized` as `normalize_owned_export_path` gives it.
+    pub(crate) fn holds_file(&self, normalized: &str) -> bool {
+        self.files.contains(&usb_path_key(normalized))
+    }
+
+    /// The `files` (as the databases store them) no held row names, sorted,
+    /// each once: what a removal may delete.
+    fn unheld_files(
+        &self,
+        usb_root: &Path,
+        files: impl IntoIterator<Item = String>,
+    ) -> Vec<String> {
+        let mut unheld = files
+            .into_iter()
+            .filter(|file| {
+                normalize_owned_export_path(usb_root, file)
+                    .is_some_and(|normalized| !self.holds_file(&normalized))
+            })
+            .collect::<Vec<_>>();
+        unheld.sort();
+        unheld.dedup();
+        unheld
+    }
+}
+
+/// The artwork ids only the `removed` tracks use: every other track row, held
+/// or not, keeps its artwork.
+fn artwork_only_of(parsed: &ParsedPdb, removed: &HashSet<u32>) -> HashSet<u32> {
+    let artwork_of = |keep: bool| {
+        parsed
+            .tracks
+            .iter()
+            .filter(|t| removed.contains(&t.id) != keep && t.artwork_id != 0)
+            .map(|t| t.artwork_id)
+            .collect::<HashSet<u32>>()
     };
-    let has_images =
-        table_exists(conn, "image") && crate::edb::content_column_or_null(conn, image_fk) != "NULL";
+    artwork_of(false)
+        .difference(&artwork_of(true))
+        .copied()
+        .collect()
+}
+
+/// An eDB `content` row's id, audio path, analysis path and artwork path.
+type ContentFiles = (i64, Option<String>, Option<String>, Option<String>);
+
+/// Every eDB `content` row's files, the artwork from `image` through
+/// `imageFilePath_id`, else older eDBs' `image_id`.
+pub(crate) fn edb_content_files(conn: &rusqlite::Connection) -> BackendResult<Vec<ContentFiles>> {
+    if !table_exists(conn, "content") {
+        return Ok(Vec::new());
+    }
+    let path = crate::edb::content_column_or_null(conn, "path");
     let analysis = crate::edb::content_column_or_null(conn, "analysisDataFilePath");
-    let image = if has_images {
-        format!("c.{image_fk}")
-    } else {
-        "NULL".to_string()
+    let (image, join) = match crate::edb::content_image_column(conn).as_str() {
+        "NULL" => ("NULL".to_string(), String::new()),
+        image_fk => (
+            "img.path".to_string(),
+            format!("LEFT JOIN image img ON img.image_id = {image_fk}"),
+        ),
     };
-    let mut kept_images = HashSet::<i64>::new();
-    let mut exclusive_images = HashSet::<i64>::new();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT c.content_id, {path}, {analysis}, {image} FROM content c {join}"
+    ))?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    Ok(rows.flatten().collect())
+}
+
+/// What removing playlists took with it.
+#[derive(Debug, Clone, Default)]
+pub struct PlaylistRemoval {
+    pub pdb_playlists: usize,
+    pub edb_playlists: usize,
+    /// The removed tracks' audio paths, one per file, from either database.
+    pub exclusive_track_paths: Vec<String>,
+    /// The target playlists' tracks something else holds, one per file.
+    pub shared_track_count: usize,
+    /// The removed rows' files no held row names (`track_row_files`,
+    /// artwork only no kept row uses): what the removal deletes once the
+    /// databases are written.
+    pub stale_files: Vec<String>,
+}
+
+/// Removes the playlists named `name_candidates` (in the PDB also the one
+/// `playlist_id_hint` names) from each database the stick has, with the
+/// tracks nothing else holds (`HeldElsewhere`). Each database decides by
+/// its own ids which of its rows go; the two meet only at files.
+pub fn remove_playlists_in(
+    session: &mut UsbWriteSession<'_>,
+    playlist_id_hint: Option<&str>,
+    name_candidates: &[String],
+    warnings: &mut Vec<WarningEntry>,
+) -> BackendResult<PlaylistRemoval> {
+    let mut result = PlaylistRemoval::default();
+    let usb_root = session.usb_root().to_path_buf();
+    let databases = session.databases()?;
+    let pdb_path = databases
+        .as_ref()
+        .and_then(|d| d.pdb())
+        .map(Path::to_path_buf);
+    let has_edb = databases.as_ref().and_then(|d| d.edb()).is_some();
+    let parsed = pdb_path.as_deref().map(parse_pdb).transpose()?;
+    let pdb_targets = parsed
+        .as_ref()
+        .map(|parsed| {
+            let hinted = parse_usb_playlist_numeric_id(playlist_id_hint);
+            let mut ids = pdb_playlist_ids_named(parsed, name_candidates);
+            ids.extend(
+                parsed
+                    .playlist_tree
+                    .iter()
+                    .filter(|row| !row.is_folder && Some(row.id) == hinted)
+                    .map(|row| row.id),
+            );
+            ids
+        })
+        .unwrap_or_default();
+    if has_edb && session.edb()?.is_none() {
+        // How the open failed is in the log file.
+        warnings.push(logging::log_text(
+            Level::Warn,
+            "usb-import",
+            "usb.remove.edb-open-failed",
+            &tr::usb_playlists_warning_edb_removal_skipped(),
+        ));
+    }
+    let edb_targets = match session.edb()? {
+        Some(conn) if table_exists(conn, "playlist") && table_exists(conn, "playlist_content") => {
+            edb_playlist_ids_named(conn, name_candidates)?
+                .into_iter()
+                .collect::<HashSet<_>>()
+        }
+        _ => HashSet::new(),
+    };
+    let held = HeldElsewhere::read(
+        &usb_root,
+        parsed.as_ref().map(|parsed| (parsed, &pdb_targets)),
+        session.edb()?.map(|conn| (&*conn, &edb_targets)),
+    )?;
+
+    let mut removed = BTreeMap::<String, String>::new();
+    let mut shared = HashSet::<String>::new();
+    let mut files = Vec::<String>::new();
+    // The eDB first: the PDB's tt=19 follows its property row.
+    if !edb_targets.is_empty()
+        && let Some(conn) = session.edb()?
     {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT c.content_id, c.path, {analysis}, {image} FROM content c"
-        ))?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-            ))
-        })?;
-        for (content_id, path, anlz_path, image_id) in rows.flatten() {
-            let image_id = image_id.filter(|id| *id != 0);
-            if !exclusive.contains(&content_id) {
-                kept_images.extend(image_id);
+        let mut target = HashSet::<i64>::new();
+        {
+            let mut stmt = conn.prepare("SELECT playlist_id, content_id FROM playlist_content")?;
+            let rows =
+                stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+            for (playlist_id, content_id) in rows.flatten() {
+                if edb_targets.contains(&playlist_id) {
+                    target.insert(content_id);
+                }
+            }
+        }
+        let mut removed_ids = Vec::<i64>::new();
+        let mut kept_artwork = HashSet::<String>::new();
+        let mut removed_artwork = HashSet::<String>::new();
+        for (content_id, path, analysis, artwork) in edb_content_files(conn)? {
+            let path = path.unwrap_or_default();
+            let artwork = artwork.filter(|p| !p.trim().is_empty());
+            let in_target = target.contains(&content_id);
+            if !in_target || held.holds_edb_content(content_id, &path) {
+                if in_target && !path.trim().is_empty() {
+                    shared.insert(usb_path_key(&path));
+                }
+                kept_artwork.extend(artwork);
                 continue;
             }
-            exclusive_images.extend(image_id);
-            result.exclusive_tracks.push(ExclusiveTrackInfo {
-                track_file_path: path.unwrap_or_default(),
-                anlz_path: anlz_path.unwrap_or_default(),
-                artwork_id: 0,
-            });
-        }
-    }
-    if has_images {
-        let mut stmt = conn.prepare("SELECT path FROM image WHERE image_id = ?1")?;
-        let mut exclusive_images = exclusive_images
-            .difference(&kept_images)
-            .copied()
-            .collect::<Vec<_>>();
-        exclusive_images.sort_unstable();
-        for image_id in exclusive_images {
-            if let Some(path) = stmt
-                .query_row(params![image_id], |row| row.get::<_, Option<String>>(0))
-                .optional()?
-                .flatten()
-                .filter(|path| !path.trim().is_empty())
-            {
-                result.exclusive_artwork_paths.push(path);
+            removed_artwork.extend(artwork);
+            files.extend(track_row_files(Some(&path), analysis.as_deref(), None));
+            if !path.trim().is_empty() {
+                removed.entry(usb_path_key(&path)).or_insert(path);
             }
+            removed_ids.push(content_id);
         }
+        files.extend(
+            removed_artwork
+                .difference(&kept_artwork)
+                .flat_map(|artwork| track_row_files(None, None, Some(artwork))),
+        );
+        let tx = conn.transaction()?;
+        for playlist_id in &edb_targets {
+            crate::edb::delete_edb_playlist(&tx, *playlist_id)?;
+        }
+        delete_edb_tracks(&tx, &removed_ids)?;
+        tx.commit()?;
+        result.edb_playlists = edb_targets.len();
     }
+    let t19 = session.edb()?.and_then(|conn| t19_property_from_conn(conn));
+    if let (Some(parsed), Some(pdb_path)) = (&parsed, &pdb_path)
+        && !pdb_targets.is_empty()
+    {
+        use crate::pdb::{sentinel::rebuild_sentinel_btrees_inplace, writer::remove_rows_inplace};
+        let target: HashSet<u32> = parsed
+            .playlist_entries
+            .iter()
+            .filter(|e| pdb_targets.contains(&e.playlist_id))
+            .map(|e| e.track_id)
+            .collect();
+        let mut removed_ids = HashSet::<u32>::new();
+        for track in parsed.tracks.iter().filter(|t| target.contains(&t.id)) {
+            let key = usb_path_key(&track.track_file_path);
+            if held.holds_pdb_track(track) {
+                shared.insert(key);
+                continue;
+            }
+            removed_ids.insert(track.id);
+            files.extend(track_row_files(
+                Some(&track.track_file_path),
+                Some(&track.anlz_path),
+                None,
+            ));
+            removed
+                .entry(key)
+                .or_insert_with(|| track.track_file_path.clone());
+        }
+        files.extend(
+            artwork_only_of(parsed, &removed_ids)
+                .iter()
+                .filter_map(|id| parsed.artworks.get(id))
+                .flat_map(|artwork| track_row_files(None, None, Some(artwork))),
+        );
+        let mut bytes = std::fs::read(pdb_path)?;
+        remove_rows_inplace(
+            &mut bytes,
+            pdb::table::PLAYLIST_TREE,
+            &pdb_targets,
+            crate::pdb::row::playlist_tree_id,
+        );
+        remove_rows_inplace(
+            &mut bytes,
+            pdb::table::PLAYLIST_ENTRIES,
+            &pdb_targets,
+            crate::pdb::row::playlist_entry_playlist_id,
+        );
+        // Tombstoning sets the D flag (0x10) on the pages it changes; an
+        // outdated sentinel B-tree makes DJ software reject the database.
+        rebuild_sentinel_btrees_inplace(&mut bytes);
+        remove_pdb_tracks_in(&mut bytes, &removed_ids, t19.as_ref())?;
+        session.write_pdb(&bytes)?;
+        result.pdb_playlists = pdb_targets.len();
+    }
+    result.shared_track_count = shared.len();
+    result.exclusive_track_paths = removed.into_values().collect();
+    result.stale_files = held.unheld_files(&usb_root, files);
     Ok(result)
 }
 
-/// [`remove_playlist_and_tracks_from_pdb_in`] in a write session of its own,
-/// written back to the USB.
+/// [`remove_playlists_in`] in a write session of its own, written back to
+/// the USB.
 #[cfg(test)]
 pub(crate) fn remove_playlist_and_tracks_from_pdb(
     usb_root: &Path,
     playlist_id_hint: Option<&str>,
     name_candidates: &[String],
     warnings: &mut Vec<WarningEntry>,
-) -> BackendResult<PlaylistRemovalPdbResult> {
+) -> BackendResult<PlaylistRemoval> {
     let mut session = UsbWriteSession::without_service(usb_root);
-    let result = remove_playlist_and_tracks_from_pdb_in(
-        &mut session,
-        playlist_id_hint,
-        name_candidates,
-        warnings,
-    )?;
+    let result = remove_playlists_in(&mut session, playlist_id_hint, name_candidates, warnings)?;
     session.commit()?;
     Ok(result)
 }
 
-/// Removes the playlist from the session's staged PDB, with the tracks no
-/// other playlist or history holds.
-pub fn remove_playlist_and_tracks_from_pdb_in(
-    session: &mut UsbWriteSession<'_>,
-    playlist_id_hint: Option<&str>,
-    name_candidates: &[String],
-    warnings: &mut Vec<WarningEntry>,
-) -> BackendResult<PlaylistRemovalPdbResult> {
-    let empty_result = PlaylistRemovalPdbResult {
-        removed_playlist_count: 0,
-        exclusive_tracks: Vec::new(),
-        exclusive_artwork_paths: Vec::new(),
-        shared_track_count: 0,
-    };
-    let Some(pdb_path) = session.databases()?.pdb().map(Path::to_path_buf) else {
-        warnings.push(logging::log_text(
-            Level::Warn,
-            "usb-import",
-            "usb.remove.pdb-missing",
-            &tr::usb_playlists_warning_pdb_removal_skipped(),
-        ));
-        return Ok(empty_result);
-    };
-    let parsed = parse_pdb(&pdb_path)?;
-
-    let wanted_names = name_candidates
-        .iter()
-        .map(|n| canonicalize_playlist_name(n))
-        .collect::<HashSet<_>>();
-    let hinted_id = parse_usb_playlist_numeric_id(playlist_id_hint);
-    let remove_ids = parsed
-        .playlist_tree
-        .iter()
-        .filter(|row| !row.is_folder)
-        .filter(|row| {
-            hinted_id.is_some_and(|id| id == row.id)
-                || wanted_names.contains(&canonicalize_playlist_name(&row.name))
-        })
-        .map(|row| row.id)
-        .collect::<HashSet<_>>();
-    if remove_ids.is_empty() {
-        return Ok(empty_result);
-    }
-
-    // --- Shared-track detection (includes history entries) ---
-    let target_track_ids: HashSet<u32> = parsed
-        .playlist_entries
-        .iter()
-        .filter(|e| remove_ids.contains(&e.playlist_id))
-        .map(|e| e.track_id)
-        .collect();
-    let mut shared_track_ids: HashSet<u32> = parsed
-        .playlist_entries
-        .iter()
-        .filter(|e| !remove_ids.contains(&e.playlist_id))
-        .filter(|e| target_track_ids.contains(&e.track_id))
-        .map(|e| e.track_id)
-        .collect();
-    // A track in either database's play history stays.
-    let played = crate::service::usb::history::played_track_path_keys(
-        &parsed,
-        session.edb()?.map(|conn| &*conn),
-    );
-    shared_track_ids.extend(
-        parsed
-            .tracks
-            .iter()
-            .filter(|t| target_track_ids.contains(&t.id))
-            .filter(|t| {
-                played.contains(&crate::service::diagnostics::audio_path_key(
-                    &t.track_file_path,
-                ))
-            })
-            .map(|t| t.id),
-    );
-    let exclusive_track_ids: HashSet<u32> = target_track_ids
-        .difference(&shared_track_ids)
-        .copied()
-        .collect();
-
-    // Collect info about exclusive tracks for file cleanup
-    let exclusive_tracks: Vec<ExclusiveTrackInfo> = parsed
-        .tracks
-        .iter()
-        .filter(|t| exclusive_track_ids.contains(&t.id))
-        .map(|t| ExclusiveTrackInfo {
-            track_file_path: t.track_file_path.clone(),
-            anlz_path: t.anlz_path.clone(),
-            artwork_id: t.artwork_id,
-        })
-        .collect();
-
-    let shared_track_count = shared_track_ids.len();
-
-    // --- In-place deletion: mark rows as not-in-use, preserving page layout ---
-    use crate::pdb::{sentinel::rebuild_sentinel_btrees_inplace, writer::remove_rows_inplace};
-
-    let mut pdb_bytes = std::fs::read(&pdb_path)?;
-
-    // Determine exclusive artwork IDs before mutating
-    let exclusive_artwork_ids: HashSet<u32> = {
-        let removed_art_ids: HashSet<u32> = exclusive_tracks
-            .iter()
-            .filter(|t| t.artwork_id != 0)
-            .map(|t| t.artwork_id)
-            .collect();
-        // Artwork still referenced by remaining (non-exclusive) tracks
-        let remaining_art_ids: HashSet<u32> = parsed
-            .tracks
-            .iter()
-            .filter(|t| !exclusive_track_ids.contains(&t.id))
-            .filter(|t| t.artwork_id != 0)
-            .map(|t| t.artwork_id)
-            .collect();
-        removed_art_ids
-            .difference(&remaining_art_ids)
-            .copied()
-            .collect()
-    };
-
-    // Mark playlist tree rows as deleted (table type 7)
-    remove_rows_inplace(
-        &mut pdb_bytes,
-        pdb::table::PLAYLIST_TREE,
-        &remove_ids,
-        crate::pdb::row::playlist_tree_id,
-    );
-
-    // Mark playlist entries as deleted (table type 8)
-    remove_rows_inplace(
-        &mut pdb_bytes,
-        pdb::table::PLAYLIST_ENTRIES,
-        &remove_ids,
-        crate::pdb::row::playlist_entry_playlist_id,
-    );
-
-    // Mark exclusive tracks as deleted (table type 0)
-    remove_rows_inplace(
-        &mut pdb_bytes,
-        pdb::table::TRACKS,
-        &exclusive_track_ids,
-        crate::pdb::row::track_id,
-    );
-
-    // Mark exclusive artwork as deleted (table type 13)
-    if !exclusive_artwork_ids.is_empty() {
-        remove_rows_inplace(
-            &mut pdb_bytes,
-            pdb::table::ARTWORK,
-            &exclusive_artwork_ids,
-            crate::pdb::row::artwork_id,
-        );
-    }
-
-    // Rebuild sentinel B-trees: tombstone ops set the D flag (0x10) on modified
-    // pages (0x24 → 0x34). The sentinel must index all 0x34 pages; an outdated
-    // B-tree causes DJ software to reject the database as corrupted.
-    rebuild_sentinel_btrees_inplace(&mut pdb_bytes);
-
-    session.write_pdb(&pdb_bytes)?;
-
-    Ok(PlaylistRemovalPdbResult {
-        removed_playlist_count: remove_ids.len(),
-        exclusive_tracks,
-        // The caller looks the artwork up in the PDB as written.
-        exclusive_artwork_paths: Vec::new(),
-        shared_track_count,
-    })
-}
-
-/// What `remove_tracks_from_pdb` removed.
+/// What `remove_pdb_tracks_in` removed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PdbTrackRemoval {
     pub playlist_entries: usize,
@@ -436,15 +464,17 @@ pub struct PdbTrackRemoval {
     pub artwork_rows: usize,
 }
 
-/// Remove tracks from the staged PDB in place: their playlist entries
-/// (`tt=8`), their track rows (`tt=0`) and the artwork rows (`tt=13`) no
-/// remaining track uses. Same tombstone path as the mirror-export cleanup
-/// (`remove_rows_inplace` + `rebuild_sentinel_btrees_inplace`): row-presence
-/// bits are cleared, page layout and table chains are untouched. History
-/// entries are not touched; callers keep history tracks out of `track_ids`.
-pub fn remove_tracks_from_pdb(
-    usb_root: &Path,
+/// Removes `track_ids` from the PDB `bytes` in place: their playlist entries
+/// (`tt=8`), their rows (`tt=0`) and the artwork rows (`tt=13`) no other
+/// track uses. Row-presence bits are cleared, page layout and table chains
+/// are untouched, the sentinel B-trees rebuilt. tt=19 then follows the new
+/// track count and `t19` (the eDB's property row), as an export's write
+/// does: a no-op on a page rekordbox or a player wrote. History entries are
+/// not touched; callers keep history tracks out of `track_ids`.
+pub(crate) fn remove_pdb_tracks_in(
+    bytes: &mut [u8],
     track_ids: &HashSet<u32>,
+    t19: Option<&crate::pdb::t19::T19Property>,
 ) -> BackendResult<PdbTrackRemoval> {
     use crate::pdb::{sentinel::rebuild_sentinel_btrees_inplace, writer::remove_rows_inplace};
 
@@ -452,55 +482,52 @@ pub fn remove_tracks_from_pdb(
     if track_ids.is_empty() {
         return Ok(result);
     }
-    // The caller's write session writes the staged PDB back.
-    let Some(pdb_path) = UsbDatabases::present(usb_root)?
-        .pdb()
-        .map(Path::to_path_buf)
-    else {
-        return Ok(result);
-    };
-    let parsed = parse_pdb(&pdb_path)?;
-    let artwork_of = |keep: bool| {
-        parsed
-            .tracks
-            .iter()
-            .filter(|t| track_ids.contains(&t.id) != keep && t.artwork_id != 0)
-            .map(|t| t.artwork_id)
-            .collect::<HashSet<u32>>()
-    };
-    let exclusive_artwork_ids = artwork_of(false)
-        .difference(&artwork_of(true))
-        .copied()
-        .collect::<HashSet<_>>();
-
-    let mut pdb_bytes = std::fs::read(&pdb_path)?;
+    let artwork = artwork_only_of(&crate::pdb::reader::parse_pdb_bytes(bytes)?, track_ids);
     result.playlist_entries = remove_rows_inplace(
-        &mut pdb_bytes,
+        bytes,
         pdb::table::PLAYLIST_ENTRIES,
         track_ids,
         crate::pdb::row::playlist_entry_track_id,
     );
     result.track_rows = remove_rows_inplace(
-        &mut pdb_bytes,
+        bytes,
         pdb::table::TRACKS,
         track_ids,
         crate::pdb::row::track_id,
     );
-    if !exclusive_artwork_ids.is_empty() {
-        result.artwork_rows = remove_rows_inplace(
-            &mut pdb_bytes,
-            pdb::table::ARTWORK,
-            &exclusive_artwork_ids,
-            crate::pdb::row::artwork_id,
-        );
-    }
-    if result == PdbTrackRemoval::default() {
-        return Ok(result);
-    }
+    result.artwork_rows = remove_rows_inplace(
+        bytes,
+        pdb::table::ARTWORK,
+        &artwork,
+        crate::pdb::row::artwork_id,
+    );
     if result.track_rows > 0 || result.artwork_rows > 0 {
-        rebuild_sentinel_btrees_inplace(&mut pdb_bytes);
+        rebuild_sentinel_btrees_inplace(bytes);
     }
-    std::fs::write(&pdb_path, &pdb_bytes)?;
+    if result.track_rows > 0 {
+        crate::service::repair::apply_pdb_t19_template_state_repair(bytes, t19)?;
+    }
+    Ok(result)
+}
+
+/// [`remove_pdb_tracks_in`] on the staged PDB; the caller's write session
+/// writes it back.
+pub fn remove_tracks_from_pdb(
+    usb_root: &Path,
+    track_ids: &HashSet<u32>,
+    t19: Option<&crate::pdb::t19::T19Property>,
+) -> BackendResult<PdbTrackRemoval> {
+    let Some(pdb_path) = UsbDatabases::present(usb_root)?
+        .pdb()
+        .map(Path::to_path_buf)
+    else {
+        return Ok(PdbTrackRemoval::default());
+    };
+    let mut bytes = std::fs::read(&pdb_path)?;
+    let result = remove_pdb_tracks_in(&mut bytes, track_ids, t19)?;
+    if result != PdbTrackRemoval::default() {
+        std::fs::write(&pdb_path, &bytes)?;
+    }
     Ok(result)
 }
 
@@ -511,20 +538,13 @@ pub struct MirrorOrphanCleanup {
     pub removed_pdb_artwork: usize,
 }
 
-/// Mirror export only. Given the set of stale media paths the prune step has
-/// already cleared for deletion — i.e. tracks dropped from the exported
-/// playlist that `filter_prunable_stale_paths_for_playlist` confirmed are not
-/// referenced by any other USB playlist and not in device play history —
-/// delete the matching eDB `content` rows and tombstone the matching PDB
-/// `tt=0` track rows in place (plus any now-exclusive `tt=13` artwork rows and
-/// orphaned eDB `image` rows).
-///
-/// Without this the rows outlive the files the prune step removes, and strict
-/// parity then reports "N of M indexed audio file(s) missing from USB".
-///
-/// PDB removal uses the same in-place tombstone path as `remove_playlist_and_
-/// tracks_from_pdb` (`remove_rows_inplace` + `rebuild_sentinel_btrees_inplace`):
-/// row-presence bits are cleared, page layout and table chains are untouched.
+/// Mirror export only. Removes each database's rows at the media files the
+/// prune step deletes (`filter_prunable_stale_paths_for_playlist` cleared
+/// them: no other playlist and no history holds them), and its rows with
+/// the content fingerprint of the other database's, with
+/// [`delete_edb_tracks`] and [`remove_pdb_tracks_in`]. Without this the rows
+/// outlive their files, and strict parity then reports indexed audio files
+/// missing from the USB.
 pub fn remove_orphaned_dropped_tracks_from_dbs(
     session: &mut UsbWriteSession<'_>,
     prunable_media_paths: &[String],
@@ -537,161 +557,109 @@ pub fn remove_orphaned_dropped_tracks_from_dbs(
         .iter()
         .filter_map(|p| normalize_owned_export_path(usb_root, p))
         .filter(|p| p.starts_with("/Contents/"))
-        .map(|p| canonicalize_track_path_identity(&p))
+        .map(|p| usb_path_key(&p))
         .collect();
     if target_keys.is_empty() {
         return Ok(result);
     }
-
-    let Some(pdb_path) = session.databases()?.pdb().map(Path::to_path_buf) else {
-        return Ok(result);
+    let is_target = |path: &str| {
+        normalize_owned_export_path(usb_root, path)
+            .is_some_and(|norm| target_keys.contains(&usb_path_key(&norm)))
     };
-    let parsed = parse_pdb(&pdb_path)?;
+    let pdb_path = session
+        .databases()?
+        .and_then(|d| d.pdb().map(Path::to_path_buf));
+    let parsed = pdb_path.as_deref().map(parse_pdb).transpose()?;
 
-    // Post-write "still referenced somewhere" guard. After the mirror write the
+    // Post-write "still held somewhere" guard. After the mirror write the
     // target playlist's entries are exactly the manifest, so a dropped track
-    // that is still a member of another playlist (or in history) shows up here
-    // and is left alone.
-    let played = crate::service::usb::history::played_track_path_keys(
-        &parsed,
-        session.edb()?.map(|conn| &*conn),
-    );
-    let referenced_track_ids: HashSet<u32> = parsed
-        .playlist_entries
-        .iter()
-        .map(|e| e.track_id)
-        .chain(
+    // that any playlist or the history still holds, in either database, is
+    // left alone. Each database removes its own rows at the pruned files.
+    let no_targets = (HashSet::new(), HashSet::new());
+    let held = HeldElsewhere::read(
+        usb_root,
+        parsed.as_ref().map(|parsed| (parsed, &no_targets.0)),
+        session.edb()?.map(|conn| (&*conn, &no_targets.1)),
+    )?;
+
+    // Each database's orphans: its unheld rows at the pruned files, first,
+    // then its unheld rows with the content fingerprint (size, title,
+    // artist) of the other database's, for a row whose path is written
+    // differently.
+    let edb_rows = match session.edb()? {
+        Some(conn) => crate::service::usb::track_facts::read_edb_content_tracks(conn)?,
+        None => Vec::new(),
+    };
+    let pdb_tracks = parsed
+        .as_ref()
+        .map(|parsed| {
             parsed
                 .tracks
                 .iter()
-                .filter(|t| {
-                    played.contains(&crate::service::diagnostics::audio_path_key(
-                        &t.track_file_path,
-                    ))
-                })
-                .map(|t| t.id),
-        )
-        .collect();
-
-    let orphan_tracks: Vec<_> = parsed
-        .tracks
-        .iter()
-        .filter(|t| !referenced_track_ids.contains(&t.id))
-        .filter(|t| {
-            normalize_owned_export_path(usb_root, &t.track_file_path)
-                .map(|norm| target_keys.contains(&canonicalize_track_path_identity(&norm)))
-                .unwrap_or(false)
+                .filter(|t| !held.holds_pdb_track(t))
+                .map(|t| (t, pdb_track_fingerprint(parsed, t)))
+                .collect::<Vec<_>>()
         })
-        .collect();
-    if orphan_tracks.is_empty() {
-        return Ok(result);
-    }
-    let orphan_track_ids: HashSet<u32> = orphan_tracks.iter().map(|t| t.id).collect();
-    // The eDB rows of those tracks: the ones with their content fingerprint
-    // (size, title, artist), or, for a track without one, at its exact path.
-    let mut orphan_fingerprints = HashSet::<ContentFingerprint>::new();
-    let mut orphan_path_keys = HashSet::<String>::new();
-    for track in &orphan_tracks {
-        match pdb_track_fingerprint(&parsed, track) {
-            Some(fingerprint) => {
-                orphan_fingerprints.insert(fingerprint);
-            }
-            None => {
-                orphan_path_keys.insert(canonicalize_track_path_identity(&track.track_file_path));
-            }
-        }
-    }
+        .unwrap_or_default();
+    let edb_rows = edb_rows
+        .iter()
+        .filter_map(|row| Some((row.content_id?, row)))
+        .filter(|(id, row)| !held.holds_edb_content(*id, &row.path))
+        .collect::<Vec<_>>();
+    let pdb_at_files = pdb_tracks
+        .iter()
+        .filter(|(t, _)| is_target(&t.track_file_path))
+        .collect::<Vec<_>>();
+    let edb_at_files = edb_rows
+        .iter()
+        .filter(|(_, row)| is_target(&row.path))
+        .collect::<Vec<_>>();
+    let pdb_fingerprints = pdb_at_files
+        .iter()
+        .filter_map(|(_, fp)| fp.clone())
+        .collect::<HashSet<_>>();
+    let edb_fingerprints = edb_at_files
+        .iter()
+        .filter_map(|(_, row)| row.fingerprint.clone())
+        .collect::<HashSet<_>>();
+    let edb_orphans = edb_rows
+        .iter()
+        .filter(|(_, row)| {
+            is_target(&row.path)
+                || row
+                    .fingerprint
+                    .as_ref()
+                    .is_some_and(|fp| pdb_fingerprints.contains(fp))
+        })
+        .map(|(id, _)| *id)
+        .collect::<Vec<_>>();
+    let pdb_orphans = pdb_tracks
+        .iter()
+        .filter(|(t, fp)| {
+            is_target(&t.track_file_path)
+                || fp.as_ref().is_some_and(|fp| edb_fingerprints.contains(fp))
+        })
+        .map(|(t, _)| t.id)
+        .collect::<HashSet<u32>>();
 
-    // --- eDB: delete content rows for those paths, then orphaned image rows ---
-    if let Some(conn) = session.edb()?
-        && table_exists(conn, "content")
+    if !edb_orphans.is_empty()
+        && let Some(conn) = session.edb()?
     {
-        let to_delete = crate::service::usb::track_facts::read_edb_content_tracks(conn)?
-            .into_iter()
-            .filter(|row| match &row.fingerprint {
-                Some(fingerprint) => orphan_fingerprints.contains(fingerprint),
-                None => orphan_path_keys.contains(&canonicalize_track_path_identity(&row.path)),
-            })
-            .filter_map(|row| row.content_id)
-            .collect::<Vec<i64>>();
-        let has_playlist_content = table_exists(conn, "playlist_content");
-        let has_history_content = table_exists(conn, "history_content");
-        'rows: for content_id in &to_delete {
-            // Never delete a content row still linked to any playlist. The
-            // mirror write only unlinks dropped tracks from the target
-            // playlist and never touches others, so this should not fire —
-            // it is a guard against a path-normalisation mismatch with the
-            // PDB-side check above.
-            for (present, sql) in [
-                (
-                    has_playlist_content,
-                    "SELECT 1 FROM playlist_content WHERE content_id = ?1 LIMIT 1",
-                ),
-                // A played track stays, like the PDB's above.
-                (
-                    has_history_content,
-                    "SELECT 1 FROM history_content WHERE content_id = ?1 LIMIT 1",
-                ),
-            ] {
-                if present
-                    && conn
-                        .query_row(sql, params![content_id], |row| row.get::<_, i64>(0))
-                        .optional()?
-                        .is_some()
-                {
-                    continue 'rows;
-                }
-            }
-            result.removed_edb_content += conn.execute(
-                "DELETE FROM content WHERE content_id = ?1",
-                params![content_id],
-            )?;
-        }
-        if result.removed_edb_content > 0 && table_exists(conn, "image") {
-            let _ = conn.execute(
-                "DELETE FROM image WHERE image_id NOT IN (SELECT DISTINCT image_id FROM content WHERE image_id IS NOT NULL)",
-                [],
-            );
-        }
+        let tx = conn.transaction()?;
+        result.removed_edb_content = delete_edb_tracks(&tx, &edb_orphans)?.1;
+        tx.commit()?;
     }
-
-    // --- PDB: tombstone track rows + now-exclusive artwork rows in place ---
-    use crate::pdb::{sentinel::rebuild_sentinel_btrees_inplace, writer::remove_rows_inplace};
-
-    let exclusive_artwork_ids: HashSet<u32> = {
-        let removed: HashSet<u32> = parsed
-            .tracks
-            .iter()
-            .filter(|t| orphan_track_ids.contains(&t.id) && t.artwork_id != 0)
-            .map(|t| t.artwork_id)
-            .collect();
-        let remaining: HashSet<u32> = parsed
-            .tracks
-            .iter()
-            .filter(|t| !orphan_track_ids.contains(&t.id) && t.artwork_id != 0)
-            .map(|t| t.artwork_id)
-            .collect();
-        removed.difference(&remaining).copied().collect()
-    };
-
-    let mut pdb_bytes = std::fs::read(&pdb_path)?;
-    result.removed_pdb_tracks = remove_rows_inplace(
-        &mut pdb_bytes,
-        pdb::table::TRACKS,
-        &orphan_track_ids,
-        crate::pdb::row::track_id,
-    );
-    if !exclusive_artwork_ids.is_empty() {
-        result.removed_pdb_artwork = remove_rows_inplace(
-            &mut pdb_bytes,
-            pdb::table::ARTWORK,
-            &exclusive_artwork_ids,
-            crate::pdb::row::artwork_id,
-        );
-    }
-    if result.removed_pdb_tracks > 0 || result.removed_pdb_artwork > 0 {
-        rebuild_sentinel_btrees_inplace(&mut pdb_bytes);
-        session.write_pdb(&pdb_bytes)?;
+    let t19 = session.edb()?.and_then(|conn| t19_property_from_conn(conn));
+    if let Some(pdb_path) = &pdb_path
+        && !pdb_orphans.is_empty()
+    {
+        let mut bytes = std::fs::read(pdb_path)?;
+        let removal = remove_pdb_tracks_in(&mut bytes, &pdb_orphans, t19.as_ref())?;
+        result.removed_pdb_tracks = removal.track_rows;
+        result.removed_pdb_artwork = removal.artwork_rows;
+        if removal != PdbTrackRemoval::default() {
+            session.write_pdb(&bytes)?;
+        }
     }
 
     if result != MirrorOrphanCleanup::default() {
@@ -836,12 +804,12 @@ pub fn verify_pdb_content(
     let track_path_by_id = parsed
         .tracks
         .iter()
-        .map(|t| (t.id, canonicalize_track_path_identity(&t.track_file_path)))
+        .map(|t| (t.id, usb_path_key(&t.track_file_path)))
         .collect::<HashMap<_, _>>();
     let expected_paths = manifest
         .tracks
         .iter()
-        .map(|t| canonicalize_track_path_identity(&t.exported_path))
+        .map(|t| usb_path_key(&t.exported_path))
         .collect::<HashSet<_>>();
 
     let mut matched = HashSet::<String>::new();

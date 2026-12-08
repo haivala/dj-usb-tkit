@@ -291,7 +291,7 @@ pub(crate) fn load_existing_analysis_paths_by_content_path_with_conn(
             continue;
         }
         out.insert(
-            crate::service::export_helpers::canonicalize_track_path_identity(p),
+            crate::service::export_helpers::usb_path_key(p),
             a.to_string(),
         );
     }
@@ -315,7 +315,7 @@ pub(crate) fn load_existing_analysis_paths_by_pdb_track_path(
             continue;
         }
         out.insert(
-            crate::service::export_helpers::canonicalize_track_path_identity(path),
+            crate::service::export_helpers::usb_path_key(path),
             anlz.to_string(),
         );
     }
@@ -460,11 +460,9 @@ mod tests {
         let mut warnings = Vec::<WarningEntry>::new();
         let map = load_existing_analysis_paths_by_content_path(&tmp, &mut warnings);
         let anlz = map
-            .get(
-                &crate::service::export_helpers::canonicalize_track_path_identity(
-                    "/Contents/Artist/Album/Track.mp3",
-                ),
-            )
+            .get(&crate::service::export_helpers::usb_path_key(
+                "/Contents/Artist/Album/Track.mp3",
+            ))
             .cloned()
             .expect("analysis path should be mapped");
         assert!(

@@ -103,13 +103,13 @@ pub(super) fn is_paired<Id: Eq + std::hash::Hash>(twins: &HashMap<Id, Id>, id: &
 }
 
 /// Finds the damaged rows in the PDB (`parsed`) and the eDB. `missing_keys`
-/// are the `audio_path_key`s of the indexed paths with no file on the USB.
+/// are the `usb_path_key`s of the indexed paths with no file on the USB.
 pub(super) fn detect_nul_damaged_tracks(
     parsed: &ParsedPdb,
     edb: Option<&rusqlite::Connection>,
     missing_keys: &HashSet<String>,
 ) -> NulDamagedTracks {
-    let missing = |path: &str| missing_keys.contains(&audio_path_key(path));
+    let missing = |path: &str| missing_keys.contains(&usb_path_key(path));
     let mut found = NulDamagedTracks::default();
 
     let pdb_rows: Vec<_> = parsed
@@ -127,11 +127,7 @@ pub(super) fn detect_nul_damaged_tracks(
                 .map(|(size, duration)| (u64::from(size), u64::from(duration), 0, 0)),
         })
         .collect();
-    let pdb_history: HashSet<u32> = parsed
-        .history_entries
-        .iter()
-        .filter_map(|e| e.track_id)
-        .collect();
+    let pdb_history = crate::service::usb::history::pdb_history_track_ids(parsed);
     let (pdb_twins, pdb_without) = pair_twins(&pdb_rows, &pdb_history);
     found.merged_paths.extend(
         pdb_rows
@@ -181,15 +177,8 @@ pub(super) fn detect_nul_damaged_tracks(
             Some(rows.flatten().collect())
         })
         .unwrap_or_default();
-    let edb_history: HashSet<i64> = edb
-        .filter(|conn| table_exists(conn, "history_content"))
-        .and_then(|conn| {
-            let mut stmt = conn
-                .prepare("SELECT DISTINCT content_id FROM history_content")
-                .ok()?;
-            let ids = stmt.query_map([], |row| row.get::<_, i64>(0)).ok()?;
-            Some(ids.flatten().collect())
-        })
+    let edb_history = edb
+        .and_then(|conn| crate::service::usb::history::edb_history_content_ids(conn).ok())
         .unwrap_or_default();
     let (edb_twins, edb_without) = pair_twins(&edb_rows, &edb_history);
     found.merged_paths.extend(
@@ -205,14 +194,10 @@ pub(super) fn detect_nul_damaged_tracks(
 
     found.merged_paths.sort();
     found.merged_paths.dedup();
-    let merged_keys: HashSet<_> = found
-        .merged_paths
-        .iter()
-        .map(|p| audio_path_key(p))
-        .collect();
+    let merged_keys: HashSet<_> = found.merged_paths.iter().map(|p| usb_path_key(p)).collect();
     found
         .without_twin
-        .retain(|p| !merged_keys.contains(&audio_path_key(p)));
+        .retain(|p| !merged_keys.contains(&usb_path_key(p)));
     found.without_twin.sort();
     found.without_twin.dedup();
     found
@@ -271,12 +256,9 @@ impl BackendService {
                         params![gone, kept],
                     )?;
                 }
-                merge.edb_deleted +=
-                    tx.execute("DELETE FROM content WHERE content_id = ?1", params![gone])?;
             }
-            if merge.edb_deleted > 0 {
-                sync_property_content_count(&tx)?;
-            }
+            let gone = found.edb_twins.keys().copied().collect::<Vec<_>>();
+            merge.edb_deleted += delete_edb_tracks(&tx, &gone)?.1;
             t19_property = t19_property_from_conn(&tx);
             tx.commit()?;
         }
@@ -288,17 +270,9 @@ impl BackendService {
                 crate::pdb::writer::merge_track_entries_inplace(&mut bytes, &found.pdb_twins);
             std::fs::write(&pdb_path, &bytes)?;
             let gone: HashSet<u32> = found.pdb_twins.keys().copied().collect();
-            let removal = remove_tracks_from_pdb(usb_root, &gone)?;
+            let removal = remove_tracks_from_pdb(usb_root, &gone, t19_property.as_ref())?;
             merge.pdb_dropped += removal.playlist_entries;
             merge.pdb_deleted = removal.track_rows;
-            // Fewer tracks: tt=19 follows the new count, as an export's
-            // write does (a no-op on a page rekordbox or a player wrote).
-            if removal.track_rows > 0 {
-                let mut bytes = std::fs::read(&pdb_path)?;
-                if apply_pdb_t19_template_state_repair(&mut bytes, t19_property.as_ref())? {
-                    std::fs::write(&pdb_path, &bytes)?;
-                }
-            }
         }
         Ok(merge)
     }
