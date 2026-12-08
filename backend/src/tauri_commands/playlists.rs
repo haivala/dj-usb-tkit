@@ -5,8 +5,8 @@ use super::jobs::run_blocking_command;
 use crate::commands::BackendCommands;
 use crate::models::{
     AddLibrarySelectionToPlaylistsRequest, AddTrackCandidatesToPlaylistsRequest,
-    AddTracksToPlaylistData, AddTracksToPlaylistsData, ApiResponse, CreatePlaylistData,
-    CreatePlaylistRequest, DeletePlaylistData, DeletePlaylistRequest, GetPlaylistExportSpaceData,
+    AddTracksToPlaylistsData, ApiResponse, CreatePlaylistData, CreatePlaylistRequest,
+    DeletePlaylistData, DeletePlaylistRequest, GetPlaylistExportSpaceData,
     GetPlaylistExportSpaceRequest, GetPlaylistMembershipData, GetPlaylistMembershipRequest,
     GetPlaylistTracksData, GetPlaylistTracksRequest, GetSelectionDurationData,
     GetSelectionDurationRequest, RemoveTracksFromPlaylistData, RemoveTracksFromPlaylistRequest,

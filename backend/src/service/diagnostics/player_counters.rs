@@ -210,11 +210,10 @@ pub(super) fn player_counter_snapshot_section(cdj: &PlayerCounterSnapshot) -> Di
     DiagSection {
         key: "",
         title: "Player Counter Snapshot".to_string(),
-        status: if cdj.confidence.eq_ignore_ascii_case("high") {
-            DiagStatus::Pass
-        } else {
-            DiagStatus::Warn
-        },
+        status: DiagStatus::pass_or(
+            cdj.confidence.eq_ignore_ascii_case("high"),
+            DiagStatus::Warn,
+        ),
         checks,
         counts: None,
     }

@@ -129,10 +129,6 @@ pub(crate) fn build_usb_parity_comparison(
             .to_string()
     }
 
-    fn normalized_required_str(value: &str) -> String {
-        value.trim().to_string()
-    }
-
     fn normalized_artist_for_gate(value: &str) -> String {
         let trimmed = value.trim();
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unknown artist") {
@@ -149,6 +145,53 @@ pub(crate) fn build_usb_parity_comparison(
         } else {
             shared_key.to_string()
         }
+    }
+
+    /// Records a track's secondary match keys (title+artist, analysis path)
+    /// under its identity key, when it has them.
+    fn add_cross_keys(
+        key: &str,
+        title: &str,
+        artist: &str,
+        analysis_path: &str,
+        meta_by_track_key: &mut HashMap<String, String>,
+        analysis_by_track_key: &mut HashMap<String, String>,
+    ) {
+        let meta = build_meta_key(title, artist);
+        if meta != "meta:|" {
+            meta_by_track_key.insert(key.to_string(), meta);
+        }
+        let analysis = normalize_analysis_path_for_identity(analysis_path);
+        if !analysis.is_empty() {
+            analysis_by_track_key.insert(key.to_string(), analysis);
+        }
+    }
+
+    /// The core fields one database lacks: title, analysis and media path
+    /// always; bpm, duration, album and key when the other database has
+    /// them. Pairs are (this database, the other).
+    fn core_gaps(
+        title: &str,
+        analysis: &str,
+        media: &str,
+        tempo: (Option<u32>, Option<u32>),
+        duration: (Option<u32>, Option<u32>),
+        album: (&str, &str),
+        key_name: (&str, &str),
+    ) -> Vec<&'static str> {
+        let lacks = |(mine, other): (&str, &str)| mine.is_empty() && !other.is_empty();
+        [
+            ("title", title.is_empty()),
+            ("bpm", tempo.0.is_none() && tempo.1.is_some()),
+            ("duration", duration.0.is_none() && duration.1.is_some()),
+            ("analysisPath", analysis.is_empty()),
+            ("mediaPath", media.is_empty()),
+            ("album", lacks(album)),
+            ("key", lacks(key_name)),
+        ]
+        .into_iter()
+        .filter_map(|(field, missing)| missing.then_some(field))
+        .collect()
     }
 
     let track_key_by_id = parsed
@@ -236,14 +279,14 @@ pub(crate) fn build_usb_parity_comparison(
                 .unwrap_or_else(|| format!("id:{}", row.track_id));
             track_keys.push(key.clone());
             if let Some(detail) = pdb_track_detail_by_id.get(&row.track_id).cloned() {
-                let meta = build_meta_key(&detail.title, &detail.artist);
-                if meta != "meta:|" {
-                    meta_by_track_key.insert(key.clone(), meta);
-                }
-                let analysis = normalize_analysis_path_for_identity(&detail.analysis_path);
-                if !analysis.is_empty() {
-                    analysis_by_track_key.insert(key.clone(), analysis);
-                }
+                add_cross_keys(
+                    &key,
+                    &detail.title,
+                    &detail.artist,
+                    &detail.analysis_path,
+                    &mut meta_by_track_key,
+                    &mut analysis_by_track_key,
+                );
                 track_details_by_key.entry(key).or_insert(detail);
             }
         }
@@ -295,20 +338,14 @@ pub(crate) fn build_usb_parity_comparison(
                 &track.artist,
                 Some(&track.id),
             );
-            let meta = build_meta_key(&track.title, &track.artist);
-            if meta != "meta:|" {
-                meta_by_track_key.insert(key.clone(), meta);
-            }
-            let analysis = normalize_analysis_path_for_identity(
-                track
-                    .usb_analysis_path_raw
-                    .as_deref()
-                    .or(track.usb_analysis_path.as_deref())
-                    .unwrap_or_default(),
+            add_cross_keys(
+                &key,
+                &track.title,
+                &track.artist,
+                track.usb_analysis_path_any().unwrap_or_default(),
+                &mut meta_by_track_key,
+                &mut analysis_by_track_key,
             );
-            if !analysis.is_empty() {
-                analysis_by_track_key.insert(key.clone(), analysis);
-            }
             track_keys.push(key.clone());
             track_details_by_key
                 .entry(key)
@@ -402,170 +439,114 @@ pub(crate) fn build_usb_parity_comparison(
             .or(edb_name.clone())
             .unwrap_or_else(|| key.clone());
 
-        let pdb_info = pdb_info_by_playlist.get(&key).cloned();
-        let edb_info = edb_info_by_playlist.get(&key).cloned();
+        let pdb_info = pdb_info_by_playlist.get(&key);
+        let edb_info = edb_info_by_playlist.get(&key);
 
-        let pdb_list = pdb_info
-            .as_ref()
-            .map(|info| info.track_keys.clone())
-            .unwrap_or_default();
-        let edb_list = edb_info
-            .as_ref()
-            .map(|info| info.track_keys.clone())
-            .unwrap_or_default();
-
-        let pdb_unique_list = unique_preserve_order(&pdb_list);
-        let edb_unique_list = unique_preserve_order(&edb_list);
+        let pdb_unique_list =
+            unique_preserve_order(pdb_info.map_or(&[][..], |info| &info.track_keys));
+        let edb_unique_list =
+            unique_preserve_order(edb_info.map_or(&[][..], |info| &info.track_keys));
 
         let pdb_set = pdb_unique_list.iter().cloned().collect::<HashSet<_>>();
         let edb_set = edb_unique_list.iter().cloned().collect::<HashSet<_>>();
 
-        // Secondary meta-key cross-matching: resolve path: vs meta: mismatches.
-        // When PDB has no path (meta: key) and eDB has a path (path: key) for the
-        // same title+artist, count them as matched.
-        let pdb_meta_map = pdb_info.as_ref().map(|i| &i.meta_by_track_key);
-        let edb_meta_map = edb_info.as_ref().map(|i| &i.meta_by_track_key);
-        let pdb_analysis_map = pdb_info.as_ref().map(|i| &i.analysis_by_track_key);
-        let edb_analysis_map = edb_info.as_ref().map(|i| &i.analysis_by_track_key);
+        // Secondary cross-matching of the tracks only one side's identity key
+        // has: first by analysis path, then by title+artist (a `meta:` key, or
+        // the track's meta key when it has a path). A matched pair counts as
+        // one shared track and compares under one canonical key.
+        let pdb_meta_map = pdb_info.map(|i| &i.meta_by_track_key);
+        let edb_meta_map = edb_info.map(|i| &i.meta_by_track_key);
+        let pdb_analysis_map = pdb_info.map(|i| &i.analysis_by_track_key);
+        let edb_analysis_map = edb_info.map(|i| &i.analysis_by_track_key);
+        let meta_of = |key: &String, map: Option<&HashMap<String, String>>| {
+            if key.starts_with("meta:") {
+                Some(key.clone())
+            } else {
+                map.and_then(|m| m.get(key)).cloned()
+            }
+        };
 
-        // Secondary meta-key cross-matching: when one side has a path: key and the
-        // other has a meta: key (empty path), match them if title+artist are the same.
-        let mut meta_matched_pdb = HashSet::<String>::new();
-        let mut meta_matched_edb = HashSet::<String>::new();
-        let mut consumed_meta = HashSet::<String>::new();
-        let mut meta_match_pairs = Vec::<(String, String)>::new();
-        let mut analysis_matched_pdb = HashSet::<String>::new();
-        let mut analysis_matched_edb = HashSet::<String>::new();
+        let mut matched_pdb = HashSet::<String>::new();
+        let mut matched_edb = HashSet::<String>::new();
+        let mut cross_match_pairs = Vec::<(String, String)>::new();
+        let mut pdb_key_canonical = HashMap::<String, String>::new();
+        let mut edb_key_canonical = HashMap::<String, String>::new();
+
+        // In playlist order, so a report reads the same every run.
+        let pdb_only = pdb_unique_list
+            .iter()
+            .filter(|k| !edb_set.contains(*k))
+            .collect::<Vec<_>>();
+        let edb_only = edb_unique_list
+            .iter()
+            .filter(|k| !pdb_set.contains(*k))
+            .collect::<Vec<_>>();
+
         let mut consumed_analysis = HashSet::<String>::new();
-        let mut analysis_match_pairs = Vec::<(String, String)>::new();
-
-        // Primary secondary cross-match: analysis path.
-        for pdb_key in pdb_set.difference(&edb_set) {
+        for &pdb_key in &pdb_only {
             let Some(pdb_analysis) = pdb_analysis_map.and_then(|m| m.get(pdb_key)).cloned() else {
                 continue;
             };
             if consumed_analysis.contains(&pdb_analysis) {
                 continue;
             }
-            let edb_match = edb_set.difference(&pdb_set).find(|edb_k| {
-                if analysis_matched_edb.contains(*edb_k) {
-                    return false;
-                }
-                let edb_analysis = edb_analysis_map.and_then(|m| m.get(*edb_k)).cloned();
-                edb_analysis.as_ref() == Some(&pdb_analysis)
+            let edb_match = edb_only.iter().copied().find(|edb_k| {
+                !matched_edb.contains(*edb_k)
+                    && edb_analysis_map.and_then(|m| m.get(*edb_k)) == Some(&pdb_analysis)
             });
             if let Some(edb_key) = edb_match {
-                analysis_matched_pdb.insert(pdb_key.clone());
-                analysis_matched_edb.insert(edb_key.clone());
-                analysis_match_pairs.push((pdb_key.clone(), edb_key.clone()));
+                matched_pdb.insert(pdb_key.clone());
+                matched_edb.insert(edb_key.clone());
+                cross_match_pairs.push((pdb_key.clone(), edb_key.clone()));
+                pdb_key_canonical.insert(pdb_key.clone(), pdb_analysis.clone());
+                edb_key_canonical.insert(edb_key.clone(), pdb_analysis.clone());
                 consumed_analysis.insert(pdb_analysis);
             }
         }
 
-        // For each unmatched PDB key, find its meta key and look for an eDB track
-        // with the same meta that is also unmatched.
-        for pdb_key in pdb_set.difference(&edb_set) {
-            if analysis_matched_pdb.contains(pdb_key) {
+        let mut consumed_meta = HashSet::<String>::new();
+        for &pdb_key in &pdb_only {
+            if matched_pdb.contains(pdb_key) {
                 continue;
             }
-            let pdb_meta = if pdb_key.starts_with("meta:") {
-                Some(pdb_key.clone())
-            } else {
-                pdb_meta_map.and_then(|m| m.get(pdb_key)).cloned()
+            let Some(meta) = meta_of(pdb_key, pdb_meta_map) else {
+                continue;
             };
-            if let Some(meta) = pdb_meta {
-                if consumed_meta.contains(&meta) {
-                    continue;
-                }
-                // Find an unmatched eDB key with the same meta
-                let edb_match = edb_set.difference(&pdb_set).find(|edb_k| {
-                    if meta_matched_edb.contains(*edb_k) || analysis_matched_edb.contains(*edb_k) {
-                        return false;
-                    }
-                    let edb_meta = if edb_k.starts_with("meta:") {
-                        Some((*edb_k).clone())
-                    } else {
-                        edb_meta_map.and_then(|m| m.get(*edb_k)).cloned()
-                    };
-                    edb_meta.as_ref() == Some(&meta)
-                });
-                if let Some(edb_key) = edb_match {
-                    meta_matched_pdb.insert(pdb_key.clone());
-                    meta_matched_edb.insert(edb_key.clone());
-                    meta_match_pairs.push((pdb_key.clone(), edb_key.clone()));
-                    consumed_meta.insert(meta);
-                }
+            if consumed_meta.contains(&meta) {
+                continue;
+            }
+            let edb_match = edb_only.iter().copied().find(|edb_k| {
+                !matched_edb.contains(*edb_k)
+                    && meta_of(edb_k, edb_meta_map).as_ref() == Some(&meta)
+            });
+            if let Some(edb_key) = edb_match {
+                matched_pdb.insert(pdb_key.clone());
+                matched_edb.insert(edb_key.clone());
+                cross_match_pairs.push((pdb_key.clone(), edb_key.clone()));
+                pdb_key_canonical.insert(pdb_key.clone(), meta.clone());
+                edb_key_canonical.insert(edb_key.clone(), meta.clone());
+                consumed_meta.insert(meta);
             }
         }
 
-        let analysis_extra = analysis_matched_pdb.len();
-        let meta_extra = meta_matched_pdb.len();
-        let meta_matched: HashSet<String> = meta_matched_pdb
+        let cross_extra = matched_pdb.len();
+        let cross_matched: HashSet<String> = matched_pdb
             .iter()
-            .chain(meta_matched_edb.iter())
+            .chain(matched_edb.iter())
             .cloned()
             .collect();
-        let analysis_matched: HashSet<String> = analysis_matched_pdb
-            .iter()
-            .chain(analysis_matched_edb.iter())
-            .cloned()
-            .collect();
-        let matched_tracks = pdb_set.intersection(&edb_set).count() + analysis_extra + meta_extra;
+        let matched_tracks = pdb_set.intersection(&edb_set).count() + cross_extra;
         let only_in_pdb = pdb_set
             .difference(&edb_set)
             .count()
-            .saturating_sub(analysis_extra)
-            .saturating_sub(meta_extra);
+            .saturating_sub(cross_extra);
         let only_in_edb = edb_set
             .difference(&pdb_set)
             .count()
-            .saturating_sub(analysis_extra)
-            .saturating_sub(meta_extra);
-        // Build a canonical-key mapping for meta-matched pairs so order
-        // comparison uses the same string on both sides.
-        let mut pdb_key_canonical = HashMap::<&String, String>::new();
-        let mut edb_key_canonical = HashMap::<&String, String>::new();
-        for pdb_key in &analysis_matched_pdb {
-            let analysis = pdb_analysis_map
-                .and_then(|m| m.get(pdb_key))
-                .cloned()
-                .unwrap_or_else(|| pdb_key.clone());
-            pdb_key_canonical.insert(pdb_key, analysis);
-        }
-        for edb_key in &analysis_matched_edb {
-            let analysis = edb_analysis_map
-                .and_then(|m| m.get(edb_key))
-                .cloned()
-                .unwrap_or_else(|| edb_key.clone());
-            edb_key_canonical.insert(edb_key, analysis);
-        }
-        for pdb_key in &meta_matched_pdb {
-            let meta = if pdb_key.starts_with("meta:") {
-                pdb_key.clone()
-            } else {
-                pdb_meta_map
-                    .and_then(|m| m.get(pdb_key))
-                    .cloned()
-                    .unwrap_or_else(|| pdb_key.clone())
-            };
-            pdb_key_canonical.insert(pdb_key, meta);
-        }
-        for edb_key in &meta_matched_edb {
-            let meta = if edb_key.starts_with("meta:") {
-                edb_key.clone()
-            } else {
-                edb_meta_map
-                    .and_then(|m| m.get(edb_key))
-                    .cloned()
-                    .unwrap_or_else(|| edb_key.clone())
-            };
-            edb_key_canonical.insert(edb_key, meta);
-        }
+            .saturating_sub(cross_extra);
         let pdb_common_order: Vec<String> = pdb_unique_list
             .iter()
-            .filter(|k| {
-                edb_set.contains(*k) || meta_matched.contains(*k) || analysis_matched.contains(*k)
-            })
+            .filter(|k| edb_set.contains(*k) || cross_matched.contains(*k))
             .map(|k| {
                 pdb_key_canonical
                     .get(k)
@@ -575,9 +556,7 @@ pub(crate) fn build_usb_parity_comparison(
             .collect();
         let edb_common_order: Vec<String> = edb_unique_list
             .iter()
-            .filter(|k| {
-                pdb_set.contains(*k) || meta_matched.contains(*k) || analysis_matched.contains(*k)
-            })
+            .filter(|k| pdb_set.contains(*k) || cross_matched.contains(*k))
             .map(|k| {
                 edb_key_canonical
                     .get(k)
@@ -589,21 +568,13 @@ pub(crate) fn build_usb_parity_comparison(
 
         let sample_only_in_pdb = pdb_unique_list
             .iter()
-            .filter(|item| {
-                !edb_set.contains(*item)
-                    && !meta_matched.contains(*item)
-                    && !analysis_matched.contains(*item)
-            })
+            .filter(|item| !edb_set.contains(*item) && !cross_matched.contains(*item))
             .take(3)
             .cloned()
             .collect::<Vec<_>>();
         let sample_only_in_edb = edb_unique_list
             .iter()
-            .filter(|item| {
-                !pdb_set.contains(*item)
-                    && !meta_matched.contains(*item)
-                    && !analysis_matched.contains(*item)
-            })
+            .filter(|item| !pdb_set.contains(*item) && !cross_matched.contains(*item))
             .take(3)
             .cloned()
             .collect::<Vec<_>>();
@@ -617,20 +588,26 @@ pub(crate) fn build_usb_parity_comparison(
         let mut path_mismatch_tracks = 0usize;
         let mut dictionary_id_issue_tracks = 0usize;
 
-        let shared_pairs = pdb_set
-            .intersection(&edb_set)
-            .map(|key| (key.clone(), key.clone()))
-            .chain(analysis_match_pairs.iter().cloned())
-            .chain(meta_match_pairs.iter().cloned())
+        // Shared tracks in the PDB playlist's order.
+        let partner = cross_match_pairs.into_iter().collect::<HashMap<_, _>>();
+        let shared_pairs = pdb_unique_list
+            .iter()
+            .filter_map(|key| {
+                if edb_set.contains(key) {
+                    Some((key.clone(), key.clone()))
+                } else {
+                    partner
+                        .get(key)
+                        .map(|edb_key| (key.clone(), edb_key.clone()))
+                }
+            })
             .collect::<Vec<_>>();
 
-        for (pdb_key, edb_key) in shared_pairs {
-            let pdb_detail = pdb_info
-                .as_ref()
-                .and_then(|info| info.track_details_by_key.get(&pdb_key));
-            let edb_detail = edb_info
-                .as_ref()
-                .and_then(|info| info.track_details_by_key.get(&edb_key));
+        for (pdb_track_key, edb_track_key) in shared_pairs {
+            let pdb_detail =
+                pdb_info.and_then(|info| info.track_details_by_key.get(&pdb_track_key));
+            let edb_detail =
+                edb_info.and_then(|info| info.track_details_by_key.get(&edb_track_key));
 
             let Some(pdb_detail) = pdb_detail else {
                 continue;
@@ -638,30 +615,21 @@ pub(crate) fn build_usb_parity_comparison(
             let Some(edb_detail) = edb_detail else {
                 continue;
             };
+            let edb_media_path = edb_detail
+                .usb_media_path
+                .as_deref()
+                .unwrap_or(&edb_detail.file_path);
+            let edb_analysis_path = edb_detail.usb_analysis_path_any();
 
-            let pdb_title = normalized_required_str(&pdb_detail.title);
-            let edb_title = normalized_required_str(&edb_detail.title);
-            let edb_artist_raw = normalized_required_str(&edb_detail.artist);
+            let pdb_title = pdb_detail.title.trim().to_string();
+            let edb_title = edb_detail.title.trim().to_string();
+            let edb_artist_raw = edb_detail.artist.trim().to_string();
             let pdb_artist = normalized_artist_for_gate(&pdb_detail.artist);
             let edb_artist = normalized_artist_for_gate(&edb_detail.artist);
             let pdb_album = normalized_optional_str(pdb_detail.album.as_deref());
             let edb_album = normalized_optional_str(edb_detail.album.as_deref());
-            let pdb_key = normalized_optional_str(pdb_detail.key_name.as_deref());
-            let edb_key = normalized_optional_str(edb_detail.key.as_deref());
-            let pdb_analysis = normalized_required_str(&pdb_detail.analysis_path);
-            let edb_analysis = normalized_optional_str(
-                edb_detail
-                    .usb_analysis_path_raw
-                    .as_deref()
-                    .or(edb_detail.usb_analysis_path.as_deref()),
-            );
-            let pdb_media = normalized_required_str(&pdb_detail.media_path);
-            let edb_media = normalized_required_str(
-                edb_detail
-                    .usb_media_path
-                    .as_deref()
-                    .unwrap_or(&edb_detail.file_path),
-            );
+            let pdb_key_name = normalized_optional_str(pdb_detail.key_name.as_deref());
+            let edb_key_name = normalized_optional_str(edb_detail.key.as_deref());
             let pdb_artwork = normalized_optional_str(pdb_detail.artwork_path.as_deref());
             let edb_artwork = normalized_optional_str(edb_detail.artwork_path.as_deref());
 
@@ -671,26 +639,29 @@ pub(crate) fn build_usb_parity_comparison(
                 .map(|v| (v * 100.0).round() as u32);
             let edb_duration_seconds = edb_detail.duration_ms.map(|v| (v / 1000) as u32);
 
-            let pdb_missing_required = pdb_title.is_empty()
-                || (pdb_detail.tempo_x100.is_none() && edb_bpm_x100.is_some())
-                || (pdb_detail.duration_seconds.is_none() && edb_duration_seconds.is_some())
-                || pdb_analysis.is_empty()
-                || pdb_media.is_empty()
-                || (!edb_album.is_empty() && pdb_album.is_empty())
-                || (!edb_key.is_empty() && pdb_key.is_empty());
-
+            let pdb_gaps = core_gaps(
+                &pdb_title,
+                pdb_detail.analysis_path.trim(),
+                pdb_detail.media_path.trim(),
+                (pdb_detail.tempo_x100, edb_bpm_x100),
+                (pdb_detail.duration_seconds, edb_duration_seconds),
+                (&pdb_album, &edb_album),
+                (&pdb_key_name, &edb_key_name),
+            );
+            let edb_gaps = core_gaps(
+                &edb_title,
+                normalized_optional_str(edb_analysis_path).as_str(),
+                edb_media_path.trim(),
+                (edb_bpm_x100, pdb_detail.tempo_x100),
+                (edb_duration_seconds, pdb_detail.duration_seconds),
+                (&edb_album, &pdb_album),
+                (&edb_key_name, &pdb_key_name),
+            );
+            let pdb_missing_required = !pdb_gaps.is_empty();
+            let edb_missing_required = !edb_gaps.is_empty();
             if pdb_missing_required {
                 pdb_missing_core_metadata += 1;
             }
-
-            let edb_missing_required = edb_title.is_empty()
-                || (edb_bpm_x100.is_none() && pdb_detail.tempo_x100.is_some())
-                || (edb_duration_seconds.is_none() && pdb_detail.duration_seconds.is_some())
-                || edb_analysis.is_empty()
-                || edb_media.is_empty()
-                || (!pdb_album.is_empty() && edb_album.is_empty())
-                || (!pdb_key.is_empty() && edb_key.is_empty());
-
             if edb_missing_required {
                 edb_missing_core_metadata += 1;
             }
@@ -702,7 +673,7 @@ pub(crate) fn build_usb_parity_comparison(
                     || !parsed.artists.contains_key(&pdb_detail.artist_id));
             let album_id_unresolved = !edb_album.is_empty()
                 && (pdb_detail.album_id == 0 || !parsed.albums.contains_key(&pdb_detail.album_id));
-            let key_id_unresolved = !edb_key.is_empty()
+            let key_id_unresolved = !edb_key_name.is_empty()
                 && (pdb_detail.key_id == 0 || !parsed.keys.contains_key(&pdb_detail.key_id));
             let artwork_id_unresolved = !edb_artwork.is_empty()
                 && (pdb_detail.artwork_id == 0
@@ -716,20 +687,9 @@ pub(crate) fn build_usb_parity_comparison(
             }
 
             let media_path_mismatch = normalize_track_path_for_identity(&pdb_detail.media_path)
-                != normalize_track_path_for_identity(
-                    edb_detail
-                        .usb_media_path
-                        .as_deref()
-                        .unwrap_or(&edb_detail.file_path),
-                );
+                != normalize_track_path_for_identity(edb_media_path);
             let analysis_path_mismatch = normalize_usb_path_for_parity(&pdb_detail.analysis_path)
-                != normalize_usb_path_for_parity(
-                    edb_detail
-                        .usb_analysis_path_raw
-                        .as_deref()
-                        .or(edb_detail.usb_analysis_path.as_deref())
-                        .unwrap_or(""),
-                );
+                != normalize_usb_path_for_parity(edb_analysis_path.unwrap_or(""));
             if media_path_mismatch || analysis_path_mismatch {
                 path_mismatch_tracks += 1;
             }
@@ -740,26 +700,11 @@ pub(crate) fn build_usb_parity_comparison(
             if artwork_mismatch {
                 artwork_mismatch_tracks += 1;
             }
-            if rating_colour
-                .mismatched_paths
-                .contains(&normalize_pdb_path_for_edb_lookup(
-                    edb_detail
-                        .usb_media_path
-                        .as_deref()
-                        .unwrap_or(&edb_detail.file_path),
-                ))
-            {
+            let edb_lookup_path = normalize_pdb_path_for_edb_lookup(edb_media_path);
+            if rating_colour.mismatched_paths.contains(&edb_lookup_path) {
                 rating_colour_mismatch_tracks += 1;
             }
-            if field_notes
-                .mismatched_paths
-                .contains(&normalize_pdb_path_for_edb_lookup(
-                    edb_detail
-                        .usb_media_path
-                        .as_deref()
-                        .unwrap_or(&edb_detail.file_path),
-                ))
-            {
+            if field_notes.mismatched_paths.contains(&edb_lookup_path) {
                 field_note_tracks += 1;
             }
 
@@ -778,8 +723,11 @@ pub(crate) fn build_usb_parity_comparison(
                 mismatches.push("album".to_string());
             }
             // Players show their own key notation whatever the databases hold.
-            let same_key = pdb_key == edb_key
-                || crate::service::key_notation::same_key_any_notation(&pdb_key, &edb_key);
+            let same_key = pdb_key_name == edb_key_name
+                || crate::service::key_notation::same_key_any_notation(
+                    &pdb_key_name,
+                    &edb_key_name,
+                );
             if !same_key {
                 mismatches.push("key".to_string());
             }
@@ -820,60 +768,16 @@ pub(crate) fn build_usb_parity_comparison(
                 mismatches.push("artworkDictId".to_string());
             }
             if pdb_missing_required {
-                let mut pdb_gaps = Vec::<&str>::new();
-                if pdb_title.is_empty() {
-                    pdb_gaps.push("title");
-                }
-                if pdb_detail.tempo_x100.is_none() && edb_bpm_x100.is_some() {
-                    pdb_gaps.push("bpm");
-                }
-                if pdb_detail.duration_seconds.is_none() && edb_duration_seconds.is_some() {
-                    pdb_gaps.push("duration");
-                }
-                if pdb_analysis.is_empty() {
-                    pdb_gaps.push("analysisPath");
-                }
-                if pdb_media.is_empty() {
-                    pdb_gaps.push("mediaPath");
-                }
-                if !edb_album.is_empty() && pdb_album.is_empty() {
-                    pdb_gaps.push("album");
-                }
-                if !edb_key.is_empty() && pdb_key.is_empty() {
-                    pdb_gaps.push("key");
-                }
                 mismatches.push(format!("pdbMissing({})", pdb_gaps.join("+")));
             }
             if edb_missing_required {
-                let mut edb_gaps = Vec::<&str>::new();
-                if edb_title.is_empty() {
-                    edb_gaps.push("title");
-                }
-                if edb_bpm_x100.is_none() && pdb_detail.tempo_x100.is_some() {
-                    edb_gaps.push("bpm");
-                }
-                if edb_duration_seconds.is_none() && pdb_detail.duration_seconds.is_some() {
-                    edb_gaps.push("duration");
-                }
-                if edb_analysis.is_empty() {
-                    edb_gaps.push("analysisPath");
-                }
-                if edb_media.is_empty() {
-                    edb_gaps.push("mediaPath");
-                }
-                if !pdb_album.is_empty() && edb_album.is_empty() {
-                    edb_gaps.push("album");
-                }
-                if !pdb_key.is_empty() && edb_key.is_empty() {
-                    edb_gaps.push("key");
-                }
                 mismatches.push(format!("edbMissing({})", edb_gaps.join("+")));
             }
 
             if !mismatches.is_empty() {
                 let entry = format!(
                     "{} [{}]",
-                    sample_track_label(&pdb_key, pdb_detail),
+                    sample_track_label(&pdb_track_key, pdb_detail),
                     mismatches.join(", ")
                 );
                 // Prioritize gap/dict entries over pure artwork mismatches
@@ -894,10 +798,7 @@ pub(crate) fn build_usb_parity_comparison(
             }
         }
 
-        let pdb_duplicate_entries = pdb_info
-            .as_ref()
-            .map(|info| info.duplicate_entries)
-            .unwrap_or(0);
+        let pdb_duplicate_entries = pdb_info.map(|info| info.duplicate_entries).unwrap_or(0);
         // Both databases have the playlist. Its id may differ: rekordbox
         // numbers each database's playlists separately.
         let playlist_in_both = pdb_info.is_some() && edb_info.is_some();
@@ -919,8 +820,8 @@ pub(crate) fn build_usb_parity_comparison(
             .copied()
             .unwrap_or(0)
             .saturating_sub(usize::from(pdb_info.is_some()) + usize::from(edb_info.is_some()));
-        let pdb_entries = pdb_info.as_ref().map_or(0, |info| info.entries);
-        let resolved_pdb_entries = pdb_info.as_ref().map_or(0, |info| info.resolved_entries);
+        let pdb_entries = pdb_info.map_or(0, |info| info.entries);
+        let resolved_pdb_entries = pdb_info.map_or(0, |info| info.resolved_entries);
         let status = if !structural_pass || resolved_pdb_entries < pdb_entries {
             DiagStatus::Fail
         } else if pdb_missing_core_metadata > 0
@@ -948,10 +849,10 @@ pub(crate) fn build_usb_parity_comparison(
             only_in_edb,
             order_mismatch,
             parent_match: None,
-            pdb_playlist_id: pdb_info.as_ref().map(|info| info.playlist_id),
-            edb_playlist_id: edb_info.as_ref().and_then(|info| info.playlist_id),
-            pdb_sort_order: pdb_info.as_ref().map(|info| info.sort_order),
-            edb_sort_order: edb_info.as_ref().and_then(|info| info.sort_order),
+            pdb_playlist_id: pdb_info.map(|info| info.playlist_id),
+            edb_playlist_id: edb_info.and_then(|info| info.playlist_id),
+            pdb_sort_order: pdb_info.map(|info| info.sort_order),
+            edb_sort_order: edb_info.and_then(|info| info.sort_order),
             pdb_duplicate_entries,
             edb_missing_core_metadata,
             pdb_missing_core_metadata,
@@ -976,23 +877,14 @@ pub(crate) fn build_usb_parity_comparison(
     // 1) prefer PDB sort order when present (device-facing ordering source)
     // 2) fallback to eDB sort order for eDB-only playlists
     // 3) stable tie-breakers
+    let bucket = |d: &UsbParityPlaylistDetail| match (d.pdb_sort_order, d.edb_sort_order) {
+        (Some(_), _) => 0u8,
+        (None, Some(_)) => 1,
+        (None, None) => 2,
+    };
     details.sort_by(|a, b| {
-        let a_bucket = if a.pdb_sort_order.is_some() {
-            0u8
-        } else if a.edb_sort_order.is_some() {
-            1u8
-        } else {
-            2u8
-        };
-        let b_bucket = if b.pdb_sort_order.is_some() {
-            0u8
-        } else if b.edb_sort_order.is_some() {
-            1u8
-        } else {
-            2u8
-        };
-        a_bucket
-            .cmp(&b_bucket)
+        bucket(a)
+            .cmp(&bucket(b))
             .then_with(|| {
                 a.pdb_sort_order
                     .unwrap_or(u32::MAX)
@@ -1033,107 +925,56 @@ pub(crate) fn build_usb_parity_comparison(
     } = ParityTotals::from_details(&details);
 
     let mut checks = Vec::<DiagCheck>::new();
+    let row = |label: &str, count: usize, bad: DiagStatus| DiagSummaryRow {
+        label: label.to_string(),
+        status: DiagStatus::pass_or(count == 0, bad),
+        count,
+    };
     // Backend-only (CLI tools), so their labels stay English.
     let summary_rows = vec![
-        DiagSummaryRow {
-            label: "Failing playlists".to_string(),
-            status: if fail_playlists == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Fail
-            },
-            count: fail_playlists,
-        },
-        DiagSummaryRow {
-            label: "Membership only-in-PDB".to_string(),
-            status: if total_only_in_pdb == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Fail
-            },
-            count: total_only_in_pdb,
-        },
-        DiagSummaryRow {
-            label: "Membership only-in-eDB".to_string(),
-            status: if total_only_in_edb == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Fail
-            },
-            count: total_only_in_edb,
-        },
-        DiagSummaryRow {
-            label: "Order mismatches".to_string(),
-            status: if order_mismatches == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Fail
-            },
-            count: order_mismatches,
-        },
-        DiagSummaryRow {
-            label: "Duplicate PDB entries".to_string(),
-            status: if total_duplicate_entries == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Fail
-            },
-            count: total_duplicate_entries,
-        },
-        DiagSummaryRow {
-            label: "PDB metadata gaps".to_string(),
-            status: if total_pdb_missing_core_metadata == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Warn
-            },
-            count: total_pdb_missing_core_metadata,
-        },
-        DiagSummaryRow {
-            label: "eDB source gaps".to_string(),
-            status: if total_edb_missing_core_metadata == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Warn
-            },
-            count: total_edb_missing_core_metadata,
-        },
-        DiagSummaryRow {
-            label: "Path mismatches".to_string(),
-            status: if total_path_mismatches == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Fail
-            },
-            count: total_path_mismatches,
-        },
-        DiagSummaryRow {
-            label: "Artwork presence mismatches".to_string(),
-            status: if total_artwork_mismatches == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Warn
-            },
-            count: total_artwork_mismatches,
-        },
-        DiagSummaryRow {
-            label: "Unresolved PDB dictionary ids".to_string(),
-            status: if total_dictionary_id_issues == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Fail
-            },
-            count: total_dictionary_id_issues,
-        },
-        DiagSummaryRow {
-            label: "Rating/colour mismatches".to_string(),
-            status: if rating_colour.mismatched_tracks == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Warn
-            },
-            count: rating_colour.mismatched_tracks,
-        },
+        row("Failing playlists", fail_playlists, DiagStatus::Fail),
+        row(
+            "Membership only-in-PDB",
+            total_only_in_pdb,
+            DiagStatus::Fail,
+        ),
+        row(
+            "Membership only-in-eDB",
+            total_only_in_edb,
+            DiagStatus::Fail,
+        ),
+        row("Order mismatches", order_mismatches, DiagStatus::Fail),
+        row(
+            "Duplicate PDB entries",
+            total_duplicate_entries,
+            DiagStatus::Fail,
+        ),
+        row(
+            "PDB metadata gaps",
+            total_pdb_missing_core_metadata,
+            DiagStatus::Warn,
+        ),
+        row(
+            "eDB source gaps",
+            total_edb_missing_core_metadata,
+            DiagStatus::Warn,
+        ),
+        row("Path mismatches", total_path_mismatches, DiagStatus::Fail),
+        row(
+            "Artwork presence mismatches",
+            total_artwork_mismatches,
+            DiagStatus::Warn,
+        ),
+        row(
+            "Unresolved PDB dictionary ids",
+            total_dictionary_id_issues,
+            DiagStatus::Fail,
+        ),
+        row(
+            "Rating/colour mismatches",
+            rating_colour.mismatched_tracks,
+            DiagStatus::Warn,
+        ),
         // A note: other synced fields that differ never fail parity.
         DiagSummaryRow {
             label: if field_notes.by_field.is_empty() {
@@ -1153,15 +994,14 @@ pub(crate) fn build_usb_parity_comparison(
             count: field_notes.mismatched_tracks,
         },
     ];
-    let pass_or = |ok: bool, bad: DiagStatus| if ok { DiagStatus::Pass } else { bad };
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_identity(),
-        pass_or(playlists_not_in_both == 0, DiagStatus::Fail),
+        DiagStatus::pass_or(playlists_not_in_both == 0, DiagStatus::Fail),
         tr::diagnostics_check_parity_identity_detail(playlists_not_in_both),
     ));
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_membership(),
-        pass_or(
+        DiagStatus::pass_or(
             total_only_in_pdb == 0 && total_only_in_edb == 0,
             DiagStatus::Fail,
         ),
@@ -1169,37 +1009,37 @@ pub(crate) fn build_usb_parity_comparison(
     ));
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_ordering(),
-        pass_or(order_mismatches == 0, DiagStatus::Fail),
+        DiagStatus::pass_or(order_mismatches == 0, DiagStatus::Fail),
         tr::diagnostics_check_parity_ordering_detail(entry_order_mismatches, sort_order_mismatches),
     ));
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_duplicates(),
-        pass_or(total_duplicate_entries == 0, DiagStatus::Fail),
+        DiagStatus::pass_or(total_duplicate_entries == 0, DiagStatus::Fail),
         tr::diagnostics_check_parity_duplicates_detail(total_duplicate_entries),
     ));
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_pdb_metadata(),
-        pass_or(total_pdb_missing_core_metadata == 0, DiagStatus::Warn),
+        DiagStatus::pass_or(total_pdb_missing_core_metadata == 0, DiagStatus::Warn),
         tr::diagnostics_check_parity_pdb_metadata_detail(total_pdb_missing_core_metadata),
     ));
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_paths(),
-        pass_or(total_path_mismatches == 0, DiagStatus::Fail),
+        DiagStatus::pass_or(total_path_mismatches == 0, DiagStatus::Fail),
         tr::diagnostics_check_parity_paths_detail(total_path_mismatches),
     ));
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_artwork(),
-        pass_or(total_artwork_mismatches == 0, DiagStatus::Warn),
+        DiagStatus::pass_or(total_artwork_mismatches == 0, DiagStatus::Warn),
         tr::diagnostics_check_parity_artwork_detail(total_artwork_mismatches),
     ));
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_dictionary(),
-        pass_or(total_dictionary_id_issues == 0, DiagStatus::Fail),
+        DiagStatus::pass_or(total_dictionary_id_issues == 0, DiagStatus::Fail),
         tr::diagnostics_check_parity_dictionary_detail(total_dictionary_id_issues),
     ));
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_edb_metadata(),
-        pass_or(total_edb_missing_core_metadata == 0, DiagStatus::Warn),
+        DiagStatus::pass_or(total_edb_missing_core_metadata == 0, DiagStatus::Warn),
         tr::diagnostics_check_parity_edb_metadata_detail(total_edb_missing_core_metadata),
     ));
     checks.extend(playlist_resolution_checks(&details));
@@ -1214,7 +1054,7 @@ pub(crate) fn build_usb_parity_comparison(
     );
     checks.push(DiagCheck::new(
         tr::diagnostics_check_parity_rating_colour(),
-        pass_or(rating_colour.mismatched_tracks == 0, DiagStatus::Warn),
+        DiagStatus::pass_or(rating_colour.mismatched_tracks == 0, DiagStatus::Warn),
         tr::diagnostics_check_parity_rating_colour_detail(
             rating_colour.mismatched_tracks,
             rating_colour.rating_mismatches,
@@ -1241,11 +1081,7 @@ pub(crate) fn playlist_resolution_checks(details: &[UsbParityPlaylistDetail]) ->
     };
     let mut checks = vec![DiagCheck::new(
         tr::diagnostics_check_overall_resolution(),
-        if unresolved == 0 {
-            DiagStatus::Pass
-        } else {
-            DiagStatus::Fail
-        },
+        DiagStatus::pass_or(unresolved == 0, DiagStatus::Fail),
         tr::diagnostics_check_overall_resolution_detail(
             resolved,
             total,
@@ -1377,11 +1213,7 @@ pub(crate) fn folders_in_one_database(
 pub(crate) fn folder_parity_check(folders: &[FolderInOneDatabase]) -> DiagCheck {
     DiagCheck::new(
         tr::diagnostics_check_parity_folders(),
-        if folders.is_empty() {
-            DiagStatus::Pass
-        } else {
-            DiagStatus::Fail
-        },
+        DiagStatus::pass_or(folders.is_empty(), DiagStatus::Fail),
         tr::diagnostics_check_parity_folders_detail(folders.len()),
     )
 }

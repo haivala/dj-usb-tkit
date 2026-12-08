@@ -136,11 +136,8 @@ pub(crate) fn diagnose_contents_integrity_db_only(
         };
     };
 
-    let disagreement_status = if pdb_only_count == 0 && edb_only_count == 0 {
-        DiagStatus::Pass
-    } else {
-        DiagStatus::Warn
-    };
+    let disagreement_status =
+        DiagStatus::pass_or(pdb_only_count == 0 && edb_only_count == 0, DiagStatus::Warn);
     let parts: Vec<crate::i18n::Text> = [
         (
             pdb_only_count,
@@ -499,11 +496,7 @@ pub(crate) fn diagnose_analysis_integrity(
         let missing = total_tracks.saturating_sub(tracks_with_ref);
         checks.push(DiagCheck::new(
             tr::diagnostics_check_pdb_analysis(),
-            if missing == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Warn
-            },
+            DiagStatus::pass_or(missing == 0, DiagStatus::Warn),
             tr::diagnostics_check_pdb_analysis_detail(
                 tracks_with_ref,
                 total_tracks,
@@ -531,11 +524,7 @@ pub(crate) fn diagnose_analysis_integrity(
                 };
                 analysis_by_content_id.entry(key).or_insert_with(|| {
                     normalize_analysis_path_for_identity(
-                        track
-                            .usb_analysis_path_raw
-                            .as_deref()
-                            .or(track.usb_analysis_path.as_deref())
-                            .unwrap_or_default(),
+                        track.usb_analysis_path_any().unwrap_or_default(),
                     )
                 });
             }
@@ -550,11 +539,7 @@ pub(crate) fn diagnose_analysis_integrity(
         let missing = unique_content_rows.saturating_sub(refs.len());
         checks.push(DiagCheck::new(
             tr::diagnostics_check_edb_analysis(),
-            if missing == 0 {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Warn
-            },
+            DiagStatus::pass_or(missing == 0, DiagStatus::Warn),
             tr::diagnostics_check_edb_analysis_detail(
                 refs.len(),
                 unique_content_rows,

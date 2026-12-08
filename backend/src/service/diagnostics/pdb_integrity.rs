@@ -234,11 +234,7 @@ pub(crate) fn diagnose_pdb_integrity(
                 tr::diagnostics_check_pdb_structure_torn_tail()
             });
         }
-        let integrity_status = if fail_parts.is_empty() {
-            DiagStatus::Pass
-        } else {
-            DiagStatus::Fail
-        };
+        let integrity_status = DiagStatus::pass_or(fail_parts.is_empty(), DiagStatus::Fail);
         let detail = if fail_parts.is_empty() {
             if bookkeeping_parts.is_empty() {
                 tr::diagnostics_check_pdb_structure_ok().render()
@@ -312,11 +308,7 @@ pub(crate) fn diagnose_pdb_integrity(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let orphan_status = if orphaned.is_empty() {
-        DiagStatus::Pass
-    } else {
-        DiagStatus::Warn
-    };
+    let orphan_status = DiagStatus::pass_or(orphaned.is_empty(), DiagStatus::Warn);
     let orphaned_entries = parsed
         .playlist_entries
         .iter()
@@ -342,11 +334,7 @@ pub(crate) fn diagnose_pdb_integrity(
     }
     checks.push(DiagCheck::new(
         tr::diagnostics_check_empty_duplicate_playlists(),
-        if empty_duplicates.is_empty() {
-            DiagStatus::Pass
-        } else {
-            DiagStatus::Warn
-        },
+        DiagStatus::pass_or(empty_duplicates.is_empty(), DiagStatus::Warn),
         tr::diagnostics_check_empty_duplicate_playlists_detail(empty_duplicates.len()),
     ));
 

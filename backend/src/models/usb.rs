@@ -413,6 +413,13 @@ impl UsbTrack {
             .filter(|s| !s.is_empty())
             .unwrap_or(&self.file_path)
     }
+
+    /// The analysis path as the eDB stores it, else as resolved.
+    pub fn usb_analysis_path_any(&self) -> Option<&str> {
+        self.usb_analysis_path_raw
+            .as_deref()
+            .or(self.usb_analysis_path.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

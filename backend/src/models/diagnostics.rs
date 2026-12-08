@@ -19,6 +19,11 @@ pub enum DiagStatus {
 }
 
 impl DiagStatus {
+    /// Pass when `ok`, else `bad`.
+    pub fn pass_or(ok: bool, bad: DiagStatus) -> DiagStatus {
+        if ok { DiagStatus::Pass } else { bad }
+    }
+
     pub fn worst(a: &DiagStatus, b: &DiagStatus) -> DiagStatus {
         match (a, b) {
             (DiagStatus::Fail, _) | (_, DiagStatus::Fail) => DiagStatus::Fail,

@@ -227,11 +227,7 @@ impl BackendService {
                 )
                 .into_iter()
                 .partition(|m| m.slot_label == "ascii_name_offset");
-            let status = if misaligned.is_empty() {
-                DiagStatus::Pass
-            } else {
-                DiagStatus::Fail
-            };
+            let status = DiagStatus::pass_or(misaligned.is_empty(), DiagStatus::Fail);
             let detail = if misaligned.is_empty() {
                 tr::diagnostics_check_string_alignment_ok()
             } else {

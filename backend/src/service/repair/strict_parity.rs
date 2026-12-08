@@ -72,13 +72,7 @@ pub(crate) fn rebuild_missing_database(
 }
 
 pub(super) fn edb_track_analysis_key(track: &crate::models::UsbTrack) -> String {
-    normalize_analysis_path_for_identity(
-        track
-            .usb_analysis_path_raw
-            .as_deref()
-            .or(track.usb_analysis_path.as_deref())
-            .unwrap_or_default(),
-    )
+    normalize_analysis_path_for_identity(track.usb_analysis_path_any().unwrap_or_default())
 }
 
 pub(crate) fn playlist_requires_strict_upgrade(detail: &UsbParityPlaylistDetail) -> bool {
