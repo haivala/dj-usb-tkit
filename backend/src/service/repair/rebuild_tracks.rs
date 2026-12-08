@@ -913,16 +913,9 @@ pub(super) fn apply_edb_track_removals(
     tx: &rusqlite::Transaction<'_>,
     removed: &[RowRebuild<i64>],
 ) -> BackendResult<usize> {
-    let has_playlists = table_exists(tx, "playlist_content");
     let mut deleted = 0;
     for row in removed {
-        if has_playlists {
-            tx.execute(
-                "DELETE FROM playlist_content WHERE content_id = ?1",
-                [row.id],
-            )?;
-        }
-        deleted += tx.execute("DELETE FROM content WHERE content_id = ?1", [row.id])?;
+        deleted += crate::edb::delete_edb_content(tx, row.id)?.1;
     }
     if deleted > 0 {
         sync_property_content_count(tx)?;

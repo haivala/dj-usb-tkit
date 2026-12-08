@@ -1453,6 +1453,27 @@ pub(crate) fn delete_edb_playlist(
     )
 }
 
+/// Deletes an eDB `content` row and its playlist entries. Returns (playlist
+/// entries, content rows) deleted.
+pub(crate) fn delete_edb_content(
+    conn: &rusqlite::Connection,
+    content_id: i64,
+) -> rusqlite::Result<(usize, usize)> {
+    let entries = if table_exists(conn, "playlist_content") {
+        conn.execute(
+            "DELETE FROM playlist_content WHERE content_id = ?1",
+            rusqlite::params![content_id],
+        )?
+    } else {
+        0
+    };
+    let rows = conn.execute(
+        "DELETE FROM content WHERE content_id = ?1",
+        rusqlite::params![content_id],
+    )?;
+    Ok((entries, rows))
+}
+
 pub fn renumber_edb_playlist_siblings(conn: &rusqlite::Connection) -> BackendResult<usize> {
     let mut rows = read_edb_playlist_tree(conn)?;
     rows.sort_by_key(|row| (row.parent_id, row.sort_order, row.id));

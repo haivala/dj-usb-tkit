@@ -566,8 +566,39 @@ impl BackendService {
             bpm: Option<f64>,
         }
 
-        let mut map_by_file = std::collections::HashMap::<String, AnalysisRepairTarget>::new();
-        let mut map_by_dir = std::collections::HashMap::<String, AnalysisRepairTarget>::new();
+        let mut map_by_file = HashMap::<String, AnalysisRepairTarget>::new();
+        let mut map_by_dir = HashMap::<String, AnalysisRepairTarget>::new();
+        // A track's bundle file and folder, both pointing at its audio. The
+        // PDB's rows go in first and a later PDB row replaces an earlier one;
+        // the eDB only fills in what the PDB lacks.
+        let mut add_target = |anlz: &str, audio: &str, bpm: Option<f64>, replace: bool| {
+            let (Some(anlz_abs), Some(audio_abs)) = (
+                resolve_usb_side_path(usb_root, anlz),
+                resolve_usb_side_path(usb_root, audio),
+            ) else {
+                return;
+            };
+            let analysis_dir = anlz_abs
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| usb_root.to_path_buf());
+            let target = AnalysisRepairTarget {
+                source_audio: audio_abs,
+                analysis_dir: analysis_dir.clone(),
+                track_path: audio.to_string(),
+                bpm,
+            };
+            for (map, key) in [
+                (&mut map_by_file, analysis_path_key(&anlz_abs)),
+                (&mut map_by_dir, analysis_path_key(&analysis_dir)),
+            ] {
+                if replace {
+                    map.insert(key, target.clone());
+                } else {
+                    map.entry(key).or_insert_with(|| target.clone());
+                }
+            }
+        };
         // Reuse the caller's already-parsed PDB when given -- this fix always
         // runs before anything that mutates the PDB, so it's still current.
         // Only stage/parse our own copy if the caller didn't have one.
@@ -583,23 +614,8 @@ impl BackendService {
         };
         if let Some(parsed) = parsed_pdb_ref {
             for t in &parsed.tracks {
-                if let (Some(a), Some(s)) = (
-                    resolve_usb_side_path(usb_root, &t.anlz_path),
-                    resolve_usb_side_path(usb_root, &t.track_file_path),
-                ) {
-                    let analysis_dir = a
-                        .parent()
-                        .map(std::path::Path::to_path_buf)
-                        .unwrap_or_else(|| usb_root.to_path_buf());
-                    let target = AnalysisRepairTarget {
-                        source_audio: s,
-                        analysis_dir: analysis_dir.clone(),
-                        track_path: t.track_file_path.clone(),
-                        bpm: (t.tempo_x100 > 0).then(|| t.tempo_x100 as f64 / 100.0),
-                    };
-                    map_by_file.insert(analysis_path_key(&a), target.clone());
-                    map_by_dir.insert(analysis_path_key(&analysis_dir), target);
-                }
+                let bpm = (t.tempo_x100 > 0).then(|| t.tempo_x100 as f64 / 100.0);
+                add_target(&t.anlz_path, &t.track_file_path, bpm, true);
             }
         }
 
@@ -620,28 +636,9 @@ impl BackendService {
             })?;
             for row in rows {
                 let (path, analysis_path, bpmx100) = row?;
-                if let (Some(p), Some(a)) = (path.as_deref(), analysis_path.as_deref())
-                    && let (Some(ra), Some(rp)) = (
-                        resolve_usb_side_path(usb_root, a),
-                        resolve_usb_side_path(usb_root, p),
-                    )
-                {
-                    let analysis_dir = ra
-                        .parent()
-                        .map(std::path::Path::to_path_buf)
-                        .unwrap_or_else(|| usb_root.to_path_buf());
-                    let target = AnalysisRepairTarget {
-                        source_audio: rp,
-                        analysis_dir: analysis_dir.clone(),
-                        track_path: p.to_string(),
-                        bpm: bpmx100.filter(|v| *v > 0).map(|v| v as f64 / 100.0),
-                    };
-                    map_by_file
-                        .entry(analysis_path_key(&ra))
-                        .or_insert_with(|| target.clone());
-                    map_by_dir
-                        .entry(analysis_path_key(&analysis_dir))
-                        .or_insert(target);
+                if let (Some(p), Some(a)) = (path.as_deref(), analysis_path.as_deref()) {
+                    let bpm = bpmx100.filter(|v| *v > 0).map(|v| v as f64 / 100.0);
+                    add_target(a, p, bpm, false);
                 }
             }
         }
@@ -1159,55 +1156,25 @@ impl BackendService {
             let conn = handle.conn();
             let tx = conn.transaction()?;
             if table_exists(&tx, "content") {
-                let columns = load_table_columns(&tx, "content")?;
-                let path_col = if columns.iter().any(|c| c == "path") {
-                    Some("path")
-                } else if columns.iter().any(|c| c == "filePath") {
-                    Some("filePath")
-                } else if columns.iter().any(|c| c == "file_path") {
-                    Some("file_path")
-                } else {
-                    None
-                };
-
-                if let Some(path_col) = path_col {
-                    let mut stmt = tx.prepare(&format!(
-                        "SELECT content_id, {path_col} FROM content WHERE {path_col} IS NOT NULL"
-                    ))?;
+                let content_ids_to_remove = {
+                    let mut stmt =
+                        tx.prepare("SELECT content_id, path FROM content WHERE path IS NOT NULL")?;
                     let rows = stmt.query_map([], |row| {
-                        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
                     })?;
-                    let mut content_ids_to_remove = Vec::<i64>::new();
+                    let mut ids = Vec::<i64>::new();
                     for row in rows {
                         let (content_id, path) = row?;
-                        let Some(path) = path else { continue };
                         if missing_keys.contains(&audio_path_key(&path)) {
-                            content_ids_to_remove.push(content_id);
+                            ids.push(content_id);
                         }
                     }
-
-                    if !content_ids_to_remove.is_empty() {
-                        if table_exists(&tx, "playlist_content") {
-                            for content_id in &content_ids_to_remove {
-                                let changed = tx.execute(
-                                    "DELETE FROM playlist_content WHERE content_id = ?1",
-                                    rusqlite::params![content_id],
-                                )?;
-                                removed_db_playlist_links += changed;
-                            }
-                        }
-                        for content_id in &content_ids_to_remove {
-                            removed_db_content += tx.execute(
-                                "DELETE FROM content WHERE content_id = ?1",
-                                rusqlite::params![content_id],
-                            )?;
-                        }
-                    }
-                } else {
-                    logging::debug(
-                        "usb-repair",
-                        "repair skipped (missing audio): eDB content path column not found",
-                    );
+                    ids
+                };
+                for content_id in content_ids_to_remove {
+                    let (entries, rows) = crate::edb::delete_edb_content(&tx, content_id)?;
+                    removed_db_playlist_links += entries;
+                    removed_db_content += rows;
                 }
             }
             if removed_db_content > 0 {
