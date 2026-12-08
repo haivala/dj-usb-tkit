@@ -166,32 +166,19 @@ pub fn encode_key_row(id: u32, name: &str) -> Vec<u8> {
     row
 }
 
-pub fn encode_track_row(track: &PdbTrackRowData) -> BackendResult<Vec<u8>> {
-    let string_start = 136usize;
-    let empty_inline = encode_pdb_string("");
-    let mut slot_bytes = vec![empty_inline; 21];
+/// A t00 row's 21 string slots, encoded (see `docs/PDB.md` "Track row
+/// string slots"). The additive writer patches single slots from these.
+pub(crate) fn track_string_slots(track: &PdbTrackRowData) -> Vec<Vec<u8>> {
+    let mut slot_bytes = vec![encode_pdb_string(""); 21];
     slot_bytes[0] = encode_pdb_track_isrc_slot(track.isrc.as_deref());
     // Keep the reference-documented but still-unmapped slots structurally present
     // in every row. Current reference samples do not give confident semantic
     // values for them yet, so export writes conservative placeholder/default bytes.
-    let (slot_2_default, slot_3_default, pre_86_89, pre_92_93) = (
-        PDB_TRACK_UNKNOWN_SLOT_2_DEFAULT,
-        PDB_TRACK_UNKNOWN_SLOT_3_DEFAULT,
-        PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89,
-        PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93,
-    );
-    slot_bytes[2] = encode_pdb_string(slot_2_default);
-    slot_bytes[3] = encode_pdb_string(slot_3_default);
-    slot_bytes[6] = encode_pdb_string(if track.publish_track_info_on == Some(true) {
-        "ON"
-    } else {
-        ""
-    });
-    slot_bytes[7] = encode_pdb_string(if track.autoload_hotcues_on == Some(true) {
-        "ON"
-    } else {
-        ""
-    });
+    slot_bytes[2] = encode_pdb_string(PDB_TRACK_UNKNOWN_SLOT_2_DEFAULT);
+    slot_bytes[3] = encode_pdb_string(PDB_TRACK_UNKNOWN_SLOT_3_DEFAULT);
+    let on = |flag: Option<bool>| encode_pdb_string(if flag == Some(true) { "ON" } else { "" });
+    slot_bytes[6] = on(track.publish_track_info_on);
+    slot_bytes[7] = on(track.autoload_hotcues_on);
     slot_bytes[10] = encode_pdb_string(track.date_added.as_deref().unwrap_or(""));
     slot_bytes[11] = encode_pdb_string(track.release_date.as_deref().unwrap_or(""));
     slot_bytes[14] = encode_pdb_string(&track.anlz_path);
@@ -210,39 +197,13 @@ pub fn encode_track_row(track: &PdbTrackRowData) -> BackendResult<Vec<u8>> {
         track.file_name.as_deref().unwrap_or(&track.file_path),
     ));
     slot_bytes[20] = encode_pdb_string(&track.file_path);
+    slot_bytes
+}
 
-    let mut row = vec![0u8; string_start];
-    let mut offsets = [0u16; 21];
-    let mut cursor = string_start;
-    for index in 0..21usize {
-        // Any slot encoded as UTF-16 (0x90 header + u16 total_len = 4-byte read) must start
-        // at a 4-byte aligned row-relative offset. MIPS-based player hardware requires 4-byte
-        // aligned reads; misalignment causes an Address Error exception → freeze/comm error.
-        // Long ASCII (0x40, over 126 bytes) has the same 4-byte header: a misaligned one made
-        // CDJ-2000nexus/NXS2 give a communication error as soon as the track list opened (a
-        // 255-character comment at row offset % 4 == 3).
-        // This isn't unique to slot 20 (media path) — any string slot goes UTF-16 whenever its
-        // content is non-ASCII (title, filename, comment, etc.), so the padding must also apply
-        // to whichever other slot actually carries the 0x90 marker. Slot 20 keeps its existing
-        // unconditional padding (reference exports always keep it 4-byte aligned regardless of
-        // ASCII/UTF-16 content, and the additive same-size patch path relies on that invariant).
-        if index == 20 || is_long_form_pdb_string(&slot_bytes[index]) {
-            let pad = (4 - cursor % 4) % 4;
-            row.resize(row.len() + pad, 0u8);
-            cursor += pad;
-        }
-        offsets[index] = cursor as u16;
-        row.extend_from_slice(&slot_bytes[index]);
-        cursor += slot_bytes[index].len();
-    }
-
-    if cursor > u16::MAX as usize {
-        return Err(BackendError::Internal(format!(
-            "track row too large for PDB encoding (id {})",
-            track.id
-        )));
-    }
-
+/// A t00 row's fixed-width part (bytes `0..136`), its string offsets still
+/// zero. The additive writer patches single fields from it.
+pub(crate) fn track_row_fields(track: &PdbTrackRowData) -> Vec<u8> {
+    let mut row = vec![0u8; 136];
     row[0..4].copy_from_slice(
         &track
             .header_flags_u32
@@ -274,12 +235,42 @@ pub fn encode_track_row(track: &PdbTrackRowData) -> BackendResult<Vec<u8>> {
     row[82..84].copy_from_slice(&track.bit_depth.unwrap_or(0).to_le_bytes());
     let duration_seconds = track.duration_seconds.unwrap_or(0).min(u16::MAX as u32) as u16;
     row[84..86].copy_from_slice(&duration_seconds.to_le_bytes());
-    row[86..90].copy_from_slice(&pre_86_89);
+    row[86..90].copy_from_slice(&PDB_TRACK_UNKNOWN_PRE_OFFSETS_86_89);
     row[88] = track.color_id.unwrap_or(0);
     row[89] = track.rating.unwrap_or(0).min(5);
     row[90..92].copy_from_slice(&track.file_type.unwrap_or(0).to_le_bytes());
-    row[92..94].copy_from_slice(&pre_92_93);
+    row[92..94].copy_from_slice(&PDB_TRACK_UNKNOWN_PRE_OFFSETS_92_93);
+    row
+}
 
+pub fn encode_track_row(track: &PdbTrackRowData) -> BackendResult<Vec<u8>> {
+    let mut row = track_row_fields(track);
+    let mut offsets = [0u16; 21];
+    for (index, slot) in track_string_slots(track).iter().enumerate() {
+        // Any slot encoded as UTF-16 (0x90 header + u16 total_len = 4-byte read) must start
+        // at a 4-byte aligned row-relative offset. MIPS-based player hardware requires 4-byte
+        // aligned reads; misalignment causes an Address Error exception → freeze/comm error.
+        // Long ASCII (0x40, over 126 bytes) has the same 4-byte header: a misaligned one made
+        // CDJ-2000nexus/NXS2 give a communication error as soon as the track list opened (a
+        // 255-character comment at row offset % 4 == 3).
+        // This isn't unique to slot 20 (media path) — any string slot goes UTF-16 whenever its
+        // content is non-ASCII (title, filename, comment, etc.), so the padding must also apply
+        // to whichever other slot actually carries the 0x90 marker. Slot 20 keeps its existing
+        // unconditional padding (reference exports always keep it 4-byte aligned regardless of
+        // ASCII/UTF-16 content, and the additive same-size patch path relies on that invariant).
+        if index == 20 || is_long_form_pdb_string(slot) {
+            row.resize(row.len().next_multiple_of(4), 0u8);
+        }
+        offsets[index] = row.len() as u16;
+        row.extend_from_slice(slot);
+    }
+
+    if row.len() > u16::MAX as usize {
+        return Err(BackendError::Internal(format!(
+            "track row too large for PDB encoding (id {})",
+            track.id
+        )));
+    }
     for (index, offset) in offsets.iter().enumerate() {
         crate::pdb_row::set_track_string_offset(&mut row, index, *offset);
     }

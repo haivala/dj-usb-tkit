@@ -1715,23 +1715,48 @@ pub(crate) fn set_t19_background_color(
 
 // ── In-place t00 row mutation helpers ────────────────────────────────────────
 
-fn field_changed(fields: &std::collections::HashSet<&'static str>, name: &'static str) -> bool {
-    fields.contains(name)
-}
+/// The fixed-width t00 fields a mutation can name (`changed_fields`), each
+/// with its bytes in the row ([`track_row_fields`] writes them).
+const TRACK_ROW_FIELDS: [(&str, std::ops::Range<usize>); 22] = [
+    ("content_link", 4..8),
+    ("sample_rate_hz", 8..12),
+    ("file_size_bytes", 16..20),
+    ("master_content_id", 20..24),
+    ("master_db_id", 24..28),
+    ("artwork_id", 28..32),
+    ("key_id", 32..36),
+    ("bitrate_kbps", 48..52),
+    ("track_number", 52..56),
+    ("tempo_x100", 56..60),
+    ("genre_id", 60..64),
+    ("album_id", 64..68),
+    ("artist_id", 68..72),
+    ("release_year", 80..82),
+    ("bit_depth", 82..84),
+    ("duration_seconds", 84..86),
+    ("file_type", 90..92),
+    ("color_id", 88..89),
+    ("rating", 89..90),
+    ("composer_id", 12..16),
+    ("label_id", 40..44),
+    ("remixer_id", 44..48),
+];
 
-fn patch_changed_string_slot(
-    row: &mut [u8],
-    fields: &std::collections::HashSet<&'static str>,
-    field_name: &'static str,
-    slot_index: usize,
-    desired: Vec<u8>,
-) -> bool {
-    if !field_changed(fields, field_name) {
-        return true;
-    }
-    let _ = field_name;
-    patch_track_row_slot_bytes_if_len_matches(row, slot_index, &desired)
-}
+/// The t00 string slots the writer owns, by the field that fills them (see
+/// [`track_string_slots`]). The others keep the bytes the row has.
+const TRACK_STRING_FIELDS: [(&str, usize); 11] = [
+    ("isrc", 0),
+    ("publish_track_info_on", 6),
+    ("autoload_hotcues_on", 7),
+    ("date_added", 10),
+    ("release_date", 11),
+    ("anlz_path", 14),
+    ("analyze_date", 15),
+    ("dj_comment", 16),
+    ("title", 17),
+    ("file_name", 19),
+    ("file_path", 20),
+];
 
 /// Patch the fixed-width fields of a t00 row that `fields` names with
 /// `desired`'s values, leaving every other byte as it is.
@@ -1740,76 +1765,11 @@ fn patch_changed_track_scalars(
     fields: &std::collections::HashSet<&'static str>,
     desired: &PdbTrackRowData,
 ) {
-    if field_changed(fields, "content_link") {
-        patched[4..8].copy_from_slice(&desired.content_link.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "sample_rate_hz") {
-        patched[8..12].copy_from_slice(&desired.sample_rate_hz.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "file_size_bytes") {
-        patched[16..20].copy_from_slice(&desired.file_size_bytes.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "master_content_id") {
-        patched[20..24].copy_from_slice(&desired.master_content_id.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "master_db_id") {
-        patched[24..28].copy_from_slice(&desired.master_db_id.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "artwork_id") {
-        patched[28..32].copy_from_slice(&desired.artwork_id.to_le_bytes());
-    }
-    if field_changed(fields, "key_id") {
-        patched[32..36].copy_from_slice(&desired.key_id.to_le_bytes());
-    }
-    if field_changed(fields, "bitrate_kbps") {
-        patched[48..52].copy_from_slice(&desired.bitrate_kbps.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "track_number") {
-        patched[52..56].copy_from_slice(&desired.track_number.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "tempo_x100") {
-        let tempo_x100 = desired
-            .bpm
-            .map(|v| (v * 100.0).round().max(0.0) as u32)
-            .unwrap_or(0);
-        patched[56..60].copy_from_slice(&tempo_x100.to_le_bytes());
-    }
-    if field_changed(fields, "genre_id") {
-        patched[60..64].copy_from_slice(&desired.genre_id.to_le_bytes());
-    }
-    if field_changed(fields, "album_id") {
-        patched[64..68].copy_from_slice(&desired.album_id.to_le_bytes());
-    }
-    if field_changed(fields, "artist_id") {
-        patched[68..72].copy_from_slice(&desired.artist_id.to_le_bytes());
-    }
-    if field_changed(fields, "release_year") {
-        patched[80..82].copy_from_slice(&desired.release_year.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "bit_depth") {
-        patched[82..84].copy_from_slice(&desired.bit_depth.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "duration_seconds") {
-        let duration_seconds = desired.duration_seconds.unwrap_or(0).min(u16::MAX as u32) as u16;
-        patched[84..86].copy_from_slice(&duration_seconds.to_le_bytes());
-    }
-    if field_changed(fields, "file_type") {
-        patched[90..92].copy_from_slice(&desired.file_type.unwrap_or(0).to_le_bytes());
-    }
-    if field_changed(fields, "color_id") {
-        patched[88] = desired.color_id.unwrap_or(0);
-    }
-    if field_changed(fields, "rating") {
-        patched[89] = desired.rating.unwrap_or(0).min(5);
-    }
-    if field_changed(fields, "composer_id") {
-        patched[12..16].copy_from_slice(&desired.composer_id.to_le_bytes());
-    }
-    if field_changed(fields, "label_id") {
-        patched[40..44].copy_from_slice(&desired.label_id.to_le_bytes());
-    }
-    if field_changed(fields, "remixer_id") {
-        patched[44..48].copy_from_slice(&desired.remixer_id.to_le_bytes());
+    let fresh = track_row_fields(desired);
+    for (field, range) in TRACK_ROW_FIELDS {
+        if fields.contains(field) {
+            patched[range.clone()].copy_from_slice(&fresh[range]);
+        }
     }
 }
 
@@ -1828,21 +1788,6 @@ fn rebuild_track_row_preserving(
     let fresh = encode_track_row(&mutation.row)?;
     let fields: std::collections::HashSet<&'static str> =
         mutation.changed_fields.iter().copied().collect();
-    // String slots the writer owns, by the field that fills them (see
-    // `encode_track_row`).
-    const OWNED_SLOTS: [(&str, usize); 11] = [
-        ("isrc", 0),
-        ("publish_track_info_on", 6),
-        ("autoload_hotcues_on", 7),
-        ("date_added", 10),
-        ("release_date", 11),
-        ("anlz_path", 14),
-        ("analyze_date", 15),
-        ("dj_comment", 16),
-        ("title", 17),
-        ("file_name", 19),
-        ("file_path", 20),
-    ];
     let slot_bytes = |source: &[u8], slot: usize| -> Option<Vec<u8>> {
         let at = pdb_row::track_string_offset(source, slot)?;
         let len = pdb_row::pdb_string_len(source, at)?;
@@ -1850,9 +1795,9 @@ fn rebuild_track_row_preserving(
     };
     let mut slots = Vec::with_capacity(21);
     for slot in 0..21 {
-        let changed = OWNED_SLOTS
+        let changed = TRACK_STRING_FIELDS
             .iter()
-            .any(|&(field, owned)| owned == slot && field_changed(&fields, field));
+            .any(|&(field, owned)| owned == slot && fields.contains(field));
         let bytes = if changed {
             slot_bytes(&fresh, slot)
         } else {
@@ -1887,6 +1832,9 @@ fn rebuild_track_row_preserving(
     Ok(out)
 }
 
+/// `row` with the fields `mutation` changes patched in place, or `None`
+/// when a changed string no longer fits its slot (or a slot is misaligned):
+/// the row is then relocated ([`rebuild_track_row_preserving`]).
 pub(super) fn build_same_size_track_row_patch(
     row: &[u8],
     mutation: &PdbTrackRowMutation,
@@ -1908,108 +1856,26 @@ pub(super) fn build_same_size_track_row_patch(
     let mut patched = row.to_vec();
     let fields: std::collections::HashSet<&'static str> =
         mutation.changed_fields.iter().copied().collect();
-    let desired = &mutation.row;
+    patch_changed_track_scalars(&mut patched, &fields, &mutation.row);
 
-    patch_changed_track_scalars(&mut patched, &fields, desired);
-
-    use crate::service::export_helpers::pdb_encoding::{
-        encode_pdb_string, encode_pdb_track_isrc_slot,
-    };
-    let string_patches_ok = patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "isrc",
-        0,
-        encode_pdb_track_isrc_slot(desired.isrc.as_deref()),
-    ) && patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "publish_track_info_on",
-        6,
-        encode_pdb_string(if desired.publish_track_info_on == Some(true) {
-            "ON"
-        } else {
-            ""
-        }),
-    ) && patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "autoload_hotcues_on",
-        7,
-        encode_pdb_string(if desired.autoload_hotcues_on == Some(true) {
-            "ON"
-        } else {
-            ""
-        }),
-    ) && patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "date_added",
-        10,
-        encode_pdb_string(desired.date_added.as_deref().unwrap_or("")),
-    ) && patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "release_date",
-        11,
-        encode_pdb_string(desired.release_date.as_deref().unwrap_or("")),
-    ) && patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "anlz_path",
-        14,
-        encode_pdb_string(&desired.anlz_path),
-    ) && patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "analyze_date",
-        15,
-        encode_pdb_string(
-            desired
-                .analyze_date
-                .as_deref()
-                .or(desired.date_added.as_deref())
-                .unwrap_or(""),
-        ),
-    ) && patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "dj_comment",
-        16,
-        encode_pdb_string(&sanitize_metadata(
-            desired.dj_comment.as_deref().unwrap_or(""),
-        )),
-    ) && patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "title",
-        17,
-        encode_pdb_string(&sanitize_metadata(&desired.title)),
-    ) && {
-        // Slot 19 (filename) is followed by alignment padding to keep slot 20 (UTF-16 path)
-        // at a 4-byte aligned offset. Include that same padding in the desired bytes so the
-        // same-size check passes.
-        let raw = encode_pdb_string(&sanitize_metadata(
-            desired.file_name.as_deref().unwrap_or(&desired.file_path),
-        ));
-        let slot19_start = pdb_row::track_string_offset(&patched, 19).unwrap_or(0);
-        let pad = (4 - (slot19_start + raw.len()) % 4) % 4;
-        let mut padded = raw;
-        padded.resize(padded.len() + pad, 0u8);
-        patch_changed_string_slot(&mut patched, &fields, "file_name", 19, padded)
-    } && patch_changed_string_slot(
-        &mut patched,
-        &fields,
-        "file_path",
-        20,
-        encode_pdb_string(&desired.file_path),
-    );
-
-    if string_patches_ok {
-        Ok(Some(patched))
-    } else {
-        Ok(None)
+    let strings = track_string_slots(&mutation.row);
+    for (field, slot) in TRACK_STRING_FIELDS {
+        if !fields.contains(field) {
+            continue;
+        }
+        let mut desired = strings[slot].clone();
+        if slot == 19 {
+            // Slot 19 (filename) is followed by alignment padding to keep slot 20 (UTF-16
+            // path) at a 4-byte aligned offset. Include that same padding in the desired
+            // bytes so the same-size check passes.
+            let start = pdb_row::track_string_offset(&patched, 19).unwrap_or(0);
+            desired.resize((start + desired.len()).next_multiple_of(4) - start, 0);
+        }
+        if !patch_track_row_slot_bytes_if_len_matches(&mut patched, slot, &desired) {
+            return Ok(None);
+        }
     }
+    Ok(Some(patched))
 }
 
 /// Tombstone a row's slot within its page (clear it from `rowpf`, decrement
@@ -2064,6 +1930,135 @@ fn mark_row_slot_inactive(
     Ok(())
 }
 
+// ── Shared steps of the in-place row writers below ──────────────────────────
+
+/// The in-place row writers work on whole pages of the size players use.
+/// `what` names the writer in the error.
+fn require_whole_pages(bytes: &[u8], page_size: usize, what: &str) -> BackendResult<()> {
+    if page_size != PAGE_SIZE || bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
+        return Err(BackendError::Internal(format!(
+            "{what} blocked: invalid page alignment"
+        )));
+    }
+    Ok(())
+}
+
+/// A table's chain, data pages after its sentinel; `what` names the writer
+/// and `table` the table in the errors.
+fn require_chain(
+    bytes: &[u8],
+    page_size: usize,
+    table_type: u32,
+    what: &str,
+    table: &str,
+) -> BackendResult<Vec<u32>> {
+    let (_ec, first, last) = table_ptr_fields(bytes, table_type).ok_or_else(|| {
+        BackendError::Internal(format!("{what} blocked: {table} pointer missing"))
+    })?;
+    collect_chain_pages(bytes, page_size, first, last)
+        .ok_or_else(|| BackendError::Internal(format!("{what} blocked: {table} chain invalid")))
+}
+
+/// Every row `wanted` names was found (`found`); else an error naming the
+/// missing ones.
+fn require_all_found<V>(
+    wanted: &std::collections::HashMap<u32, V>,
+    found: &std::collections::HashSet<u32>,
+    what: &str,
+    table: &str,
+) -> BackendResult<()> {
+    if found.len() == wanted.len() {
+        return Ok(());
+    }
+    let missing = wanted
+        .keys()
+        .filter(|id| !found.contains(id))
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(BackendError::Internal(format!(
+        "{what} incomplete: missing {table} row(s) {missing}"
+    )))
+}
+
+/// The live rows of `pages` inside their page's used heap: the page, the
+/// slot, and the row's start and length in the file.
+fn live_heap_rows(
+    bytes: &[u8],
+    page_size: usize,
+    pages: &[u32],
+) -> Vec<(u32, pdb_page::RowSlot, usize, usize)> {
+    let mut rows = Vec::new();
+    for &page_idx in pages {
+        let Some(off) = page_offset(page_idx, page_size) else {
+            continue;
+        };
+        let Some(page) = bytes.get(off..off + page_size) else {
+            continue;
+        };
+        let used = read_u16_le_at(page, 30).unwrap_or(0) as usize;
+        if used == 0 {
+            continue;
+        }
+        let payload_len = used.min(page_size.saturating_sub(HEAP_START));
+        for slot in pdb_page::row_slots(page) {
+            if !slot.present || slot.end > payload_len || slot.start >= slot.end {
+                continue;
+            }
+            rows.push((
+                page_idx,
+                slot,
+                off + HEAP_START + slot.start,
+                slot.end - slot.start,
+            ));
+        }
+    }
+    rows
+}
+
+/// Appends the rows the writer relocated to the table's chain; the page
+/// they land on joins `pages`.
+fn append_relocated_rows(
+    bytes: &mut Vec<u8>,
+    table_type: u32,
+    rows: &[Vec<u8>],
+    page_size: usize,
+    pages: &mut std::collections::HashSet<u32>,
+) -> BackendResult<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let outcome = append_rows_to_chain_in_place(bytes, table_type, rows, page_size)?;
+    if outcome.pages_reused > 0 || outcome.pages_appended > 0 {
+        pages.insert(outcome.new_last_page);
+    }
+    Ok(())
+}
+
+/// Gives each changed page a new seq, in page order, above every seq in the
+/// file, and keeps seqdb above them all.
+fn stamp_changed_pages(bytes: &mut [u8], page_size: usize, pages: std::collections::HashSet<u32>) {
+    if pages.is_empty() {
+        return;
+    }
+    let mut next_seq = max_seqpage_in_file(bytes, page_size)
+        .saturating_add(1)
+        .max(2);
+    let mut pages: Vec<u32> = pages.into_iter().collect();
+    pages.sort_unstable();
+    for page_idx in pages {
+        if let Some(off) = page_offset(page_idx, page_size) {
+            let _ = write_u32_le_at(bytes, off + 0x10, next_seq);
+            next_seq = next_seq.saturating_add(1);
+        }
+    }
+    let seqdb = read_u32_le_at(bytes, 0x14)
+        .unwrap_or(0)
+        .max(next_seq)
+        .max(max_seqpage_in_file(bytes, page_size).saturating_add(1));
+    let _ = write_u32_le_at(bytes, 0x14, seqdb);
+}
+
 pub(crate) fn patch_playlist_tree_sort_orders_in_place(
     bytes: &mut [u8],
     patches: &[PdbPlaylistTreeSortOrderPatch],
@@ -2072,95 +2067,33 @@ pub(crate) fn patch_playlist_tree_sort_orders_in_place(
     if patches.is_empty() {
         return Ok(0);
     }
-    if page_size != PAGE_SIZE || bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
-        return Err(BackendError::Internal(
-            "PDB additive playlist-tree sort patch blocked: invalid page alignment".to_string(),
-        ));
-    }
-
+    const WHAT: &str = "PDB additive playlist-tree sort patch";
+    require_whole_pages(bytes, page_size, WHAT)?;
     let desired_by_id: std::collections::HashMap<u32, &PdbPlaylistTreeSortOrderPatch> =
         patches.iter().map(|p| (p.id, p)).collect();
-    let (_t07_ec, first, last) = table_ptr_fields(bytes, 7).ok_or_else(|| {
-        BackendError::Internal(
-            "PDB additive playlist-tree sort patch blocked: t07 pointer missing".into(),
-        )
-    })?;
-    let chain = collect_chain_pages(bytes, page_size, first, last).ok_or_else(|| {
-        BackendError::Internal(
-            "PDB additive playlist-tree sort patch blocked: t07 chain invalid".into(),
-        )
-    })?;
+    let chain = require_chain(bytes, page_size, 7, WHAT, "t07")?;
 
     let mut patched_ids = std::collections::HashSet::<u32>::new();
     let mut patched_pages = std::collections::HashSet::<u32>::new();
-    for page_idx in chain.iter().copied().skip(1) {
-        let Some(off) = page_offset(page_idx, page_size) else {
+    for (page_idx, _, row_abs, row_len) in live_heap_rows(bytes, page_size, &chain[1..]) {
+        if row_len < 20 {
+            continue;
+        }
+        let Some(playlist_id) = read_u32_le_at(bytes, row_abs + 12) else {
             continue;
         };
-        let Some(page) = bytes.get(off..off + page_size) else {
+        let Some(patch) = desired_by_id.get(&playlist_id) else {
             continue;
         };
-        let used_s = read_u16_le_at(page, 30).unwrap_or(0) as usize;
-        if used_s == 0 {
-            continue;
+        bytes[row_abs + 8..row_abs + 12].copy_from_slice(&patch.sort_order.to_le_bytes());
+        if let Some(parent_id) = patch.parent_id {
+            bytes[row_abs..row_abs + 4].copy_from_slice(&parent_id.to_le_bytes());
         }
-        let payload_len = used_s.min(page_size.saturating_sub(HEAP_START));
-        let slots = pdb_page::row_slots(page);
-        for slot in slots {
-            if !slot.present || slot.end > payload_len || slot.start >= slot.end {
-                continue;
-            }
-            let row_abs = off + HEAP_START + slot.start;
-            let row_len = slot.end - slot.start;
-            if row_len < 20 {
-                continue;
-            }
-            let Some(playlist_id) = read_u32_le_at(bytes, row_abs + 12) else {
-                continue;
-            };
-            let Some(patch) = desired_by_id.get(&playlist_id) else {
-                continue;
-            };
-            bytes[row_abs + 8..row_abs + 12].copy_from_slice(&patch.sort_order.to_le_bytes());
-            if let Some(parent_id) = patch.parent_id {
-                bytes[row_abs..row_abs + 4].copy_from_slice(&parent_id.to_le_bytes());
-            }
-            patched_ids.insert(playlist_id);
-            patched_pages.insert(page_idx);
-        }
+        patched_ids.insert(playlist_id);
+        patched_pages.insert(page_idx);
     }
-
-    if patched_ids.len() != desired_by_id.len() {
-        let missing = desired_by_id
-            .keys()
-            .filter(|id| !patched_ids.contains(id))
-            .map(|id| id.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(BackendError::Internal(format!(
-            "PDB additive playlist-tree sort patch incomplete: missing t07 row(s) {missing}"
-        )));
-    }
-
-    if !patched_pages.is_empty() {
-        let mut next_seq = max_seqpage_in_file(bytes, page_size)
-            .saturating_add(1)
-            .max(2);
-        let mut pages: Vec<u32> = patched_pages.into_iter().collect();
-        pages.sort_unstable();
-        for page_idx in pages {
-            if let Some(off) = page_offset(page_idx, page_size) {
-                let _ = write_u32_le_at(bytes, off + 0x10, next_seq);
-                next_seq = next_seq.saturating_add(1);
-            }
-        }
-        let seqdb = read_u32_le_at(bytes, 0x14)
-            .unwrap_or(0)
-            .max(next_seq)
-            .max(max_seqpage_in_file(bytes, page_size).saturating_add(1));
-        let _ = write_u32_le_at(bytes, 0x14, seqdb);
-    }
-
+    require_all_found(&desired_by_id, &patched_ids, WHAT, "t07")?;
+    stamp_changed_pages(bytes, page_size, patched_pages);
     Ok(patched_ids.len())
 }
 
@@ -2172,115 +2105,48 @@ pub(crate) fn mutate_tracks_in_place(
     if mutations.is_empty() {
         return Ok(0);
     }
-    if page_size != PAGE_SIZE || bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
-        return Err(BackendError::Internal(
-            "PDB additive track mutation blocked: invalid page alignment".to_string(),
-        ));
-    }
-
+    const WHAT: &str = "PDB additive track mutation";
+    require_whole_pages(bytes, page_size, WHAT)?;
     let desired_by_id: std::collections::HashMap<u32, &PdbTrackRowMutation> =
         mutations.iter().map(|m| (m.row.id, m)).collect();
-    let (_t00_ec, first, last) = table_ptr_fields(bytes, 0).ok_or_else(|| {
-        BackendError::Internal("PDB additive track mutation blocked: t00 pointer missing".into())
-    })?;
-    let chain = collect_chain_pages(bytes, page_size, first, last).ok_or_else(|| {
-        BackendError::Internal("PDB additive track mutation blocked: t00 chain invalid".into())
-    })?;
+    let chain = require_chain(bytes, page_size, 0, WHAT, "t00")?;
 
     let mut patched_ids = std::collections::HashSet::<u32>::new();
     let mut patched_pages = std::collections::HashSet::<u32>::new();
     let mut replacement_rows = Vec::<Vec<u8>>::new();
-    for page_idx in chain.iter().copied().skip(1) {
-        let Some(off) = page_offset(page_idx, page_size) else {
+    for (page_idx, slot, row_abs, row_len) in live_heap_rows(bytes, page_size, &chain[1..]) {
+        if row_len < 136 {
+            continue;
+        }
+        let Some(track_id) = read_u32_le_at(bytes, row_abs + 72) else {
             continue;
         };
-        let Some(page) = bytes.get(off..off + page_size) else {
+        let Some(mutation) = desired_by_id.get(&track_id).copied() else {
             continue;
         };
-        let used_s = read_u16_le_at(page, 30).unwrap_or(0) as usize;
-        if used_s == 0 {
+        let Some(row_view) = bytes.get(row_abs..row_abs + row_len) else {
             continue;
-        }
-        let payload_len = used_s.min(page_size.saturating_sub(40));
-        let slots = pdb_page::row_slots(page);
-        for slot in slots {
-            if !slot.present || slot.end > payload_len || slot.start >= slot.end {
-                continue;
+        };
+        if let Some(patched_row) = build_same_size_track_row_patch(row_view, mutation)? {
+            bytes[row_abs..row_abs + row_len].copy_from_slice(&patched_row);
+        } else {
+            let replacement = rebuild_track_row_preserving(row_view, mutation)?;
+            if replacement.len() > MAX_ROW_LEN {
+                return Err(BackendError::Internal(format!(
+                    "{WHAT} blocked: replacement t00 row {} exceeds page capacity ({} bytes; max {MAX_ROW_LEN})",
+                    mutation.row.id,
+                    replacement.len()
+                )));
             }
-            let row_abs = off + 40 + slot.start;
-            let row_len = slot.end - slot.start;
-            if row_len < 136 {
-                continue;
-            }
-            let Some(track_id) = read_u32_le_at(bytes, row_abs + 72) else {
-                continue;
-            };
-            let Some(mutation) = desired_by_id.get(&track_id).copied() else {
-                continue;
-            };
-            let Some(row_view) = bytes.get(row_abs..row_abs + row_len) else {
-                continue;
-            };
-            if let Some(patched_row) = build_same_size_track_row_patch(row_view, mutation)? {
-                let Some(row_mut) = bytes.get_mut(row_abs..row_abs + row_len) else {
-                    continue;
-                };
-                row_mut.copy_from_slice(&patched_row);
-            } else {
-                let replacement = rebuild_track_row_preserving(row_view, mutation)?;
-                if replacement.len() > MAX_ROW_LEN {
-                    return Err(BackendError::Internal(format!(
-                        "PDB additive track mutation blocked: replacement t00 row {} exceeds page capacity ({} bytes; max {MAX_ROW_LEN})",
-                        mutation.row.id,
-                        replacement.len()
-                    )));
-                }
-                mark_row_slot_inactive(bytes, page_idx, slot, 0x48, page_size)?;
-                replacement_rows.push(replacement);
-            }
-            patched_ids.insert(track_id);
-            patched_pages.insert(page_idx);
+            mark_row_slot_inactive(bytes, page_idx, slot, 0x48, page_size)?;
+            replacement_rows.push(replacement);
         }
+        patched_ids.insert(track_id);
+        patched_pages.insert(page_idx);
     }
-
-    if patched_ids.len() != desired_by_id.len() {
-        let missing = desired_by_id
-            .keys()
-            .filter(|id| !patched_ids.contains(id))
-            .map(|id| id.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(BackendError::Internal(format!(
-            "PDB additive track mutation incomplete: missing t00 row(s) {missing}"
-        )));
-    }
-
-    if !replacement_rows.is_empty() {
-        let outcome = append_rows_to_chain_in_place(bytes, 0, &replacement_rows, page_size)?;
-        if outcome.pages_reused > 0 || outcome.pages_appended > 0 {
-            patched_pages.insert(outcome.new_last_page);
-        }
-    }
-
-    if !patched_pages.is_empty() {
-        let mut next_seq = max_seqpage_in_file(bytes, page_size)
-            .saturating_add(1)
-            .max(2);
-        let mut pages: Vec<u32> = patched_pages.into_iter().collect();
-        pages.sort_unstable();
-        for page_idx in pages {
-            if let Some(off) = page_offset(page_idx, page_size) {
-                let _ = write_u32_le_at(bytes, off + 0x10, next_seq);
-                next_seq = next_seq.saturating_add(1);
-            }
-        }
-        let seqdb = read_u32_le_at(bytes, 0x14)
-            .unwrap_or(0)
-            .max(next_seq)
-            .max(max_seqpage_in_file(bytes, page_size).saturating_add(1));
-        let _ = write_u32_le_at(bytes, 0x14, seqdb);
-    }
-
+    require_all_found(&desired_by_id, &patched_ids, WHAT, "t00")?;
+    append_relocated_rows(bytes, 0, &replacement_rows, page_size, &mut patched_pages)?;
+    stamp_changed_pages(bytes, page_size, patched_pages);
     Ok(patched_ids.len())
 }
 
@@ -2302,19 +2168,11 @@ pub(crate) fn realign_dictionary_rows_in_place(
     if rows.is_empty() {
         return Ok(0);
     }
-    if page_size != PAGE_SIZE || bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
-        return Err(BackendError::Internal(
-            "PDB dictionary row realignment blocked: invalid page alignment".to_string(),
-        ));
-    }
-
+    const WHAT: &str = "PDB dictionary row realignment";
+    require_whole_pages(bytes, page_size, WHAT)?;
     let desired_by_id: std::collections::HashMap<u32, &Vec<u8>> =
         rows.iter().map(|(id, row)| (*id, row)).collect();
-    let (_ec, first, last) = table_ptr_fields(bytes, table_type).ok_or_else(|| {
-        BackendError::Internal(format!(
-            "PDB dictionary row realignment blocked: table {table_type} pointer missing"
-        ))
-    })?;
+    let table = format!("table {table_type}");
     // Chain validity is still required below to append the relocated rows, but the *search* for
     // rows to relocate deliberately scans every physical page stamped with this table type,
     // exactly like `detect_pdb_string_misalignment` does -- not just pages reachable by walking
@@ -2323,11 +2181,7 @@ pub(crate) fn realign_dictionary_rows_in_place(
     // currently-referenced rows) while `detect_pdb_string_misalignment`'s raw scan still finds
     // it; walking only the chain here would silently leave such rows unfixed while this function
     // still reports success.
-    collect_chain_pages(bytes, page_size, first, last).ok_or_else(|| {
-        BackendError::Internal(format!(
-            "PDB dictionary row realignment blocked: table {table_type} chain invalid"
-        ))
-    })?;
+    require_chain(bytes, page_size, table_type, WHAT, &table)?;
 
     let mut patched_ids = std::collections::HashSet::<u32>::new();
     let mut patched_pages = std::collections::HashSet::<u32>::new();
@@ -2358,7 +2212,7 @@ pub(crate) fn realign_dictionary_rows_in_place(
             };
             if replacement.len() > MAX_ROW_LEN {
                 return Err(BackendError::Internal(format!(
-                    "PDB dictionary row realignment blocked: replacement table {table_type} row {id} exceeds page capacity ({} bytes; max {MAX_ROW_LEN})",
+                    "{WHAT} blocked: replacement table {table_type} row {id} exceeds page capacity ({} bytes; max {MAX_ROW_LEN})",
                     replacement.len()
                 )));
             }
@@ -2368,46 +2222,15 @@ pub(crate) fn realign_dictionary_rows_in_place(
             patched_pages.insert(page_idx);
         }
     }
-
-    if patched_ids.len() != desired_by_id.len() {
-        let missing = desired_by_id
-            .keys()
-            .filter(|id| !patched_ids.contains(id))
-            .map(|id| id.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(BackendError::Internal(format!(
-            "PDB dictionary row realignment incomplete: missing table {table_type} row(s) {missing}"
-        )));
-    }
-
-    if !replacement_rows.is_empty() {
-        let outcome =
-            append_rows_to_chain_in_place(bytes, table_type, &replacement_rows, page_size)?;
-        if outcome.pages_reused > 0 || outcome.pages_appended > 0 {
-            patched_pages.insert(outcome.new_last_page);
-        }
-    }
-
-    if !patched_pages.is_empty() {
-        let mut next_seq = max_seqpage_in_file(bytes, page_size)
-            .saturating_add(1)
-            .max(2);
-        let mut pages: Vec<u32> = patched_pages.into_iter().collect();
-        pages.sort_unstable();
-        for page_idx in pages {
-            if let Some(off) = page_offset(page_idx, page_size) {
-                let _ = write_u32_le_at(bytes, off + 0x10, next_seq);
-                next_seq = next_seq.saturating_add(1);
-            }
-        }
-        let seqdb = read_u32_le_at(bytes, 0x14)
-            .unwrap_or(0)
-            .max(next_seq)
-            .max(max_seqpage_in_file(bytes, page_size).saturating_add(1));
-        let _ = write_u32_le_at(bytes, 0x14, seqdb);
-    }
-
+    require_all_found(&desired_by_id, &patched_ids, WHAT, &table)?;
+    append_relocated_rows(
+        bytes,
+        table_type,
+        &replacement_rows,
+        page_size,
+        &mut patched_pages,
+    )?;
+    stamp_changed_pages(bytes, page_size, patched_pages);
     Ok(patched_ids.len())
 }
 
@@ -2437,82 +2260,34 @@ pub(crate) fn apply_additive_diff(
     // validate. Playlist-tree rows are independent of track/dictionary rows,
     // and reference exports assign tt=7 the first free tail candidate on first export.
     // Append tt=7 before metadata/track growth advances next_unused.
-    let _ = patch_playlist_tree_sort_orders_in_place(
+    patch_playlist_tree_sort_orders_in_place(
         &mut out,
         &diff.playlist_tree_sort_order_patches,
         page_size,
     )?;
-
-    let pt: Vec<(u32, u32, u32, bool, &str)> = diff
-        .new_playlist_tree
-        .iter()
-        .map(|(id, p, s, f, n)| (*id, *p, *s, *f, n.as_str()))
-        .collect();
-    let _ = append_playlist_tree_in_place(&mut out, &pt, page_size)?;
+    append_playlist_tree_in_place(&mut out, &diff.new_playlist_tree, page_size)?;
 
     // Dictionary tables before tracks, so foreign-key lookups resolve in the
     // final PDB. Playlist entries stay last because they reference both tracks
     // and playlists.
-    let genres: Vec<(u32, &str)> = diff
-        .new_genres
-        .iter()
-        .map(|(id, n)| (*id, n.as_str()))
-        .collect();
-    let _ = append_genres_in_place(&mut out, &genres, page_size)?;
+    append_genres_in_place(&mut out, &diff.new_genres, page_size)?;
+    append_labels_in_place(&mut out, &diff.new_labels, page_size)?;
+    append_keys_in_place(&mut out, &diff.new_keys, page_size)?;
+    append_artists_in_place(&mut out, &diff.new_artists, page_size)?;
+    append_albums_in_place(&mut out, &diff.new_albums, page_size)?;
+    append_artwork_in_place(&mut out, &diff.new_artwork, page_size)?;
 
-    let labels: Vec<(u32, &str)> = diff
-        .new_labels
-        .iter()
-        .map(|(id, n)| (*id, n.as_str()))
-        .collect();
-    let _ = append_labels_in_place(&mut out, &labels, page_size)?;
-
-    let keys: Vec<(u32, &str)> = diff
-        .new_keys
-        .iter()
-        .map(|(id, n)| (*id, n.as_str()))
-        .collect();
-    let _ = append_keys_in_place(&mut out, &keys, page_size)?;
-
-    let artists: Vec<(u32, &str)> = diff
-        .new_artists
-        .iter()
-        .map(|(id, n)| (*id, n.as_str()))
-        .collect();
-    let _ = append_artists_in_place(&mut out, &artists, page_size)?;
-
-    let albums: Vec<(u32, &str, u32)> = diff
-        .new_albums
-        .iter()
-        .map(|(id, n, a)| (*id, n.as_str(), *a))
-        .collect();
-    let _ = append_albums_in_place(&mut out, &albums, page_size)?;
-
-    let artwork: Vec<(u32, &str)> = diff
-        .new_artwork
-        .iter()
-        .map(|(id, p)| (*id, p.as_str()))
-        .collect();
-    let _ = append_artwork_in_place(&mut out, &artwork, page_size)?;
-
-    let _ = append_tracks_in_place(&mut out, &diff.new_tracks, page_size)?;
-    let _ = mutate_tracks_in_place(&mut out, &diff.mutated_tracks, page_size)?;
+    append_tracks_in_place(&mut out, &diff.new_tracks, page_size)?;
+    mutate_tracks_in_place(&mut out, &diff.mutated_tracks, page_size)?;
 
     // ── t08 playlist_entries: removal (mirror mode) ─────────────────
-    if !diff.removed_t08_entries.is_empty() {
-        remove_t08_entries_in_place(&mut out, page_size, &diff.removed_t08_entries)?;
-    }
+    remove_t08_entries_in_place(&mut out, page_size, &diff.removed_t08_entries)?;
 
     // ── t08 playlist_entries: append new entries ─────────────────────
     //
-    // Strategy: figure out which entries are NEW (in desired but not in
-    // the existing chain) and run them through the unified appender.
-    // For an existing populated chain that has free latent slots, this
-    // ends up reusing pages just like the legacy
-    // `try_patch_t08_with_context` helper, but it also handles the
-    // first-export case where t08 has no data pages yet — the legacy
-    // helpers refuse that case and would silently leave the new
-    // entries unwritten.
+    // The entries in desired but not in the existing chain, through the
+    // unified appender, which also handles the first-export case where t08
+    // has no data pages yet.
     if !diff.desired_t08_entries.is_empty() {
         // Identity only (playlist_id, track_id) -- an entry whose
         // entry_index is about to be patched in place below is still
@@ -2522,24 +2297,20 @@ pub(crate) fn apply_additive_diff(
                 .into_iter()
                 .map(|k| (k.playlist_id, k.track_id))
                 .collect();
-        let added_keys: Vec<PdbPlaylistEntryRow> = diff
+        let added_rows: Vec<Vec<u8>> = diff
             .desired_t08_entries
             .iter()
-            .copied()
             .filter(|k| !existing_identities.contains(&(k.playlist_id, k.track_id)))
+            .map(|k| {
+                crate::service::export_helpers::encode_playlist_entry_row(
+                    k.entry_index,
+                    k.track_id,
+                    k.playlist_id,
+                )
+            })
             .collect();
-        if !added_keys.is_empty() {
-            let added_rows: Vec<Vec<u8>> = added_keys
-                .iter()
-                .map(|k| {
-                    crate::service::export_helpers::encode_playlist_entry_row(
-                        k.entry_index,
-                        k.track_id,
-                        k.playlist_id,
-                    )
-                })
-                .collect();
-            let _ = append_rows_to_chain_in_place(&mut out, 8, &added_rows, page_size)?;
+        if !added_rows.is_empty() {
+            append_rows_to_chain_in_place(&mut out, 8, &added_rows, page_size)?;
         }
     }
 
@@ -2551,8 +2322,7 @@ pub(crate) fn apply_additive_diff(
     // `patch_t08_entry_indices_in_place`'s doc comment for why that
     // matters.
     if !diff.repositioned_t08_entries.is_empty() {
-        let _ =
-            patch_t08_entry_indices_in_place(&mut out, &diff.repositioned_t08_entries, page_size);
+        patch_t08_entry_indices_in_place(&mut out, &diff.repositioned_t08_entries, page_size);
     }
 
     if let Some((track_count, property)) = &diff.sync_t19_ring {
@@ -2650,14 +2420,14 @@ pub(crate) struct AdditiveWriteSummary {
 // 3. Give each table a focused unit test surface.
 
 /// t01 genres: id + name string. Identical wire format to t04 labels.
-pub(crate) fn append_genres_in_place(
+pub(crate) fn append_genres_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
-    new: &[(u32, &str)],
+    new: &[(u32, S)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
     let rows: Vec<Vec<u8>> = new
         .iter()
-        .map(|(id, name)| encode_genre_row(*id, name))
+        .map(|(id, name)| encode_genre_row(*id, name.as_ref()))
         .collect();
     append_rows_to_chain_in_place(bytes, 1, &rows, page_size)
 }
@@ -2701,69 +2471,69 @@ pub(crate) fn append_history_session_in_place(
 }
 
 /// t04 labels: id + name string.
-pub(crate) fn append_labels_in_place(
+pub(crate) fn append_labels_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
-    new: &[(u32, &str)],
+    new: &[(u32, S)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
     let rows: Vec<Vec<u8>> = new
         .iter()
-        .map(|(id, name)| encode_label_row(*id, name))
+        .map(|(id, name)| encode_label_row(*id, name.as_ref()))
         .collect();
     append_rows_to_chain_in_place(bytes, 4, &rows, page_size)
 }
 
 /// t05 keys: id + duplicate id + name string.
-pub(crate) fn append_keys_in_place(
+pub(crate) fn append_keys_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
-    new: &[(u32, &str)],
+    new: &[(u32, S)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
     let rows: Vec<Vec<u8>> = new
         .iter()
-        .map(|(id, name)| encode_key_row(*id, name))
+        .map(|(id, name)| encode_key_row(*id, name.as_ref()))
         .collect();
     append_rows_to_chain_in_place(bytes, 5, &rows, page_size)
 }
 
 /// t02 artists: subtype 0x0060 near variant + id + name.
-pub(crate) fn append_artists_in_place(
+pub(crate) fn append_artists_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
-    new: &[(u32, &str)],
+    new: &[(u32, S)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
     use crate::service::export_helpers::pdb_encoding::encode_artist_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
-        .map(|(id, name)| encode_artist_row(*id, name))
+        .map(|(id, name)| encode_artist_row(*id, name.as_ref()))
         .collect();
     append_rows_to_chain_in_place(bytes, 2, &rows, page_size)
 }
 
 /// t03 albums: subtype 0x0080 near variant + artist_id + id + name.
-pub(crate) fn append_albums_in_place(
+pub(crate) fn append_albums_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
-    new: &[(u32, &str, u32)],
+    new: &[(u32, S, u32)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
     use crate::service::export_helpers::pdb_encoding::encode_album_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
-        .map(|(id, name, artist_id)| encode_album_row(*id, name, *artist_id))
+        .map(|(id, name, artist_id)| encode_album_row(*id, name.as_ref(), *artist_id))
         .collect();
     append_rows_to_chain_in_place(bytes, 3, &rows, page_size)
 }
 
 /// t13 artwork: id + path string.
-pub(crate) fn append_artwork_in_place(
+pub(crate) fn append_artwork_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
-    new: &[(u32, &str)],
+    new: &[(u32, S)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
     use crate::service::export_helpers::pdb_encoding::encode_artwork_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
-        .map(|(id, path)| encode_artwork_row(*id, path))
+        .map(|(id, path)| encode_artwork_row(*id, path.as_ref()))
         .collect();
     append_rows_to_chain_in_place(bytes, 13, &rows, page_size)
 }
@@ -2791,16 +2561,16 @@ pub(crate) fn append_tracks_in_place(
 
 /// t07 playlist_tree: parent_id + sort_order + id + is_folder + name.
 /// Typically 0 or 1 new rows per additive export (one new playlist).
-pub(crate) fn append_playlist_tree_in_place(
+pub(crate) fn append_playlist_tree_in_place<S: AsRef<str>>(
     bytes: &mut Vec<u8>,
-    new: &[(u32, u32, u32, bool, &str)],
+    new: &[(u32, u32, u32, bool, S)],
     page_size: usize,
 ) -> BackendResult<AppendOutcome> {
     use crate::service::export_helpers::pdb_encoding::encode_playlist_tree_row;
     let rows: Vec<Vec<u8>> = new
         .iter()
         .map(|(id, parent_id, sort_order, is_folder, name)| {
-            encode_playlist_tree_row(*id, *parent_id, *sort_order, *is_folder, name)
+            encode_playlist_tree_row(*id, *parent_id, *sort_order, *is_folder, name.as_ref())
         })
         .collect();
     let (tombstone_pages_reused, consumed) =

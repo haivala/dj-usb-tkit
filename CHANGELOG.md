@@ -39,7 +39,7 @@
 
 ## Unreleased
 
-- **Chore:** Code cleanup before 1.0.0: the eDB writer adds its rows and looks up names one way, and Repair USB's detect and apply phases run as named steps.
+- **Chore:** Code cleanup before 1.0.0: the eDB writer adds its rows and looks up names one way, Repair USB's detect and apply phases run as named steps, and the PDB writer encodes a track row one way whether it adds or changes it.
 
 ## 0.7.8
 

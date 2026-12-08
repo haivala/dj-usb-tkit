@@ -24,7 +24,9 @@ use std::path::Path;
 use crate::error::{BackendError, BackendResult};
 use crate::pdb_page::{self, HEAP_START, footer_size};
 use crate::pdb_row;
-use crate::service::export_helpers::pdb_encoding::apply_page_local_index_shift;
+use crate::service::export_helpers::pdb_encoding::{
+    apply_page_local_index_shift, track_row_fields, track_string_slots,
+};
 use crate::service::export_helpers::{
     PdbTrackRowData, encode_album_row, encode_artist_row, encode_artwork_row, encode_key_row,
     encode_pdb_string, encode_playlist_entry_row, encode_playlist_tree_row, encode_track_row,
