@@ -5,7 +5,7 @@ use std::fs;
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    AddLibrarySelectionToPlaylistRequest, AddSourceFoldersRequest, AnalyzeNewTracksRequest,
+    AddLibrarySelectionToPlaylistsRequest, AddSourceFoldersRequest, AnalyzeNewTracksRequest,
     BrowseSourceFilesRequest, CreatePlaylistRequest, GetPlaylistTracksRequest,
     RelocateSourceRootRequest, SaveTrackMetadataEditsRequest, ScanLibraryRequest,
 };
@@ -342,8 +342,8 @@ fn relocate_source_root_rewrites_paths_and_preserves_playlist_membership() {
         .data
         .expect("playlist data");
     library_sources::show_only(&backend, vec![old_root.clone()], false, false);
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist.data.playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist.data.playlist_id.clone()],
         track_ids: vec![track_id.clone()],
         ..Default::default()
     });

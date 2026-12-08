@@ -4,10 +4,10 @@ use std::fs;
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    AddLibrarySelectionToPlaylistRequest, AddLibrarySelectionToPlaylistsRequest, AddTrackCandidate,
-    AddTrackCandidatesToPlaylistsRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
-    GetPlaylistMembershipRequest, GetPlaylistTracksRequest, ListMatchingTrackIdsRequest,
-    PlaylistMembershipState, ScanLibraryRequest,
+    AddLibrarySelectionToPlaylistsRequest, AddTrackCandidate, AddTrackCandidatesToPlaylistsRequest,
+    BrowseSourceFilesRequest, CreatePlaylistRequest, GetPlaylistMembershipRequest,
+    GetPlaylistTracksRequest, ListMatchingTrackIdsRequest, PlaylistMembershipState,
+    ScanLibraryRequest,
 };
 use tempfile::tempdir;
 
@@ -67,8 +67,8 @@ fn adding_a_track_already_in_the_playlist_skips_it() {
         false,
     );
     let add_first =
-        backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-            playlist_id: playlist_id.clone(),
+        backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
             track_ids: vec![track_id.clone()],
             ..Default::default()
         });
@@ -84,8 +84,8 @@ fn adding_a_track_already_in_the_playlist_skips_it() {
         false,
     );
     let add_again =
-        backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-            playlist_id: playlist_id.clone(),
+        backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
             track_ids: vec![track_id.clone()],
             ..Default::default()
         });
@@ -152,8 +152,8 @@ fn library_selection_is_enumerated_and_added_entirely_server_side() {
     // no ids at all.
     library_sources::show_only(&backend, roots.clone(), false, false);
     let added_all = backend
-        .add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-            playlist_id: playlist_id.clone(),
+        .add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
             query: String::new(),
             track_ids: Vec::new(),
             all_matching: true,
@@ -165,8 +165,8 @@ fn library_selection_is_enumerated_and_added_entirely_server_side() {
     // A second call with explicit ids is fully de-duped.
     library_sources::show_only(&backend, roots, false, false);
     let added_again = backend
-        .add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-            playlist_id: playlist_id.clone(),
+        .add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
             query: String::new(),
             track_ids: matching.track_ids.clone(),
             all_matching: false,
@@ -273,8 +273,8 @@ fn add_to_picker_shows_membership_and_adds_the_selection_to_several_playlists() 
     let peak = create("Peak");
     library_sources::show_only(&backend, roots.clone(), false, false);
     let added = backend
-        .add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-            playlist_id: warmup.clone(),
+        .add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![warmup.clone()],
             track_ids: vec![ids[0].clone()],
             ..Default::default()
         })
@@ -529,11 +529,12 @@ fn scan_merges_identical_tracks_already_in_the_library_into_the_one_in_more_play
             false,
             false,
         );
-        let add = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-            playlist_id: id.clone(),
-            track_ids: ids.iter().map(|id| id.to_string()).collect(),
-            ..Default::default()
-        });
+        let add =
+            backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+                playlist_ids: vec![id.clone()],
+                track_ids: ids.iter().map(|id| id.to_string()).collect(),
+                ..Default::default()
+            });
         assert!(add.ok, "add failed: {add:?}");
         id
     };

@@ -139,8 +139,8 @@ fn add_usb_track_to_new_playlist(
     });
     assert!(created.ok, "create playlist failed: {created:?}");
     let root = usb_root.to_string_lossy().to_string();
-    let added = backend.add_track_candidates_to_playlist(AddTrackCandidatesToPlaylistRequest {
-        playlist_id: created.data.expect("playlist data").data.playlist_id,
+    let added = backend.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+        playlist_ids: vec![created.data.expect("playlist data").data.playlist_id],
         tracks: vec![AddTrackCandidate {
             track_id: Some(track.id.clone()),
             local_track_id: track.local_track_id.clone(),
@@ -1014,8 +1014,8 @@ fn export_to_usb_fingerprint_fallback_reuses_foreign_scheme_track_instead_of_dup
     assert!(created.ok, "create failed: {created:?}");
     let playlist_id = created.data.expect("playlist data").data.playlist_id;
 
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids: vec![track_id],
         ..Default::default()
     });

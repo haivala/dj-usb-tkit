@@ -5,10 +5,8 @@ use crate::error::BackendResult;
 use crate::error::ErrorPayload;
 use crate::i18n::{Arg, Text, tr};
 use crate::models::{
-    AddLibrarySelectionToPlaylistRequest, AddLibrarySelectionToPlaylistsRequest,
-    AddSourceFoldersData, AddSourceFoldersRequest, AddTrackCandidatesToPlaylistData,
-    AddTrackCandidatesToPlaylistRequest, AddTrackCandidatesToPlaylistsRequest,
-    AddTracksToPlaylistData, AddTracksToPlaylistsData, AnalyzeNewTracksData,
+    AddLibrarySelectionToPlaylistsRequest, AddSourceFoldersData, AddSourceFoldersRequest,
+    AddTrackCandidatesToPlaylistsRequest, AddTracksToPlaylistsData, AnalyzeNewTracksData,
     AnalyzeNewTracksRequest, ApiResponse, ApplyExternalTrackDataData,
     ApplyExternalTrackDataRequest, BrowseSourceFilesData, BrowseSourceFilesRequest,
     BuildUsbHistoryTracklistData, BuildUsbHistoryTracklistRequest, CheckUsbFilesRequest,
@@ -407,13 +405,6 @@ impl BackendCommands {
         wrap(self.service.get_batch_export_overview(req))
     }
 
-    pub fn add_track_candidates_to_playlist(
-        &self,
-        req: AddTrackCandidatesToPlaylistRequest,
-    ) -> ApiResponse<WithPlaylists<AddTrackCandidatesToPlaylistData>> {
-        wrap(self.with_playlists(self.service.add_track_candidates_to_playlist(req)))
-    }
-
     /// Walks the source folders again in the background, the library pages
     /// keeping the old listings meanwhile; `on_changed` when a folder's
     /// files changed.
@@ -439,13 +430,6 @@ impl BackendCommands {
         req: GetSelectionDurationRequest,
     ) -> ApiResponse<GetSelectionDurationData> {
         wrap(self.service.get_selection_duration(req))
-    }
-
-    pub fn add_library_selection_to_playlist(
-        &self,
-        req: AddLibrarySelectionToPlaylistRequest,
-    ) -> ApiResponse<WithPlaylists<AddTracksToPlaylistData>> {
-        wrap(self.with_playlists(self.service.add_library_selection_to_playlist(req)))
     }
 
     pub fn add_library_selection_to_playlists(

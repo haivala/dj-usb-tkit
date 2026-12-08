@@ -99,13 +99,13 @@ The playlist command layer is intentionally CRUD-oriented:
   lists" envelope in `docs/COMMANDS.md`; `limit: 0` returns the whole playlist).
   The whole-playlist `totalDurationMs` is computed over the filtered set, not the
   page.
-- `add_library_selection_to_playlist` adds the library view's selection (or every
-  track matching its filter); `add_track_candidates_to_playlist` resolves frontend row
-  candidates (a USB playlist or history row's "+"). Both end in the same internal add,
-  which skips a track that's already in the playlist. Their `_to_playlists` twins
-  (the selection bar's Add to…) resolve the selection once and add it to several
-  playlists; `get_playlist_membership` says which playlists already hold all or
-  part of a selection
+- `add_library_selection_to_playlists` adds the library view's selection (or every
+  track matching its filter, `allMatching`); `add_track_candidates_to_playlists` resolves
+  frontend row candidates (a USB playlist or history row's "+"). Each resolves the
+  selection once and adds it to every playlist in `playlistIds` (one for the open
+  playlist's add, several for the selection bar's Add to…), skipping a track a
+  playlist already holds; `get_playlist_membership` says which playlists already hold
+  all or part of a selection
 - `remove_tracks_from_playlist` removes membership rows
 - `reorder_playlist_tracks` persists a new track order to `playlist_tracks.position`,
   in one of three modes: `orderedTrackIds` (the complete order, must match the

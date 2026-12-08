@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    AddLibrarySelectionToPlaylistRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
+    AddLibrarySelectionToPlaylistsRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
     ExportToUsbOptions, ExportToUsbRequest, FetchUsbPlaylistsRequest, InitializeUsbRequest,
     MoveUsbPlaylistRequest, MoveUsbPlaylistTrackRequest, RemoveTracksFromPlaylistRequest,
     RemoveUsbPlaylistRequest, RepairUsbDiagnosticsRequest, RunUsbDiagnosticsRequest,
@@ -148,8 +148,8 @@ fn stick() -> Stick {
         });
         let id = created.data.expect("playlist").data.playlist_id;
         let added =
-            backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-                playlist_id: id.clone(),
+            backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+                playlist_ids: vec![id.clone()],
                 track_ids: chunk.to_vec(),
                 ..Default::default()
             });

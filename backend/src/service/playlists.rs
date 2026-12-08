@@ -863,55 +863,24 @@ impl BackendService {
         }
     }
 
-    pub fn add_library_selection_to_playlist(
-        &self,
-        req: AddLibrarySelectionToPlaylistRequest,
-    ) -> BackendResult<AddTracksToPlaylistData> {
-        let conn = self.db.connect()?;
-        ensure_playlist_exists_conn(&conn, &req.playlist_id)?;
-        let track_ids =
-            self.resolve_library_selection(&conn, &req.query, &req.track_ids, req.all_matching)?;
-
-        if track_ids.is_empty() {
-            return Ok(AddTracksToPlaylistData {
-                status_text: tracks_added_status(&conn, &req.playlist_id, 0, 0, 0)?,
-                playlist_id: req.playlist_id,
-                added: 0,
-                skipped: 0,
-                unplayable: 0,
-            });
-        }
-        drop(conn);
-
-        let added = self.add_tracks_to_playlist(AddTracksToPlaylistRequest {
-            playlist_id: req.playlist_id,
-            track_ids,
-        })?;
-        log_playlist_add(
-            &*self.db.connect()?,
-            std::slice::from_ref(&added.playlist_id),
-            added.added,
-            added.skipped,
-            added.unplayable,
-            format!(
-                "added={} | skipped={} | unplayable={} | allMatching={}",
-                added.added, added.skipped, added.unplayable, req.all_matching
-            ),
-        )?;
-        Ok(added)
-    }
-
-    /// The selection bar's "Add to…": the ticked library tracks, resolved
-    /// once, added to each of `playlist_ids`.
+    /// Library rows (the ticked ones, or every row matching the search with
+    /// `all_matching`), resolved once, added to each of `playlist_ids`.
     pub fn add_library_selection_to_playlists(
         &self,
         req: AddLibrarySelectionToPlaylistsRequest,
     ) -> BackendResult<AddTracksToPlaylistsData> {
         let conn = self.db.connect()?;
         let playlist_ids = checked_playlist_ids(&conn, &req.playlist_ids)?;
-        let track_ids = self.resolve_library_selection(&conn, &req.query, &req.track_ids, false)?;
+        let track_ids =
+            self.resolve_library_selection(&conn, &req.query, &req.track_ids, req.all_matching)?;
         drop(conn);
-        self.add_resolved_to_playlists(&playlist_ids, track_ids, req.track_ids.len(), Vec::new())
+        // "All matching" asks for whatever matches: all of it resolves.
+        let requested = if req.all_matching {
+            track_ids.len()
+        } else {
+            req.track_ids.len()
+        };
+        self.add_resolved_to_playlists(&playlist_ids, track_ids, requested, Vec::new())
     }
 
     /// The ticked library rows (or every row, with `all_matching`) under the
@@ -950,62 +919,8 @@ impl BackendService {
         Ok(track_ids)
     }
 
-    pub fn add_track_candidates_to_playlist(
-        &self,
-        req: AddTrackCandidatesToPlaylistRequest,
-    ) -> BackendResult<AddTrackCandidatesToPlaylistData> {
-        let requested = req.tracks.len();
-        let (track_ids, resolutions) = self.resolve_add_track_candidates(
-            &req.tracks,
-            req.usb_root.as_deref(),
-            req.usb_root_valid,
-        )?;
-
-        let resolved = track_ids.len();
-        let unresolved = requested.saturating_sub(resolved);
-        if track_ids.is_empty() {
-            return Ok(AddTrackCandidatesToPlaylistData {
-                playlist_id: req.playlist_id,
-                requested,
-                resolved,
-                unresolved,
-                added: 0,
-                skipped: 0,
-                resolutions,
-                status_text: String::new(),
-            });
-        }
-
-        let added = self.add_tracks_to_playlist(AddTracksToPlaylistRequest {
-            playlist_id: req.playlist_id,
-            track_ids,
-        })?;
-        log_playlist_add(
-            &*self.db.connect()?,
-            std::slice::from_ref(&added.playlist_id),
-            added.added,
-            added.skipped,
-            added.unplayable,
-            format!(
-                "requested={requested} | resolved={resolved} | added={} | skipped={} | unplayable={}",
-                added.added, added.skipped, added.unplayable
-            ),
-        )?;
-
-        Ok(AddTrackCandidatesToPlaylistData {
-            playlist_id: added.playlist_id,
-            requested,
-            resolved,
-            unresolved,
-            added: added.added,
-            skipped: added.skipped,
-            resolutions,
-            status_text: added.status_text,
-        })
-    }
-
-    /// The selection bar's "Add to…" for USB rows: the candidates, resolved
-    /// (and materialized) once, added to each of `playlist_ids`.
+    /// USB or playlist rows: the candidates, resolved (and materialized)
+    /// once, added to each of `playlist_ids`.
     pub fn add_track_candidates_to_playlists(
         &self,
         req: AddTrackCandidatesToPlaylistsRequest,

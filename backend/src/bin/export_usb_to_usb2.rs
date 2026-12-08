@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    AddSourceFoldersRequest, AddTrackCandidate, AddTrackCandidatesToPlaylistRequest,
+    AddSourceFoldersRequest, AddTrackCandidate, AddTrackCandidatesToPlaylistsRequest,
     AnalyzeNewTracksRequest, BrowseSourceFilesRequest, CreatePlaylistFolderRequest,
     CreatePlaylistRequest, ExportPlaylistsToUsbRequest, FetchUsbPlaylistsRequest,
     InitializeUsbRequest, MovePlaylistTreeItemRequest, PlaylistTreeItem, PlaylistTreeKind,
@@ -223,8 +223,8 @@ fn main() {
         let playlist_id = created.data.playlist_id;
         // Candidates keep the USB playlist's order (a library selection would
         // add in library order).
-        let add = backend.add_track_candidates_to_playlist(AddTrackCandidatesToPlaylistRequest {
-            playlist_id: playlist_id.clone(),
+        let add = backend.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
             tracks: ids
                 .into_iter()
                 .map(|id| AddTrackCandidate {

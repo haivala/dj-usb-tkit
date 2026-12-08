@@ -480,22 +480,6 @@ pub struct ListMatchingTrackIdsData {
     pub total: usize,
 }
 
-/// Add a library selection to a playlist entirely server-side: the frontend
-/// sends the search plus either the ticked ids or `all_matching`, and
-/// the backend enumerates, materializes any browse-only rows, and appends --
-/// so a selection that spans pages the user has scrolled past is never lost.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AddLibrarySelectionToPlaylistRequest {
-    pub playlist_id: String,
-    #[serde(default)]
-    pub query: String,
-    #[serde(default)]
-    pub track_ids: Vec<String>,
-    #[serde(default)]
-    pub all_matching: bool,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddTrackCandidate {
@@ -550,37 +534,8 @@ pub struct AddTrackCandidateResolution {
     pub track: Option<Track>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AddTrackCandidatesToPlaylistRequest {
-    pub playlist_id: String,
-    #[serde(default)]
-    pub tracks: Vec<AddTrackCandidate>,
-    #[serde(default)]
-    pub usb_root: Option<String>,
-    #[serde(default)]
-    pub usb_root_valid: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AddTrackCandidatesToPlaylistData {
-    pub playlist_id: String,
-    pub requested: usize,
-    pub resolved: usize,
-    pub unresolved: usize,
-    pub added: usize,
-    pub skipped: usize,
-    #[serde(default)]
-    pub resolutions: Vec<AddTrackCandidateResolution>,
-    /// As `AddTracksToPlaylistData::status_text`; empty when nothing resolved.
-    #[serde(default)]
-    pub status_text: String,
-}
-
-/// The selection bar's "Add to…": the same selection as
-/// `AddLibrarySelectionToPlaylistRequest`, added to every playlist in
-/// `playlist_ids`.
+/// Library rows added to every playlist in `playlist_ids`: the ticked
+/// `track_ids`, or with `all_matching` every row matching `query`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddLibrarySelectionToPlaylistsRequest {
@@ -589,11 +544,12 @@ pub struct AddLibrarySelectionToPlaylistsRequest {
     pub query: String,
     #[serde(default)]
     pub track_ids: Vec<String>,
+    #[serde(default)]
+    pub all_matching: bool,
 }
 
-/// The selection bar's "Add to…" for USB rows: the same candidates as
-/// `AddTrackCandidatesToPlaylistRequest`, added to every playlist in
-/// `playlist_ids`.
+/// USB or playlist rows added to every playlist in `playlist_ids`: each
+/// candidate is resolved to a local track (a USB track materialized).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddTrackCandidatesToPlaylistsRequest {

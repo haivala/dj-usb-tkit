@@ -32,7 +32,7 @@ function installSelectionMock(page, mockOpts = {}) {
     backend.seed({ tracks });
 
     backend.install(async (command, request, payload) => {
-      if (command === "add_track_candidates_to_playlist") {
+      if (command === "add_track_candidates_to_playlists") {
         for (const track of request.tracks || []) {
           // Real serde rejects a non-numeric bpm on AddTrackCandidate -- a UI display
           // sentinel like bpm: "" forwarded by mistake fails this test too.
@@ -697,9 +697,9 @@ test("USB playlist row selection", async ({ page }) => {
     // so the backend's status line means the request went through.
     await expect(page.locator("#statusText")).toContainText("Added 2 tracks (skipped 0) to From Stick");
     const calls = await page.evaluate(() => window.__calls);
-    const addAt = calls.findIndex((c) => c.command === "add_track_candidates_to_playlist");
+    const addAt = calls.findIndex((c) => c.command === "add_track_candidates_to_playlists");
     const request = calls[addAt].request;
-    expect(request).toMatchObject({ playlistId: "pl-1", usbRoot: "/Volumes/USB-TEST", usbRootValid: true });
+    expect(request).toMatchObject({ playlistIds: ["pl-1"], usbRoot: "/Volumes/USB-TEST", usbRootValid: true });
     expect(request.tracks.map((t) => t.title)).toEqual(["Stick A", "Stick B"]);
     expect(request.tracks.map((t) => t.trackId)).toEqual(["101", "102"]);
     expect(request.tracks.map((t) => t.localTrackId)).toEqual(["t1", null]);
@@ -778,7 +778,7 @@ test("USB rows can't be added without an active playlist, and rows the backend c
 
   await expect(page.locator("#statusText")).toContainText("No imported track IDs found to add");
   const calls = await page.evaluate(() => window.__calls);
-  const addAt = calls.findIndex((c) => c.command === "add_track_candidates_to_playlist");
+  const addAt = calls.findIndex((c) => c.command === "add_track_candidates_to_playlists");
   expect(addAt).toBeGreaterThanOrEqual(0);
   // Nothing was added, so the open list isn't re-read.
   const after = calls.slice(addAt + 1).map((c) => c.command);

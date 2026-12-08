@@ -811,8 +811,8 @@ const SHOTS = [
     async setup(s) {
       await untickLosslessFormats(s);
       // House changed since its export: the USB's copy is out of date.
-      await s.invoke("add_library_selection_to_playlist", {
-        playlistId: await playlistId(s, "House"),
+      await s.invoke("add_library_selection_to_playlists", {
+        playlistIds: [await playlistId(s, "House")],
         sourceRoots: [SHOWN_ROOT],
         trackIds: [await trackId(s, "Northbound")],
       });

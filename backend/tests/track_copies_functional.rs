@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use backend::models::{
-    AddLibrarySelectionToPlaylistRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
+    AddLibrarySelectionToPlaylistsRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
     RelocateSourceRootRequest, RemoveSourceFolderRequest, ResolvePlaybackSourceRequest,
     SaveTrackAnalysisEditsRequest, ScanLibraryRequest,
 };
@@ -137,8 +137,8 @@ impl Library {
             .expect("create playlist")
             .playlist_id;
         self.svc
-            .add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-                playlist_id: playlist_id.clone(),
+            .add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+                playlist_ids: vec![playlist_id.clone()],
                 track_ids: vec![track_id.to_string()],
                 ..Default::default()
             })

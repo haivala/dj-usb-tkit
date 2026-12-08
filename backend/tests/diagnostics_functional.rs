@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    AddLibrarySelectionToPlaylistRequest, BrowseSourceFilesRequest, CheckUsbFilesRequest,
+    AddLibrarySelectionToPlaylistsRequest, BrowseSourceFilesRequest, CheckUsbFilesRequest,
     CreatePlaylistRequest, DiagStatus, ExportToUsbOptions, ExportToUsbRequest,
     FetchUsbPlaylistsRequest, InitializeUsbRequest, RemoveUsbPlaylistRequest,
     RepairUsbDiagnosticsRequest, RunUsbDiagnosticsData, RunUsbDiagnosticsRequest,
@@ -381,8 +381,8 @@ fn setup_clean_strict_parity_fixture_with_artwork() -> (TempDir, BackendCommands
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids,
         ..Default::default()
     });
@@ -496,8 +496,8 @@ fn setup_two_playlist_fixture(
             false,
         );
         let added =
-            backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-                playlist_id: playlist_id.clone(),
+            backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+                playlist_ids: vec![playlist_id.clone()],
                 track_ids: vec![track_id],
                 ..Default::default()
             });
@@ -744,8 +744,8 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids,
         ..Default::default()
     });
@@ -3492,8 +3492,8 @@ fn parity_report_overall_status_and_required_summary_use_strict_player_wording()
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids: track_ids.clone(),
         ..Default::default()
     });
@@ -3622,8 +3622,8 @@ fn parity_report_fails_when_membership_exists_only_in_pdb() {
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids: track_ids.clone(),
         ..Default::default()
     });
@@ -3789,8 +3789,8 @@ fn playlist_resolution_stays_passable_for_partial_cross_source_match() {
         false,
     );
     let full_added =
-        backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-            playlist_id: full_playlist_id.clone(),
+        backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![full_playlist_id.clone()],
             track_ids: vec![full_track_id],
             ..Default::default()
         });
@@ -3820,8 +3820,8 @@ fn playlist_resolution_stays_passable_for_partial_cross_source_match() {
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids: partial_track_ids,
         ..Default::default()
     });
@@ -3991,8 +3991,8 @@ fn playlist_resolution_warns_for_partially_resolved_playlist() {
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids: track_ids.clone(),
         ..Default::default()
     });
@@ -4137,8 +4137,8 @@ fn parity_report_flags_player_quality_metadata_gaps_and_required_section() {
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids,
         ..Default::default()
     });
@@ -4316,8 +4316,8 @@ fn multi_track_export_produces_structurally_clean_pdb() {
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids: all_ids,
         ..Default::default()
     });

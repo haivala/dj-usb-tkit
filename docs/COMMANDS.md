@@ -172,7 +172,7 @@ aren't lost.
   library's filter mark shows.
   The backend stores the source folders and their switches; every library
   command (`browse_source_files`, `list_matching_track_ids`,
-  `get_selection_duration`, `add_library_selection_to_playlist(s)`,
+  `get_selection_duration`, `add_library_selection_to_playlists`,
   `analyze_new_tracks`, and `scan_library` without `sourceRoots`) uses the
   switched-on folders that are present plus the switched-on imported
   libraries. A library whose database is no longer found is switched off.
@@ -405,14 +405,12 @@ applies them as they come and never asks for the list again after a change.
   don't allow; see `docs/TRANSCODES.md`), or `null`, and `formatNoticeBlocks` (a track is
   refused, so the export is blocked). `null` when it can't be made. The frontend asks
   for it after the track list is shown, so it never holds the list up
-- `add_library_selection_to_playlist` / `add_track_candidates_to_playlist` — both answer with
-  `statusText` ("Added 2 tracks (skipped 0) to Warmup"), which the backend also logs as the
-  Event Log entry (`playlist_add.result`, its counts in the log file); the candidates' is
-  empty when none resolved
-- `add_library_selection_to_playlists` / `add_track_candidates_to_playlists` — the same
-  selection as the two above, resolved once and added to every playlist in `playlistIds`;
-  returns what each playlist took (`items`), the totals and `statusText` ("Added 3 tracks
-  (skipped 1) to Warmup, Peak", empty when none resolved), also logged as the Event Log entry
+- `add_library_selection_to_playlists` / `add_track_candidates_to_playlists` — the library
+  selection (`trackIds`, or with `allMatching` every row matching `query`) or the row
+  candidates, resolved once and added to every playlist in `playlistIds` (one for the open
+  playlist's add); returns what each playlist took (`items`), the totals and `statusText`
+  ("Added 3 tracks (skipped 1) to Warmup, Peak", empty when none resolved), also logged as
+  the Event Log entry (`playlist_add.result`, its counts in the log file)
 - `get_playlist_membership` — `{ trackIds }`, one entry per selected track (its local id, or
   `null` for a track with no local row yet); every local playlist in sidebar order with how
   many of them it holds (`contained`), `state`: `none`, `some` or `all`, and `noteText`
@@ -638,7 +636,7 @@ databases change the playlists' USB marks.
 - `repair_usb_diagnostics` — `{ usbRoot, unindexedPlaylistName? }`: backs up, runs every fix the
   files check finds, then checks again.
 
-`add_track_candidates_to_playlist` accepts frontend row candidates, resolves/materializes safe
+`add_track_candidates_to_playlists` accepts frontend row candidates, resolves/materializes safe
 local source rows server-side, preserves the USB-origin no-fuzzy-match rule, and then delegates
 to playlist membership insertion. Each resolution names the candidate's `previousId` and resolved
 `trackId`, plus the new library row (`track`) when a listed file was materialized.

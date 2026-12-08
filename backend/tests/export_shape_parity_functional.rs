@@ -238,9 +238,9 @@ fn strict_shape_compare_detects_match_and_mismatch_on_generated_usb_roots() {
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(
-        backend::models::AddLibrarySelectionToPlaylistRequest {
-            playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(
+        backend::models::AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
             track_ids: tracks.iter().map(|t| t.id.clone()).collect(),
             ..Default::default()
         },
@@ -508,9 +508,9 @@ fn export_preserves_full_20_table_family() {
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(
-        backend::models::AddLibrarySelectionToPlaylistRequest {
-            playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(
+        backend::models::AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
             track_ids: tracks.iter().map(|t| t.id.clone()).collect(),
             ..Default::default()
         },

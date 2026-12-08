@@ -7,7 +7,7 @@ import { detectedExternalLibraries } from "../library/actions.mjs";
 
 const PLAYLIST_LOAD_LIMIT_DEFAULT = 150;
 
-// Builds the wire payload for add_track_candidates_to_playlist from a UI track object,
+// Builds the wire payload for add_track_candidates_to_playlists from a UI track object,
 // keeping only the fields AddTrackCandidate (backend/src/models/playlists.rs) declares, so the
 // UI's own row fields never reach the backend's strict types.
 export function toAddTrackCandidatePayload(track) {
@@ -618,8 +618,8 @@ export async function addTracksToCurrentPlaylist(ctx, tracks) {
 
   const result = await withProgress(addTracksProgressTexts(), async (progress) => {
     progress(25, t("ui-playlist-add-resolving"));
-    const add = await command("add_track_candidates_to_playlist", {
-      playlistId: playlist.id,
+    const add = await command("add_track_candidates_to_playlists", {
+      playlistIds: [playlist.id],
       tracks: candidates.map(toAddTrackCandidatePayload),
       usbRoot: state.usbRoot || null,
       usbRootValid: !!state.usbRootValid
@@ -657,14 +657,18 @@ export async function addLibrarySelectionToCurrentPlaylist(ctx, { trackIds = [],
 
   const add = await withProgress(addTracksProgressTexts(), async (progress) => {
     progress(30, t("ui-playlist-add-adding"));
-    return command("add_library_selection_to_playlist", {
-      playlistId: playlist.id,
+    return command("add_library_selection_to_playlists", {
+      playlistIds: [playlist.id],
       query: state.libraryQuery,
       trackIds: allMatching ? [] : trackIds,
       allMatching
     });
   });
 
+  if (!add.resolved) {
+    emitStatus(t("ui-playlist-add-none-resolved"));
+    return;
+  }
   // The add cleared the playlist's last export.
   applyPlaylistsState(ctx, add);
   await refreshCurrentPlaylistTracks(ctx);

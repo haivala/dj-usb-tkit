@@ -331,29 +331,13 @@
         });
         return ok({ items, tree: listTree() });
       }
-      case "add_library_selection_to_playlist": {
-        // `allMatching`: every track the library search matches.
-        const ids = r.allMatching ? searchRows(store.tracks, r.query).map((t) => t.id) : (r.trackIds || []).map(String);
-        const result = addToPlaylist(r.playlistId, ids);
-        return ok({ ...result, statusText: addedText(result.added, result.skipped, playlistName(r.playlistId)) });
-      }
-      case "add_track_candidates_to_playlist": {
-        const ids = candidateIds(r.tracks);
-        const result = addToPlaylist(r.playlistId, ids);
-        return ok({
-          ...result,
-          requested: (r.tracks || []).length, resolved: ids.length, unresolved: (r.tracks || []).length - ids.length,
-          statusText: addedText(result.added, result.skipped, playlistName(r.playlistId)),
-          resolutions: (r.tracks || []).map((t) => {
-            const trackId = candidateIds([t])[0] || null;
-            return { previousId: t?.trackId || null, trackId, resolvedBy: trackId ? "self" : "none", materialized: false };
-          })
-        });
-      }
       case "add_library_selection_to_playlists":
       case "add_track_candidates_to_playlists": {
         const library = command === "add_library_selection_to_playlists";
-        const ids = library ? (r.trackIds || []).map(String) : candidateIds(r.tracks);
+        // `allMatching`: every track the library search matches.
+        const ids = !library ? candidateIds(r.tracks)
+          : r.allMatching ? searchRows(store.tracks, r.query).map((t) => t.id)
+          : (r.trackIds || []).map(String);
         const requested = library ? ids.length : (r.tracks || []).length;
         const items = (r.playlistIds || []).map((id) => addToPlaylist(id, ids));
         const sum = (key) => items.reduce((total, item) => total + item[key], 0);
@@ -361,7 +345,11 @@
         const names = (r.playlistIds || []).map(playlistName).join(", ");
         return ok({
           requested, resolved: ids.length, unresolved: requested - ids.length,
-          added: sum("added"), skipped: sum("skipped"), items, resolutions: [],
+          added: sum("added"), skipped: sum("skipped"), items,
+          resolutions: library ? [] : (r.tracks || []).map((t) => {
+            const trackId = candidateIds([t])[0] || null;
+            return { previousId: t?.trackId || null, trackId, resolvedBy: trackId ? "self" : "none", materialized: false };
+          }),
           statusText: ids.length ? addedText(sum("added"), sum("skipped"), names) : ""
         });
       }
@@ -798,8 +786,7 @@
     "create_playlist", "rename_playlist", "delete_playlist", "remove_tracks_from_playlist",
     "create_playlist_folder", "rename_playlist_folder", "delete_playlist_folder",
     "set_playlist_folder_collapsed", "move_playlist_tree_item",
-    "reorder_playlist_tracks", "add_track_candidates_to_playlist", "add_track_candidates_to_playlists",
-    "add_library_selection_to_playlist", "add_library_selection_to_playlists",
+    "reorder_playlist_tracks", "add_track_candidates_to_playlists", "add_library_selection_to_playlists",
     "import_external_playlists", "export_to_usb", "export_playlists_to_usb", "set_usb_device_name", "select_usb",
     "restore_usb_backup", "set_export_sync_mode",
     "fetch_usb_playlists", "run_usb_diagnostics", "repair_usb_diagnostics"

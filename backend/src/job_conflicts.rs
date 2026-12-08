@@ -256,8 +256,6 @@ pub fn command_block(command: &str) -> Option<CommandBlock> {
         | "delete_playlist_folder"
         | "set_playlist_folder_collapsed"
         | "delete_playlist"
-        | "add_track_candidates_to_playlist"
-        | "add_library_selection_to_playlist"
         | "add_library_selection_to_playlists"
         | "add_track_candidates_to_playlists"
         | "remove_tracks_from_playlist"

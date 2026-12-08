@@ -4,15 +4,14 @@
 use super::jobs::run_blocking_command;
 use crate::commands::BackendCommands;
 use crate::models::{
-    AddLibrarySelectionToPlaylistRequest, AddLibrarySelectionToPlaylistsRequest,
-    AddTrackCandidatesToPlaylistData, AddTrackCandidatesToPlaylistRequest,
-    AddTrackCandidatesToPlaylistsRequest, AddTracksToPlaylistData, AddTracksToPlaylistsData,
-    ApiResponse, CreatePlaylistData, CreatePlaylistRequest, DeletePlaylistData,
-    DeletePlaylistRequest, GetPlaylistExportSpaceData, GetPlaylistExportSpaceRequest,
-    GetPlaylistMembershipData, GetPlaylistMembershipRequest, GetPlaylistTracksData,
-    GetPlaylistTracksRequest, GetSelectionDurationData, GetSelectionDurationRequest,
-    RemoveTracksFromPlaylistData, RemoveTracksFromPlaylistRequest, RenamePlaylistData,
-    RenamePlaylistRequest, ReorderPlaylistTracksData, ReorderPlaylistTracksRequest,
+    AddLibrarySelectionToPlaylistsRequest, AddTrackCandidatesToPlaylistsRequest,
+    AddTracksToPlaylistData, AddTracksToPlaylistsData, ApiResponse, CreatePlaylistData,
+    CreatePlaylistRequest, DeletePlaylistData, DeletePlaylistRequest, GetPlaylistExportSpaceData,
+    GetPlaylistExportSpaceRequest, GetPlaylistMembershipData, GetPlaylistMembershipRequest,
+    GetPlaylistTracksData, GetPlaylistTracksRequest, GetSelectionDurationData,
+    GetSelectionDurationRequest, RemoveTracksFromPlaylistData, RemoveTracksFromPlaylistRequest,
+    RenamePlaylistData, RenamePlaylistRequest, ReorderPlaylistTracksData,
+    ReorderPlaylistTracksRequest,
 };
 use crate::models::{
     CreatePlaylistFolderData, CreatePlaylistFolderRequest, DeletePlaylistFolderData,
@@ -168,20 +167,6 @@ pub async fn get_batch_export_overview(
 }
 
 #[tauri::command]
-pub async fn add_track_candidates_to_playlist(
-    state: State<'_, BackendCommands>,
-    request: AddTrackCandidatesToPlaylistRequest,
-) -> Result<ApiResponse<crate::models::WithPlaylists<AddTrackCandidatesToPlaylistData>>, String> {
-    let commands = state.inner().clone();
-    Ok(
-        run_blocking_command("add_track_candidates_to_playlist", move || {
-            commands.add_track_candidates_to_playlist(request)
-        })
-        .await,
-    )
-}
-
-#[tauri::command]
 pub async fn get_selection_duration(
     state: State<'_, BackendCommands>,
     request: GetSelectionDurationRequest,
@@ -191,20 +176,6 @@ pub async fn get_selection_duration(
         commands.get_selection_duration(request)
     })
     .await)
-}
-
-#[tauri::command]
-pub async fn add_library_selection_to_playlist(
-    state: State<'_, BackendCommands>,
-    request: AddLibrarySelectionToPlaylistRequest,
-) -> Result<ApiResponse<crate::models::WithPlaylists<AddTracksToPlaylistData>>, String> {
-    let commands = state.inner().clone();
-    Ok(
-        run_blocking_command("add_library_selection_to_playlist", move || {
-            commands.add_library_selection_to_playlist(request)
-        })
-        .await,
-    )
 }
 
 #[tauri::command]

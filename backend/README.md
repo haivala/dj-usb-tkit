@@ -12,8 +12,6 @@ Implemented command set:
   - `delete_playlist`
   - `list_playlists`
   - `get_playlist_tracks`
-  - `add_library_selection_to_playlist`
-  - `add_track_candidates_to_playlist`
   - `add_library_selection_to_playlists`
   - `add_track_candidates_to_playlists`
   - `get_playlist_membership`
@@ -65,7 +63,7 @@ Implemented command set:
 - A combined event stream is also emitted as `job:event` with payload fields:
   - `event`, `jobId`, `jobType`, `stage`, `current`, `total`, `percent`, `message`, `timestamp`
 - Native playback is performed by backend Rust using `rodio` and local filesystem paths.
-- Playlist add can accept frontend row candidates through `add_track_candidates_to_playlist`;
+- Playlist add can accept frontend row candidates through `add_track_candidates_to_playlists`;
   the backend resolves safe local identities before mutating playlist membership.
 
 ## Test

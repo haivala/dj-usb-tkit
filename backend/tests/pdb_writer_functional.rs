@@ -9,7 +9,7 @@ use std::path::Path;
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    AddLibrarySelectionToPlaylistRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
+    AddLibrarySelectionToPlaylistsRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
     ExportToUsbOptions, ExportToUsbRequest, InitializeUsbRequest, RemoveUsbPlaylistRequest,
     ScanLibraryRequest,
 };
@@ -163,7 +163,7 @@ fn add_from_library(
     playlist_id: &str,
     track_ids: &[String],
 ) -> backend::models::ApiResponse<
-    backend::models::WithPlaylists<backend::models::AddTracksToPlaylistData>,
+    backend::models::WithPlaylists<backend::models::AddTracksToPlaylistsData>,
 > {
     let mut source_roots = track_ids
         .iter()
@@ -185,8 +185,8 @@ fn add_from_library(
     source_roots.sort();
     source_roots.dedup();
     library_sources::show_only(&backend, source_roots, false, false);
-    backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.to_string(),
+    backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.to_string()],
         track_ids: track_ids.to_vec(),
         ..Default::default()
     })

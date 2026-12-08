@@ -9,7 +9,7 @@ use std::fs;
 use backend::commands::BackendCommands;
 use backend::error::ErrorCode;
 use backend::models::{
-    AddLibrarySelectionToPlaylistRequest, AddSourceFoldersRequest, BrowseSourceFilesRequest,
+    AddLibrarySelectionToPlaylistsRequest, AddSourceFoldersRequest, BrowseSourceFilesRequest,
     CreatePlaylistRequest, DeleteUsbBackupRequest, ExportToUsbRequest, FetchUsbHistoriesRequest,
     FetchUsbPlaylistsRequest, GetPlaylistTracksRequest, GetTrackDetailRequest,
     InitializeUsbRequest, ListUsbBackupsRequest, MoveUsbPlaylistRequest, PlayResolvedTrackRequest,
@@ -271,8 +271,8 @@ fn playlist_order_remains_stable_after_remove_and_readd() {
         false,
     );
     let add_initial =
-        backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-            playlist_id: playlist_id.clone(),
+        backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
             track_ids: vec![track_a.clone(), track_b.clone(), track_c.clone()],
             ..Default::default()
         });
@@ -319,8 +319,8 @@ fn playlist_order_remains_stable_after_remove_and_readd() {
         false,
         false,
     );
-    let readd = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let readd = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids: vec![track_b],
         ..Default::default()
     });
@@ -405,8 +405,8 @@ fn reorder_playlist_tracks_persists_a_custom_order() {
         false,
     );
     let add_initial =
-        backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-            playlist_id: playlist_id.clone(),
+        backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
             track_ids: vec![track_a.clone(), track_b.clone(), track_c.clone()],
             ..Default::default()
         });

@@ -278,11 +278,11 @@ fn add_tracks(svc: &BackendService, playlist_id: &str, track_ids: &[String]) {
         .into_iter()
         .map(|folder| folder.path)
         .collect::<Vec<_>>();
-    svc.add_library_selection_to_playlist(request(
-        "add_library_selection_to_playlist",
-        json!({ "playlistId": playlist_id, "sourceRoots": roots, "trackIds": track_ids }),
+    svc.add_library_selection_to_playlists(request(
+        "add_library_selection_to_playlists",
+        json!({ "playlistIds": [playlist_id], "sourceRoots": roots, "trackIds": track_ids }),
     ))
-    .unwrap_or_else(|e| fail("add_library_selection_to_playlist", e));
+    .unwrap_or_else(|e| fail("add_library_selection_to_playlists", e));
 }
 
 /// Convert…: the transcode folder `folder`, and an MP3 of each track titled

@@ -135,7 +135,7 @@ impl Service {
         rename_playlist(RenamePlaylistRequest) -> RenamePlaylistData;
         delete_playlist(DeletePlaylistRequest) -> DeletePlaylistData;
         remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest) -> RemoveTracksFromPlaylistData;
-        add_track_candidates_to_playlist(AddTrackCandidatesToPlaylistRequest) -> AddTrackCandidatesToPlaylistData;
+        add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest) -> AddTracksToPlaylistsData;
     }
 
     fn get_frontend_settings(&self) -> BackendResult<GetFrontendSettingsData> {
@@ -165,30 +165,26 @@ impl Service {
         req: AddTracksToPlaylistRequest,
     ) -> BackendResult<AddTracksToPlaylistData> {
         let requested = req.track_ids.len();
-        let added = self.add_track_candidates_to_playlist(AddTrackCandidatesToPlaylistRequest {
-            playlist_id: req.playlist_id,
-            tracks: req
-                .track_ids
-                .into_iter()
-                .map(|id| AddTrackCandidate {
-                    track_id: Some(id),
-                    ..Default::default()
-                })
-                .collect(),
-            usb_root: None,
-            usb_root_valid: false,
-        })?;
+        let added =
+            self.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+                playlist_ids: vec![req.playlist_id],
+                tracks: req
+                    .track_ids
+                    .into_iter()
+                    .map(|id| AddTrackCandidate {
+                        track_id: Some(id),
+                        ..Default::default()
+                    })
+                    .collect(),
+                usb_root: None,
+                usb_root_valid: false,
+            })?;
         assert_eq!(
             added.resolved, requested,
             "every track id resolves: {added:?}"
         );
-        Ok(AddTracksToPlaylistData {
-            playlist_id: added.playlist_id,
-            added: added.added,
-            skipped: added.skipped,
-            unplayable: 0,
-            status_text: added.status_text,
-        })
+        let mut items = added.items;
+        Ok(items.remove(0))
     }
 }
 
@@ -659,8 +655,8 @@ fn add_track_candidates_to_playlist_materializes_local_source_rows() {
         .expect("create playlist");
 
     let result = service
-        .add_track_candidates_to_playlist(AddTrackCandidatesToPlaylistRequest {
-            playlist_id: playlist.playlist_id.clone(),
+        .add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+            playlist_ids: vec![playlist.playlist_id.clone()],
             tracks: vec![AddTrackCandidate {
                 track_id: Some(file_path.to_string_lossy().to_string()),
                 // The row as the window had it: the track is read from the file.
@@ -725,8 +721,8 @@ fn add_track_candidates_to_playlist_does_not_fuzzy_resolve_usb_origin_rows() {
         .expect("create playlist");
 
     let result = service
-        .add_track_candidates_to_playlist(AddTrackCandidatesToPlaylistRequest {
-            playlist_id: playlist.playlist_id.clone(),
+        .add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+            playlist_ids: vec![playlist.playlist_id.clone()],
             tracks: vec![AddTrackCandidate {
                 track_id: Some("usb-1".to_string()),
                 title: "Same Song".to_string(),

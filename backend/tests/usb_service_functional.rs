@@ -14,7 +14,7 @@ use std::path::Path;
 use backend::commands::BackendCommands;
 use backend::error::ErrorCode;
 use backend::models::{
-    AddLibrarySelectionToPlaylistRequest, BrowseSourceFilesRequest,
+    AddLibrarySelectionToPlaylistsRequest, BrowseSourceFilesRequest,
     BuildUsbHistoryTracklistRequest, CreatePlaylistRequest, ExportToUsbOptions, ExportToUsbRequest,
     FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest, FetchUsbTracksRequest,
     GetTracksMetadataSummaryRequest, GetUsbHistoryTracklistOptionsRequest,
@@ -86,8 +86,8 @@ fn scan_and_export_single_track(
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids: vec![track_id.clone()],
         ..Default::default()
     });
@@ -178,8 +178,8 @@ fn scan_and_export_tracks(
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlist(AddLibrarySelectionToPlaylistRequest {
-        playlist_id: playlist_id.clone(),
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
         track_ids: track_ids.clone(),
         ..Default::default()
     });
