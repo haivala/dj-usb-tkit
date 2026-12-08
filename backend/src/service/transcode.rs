@@ -872,8 +872,7 @@ pub(crate) fn fill_track_transcodes(
 mod tests {
     use super::*;
     use crate::models::{
-        AddSourceFoldersRequest, ReplacedTrackRow, ResolveTrackIdentityRequest,
-        ScanLibraryRequest,
+        AddSourceFoldersRequest, ReplacedTrackRow, ResolveTrackIdentityRequest, ScanLibraryRequest,
     };
 
     fn fixture(name: &str) -> PathBuf {
@@ -1081,11 +1080,25 @@ mod tests {
         // Stored as a folder scan stores it: every tag, so a scan of the
         // folder then finds nothing to update.
         let conn = s.service.db.connect().expect("connect");
-        let stored: (String, Option<String>, Option<u32>, Option<String>, Option<String>) = conn
+        let stored: (
+            String,
+            Option<String>,
+            Option<u32>,
+            Option<String>,
+            Option<String>,
+        ) = conn
             .query_row(
                 "SELECT title, genre, disc_number, comment, release_date FROM tracks WHERE id = ?1",
                 [&id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .expect("row");
         assert_eq!(

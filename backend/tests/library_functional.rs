@@ -694,7 +694,10 @@ fn add_track_candidates_to_playlist_materializes_local_source_rows() {
     assert_eq!(tracks.items.len(), 1);
     // No tags: named from the file name, as a folder scan names it.
     assert_eq!(
-        (tracks.items[0].artist.as_str(), tracks.items[0].title.as_str()),
+        (
+            tracks.items[0].artist.as_str(),
+            tracks.items[0].title.as_str()
+        ),
         ("Artist", "Track")
     );
 }
@@ -2442,7 +2445,10 @@ fn resolve_track_identity_materializes_safe_local_source_path() {
     let track = result.track.expect("materialized row");
     assert_eq!(Some(track.id), result.track_id);
     // No tags: named from the file name, as a folder scan names it.
-    assert_eq!((track.artist.as_str(), track.title.as_str()), ("Artist", "Song"));
+    assert_eq!(
+        (track.artist.as_str(), track.title.as_str()),
+        ("Artist", "Song")
+    );
 }
 
 #[test]

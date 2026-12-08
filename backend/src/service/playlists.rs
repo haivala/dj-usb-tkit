@@ -942,7 +942,10 @@ impl BackendService {
                 track_ids.push(track.id.clone());
                 continue;
             }
-            track_ids.push(super::library::index_listed_file_at(conn, &track.file_path)?);
+            track_ids.push(super::library::index_listed_file_at(
+                conn,
+                &track.file_path,
+            )?);
         }
         Ok(track_ids)
     }

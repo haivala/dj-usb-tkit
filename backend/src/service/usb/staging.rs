@@ -92,6 +92,8 @@ pub enum DbKind {
 }
 
 impl DbKind {
+    /// The file name, on the stick and in the local copy; also the key of
+    /// its synced state in the sidecar.
     fn filename(self) -> &'static str {
         match self {
             DbKind::Pdb => crate::service::usb::vendor_compat::PDB_FILE_NAME,
@@ -99,8 +101,19 @@ impl DbKind {
         }
     }
 
-    fn state_key(self) -> &'static str {
-        self.filename()
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            DbKind::Pdb => "PDB",
+            DbKind::Edb => "eDB",
+        }
+    }
+
+    /// Its place in a session's per-database arrays, PDB then eDB.
+    fn index(self) -> usize {
+        match self {
+            DbKind::Pdb => 0,
+            DbKind::Edb => 1,
+        }
     }
 }
 
@@ -287,8 +300,21 @@ fn rename_cache_dir_with_root(
     std::fs::rename(old_dir, new_dir)
 }
 
-fn device_dir_for(cache_root: Option<&Path>, usb_root: &Path) -> Option<PathBuf> {
-    cache_root.map(|root| root.join(cache_key_for_root(usb_root)))
+/// The local folder of `usb_root`'s drive under `cache_root`.
+fn device_dir(cache_root: &Path, usb_root: &Path) -> PathBuf {
+    cache_root.join(resolve_cache_key(usb_root))
+}
+
+/// The local copy of `kind` in `device_dir`.
+fn local_copy_path(device_dir: &Path, kind: DbKind) -> PathBuf {
+    local_vendor_db_dir(device_dir).join(kind.filename())
+}
+
+/// The SQLite write-ahead log next to the database at `path`.
+fn wal_path(path: &Path) -> PathBuf {
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    PathBuf::from(wal)
 }
 
 /// The vendor database folder of the local copy in `device_dir`: always
@@ -313,8 +339,7 @@ pub(crate) fn backups_dir_for(usb_root: &Path) -> Option<PathBuf> {
     // so archiving into it now would just orphan the archive once the drive
     // is later named and its cache key changes.
     crate::service::usb::identity::drive_name(usb_root)?;
-    device_dir_for(cache_root().as_deref(), usb_root)
-        .map(|device_dir| local_vendor_db_dir(&device_dir).join("backups"))
+    Some(local_vendor_db_dir(&device_dir(&cache_root()?, usb_root)).join("backups"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -365,6 +390,17 @@ fn save_state(device_dir: &Path, state: &StagingState) -> std::io::Result<()> {
     std::fs::write(state_path(device_dir), bytes)
 }
 
+/// Records that the local copy of `kind` and the USB's are in sync, at
+/// these stats. Best-effort: without the sidecar the next call treats the
+/// copy as a miss and copies again, never a hard failure.
+fn record_synced(device_dir: &Path, kind: DbKind, source: FileStat, local: FileStat) {
+    let mut state = load_state(device_dir);
+    state
+        .files
+        .insert(kind.filename().to_string(), SyncedState { source, local });
+    let _ = save_state(device_dir, &state);
+}
+
 /// Stat-compare-and-copy-if-needed for one file. Returns the local path to
 /// read/write through. When staging is disabled (`cache_root` is `None`)
 /// returns `source` unchanged -- no copy, no sidecar, today's behavior.
@@ -404,7 +440,7 @@ fn stage_file_with_root(
     let cache_key = resolve_cache_key(usb_root);
     let device_dir = cache_root.join(&cache_key);
     let local_dir = local_vendor_db_dir(&device_dir);
-    let local_path = local_dir.join(kind.filename());
+    let local_path = local_copy_path(&device_dir, kind);
 
     if force_recheck {
         VERIFIED_THIS_CONNECT
@@ -441,12 +477,11 @@ fn stage_file_with_root(
 
     let source_stat = stat(source)?;
     let state = load_state(&device_dir);
-    let recorded = state.files.get(kind.state_key());
+    let recorded = state.files.get(kind.filename());
     // A reconnect must not reuse edits left by an interrupted session. WAL
     // bytes also count as dirty, even if the main SQLite file is unchanged.
-    let wal = local_path.with_file_name(format!("{}-wal", kind.filename()));
     let clean = recorded.is_some_and(|s| stat(&local_path).ok() == Some(s.local))
-        && optional_stat(&wal)?.is_none_or(|s| s.size == 0);
+        && optional_stat(&wal_path(&local_path))?.is_none_or(|s| s.size == 0);
     let reuse = local_path.is_file()
         && recorded.is_some_and(|s| s.source == source_stat)
         && (!force_recheck || clean);
@@ -472,18 +507,7 @@ fn stage_file_with_root(
             local_path.display()
         ),
     );
-    let local_stat = stat(&local_path)?;
-    let mut state = state;
-    state.files.insert(
-        kind.state_key().to_string(),
-        SyncedState {
-            source: source_stat,
-            local: local_stat,
-        },
-    );
-    // Best-effort: if we can't persist the sidecar, the next call will just
-    // treat this as a fresh miss and re-copy -- never a hard failure.
-    let _ = save_state(&device_dir, &state);
+    record_synced(&device_dir, kind, source_stat, stat(&local_path)?);
     if force_recheck {
         mark_verified_this_connect(&cache_key);
     }
@@ -529,34 +553,6 @@ pub(crate) fn stage_pdb_on_connect(usb_root: &Path) -> BackendResult<PathBuf> {
     )
 }
 
-#[cfg(test)]
-pub(crate) fn stage_edb_with_root(
-    cache_root: Option<&Path>,
-    usb_root: &Path,
-) -> BackendResult<PathBuf> {
-    stage_file_with_root(
-        cache_root,
-        usb_root,
-        &crate::service::usb::vendor_compat::vendor_edb_path(usb_root),
-        DbKind::Edb,
-        false,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn stage_edb_on_connect_with_root(
-    cache_root: Option<&Path>,
-    usb_root: &Path,
-) -> BackendResult<PathBuf> {
-    stage_file_with_root(
-        cache_root,
-        usb_root,
-        &crate::service::usb::vendor_compat::vendor_edb_path(usb_root),
-        DbKind::Edb,
-        true,
-    )
-}
-
 fn vendor_path(usb_root: &Path, kind: DbKind) -> PathBuf {
     match kind {
         DbKind::Pdb => crate::service::usb::vendor_compat::vendor_pdb_path(usb_root),
@@ -596,18 +592,7 @@ fn commit_local_to_usb(
         format!("Wrote {} back to USB: {}", kind.filename(), dest.display()),
     );
 
-    let local_stat = stat(local_path)?;
-    let dest_stat = stat(&dest)?;
-    let mut state = load_state(device_dir);
-    state.files.insert(
-        kind.state_key().to_string(),
-        SyncedState {
-            source: dest_stat,
-            local: local_stat,
-        },
-    );
-    let _ = save_state(device_dir, &state);
-
+    record_synced(device_dir, kind, stat(&dest)?, stat(local_path)?);
     Ok(())
 }
 
@@ -643,7 +628,7 @@ fn external_change(path: &Path) -> BackendError {
 fn ensure_usb_copy_unchanged(device_dir: &Path, kind: DbKind, dest: &Path) -> BackendResult<()> {
     let expected = load_state(device_dir)
         .files
-        .get(kind.state_key())
+        .get(kind.filename())
         .map(|s| s.source);
     if optional_stat(dest)? != expected {
         return Err(external_change(dest));
@@ -654,7 +639,7 @@ fn ensure_usb_copy_unchanged(device_dir: &Path, kind: DbKind, dest: &Path) -> Ba
 /// Fails when the USB copy of `kind` changed since it was staged, so a
 /// caller writing back several databases can find out before writing any.
 fn check_write_back(usb_root: &Path, kind: DbKind) -> BackendResult<()> {
-    let Some(device_dir) = cache_root().map(|root| root.join(resolve_cache_key(usb_root))) else {
+    let Some(device_dir) = cache_root().map(|root| device_dir(&root, usb_root)) else {
         return Ok(());
     };
     let _guard = STATE_LOCK.lock().unwrap();
@@ -684,7 +669,7 @@ fn remove_with_journals(path: &Path) -> BackendResult<()> {
 fn remove_local_copy(device_dir: &Path, kind: DbKind, local_path: &Path) -> BackendResult<()> {
     remove_with_journals(local_path)?;
     let mut state = load_state(device_dir);
-    if state.files.remove(kind.state_key()).is_some() {
+    if state.files.remove(kind.filename()).is_some() {
         let _ = save_state(device_dir, &state);
     }
     Ok(())
@@ -694,13 +679,9 @@ fn remove_local_copy(device_dir: &Path, kind: DbKind, local_path: &Path) -> Back
 /// the USB, so the local copy matches the drive.
 pub(crate) fn restage_from_usb(usb_root: &Path, kind: DbKind) -> BackendResult<PathBuf> {
     let cache_root = cache_root();
-    if let Some(device_dir) = cache_root
-        .as_ref()
-        .map(|root| root.join(resolve_cache_key(usb_root)))
-    {
-        let local_path = local_vendor_db_dir(&device_dir).join(kind.filename());
+    if let Some(device_dir) = cache_root.as_deref().map(|root| device_dir(root, usb_root)) {
         let _guard = STATE_LOCK.lock().unwrap();
-        remove_local_copy(&device_dir, kind, &local_path)?;
+        remove_local_copy(&device_dir, kind, &local_copy_path(&device_dir, kind))?;
     }
     stage_file_with_root(
         cache_root.as_deref(),
@@ -731,14 +712,13 @@ fn commit_and_write_back_with_root(
     kind: DbKind,
     local_bytes: &[u8],
 ) -> BackendResult<bool> {
-    let Some(device_dir) = cache_root.map(|root| root.join(resolve_cache_key(usb_root))) else {
+    let Some(device_dir) = cache_root.map(|root| device_dir(root, usb_root)) else {
         std::fs::write(vendor_path(usb_root, kind), local_bytes)?;
         return Ok(true);
     };
-    let local_dir = local_vendor_db_dir(&device_dir);
-    let local_path = local_dir.join(kind.filename());
+    let local_path = local_copy_path(&device_dir, kind);
     let _guard = STATE_LOCK.lock().unwrap();
-    std::fs::create_dir_all(&local_dir)?;
+    std::fs::create_dir_all(local_vendor_db_dir(&device_dir))?;
     std::fs::write(&local_path, local_bytes)?;
     commit_local_to_usb(usb_root, &device_dir, kind, &local_path)?;
     Ok(true)
@@ -753,13 +733,8 @@ fn commit_and_write_back_with_root(
 /// path (the connection was opened there in the first place), so this is a
 /// no-op. Backup is the caller's responsibility -- see
 /// `commit_local_to_usb`'s doc comment.
-fn write_changed_database(usb_root: &Path, kind: DbKind) -> BackendResult<bool> {
-    write_back_if_changed_with_root(cache_root().as_deref(), usb_root, kind)
-}
-
-#[cfg(test)]
 pub(crate) fn write_back_if_changed(usb_root: &Path, kind: DbKind) -> BackendResult<bool> {
-    write_changed_database(usb_root, kind)
+    write_back_if_changed_with_root(cache_root().as_deref(), usb_root, kind)
 }
 
 fn write_back_if_changed_with_root(
@@ -767,10 +742,10 @@ fn write_back_if_changed_with_root(
     usb_root: &Path,
     kind: DbKind,
 ) -> BackendResult<bool> {
-    let Some(device_dir) = cache_root.map(|root| root.join(resolve_cache_key(usb_root))) else {
+    let Some(device_dir) = cache_root.map(|root| device_dir(root, usb_root)) else {
         return Ok(false);
     };
-    let local_path = local_vendor_db_dir(&device_dir).join(kind.filename());
+    let local_path = local_copy_path(&device_dir, kind);
     if !local_path.is_file() {
         return Ok(false);
     }
@@ -780,7 +755,7 @@ fn write_back_if_changed_with_root(
     let state = load_state(&device_dir);
     let unchanged = state
         .files
-        .get(kind.state_key())
+        .get(kind.filename())
         .is_some_and(|s| s.local == local_stat);
     if unchanged {
         return Ok(false);
@@ -788,25 +763,6 @@ fn write_back_if_changed_with_root(
 
     commit_local_to_usb(usb_root, &device_dir, kind, &local_path)?;
     Ok(true)
-}
-
-#[cfg(test)]
-pub(crate) fn write_back_if_changed_for_test(
-    cache_root: Option<&Path>,
-    usb_root: &Path,
-    kind: DbKind,
-) -> BackendResult<bool> {
-    write_back_if_changed_with_root(cache_root, usb_root, kind)
-}
-
-#[cfg(test)]
-pub(crate) fn commit_and_write_back_for_test(
-    cache_root: Option<&Path>,
-    usb_root: &Path,
-    kind: DbKind,
-    local_bytes: &[u8],
-) -> BackendResult<bool> {
-    commit_and_write_back_with_root(cache_root, usb_root, kind, local_bytes)
 }
 
 // ── Which databases a stick has ──────────────────────────────────────────
@@ -935,19 +891,9 @@ impl UsbDatabases {
         media_path: &str,
     ) -> BackendResult<TrackLocation<'p>> {
         let media_path = media_path.trim();
-        let pdb_row = match parsed.filter(|_| self.pdb().is_some()) {
-            Some(parsed) => parsed
-                .tracks
-                .iter()
-                .find(|t| t.track_file_path == media_path)
-                .or_else(|| {
-                    parsed
-                        .tracks
-                        .iter()
-                        .find(|t| t.track_file_path.eq_ignore_ascii_case(media_path))
-                }),
-            None => None,
-        };
+        let pdb_row = parsed.filter(|_| self.pdb().is_some()).and_then(|parsed| {
+            crate::service::cues::pdb_track_by_media_path(parsed, media_path).ok()
+        });
         let edb_content_id = match edb.filter(|_| self.edb().is_some()) {
             Some(conn) => crate::edb::find_content_id_by_path(conn, media_path)?,
             None => None,
@@ -1168,22 +1114,6 @@ fn write_fresh_database(kind: DbKind, path: &Path, created_date: &str) -> Backen
     Ok(())
 }
 
-fn kind_index(kind: DbKind) -> usize {
-    match kind {
-        DbKind::Pdb => 0,
-        DbKind::Edb => 1,
-    }
-}
-
-impl DbKind {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            DbKind::Pdb => "PDB",
-            DbKind::Edb => "eDB",
-        }
-    }
-}
-
 /// Proof that the caller holds the service's USB write lock: only
 /// [`super::BackendService::lock_usb_writes`] and
 /// [`super::BackendService::try_lock_usb_writes`] make one, and a write
@@ -1312,7 +1242,7 @@ impl<'s> UsbWriteSession<'s> {
     /// Marks `kind` as changed by this session, keeping what's needed to
     /// undo that first.
     fn touch(&mut self, kind: DbKind) -> BackendResult<()> {
-        let index = kind_index(kind);
+        let index = kind.index();
         if self.touched[index] {
             return Ok(());
         }
@@ -1533,8 +1463,7 @@ impl<'s> UsbWriteSession<'s> {
         // a remaining WAL too. A restored byte snapshot has no WAL to flush.
         if self.touched[1] && self.edb.is_none() {
             let path = staged_path(&self.usb_root, DbKind::Edb, false)?;
-            let wal = path.with_file_name("exportLibrary.db-wal");
-            if optional_stat(&wal)?.is_some_and(|s| s.size > 0) {
+            if optional_stat(&wal_path(&path))?.is_some_and(|s| s.size > 0) {
                 self.edb()?;
             }
         }
@@ -1568,7 +1497,7 @@ impl Drop for UsbWriteSession<'_> {
         // staging and its journals (also after an incomplete checkpoint).
         self.edb.take();
         for kind in [DbKind::Pdb, DbKind::Edb] {
-            let index = kind_index(kind);
+            let index = kind.index();
             if !self.touched[index] {
                 continue;
             }
@@ -1610,14 +1539,14 @@ pub(crate) fn write_back_both_or_neither(
         .and_then(|()| check_write_back(usb_root, DbKind::Edb))
         .and_then(|()| {
             if touched[0] {
-                write_changed_database(usb_root, DbKind::Pdb)
+                write_back_if_changed(usb_root, DbKind::Pdb)
             } else {
                 Ok(false)
             }
         })
         .inspect_err(|_| restage_both())?;
     if let Err(err) = if touched[1] {
-        write_changed_database(usb_root, DbKind::Edb)
+        write_back_if_changed(usb_root, DbKind::Edb)
     } else {
         Ok(false)
     } {
@@ -1651,6 +1580,22 @@ pub(crate) fn write_back_both_or_neither(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    /// Stages `usb_root`'s eDB under `cache_root` (`None`: staging off), as a
+    /// passive read or, with `on_connect`, as a connect does.
+    fn stage_edb_at(
+        cache_root: Option<&Path>,
+        usb_root: &Path,
+        on_connect: bool,
+    ) -> BackendResult<PathBuf> {
+        stage_file_with_root(
+            cache_root,
+            usb_root,
+            &vendor_path(usb_root, DbKind::Edb),
+            DbKind::Edb,
+            on_connect,
+        )
+    }
 
     fn usb_root_with_edb(dir: &Path, bytes: &[u8]) -> PathBuf {
         let db_dir = crate::service::usb::vendor_compat::vendor_db_dir(dir);
@@ -1754,7 +1699,7 @@ mod tests {
     fn stage_edb_disabled_returns_usb_path_directly() {
         let usb = tempdir().unwrap();
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
-        let staged = stage_edb_with_root(None, &usb_root).unwrap();
+        let staged = stage_edb_at(None, &usb_root, false).unwrap();
         assert_eq!(
             staged,
             crate::service::usb::vendor_compat::vendor_edb_path(&usb_root)
@@ -1767,7 +1712,7 @@ mod tests {
         let usb = tempdir().unwrap();
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
 
-        let staged1 = stage_edb_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged1 = stage_edb_at(Some(cache.path()), &usb_root, false).unwrap();
         assert_ne!(
             staged1,
             crate::service::usb::vendor_compat::vendor_edb_path(&usb_root)
@@ -1776,7 +1721,7 @@ mod tests {
 
         let mtime_before = std::fs::metadata(&staged1).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        let staged2 = stage_edb_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged2 = stage_edb_at(Some(cache.path()), &usb_root, false).unwrap();
         let mtime_after = std::fs::metadata(&staged2).unwrap().modified().unwrap();
         assert_eq!(staged1, staged2);
         assert_eq!(
@@ -1791,7 +1736,7 @@ mod tests {
         let usb = tempdir().unwrap();
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
 
-        let staged1 = stage_edb_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged1 = stage_edb_at(Some(cache.path()), &usb_root, false).unwrap();
         assert_eq!(std::fs::read(&staged1).unwrap(), b"hello");
 
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1801,7 +1746,7 @@ mod tests {
         )
         .unwrap();
 
-        let staged2 = stage_edb_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged2 = stage_edb_at(Some(cache.path()), &usb_root, false).unwrap();
         assert_eq!(staged1, staged2);
         assert_eq!(std::fs::read(&staged2).unwrap(), b"hello world, now longer");
     }
@@ -1813,7 +1758,7 @@ mod tests {
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
 
         // Connect-time staging: marks this device verified for the session.
-        let staged1 = stage_edb_on_connect_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged1 = stage_edb_at(Some(cache.path()), &usb_root, true).unwrap();
         assert_eq!(std::fs::read(&staged1).unwrap(), b"hello");
 
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1826,7 +1771,7 @@ mod tests {
         // A passive call after the device was verified must trust the local
         // copy and skip its own stat() -- the USB-side change must not be
         // picked up until the next connect-time (force-recheck) call.
-        let staged2 = stage_edb_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged2 = stage_edb_at(Some(cache.path()), &usb_root, false).unwrap();
         assert_eq!(staged1, staged2);
         assert_eq!(
             std::fs::read(&staged2).unwrap(),
@@ -1841,7 +1786,7 @@ mod tests {
         let usb = tempdir().unwrap();
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
 
-        stage_edb_on_connect_with_root(Some(cache.path()), &usb_root).unwrap();
+        stage_edb_at(Some(cache.path()), &usb_root, true).unwrap();
 
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(
@@ -1853,7 +1798,7 @@ mod tests {
         // A second connect-time call must force a real recheck regardless of
         // the existing verified mark (e.g. drive was replugged/modified
         // externally and the user re-picked it).
-        let staged = stage_edb_on_connect_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged = stage_edb_at(Some(cache.path()), &usb_root, true).unwrap();
         assert_eq!(
             std::fs::read(&staged).unwrap(),
             b"changed externally, reconnected",
@@ -1866,7 +1811,7 @@ mod tests {
         let cache = tempdir().unwrap();
         let usb = tempdir().unwrap();
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
-        let staged = stage_edb_on_connect_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged = stage_edb_at(Some(cache.path()), &usb_root, true).unwrap();
         std::fs::write(staged.with_extension("db-wal"), b"wal").unwrap();
         std::fs::remove_file(crate::service::usb::vendor_compat::vendor_edb_path(
             &usb_root,
@@ -1875,10 +1820,10 @@ mod tests {
 
         // A passive call keeps it: it may be a copy this session hasn't
         // written back yet.
-        let passive = stage_edb_with_root(Some(cache.path()), &usb_root).unwrap();
+        let passive = stage_edb_at(Some(cache.path()), &usb_root, false).unwrap();
         assert!(passive.is_file());
 
-        let staged = stage_edb_on_connect_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged = stage_edb_at(Some(cache.path()), &usb_root, true).unwrap();
         assert!(
             !staged.exists(),
             "a stale local eDB must not stand in for the USB's"
@@ -1891,10 +1836,10 @@ mod tests {
         let cache = tempdir().unwrap();
         let usb = tempdir().unwrap();
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
-        stage_edb_with_root(Some(cache.path()), &usb_root).unwrap();
+        stage_edb_at(Some(cache.path()), &usb_root, false).unwrap();
 
         let committed =
-            write_back_if_changed_for_test(Some(cache.path()), &usb_root, DbKind::Edb).unwrap();
+            write_back_if_changed_with_root(Some(cache.path()), &usb_root, DbKind::Edb).unwrap();
         assert!(!committed);
         assert_eq!(
             std::fs::read(crate::service::usb::vendor_compat::vendor_edb_path(
@@ -1910,11 +1855,11 @@ mod tests {
         let cache = tempdir().unwrap();
         let usb = tempdir().unwrap();
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
-        let staged = stage_edb_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged = stage_edb_at(Some(cache.path()), &usb_root, false).unwrap();
 
         std::fs::write(&staged, b"modified locally").unwrap();
         let committed =
-            write_back_if_changed_for_test(Some(cache.path()), &usb_root, DbKind::Edb).unwrap();
+            write_back_if_changed_with_root(Some(cache.path()), &usb_root, DbKind::Edb).unwrap();
         assert!(committed);
 
         assert_eq!(
@@ -1941,7 +1886,7 @@ mod tests {
         let usb = tempdir().unwrap();
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
         let committed =
-            commit_and_write_back_for_test(None, &usb_root, DbKind::Edb, b"new content").unwrap();
+            commit_and_write_back_with_root(None, &usb_root, DbKind::Edb, b"new content").unwrap();
         assert!(committed);
         assert_eq!(
             std::fs::read(crate::service::usb::vendor_compat::vendor_edb_path(
@@ -1958,7 +1903,7 @@ mod tests {
         let cache = tempdir().unwrap();
         let usb = tempdir().unwrap();
         let usb_root = usb_root_with_edb(usb.path(), b"hello");
-        let staged = stage_edb_with_root(Some(cache.path()), &usb_root).unwrap();
+        let staged = stage_edb_at(Some(cache.path()), &usb_root, false).unwrap();
 
         // Simulate external modification (e.g. Rekordbox writing to the
         // drive) after we staged our local copy.
@@ -1972,8 +1917,8 @@ mod tests {
         // Our local edit, made against the now-stale staged copy.
         std::fs::write(&staged, b"our local edit").unwrap();
 
-        let err =
-            write_back_if_changed_for_test(Some(cache.path()), &usb_root, DbKind::Edb).unwrap_err();
+        let err = write_back_if_changed_with_root(Some(cache.path()), &usb_root, DbKind::Edb)
+            .unwrap_err();
         assert!(matches!(err, BackendError::Internal(_)));
         assert_eq!(
             std::fs::read(crate::service::usb::vendor_compat::vendor_edb_path(

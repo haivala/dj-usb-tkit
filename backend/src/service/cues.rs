@@ -1230,9 +1230,11 @@ impl BackendService {
         // (what older CDJs read) must follow or the three disagree until the
         // next export. Build the patch before writing anything.
         let pdb_patch = match (&pdb, location.pdb_row) {
-            (Some((bytes, parsed)), Some(row)) => {
-                build_pdb_tracks_patch(bytes.clone(), parsed, &[(row, req.bpm, edits.key.as_deref())])?
-            }
+            (Some((bytes, parsed)), Some(row)) => build_pdb_tracks_patch(
+                bytes.clone(),
+                parsed,
+                &[(row, req.bpm, edits.key.as_deref())],
+            )?,
             _ => None,
         };
         let gaps = location.gaps();

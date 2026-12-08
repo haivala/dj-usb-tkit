@@ -41,7 +41,7 @@
 
 - **Fix:** Importing from a rekordbox library that uses Cloud Library Sync no longer skips tracks as not found when rekordbox stores their path relative to the Dropbox folder; the import looks for them in the Dropbox folder the Dropbox app has set up on this computer.
 - **Fix:** A file in a source folder added to the library by adding it to a playlist, analyzing it or converting it before a folder scan now keeps all its tags (genre, disc number, comment, release and recording dates), as a folder scan stores them.
-- **Chore:** Code cleanup before 1.0.0: the eDB writer adds its rows and looks up names one way, Repair USB's detect and apply phases run as named steps, the PDB writer encodes a track row one way whether it adds or changes it, the cue editor's library and USB saves check and store edits one way, and the folder scan reads a new file's tags and audio properties in one pass instead of two and runs as named steps.
+- **Chore:** Code cleanup before 1.0.0: the PDB, eDB, analysis file (ANLZ), Engine DJ library, audio decoding/encoding and BPM/key/loudness detection code each sit in their own module that the rest of the app goes through, and duplicated code across the app is merged into one shared way of doing each job.
 
 ## 0.7.8
 
