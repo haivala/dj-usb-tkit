@@ -586,15 +586,23 @@ impl BackendService {
     }
 
     /// The playlist's tracks as local library rows, in playlist position order.
-    /// Shared by `get_playlist_tracks` and the playlist-scoped analyze path so
-    /// both see the exact same set (USB-only entries with no local row are
-    /// dropped by the JOIN in both).
+    /// Shared by `get_playlist_tracks`, the saved column sort and the
+    /// playlist-scoped analyze path so all see the exact same rows (USB-only
+    /// entries with no local row drop out of the join).
     pub(crate) fn load_playlist_tracks_ordered(
         &self,
         conn: &rusqlite::Connection,
         playlist_id: &str,
     ) -> BackendResult<Vec<Track>> {
-        let mut items = playlist_track_rows(conn, playlist_id)?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {TRACK_COLS} FROM tracks
+             JOIN (SELECT track_id, position AS playlist_position
+                   FROM playlist_tracks WHERE playlist_id = ?1) pt ON pt.track_id = tracks.id
+             ORDER BY pt.playlist_position ASC"
+        ))?;
+        let mut items = stmt
+            .query_map(params![playlist_id], |row| row_to_track(row, true))?
+            .collect::<Result<Vec<_>, _>>()?;
         apply_frontend_track_fields(conn, &mut items)?;
         // The export gate also needs the analysis files, so a playlist track
         // whose files are gone or damaged needs analysis even with its fields set:
@@ -1422,7 +1430,9 @@ impl BackendService {
             order.insert(insert_at, move_id.to_string());
             order
         } else if req.sort_by.is_some() {
-            let mut tracks = playlist_track_rows(&tx, &req.playlist_id)?;
+            // The rows the view sorted (`get_playlist_tracks`), so the saved
+            // order is the one the user saw.
+            let mut tracks = self.load_playlist_tracks_ordered(&tx, &req.playlist_id)?;
             TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref()).apply(&mut tracks);
             tracks.into_iter().map(|t| t.id).collect()
         } else {
@@ -1484,23 +1494,6 @@ impl BackendService {
             reordered: ordered_track_ids.len(),
         })
     }
-}
-
-/// The playlist's library tracks in position order, as stored (no
-/// `apply_frontend_track_fields`). USB-only entries without a local row
-/// drop out of the join.
-fn playlist_track_rows(
-    conn: &rusqlite::Connection,
-    playlist_id: &str,
-) -> BackendResult<Vec<Track>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {TRACK_COLS} FROM tracks
-         JOIN (SELECT track_id, position AS playlist_position
-               FROM playlist_tracks WHERE playlist_id = ?1) pt ON pt.track_id = tracks.id
-         ORDER BY pt.playlist_position ASC"
-    ))?;
-    let rows = stmt.query_map(params![playlist_id], |row| row_to_track(row, true))?;
-    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// `playlist_ids` without repeats, in order, each an existing playlist.

@@ -1326,6 +1326,63 @@ fn reorder_playlist_tracks_sort_commit_mode_orders_the_whole_playlist() {
     );
 }
 
+/// The saved sort is the order the view showed: a blank title sorts as the
+/// "Unknown title" the row shows, not as empty text at the top.
+#[test]
+fn reorder_playlist_tracks_sort_commit_saves_the_order_the_view_showed() {
+    let (_dir, service) = test_service();
+    let conn = service.db.connect().expect("connect");
+    insert_full_track(&conn, "t1", "Zulu", "Artist", "/m/z.mp3", None, None, false);
+    insert_full_track(&conn, "t2", "", "Artist", "/m/blank.mp3", None, None, false);
+    insert_full_track(
+        &conn, "t3", "Alpha", "Artist", "/m/a.mp3", None, None, false,
+    );
+    drop(conn);
+
+    let playlist = service
+        .create_playlist(CreatePlaylistRequest {
+            name: "PL".to_string(),
+            folder_id: None,
+        })
+        .expect("create playlist");
+    service
+        .add_tracks_to_playlist(AddTracksToPlaylistRequest {
+            playlist_id: playlist.playlist_id.clone(),
+            track_ids: vec!["t1".to_string(), "t2".to_string(), "t3".to_string()],
+        })
+        .expect("add tracks");
+    let ids = |sort_by: Option<&str>| {
+        service
+            .get_playlist_tracks(GetPlaylistTracksRequest {
+                playlist_id: playlist.playlist_id.clone(),
+                sort_by: sort_by.map(str::to_string),
+                sort_dir: sort_by.map(|_| "asc".to_string()),
+                ..Default::default()
+            })
+            .expect("get playlist tracks")
+            .items
+            .into_iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>()
+    };
+    let shown = ids(Some("title"));
+    assert_eq!(
+        shown,
+        vec!["t3", "t2", "t1"],
+        "the view sorts the blank title as Unknown"
+    );
+
+    service
+        .reorder_playlist_tracks(ReorderPlaylistTracksRequest {
+            playlist_id: playlist.playlist_id.clone(),
+            sort_by: Some("title".to_string()),
+            sort_dir: Some("asc".to_string()),
+            ..Default::default()
+        })
+        .expect("sort-commit reorder");
+    assert_eq!(ids(None), shown);
+}
+
 #[test]
 fn reorder_playlist_tracks_single_move_mode_repositions_one_track() {
     let (_dir, service) = test_service();
