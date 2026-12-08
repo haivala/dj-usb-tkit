@@ -887,7 +887,7 @@ mod tests {
     #[test]
     fn index_pages_have_no_rows() {
         let mut page = build_page(4096, 0, &[b"data"]);
-        page[0x1b] = 0x64;
+        page[crate::pdb::page::FLAGS_AT] = crate::pdb::page::INDEX_PAGE_FLAGS;
         assert!(page_rows(&page).is_empty());
     }
 

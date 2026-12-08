@@ -248,7 +248,7 @@ pub(super) fn apply_pdb_damaged_page_header_repair(
             continue;
         };
         if let Some(flags) = p.flags {
-            page[0x1b] = flags;
+            pdb::page::set_page_flags(page, flags);
         }
         if let Some((slots, live)) = p.slot_counts {
             pdb::page::write_slot_counts(page, slots, live);
@@ -485,7 +485,7 @@ pub(in crate::service) fn detect_pdb_truncated_table_chains(
     bytes: &[u8],
 ) -> Vec<TruncatedTableChain> {
     use crate::pdb::file::{collect_chain, page_offset};
-    use crate::utils::{read_u16_le_at, read_u32_le_at};
+    use crate::utils::read_u32_le_at;
     let Some(page_size) = pdb::file::file_page_size(bytes) else {
         return Vec::new();
     };
@@ -523,7 +523,7 @@ pub(in crate::service) fn detect_pdb_truncated_table_chains(
             };
             let has_live_rows = bytes
                 .get(off..off + page_size)
-                .and_then(|page| read_u16_le_at(page, 0x1e))
+                .and_then(pdb::page::used_size)
                 .is_some_and(|used_s| used_s > 0);
             if has_live_rows {
                 real_last = Some(cur);
@@ -549,7 +549,7 @@ pub(in crate::service) fn detect_pdb_truncated_table_chains(
         let Some(page) = bytes.get(off..off + page_size) else {
             continue;
         };
-        let used_s = read_u16_le_at(page, 0x1e).unwrap_or(0);
+        let used_s = pdb::page::used_size(page).unwrap_or(0);
         if used_s == 0 {
             // Unreachable now that the walk only anchors on live pages; kept
             // as a defensive guard against ever anchoring on a blank page.

@@ -4,7 +4,7 @@
 use crate::pdb;
 use crate::pdb::convention::PAGE_SIZE;
 use crate::pdb::page::INDEX_PAGE_FLAGS;
-use crate::utils::{read_u32_le_at, write_u16_le_at};
+use crate::utils::{read_u32_le_at, write_u16_le_at, write_u32_le_at};
 
 // Sentinel/index page magic values
 pub(crate) const SENTINEL_UNKNOWNA: u16 = 0x1fff;
@@ -15,6 +15,19 @@ pub(crate) const SENTINEL_FIRST_EMPTY: u16 = 0x1fff;
 pub(crate) const SENTINEL_EMPTY_ENTRY: u32 = 0x1fff_fff8;
 pub(crate) const SENTINEL_TAIL_ZERO_BYTES: usize = 20;
 
+/// Index page offset of the first `0x1fff` header field ([`SENTINEL_UNKNOWNA`]).
+pub const UNKNOWN_A_AT: usize = 0x20;
+/// Index page offset of the second `0x1fff` header field ([`SENTINEL_UNKNOWNB`]).
+pub const UNKNOWN_B_AT: usize = 0x22;
+/// Index page offset of the `0x03ec` header field.
+pub const MAGIC_03EC_AT: usize = 0x24;
+/// Index page offset of the copy of the page index.
+pub const PAGE_INDEX_COPY_AT: usize = 0x28;
+/// Index page offset of the copy of `next_page`: [`SENTINEL_MAGIC_03FFFFFF`]
+/// while the table is empty.
+pub const NEXT_PAGE_COPY_AT: usize = 0x2c;
+/// Index page offset of the second [`SENTINEL_MAGIC_03FFFFFF`].
+pub const MAGIC_03FFFFFF_AT: usize = 0x30;
 /// Index page offset of the B-tree's write pointer (`u7`, `next_offset`).
 pub const WRITE_POINTER_AT: usize = 0x26;
 /// Index page offset of the B-tree's entry count (`ne`).
@@ -50,40 +63,32 @@ pub(crate) fn build_sentinel_page(
 ) -> Vec<u8> {
     let mut page = vec![0u8; PAGE_SIZE];
 
-    // Common header (0x00-0x1f)
-    page[0x04..0x08].copy_from_slice(&page_index.to_le_bytes());
-    page[0x08..0x0c].copy_from_slice(&table_type.to_le_bytes());
-    page[0x0c..0x10].copy_from_slice(&next_page.to_le_bytes());
-    page[0x10..0x14].copy_from_slice(&1u32.to_le_bytes()); // seqpage = 1
-    // 0x18-0x1a: num_row_offsets=0, num_rows=0 → all zero
-    page[0x1b] = INDEX_PAGE_FLAGS;
-    // 0x1c-0x1d: free_size = 0
-    // 0x1e-0x1f: used_size = 0
+    // Common header: no rows, so slot counts and heap sizes stay 0.
+    pdb::page::set_page_index(&mut page, page_index);
+    pdb::page::set_table_type(&mut page, table_type);
+    pdb::page::set_next_page(&mut page, next_page);
+    pdb::page::set_seqpage(&mut page, 1);
+    pdb::page::set_page_flags(&mut page, INDEX_PAGE_FLAGS);
 
-    // Index page extended header (0x20+)
-    page[0x20..0x22].copy_from_slice(&SENTINEL_UNKNOWNA.to_le_bytes());
-    page[0x22..0x24].copy_from_slice(&SENTINEL_UNKNOWNB.to_le_bytes());
-    page[0x24..0x26].copy_from_slice(&SENTINEL_MAGIC_03EC.to_le_bytes());
-    // 0x26-0x27: next_offset = 0
-    page[0x28..0x2c].copy_from_slice(&page_index.to_le_bytes()); // redundant page_index
-    if has_data {
-        page[0x2c..0x30].copy_from_slice(&next_page.to_le_bytes()); // redundant next_page
+    // Index header; the write pointer and entry count stay 0.
+    write_u16_le_at(&mut page, UNKNOWN_A_AT, SENTINEL_UNKNOWNA);
+    write_u16_le_at(&mut page, UNKNOWN_B_AT, SENTINEL_UNKNOWNB);
+    write_u16_le_at(&mut page, MAGIC_03EC_AT, SENTINEL_MAGIC_03EC);
+    write_u32_le_at(&mut page, PAGE_INDEX_COPY_AT, page_index);
+    // Reference exports keep the magic instead of next_page while empty.
+    let next_copy = if has_data {
+        next_page
     } else {
-        // Reference exports use magic at 0x2c instead of next_page
-        page[0x2c..0x30].copy_from_slice(&SENTINEL_MAGIC_03FFFFFF.to_le_bytes());
-    }
-    page[0x30..0x34].copy_from_slice(&SENTINEL_MAGIC_03FFFFFF.to_le_bytes());
-    // 0x34-0x37: zeros
-    // 0x38-0x39: num_entries = 0
-    page[0x3a..0x3c].copy_from_slice(&SENTINEL_FIRST_EMPTY.to_le_bytes());
-    page[0x3c..0x40].copy_from_slice(&SENTINEL_EMPTY_ENTRY.to_le_bytes());
+        SENTINEL_MAGIC_03FFFFFF
+    };
+    write_u32_le_at(&mut page, NEXT_PAGE_COPY_AT, next_copy);
+    write_u32_le_at(&mut page, MAGIC_03FFFFFF_AT, SENTINEL_MAGIC_03FFFFFF);
+    write_u16_le_at(&mut page, FREE_HEAD_AT, SENTINEL_FIRST_EMPTY);
 
-    // Initialized sentinels carry repeated empty-entry markers
-    // through the page footer area, with a small trailing zero tail.
-    let mut off = 0x40usize;
-    while off + 4 <= PAGE_SIZE - SENTINEL_TAIL_ZERO_BYTES {
-        page[off..off + 4].copy_from_slice(&SENTINEL_EMPTY_ENTRY.to_le_bytes());
-        off += 4;
+    // Every B-tree entry starts empty, up to a small zero tail.
+    let end = PAGE_SIZE - SENTINEL_TAIL_ZERO_BYTES;
+    for entry in page[ENTRIES_AT..end].as_chunks_mut::<4>().0 {
+        *entry = SENTINEL_EMPTY_ENTRY.to_le_bytes();
     }
 
     page

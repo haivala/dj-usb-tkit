@@ -18,7 +18,6 @@ pub(super) const REQUIRED_PLAYER_MENU_KINDS: &[u32] = &[131, 132, 140, 144, 145,
 /// between the databases. So it always shows last, can't be moved or removed, and
 /// its rows are never written.
 const DATE_ADDED_KIND: u32 = 140;
-const T17_FLAG_HIDDEN: u8 = 1;
 
 /// A menu item's id and its encoded t17 row.
 type T17RowByItem = (u32, [u8; 8]);
@@ -125,7 +124,7 @@ pub(super) fn load_t17_encoded_rows(
         }
         out.push((
             item,
-            crate::service::export_helpers::encode_pdb_t17_cat_row(
+            crate::pdb::encoding::encode_category_row(
                 u16::try_from(menu_item_id).unwrap_or(0),
                 u16::try_from(cat_id).unwrap_or(0),
                 is_visible != 0,
@@ -157,14 +156,6 @@ struct MenuRow {
     sequence_no: u32,
 }
 
-fn t17_row_item(row: &[u8; 8]) -> u32 {
-    u32::from(u16::from_le_bytes([row[0], row[1]]))
-}
-
-fn t17_row_sequence(row: &[u8; 8]) -> u16 {
-    u16::from_le_bytes([row[6], row[7]])
-}
-
 /// The eDB's menu. An item with no `category` row isn't a browse category:
 /// COMMENTS and the like are `sort` items, and CUE is in neither.
 fn edb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
@@ -189,7 +180,7 @@ fn pdb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
     Ok(rows
         .iter()
         .filter_map(|row| {
-            let menu_item_id = t17_row_item(row);
+            let menu_item_id = u32::from(pdb::row::category_item(row));
             let entry = catalog
                 .iter()
                 .find(|entry| u32::from(entry.id) == menu_item_id)?;
@@ -197,8 +188,8 @@ fn pdb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
                 menu_item_id,
                 kind: u32::from(entry.kind),
                 name: normalize_player_menu_name(&entry.name),
-                visible: row[5] != T17_FLAG_HIDDEN,
-                sequence_no: u32::from(t17_row_sequence(row)),
+                visible: row[pdb::row::CATEGORY_FLAG_AT] != pdb::row::CATEGORY_HIDDEN,
+                sequence_no: u32::from(pdb::row::category_sequence(row)),
             })
         })
         .collect())
@@ -346,19 +337,24 @@ fn updated_t17_rows(
         .iter()
         .map(|row| {
             let mut row = *row;
-            if Some(t17_row_item(&row)) == date_added_item {
+            if Some(u32::from(pdb::row::category_item(&row))) == date_added_item {
                 return row;
             }
-            if let Some((_, new)) = wanted.iter().find(|(item, _)| *item == t17_row_item(&row)) {
-                row[5] = new[5];
-                row[6] = new[6];
-                row[7] = new[7];
+            if let Some((_, new)) = wanted
+                .iter()
+                .find(|(item, _)| *item == u32::from(pdb::row::category_item(&row)))
+            {
+                // The flag and the order: they run to the row's end.
+                let flag_and_order = pdb::row::CATEGORY_FLAG_AT..;
+                row[flag_and_order.clone()].copy_from_slice(&new[flag_and_order]);
             }
             row
         })
         .collect();
     for (item, new) in wanted {
-        let known = live.iter().any(|row| t17_row_item(row) == *item);
+        let known = live
+            .iter()
+            .any(|row| u32::from(pdb::row::category_item(row)) == *item);
         if !known && Some(*item) != date_added_item {
             rows.push(*new);
         }
@@ -387,7 +383,7 @@ fn t17_rows_for_kinds(usb_root: &std::path::Path, kinds: &[u32]) -> BackendResul
         .map(|row| {
             let value = values.iter().find(|(kind, _)| *kind == row.kind);
             let sequence_no = value.map_or(0, |(_, seq)| *seq);
-            let new = crate::service::export_helpers::encode_pdb_t17_cat_row(
+            let new = crate::pdb::encoding::encode_category_row(
                 u16::try_from(row.menu_item_id).unwrap_or(0),
                 0,
                 value.is_some(),
@@ -775,9 +771,7 @@ mod t17_tests {
         let encode = |item: u16, category, visible, kind, seq| {
             (
                 u32::from(item),
-                crate::service::export_helpers::encode_pdb_t17_cat_row(
-                    item, category, visible, kind, seq,
-                ),
+                crate::pdb::encoding::encode_category_row(item, category, visible, kind, seq),
             )
         };
         let wanted = [
@@ -797,7 +791,7 @@ mod t17_tests {
 
     #[test]
     fn a_row_the_table_lacks_goes_after_the_others() {
-        let new = crate::service::export_helpers::encode_pdb_t17_cat_row(5, 6, true, 133, 2);
+        let new = crate::pdb::encoding::encode_category_row(5, 6, true, 133, 2);
         assert_eq!(
             updated_t17_rows(&[ARTIST_SHOWN], &[(5, new)], None),
             [ARTIST_SHOWN, new]

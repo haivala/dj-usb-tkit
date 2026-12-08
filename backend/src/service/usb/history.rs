@@ -14,6 +14,7 @@ use crate::models::{
     FetchUsbHistoriesData, FetchUsbHistoriesRequest, FetchUsbTracksData, FetchUsbTracksRequest,
     UsbHistory, UsbHistoryCounts, UsbTrack, WarningEntry,
 };
+use crate::pdb;
 use crate::pdb::reader::{ParsedPdb, PdbHistoryEntryRow, PdbHistoryPlaylistRow};
 use crate::service::track_list::duration_totals;
 use crate::service::{BackendService, export_log};
@@ -207,14 +208,14 @@ pub(crate) fn stored_history_sessions(
     let playlists = filter_named_history_playlists(playlists.to_vec());
     let known_history_ids = playlists
         .iter()
-        .map(|row| normalize_packed_id(row.id))
+        .map(|row| pdb::row::packed_history_id(row.id))
         .collect::<HashSet<_>>();
     let mut entries_by_history = entries.iter().fold(
         HashMap::<u32, Vec<&PdbHistoryEntryRow>>::new(),
         |mut acc, e| {
             let decoded =
-                decode_history_playlist_id(e.playlist_id, e.entry_index, &known_history_ids)
-                    .unwrap_or_else(|| normalize_packed_id(e.playlist_id));
+                pdb::row::history_playlist_id(e.playlist_id, e.entry_index, &known_history_ids)
+                    .unwrap_or_else(|| pdb::row::packed_history_id(e.playlist_id));
             acc.entry(decoded).or_default().push(e);
             acc
         },
@@ -222,15 +223,15 @@ pub(crate) fn stored_history_sessions(
     playlists
         .iter()
         .map(|row| {
-            let row_id = normalize_packed_id(row.id);
+            let row_id = pdb::row::packed_history_id(row.id);
             let mut entries = entries_by_history.remove(&row_id).unwrap_or_default();
-            entries.sort_by_key(|e| history_entry_sort_key(e.entry_index));
+            entries.sort_by_key(|e| pdb::row::packed_history_id(e.entry_index));
             let entries = entries
                 .iter()
                 .filter_map(|e| {
                     let track_id = e
                         .track_id
-                        .or_else(|| decode_history_track_id(e.playlist_id, e.entry_index))?;
+                        .or_else(|| pdb::row::history_track_id(e.playlist_id, e.entry_index))?;
                     Some((e.entry_index, track_id))
                 })
                 .collect();
@@ -780,48 +781,6 @@ pub(crate) fn is_named_history_playlist(name: &str) -> bool {
     name.starts_with("HISTORY ")
 }
 
-pub(crate) fn history_entry_sort_key(raw: u32) -> u32 {
-    let low = raw & 0xFFFF;
-    if low != 0 { low } else { raw }
-}
-
-pub(crate) fn normalize_packed_id(raw: u32) -> u32 {
-    let lo = raw & 0xFFFF;
-    if lo != 0 { lo } else { raw }
-}
-
-pub(crate) fn decode_history_track_id(
-    raw_playlist_field: u32,
-    raw_second_field: u32,
-) -> Option<u32> {
-    let track_from_playlist_hi = (raw_playlist_field >> 16) & 0xFFFF;
-    if track_from_playlist_hi != 0 {
-        return Some(track_from_playlist_hi);
-    }
-
-    let track_from_second_hi = (raw_second_field >> 8) & 0xFFFF;
-    if track_from_second_hi != 0 {
-        return Some(track_from_second_hi);
-    }
-
-    None
-}
-
-pub(crate) fn decode_history_playlist_id(
-    raw_playlist_field: u32,
-    raw_second_field: u32,
-    known_history_ids: &HashSet<u32>,
-) -> Option<u32> {
-    let low = raw_playlist_field & 0xFFFF;
-    let high = (raw_playlist_field >> 16) & 0xFFFF;
-    let from_second = (raw_second_field >> 8) & 0xFFFF;
-
-    let candidates = [low, high, from_second];
-    candidates
-        .into_iter()
-        .find(|&candidate| candidate != 0 && known_history_ids.contains(&candidate))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -839,90 +798,5 @@ mod tests {
     #[test]
     fn is_named_history_playlist_rejects_non_history_name() {
         assert!(!is_named_history_playlist("Not History"));
-    }
-
-    #[test]
-    fn decode_track_id_from_high_word() {
-        // Track ID 42 in high word of playlist field
-        let raw_playlist = 42u32 << 16;
-        assert_eq!(decode_history_track_id(raw_playlist, 0), Some(42));
-    }
-
-    #[test]
-    fn decode_track_id_from_second_field() {
-        // High word of playlist is 0, falls back to second field
-        let raw_second = 99u32 << 8;
-        assert_eq!(decode_history_track_id(0, raw_second), Some(99));
-    }
-
-    #[test]
-    fn decode_track_id_both_zero() {
-        assert_eq!(decode_history_track_id(0, 0), None);
-    }
-
-    #[test]
-    fn decode_track_id_prefers_playlist_high_word() {
-        let raw_playlist = 10u32 << 16;
-        let raw_second = 20u32 << 8;
-        assert_eq!(decode_history_track_id(raw_playlist, raw_second), Some(10));
-    }
-
-    #[test]
-    fn decode_playlist_id_matches_known() {
-        let mut known = HashSet::new();
-        known.insert(5u32);
-        // Low word = 5
-        assert_eq!(decode_history_playlist_id(5, 0, &known), Some(5));
-    }
-
-    #[test]
-    fn decode_playlist_id_tries_high_word() {
-        let mut known = HashSet::new();
-        known.insert(7u32);
-        let raw_playlist = 7u32 << 16;
-        assert_eq!(decode_history_playlist_id(raw_playlist, 0, &known), Some(7));
-    }
-
-    #[test]
-    fn decode_playlist_id_tries_second_field() {
-        let mut known = HashSet::new();
-        known.insert(12u32);
-        let raw_second = 12u32 << 8;
-        assert_eq!(decode_history_playlist_id(0, raw_second, &known), Some(12));
-    }
-
-    #[test]
-    fn decode_playlist_id_no_match() {
-        let mut known = HashSet::new();
-        known.insert(99u32);
-        assert_eq!(decode_history_playlist_id(1, 2, &known), None);
-    }
-
-    #[test]
-    fn decode_playlist_id_zero_not_matched() {
-        let mut known = HashSet::new();
-        known.insert(0u32);
-        // Zero candidates are skipped
-        assert_eq!(decode_history_playlist_id(0, 0, &known), None);
-    }
-
-    #[test]
-    fn history_sort_key_uses_low_word() {
-        assert_eq!(history_entry_sort_key(0x0005_0003), 3);
-    }
-
-    #[test]
-    fn history_sort_key_falls_back_to_full() {
-        assert_eq!(history_entry_sort_key(0x0005_0000), 0x0005_0000);
-    }
-
-    #[test]
-    fn normalize_packed_id_uses_low_word() {
-        assert_eq!(normalize_packed_id(0x0001_0042), 0x0042);
-    }
-
-    #[test]
-    fn normalize_packed_id_low_zero_uses_full() {
-        assert_eq!(normalize_packed_id(0x0001_0000), 0x0001_0000);
     }
 }

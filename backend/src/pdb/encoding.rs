@@ -436,6 +436,57 @@ pub(crate) fn is_long_form_pdb_string(encoded: &[u8]) -> bool {
     matches!(encoded.first(), Some(0x40 | 0x90))
 }
 
+/// A column (t16) row: id, kind and the menu label as a long UTF-16 string
+/// wrapped in `U+FFFA`..`U+FFFB`, padded with NULs to a multiple of 4 bytes.
+/// `name` is the clean label (e.g. `"GENRE"`). Round-trips byte-for-byte
+/// against reference t16 rows across the test sample set.
+pub fn encode_column_row(id: u16, kind: u16, name: &str) -> Vec<u8> {
+    let mut label: Vec<u16> = vec![0xfffa];
+    label.extend(name.encode_utf16());
+    label.push(0xfffb);
+    let string_total = 4 + label.len() * 2;
+    if string_total > u16::MAX as usize {
+        // Menu names this long never occur in practice; clamp defensively.
+        return Vec::new();
+    }
+    let mut row = vec![0u8; crate::pdb::row::COLUMN_NAME_AT];
+    row[crate::pdb::row::COLUMN_ID_AT..][..2].copy_from_slice(&id.to_le_bytes());
+    row[crate::pdb::row::COLUMN_KIND_AT..][..2].copy_from_slice(&kind.to_le_bytes());
+    row.push(0x90);
+    row.extend_from_slice(&(string_total as u16).to_le_bytes());
+    row.push(0);
+    for code in label {
+        row.extend_from_slice(&code.to_le_bytes());
+    }
+    row.resize(crate::pdb::page::align4(row.len()), 0);
+    row
+}
+
+/// A category menu (t17) row for one eDB `category` row: shown items get
+/// [`CATEGORY_SHOWN`](crate::pdb::row::CATEGORY_SHOWN), MATCHING (kind 170)
+/// [`CATEGORY_SHOWN_MATCHING`](crate::pdb::row::CATEGORY_SHOWN_MATCHING).
+pub fn encode_category_row(
+    menu_item_id: u16,
+    category_id: u16,
+    is_visible: bool,
+    kind: u32,
+    seq_no: u16,
+) -> [u8; crate::pdb::row::CATEGORY_ROW_LEN] {
+    use crate::pdb::row::*;
+    let flag = match (is_visible, kind) {
+        (false, _) => CATEGORY_HIDDEN,
+        (true, 170) => CATEGORY_SHOWN_MATCHING,
+        (true, _) => CATEGORY_SHOWN,
+    };
+    let mut row = [0u8; CATEGORY_ROW_LEN];
+    row[CATEGORY_ITEM_AT..][..2].copy_from_slice(&menu_item_id.to_le_bytes());
+    row[CATEGORY_ID_AT..][..2].copy_from_slice(&category_id.to_le_bytes());
+    row[CATEGORY_CONSTANT_AT] = CATEGORY_CONSTANT;
+    row[CATEGORY_FLAG_AT] = flag;
+    row[CATEGORY_SEQUENCE_AT..][..2].copy_from_slice(&seq_no.to_le_bytes());
+    row
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

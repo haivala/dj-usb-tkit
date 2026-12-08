@@ -5,9 +5,9 @@ use backend::models::{
     GetUsbPlayerMenuConfigRequest, InitializeUsbRequest, RepairUsbDiagnosticsRequest,
     UpdateUsbPlayerMenuConfigData, UpdateUsbPlayerMenuConfigRequest, UsbPlayerMenuEdit,
 };
+use backend::pdb::encoding::encode_column_row;
 use backend::service::export_helpers::{
-    encode_pdb_t16_row, load_pdb_t16_decoded, load_pdb_t16_raw, load_pdb_t17_live_rows,
-    patch_pdb_t17_category_snapshot,
+    load_pdb_t16_decoded, load_pdb_t16_raw, load_pdb_t17_live_rows, patch_pdb_t17_category_snapshot,
 };
 use tempfile::tempdir;
 
@@ -73,7 +73,7 @@ fn set_menu_with_edits(
 }
 
 #[test]
-fn encode_pdb_t16_row_roundtrips_initialized_usb() {
+fn encode_column_row_roundtrips_initialized_usb() {
     let usb_dir = tempdir().expect("usb tempdir");
     let usb_root = usb_dir.path().to_path_buf();
     let data_dir = tempdir().expect("data tempdir");
@@ -90,7 +90,7 @@ fn encode_pdb_t16_row_roundtrips_initialized_usb() {
     assert!(!decoded.is_empty(), "initialized USB should have t16 rows");
 
     for (decoded_row, raw_row) in decoded.iter().zip(raw.iter()) {
-        let encoded = encode_pdb_t16_row(decoded_row.id, decoded_row.kind, &decoded_row.name);
+        let encoded = encode_column_row(decoded_row.id, decoded_row.kind, &decoded_row.name);
         assert_eq!(
             encoded, *raw_row,
             "byte-equal round-trip failed for kind {} name {:?}",

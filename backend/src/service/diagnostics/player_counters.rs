@@ -15,10 +15,10 @@ pub(super) fn first_data_page_signal(
     let tranrf_off = off + page_size - 2;
     Some(PlayerPageSignal {
         page,
-        seq: read_u32_le_at(bytes, off + 0x10).unwrap_or(0),
-        nrs: read_u8_at(bytes, off + 0x18).unwrap_or(0),
-        u3: read_u8_at(bytes, off + 0x19).unwrap_or(0),
-        num_rl: read_u16_le_at(bytes, off + 0x22).unwrap_or(0),
+        seq: read_u32_le_at(bytes, off + pdb::page::SEQPAGE_AT).unwrap_or(0),
+        nrs: read_u8_at(bytes, off + pdb::page::SLOT_COUNTS_AT).unwrap_or(0),
+        u3: read_u8_at(bytes, off + pdb::page::SLOT_COUNTS_AT + 1).unwrap_or(0),
+        num_rl: read_u16_le_at(bytes, off + pdb::page::NUM_RL_AT).unwrap_or(0),
         rowpf0: read_u16_le_at(bytes, rowpf_off).unwrap_or(0),
         tranrf0: read_u16_le_at(bytes, tranrf_off).unwrap_or(0),
     })

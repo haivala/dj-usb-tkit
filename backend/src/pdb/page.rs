@@ -18,7 +18,7 @@
 //! *which* bits to set (per-table conventions, tombstoning) live in
 //! `pdb::writer` and `service::repair`.
 
-use crate::utils::{read_u16_le_at, read_u32_le_at, write_u16_le_at};
+use crate::utils::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
 
 /// Start of the row heap: 32-byte common header + 8-byte data-page header.
 pub const HEAP_START: usize = 0x28;
@@ -26,6 +26,83 @@ pub const HEAP_START: usize = 0x28;
 pub const GROUP_SLOTS: usize = 16;
 /// Footer bytes taken by one full group: `rowpf` + `tranrf` + 16 offsets.
 const GROUP_BYTES: usize = 4 + GROUP_SLOTS * 2;
+
+// ---------------------------------------------------------------------------
+// Page header fields
+// ---------------------------------------------------------------------------
+//
+// ```text
+// 0x04 page_index   0x08 table_type   0x0c next_page   0x10 seqpage
+// 0x18 slot counts (3 bytes)          0x1b flags
+// 0x1c free_size    0x1e used_size    0x20 u5          0x22 num_rl
+// ```
+
+/// Page header offset of the page's own index.
+pub const PAGE_INDEX_AT: usize = 0x04;
+/// Page header offset of the page's table type.
+pub const TABLE_TYPE_AT: usize = 0x08;
+/// Page header offset of the page's sequence number (`seqpage`).
+pub const SEQPAGE_AT: usize = 0x10;
+/// Page header offset of the packed row-slot counts (`nrs` is its low byte).
+pub const SLOT_COUNTS_AT: usize = 0x18;
+/// Page header offset of the page flags.
+pub const FLAGS_AT: usize = 0x1b;
+/// Page header offset of the free bytes between heap and footer.
+pub const FREE_SIZE_AT: usize = 0x1c;
+/// Page header offset of the row heap's used bytes.
+pub const USED_SIZE_AT: usize = 0x1e;
+/// Page header offset of the transaction field `u5`.
+pub const U5_AT: usize = 0x20;
+/// Page header offset of the transaction field `num_rl`.
+pub const NUM_RL_AT: usize = 0x22;
+
+/// Set the page's own index.
+pub fn set_page_index(page: &mut [u8], index: u32) {
+    write_u32_le_at(page, PAGE_INDEX_AT, index);
+}
+
+/// Set the page's table type.
+pub fn set_table_type(page: &mut [u8], table_type: u32) {
+    write_u32_le_at(page, TABLE_TYPE_AT, table_type);
+}
+
+/// The next page in the page's table chain.
+pub fn next_page(page: &[u8]) -> Option<u32> {
+    read_u32_le_at(page, NEXT_PAGE_AT)
+}
+
+/// Set the next page in the page's table chain.
+pub fn set_next_page(page: &mut [u8], next: u32) {
+    write_u32_le_at(page, NEXT_PAGE_AT, next);
+}
+
+/// The page's sequence number.
+pub fn seqpage(page: &[u8]) -> Option<u32> {
+    read_u32_le_at(page, SEQPAGE_AT)
+}
+
+/// Set the page's sequence number.
+pub fn set_seqpage(page: &mut [u8], seq: u32) {
+    write_u32_le_at(page, SEQPAGE_AT, seq);
+}
+
+/// Set the page flags.
+pub fn set_page_flags(page: &mut [u8], flags: u8) {
+    if let Some(byte) = page.get_mut(FLAGS_AT) {
+        *byte = flags;
+    }
+}
+
+/// The row heap's used bytes.
+pub fn used_size(page: &[u8]) -> Option<u16> {
+    read_u16_le_at(page, USED_SIZE_AT)
+}
+
+/// Set the row heap's used bytes and the free bytes after it.
+pub fn set_heap_sizes(page: &mut [u8], used: u16, free: u16) {
+    write_u16_le_at(page, USED_SIZE_AT, used);
+    write_u16_le_at(page, FREE_SIZE_AT, free);
+}
 
 // ---------------------------------------------------------------------------
 // Header row-slot counts
@@ -37,9 +114,9 @@ const GROUP_BYTES: usize = 4 + GROUP_SLOTS * 2;
 /// Read as one field, not as the single byte at `0x18` (`nrs`), which wraps
 /// past 255 slots: 12-byte `t08` rows put well over 255 on a 4096-byte page.
 pub fn read_slot_counts(page: &[u8]) -> Option<(usize, usize)> {
-    let packed = u32::from(*page.get(0x18)?)
-        | (u32::from(*page.get(0x19)?) << 8)
-        | (u32::from(*page.get(0x1a)?) << 16);
+    let packed = u32::from(*page.get(SLOT_COUNTS_AT)?)
+        | (u32::from(*page.get(SLOT_COUNTS_AT + 1)?) << 8)
+        | (u32::from(*page.get(SLOT_COUNTS_AT + 2)?) << 16);
     Some((
         (packed & 0x1fff) as usize,
         ((packed >> 13) & 0x7ff) as usize,
@@ -53,9 +130,9 @@ pub fn write_slot_counts(page: &mut [u8], num_row_offsets: usize, num_rows: usiz
     // (live count 2040 on a 9-slot page); never write it.
     let num_rows = num_rows.min(num_row_offsets);
     let packed = (num_row_offsets as u32 & 0x1fff) | ((num_rows as u32 & 0x7ff) << 13);
-    page[0x18] = (packed & 0xff) as u8;
-    page[0x19] = ((packed >> 8) & 0xff) as u8;
-    page[0x1a] = ((packed >> 16) & 0xff) as u8;
+    page[SLOT_COUNTS_AT] = (packed & 0xff) as u8;
+    page[SLOT_COUNTS_AT + 1] = ((packed >> 8) & 0xff) as u8;
+    page[SLOT_COUNTS_AT + 2] = ((packed >> 16) & 0xff) as u8;
 }
 
 // ---------------------------------------------------------------------------
@@ -77,7 +154,7 @@ pub fn footer_fits(page_len: usize, slot_count: usize) -> bool {
 /// has a slot count the rows can't back, and writing that footer would
 /// overwrite rows, so the in-place passes leave such a page alone.
 pub fn footer_clear_of_heap(page: &[u8], slot_count: usize) -> bool {
-    let heap_end = HEAP_START + read_u16_le_at(page, 0x1e).unwrap_or(0) as usize;
+    let heap_end = HEAP_START + used_size(page).unwrap_or(0) as usize;
     heap_end + footer_size(slot_count) <= page.len()
 }
 
@@ -265,15 +342,15 @@ pub fn transaction_fields(groups: &[FooterGroup], tranrf: &[u16]) -> Option<(u16
 /// The page's `(u5, num_rl)` header fields.
 pub fn read_transaction_header(page: &[u8]) -> (u16, u16) {
     (
-        read_u16_le_at(page, 0x20).unwrap_or(0),
-        read_u16_le_at(page, 0x22).unwrap_or(0),
+        read_u16_le_at(page, U5_AT).unwrap_or(0),
+        read_u16_le_at(page, NUM_RL_AT).unwrap_or(0),
     )
 }
 
 /// Write `(u5, num_rl)` to the page header.
 pub fn write_transaction_header(page: &mut [u8], u5: u16, num_rl: u16) {
-    write_u16_le_at(page, 0x20, u5);
-    write_u16_le_at(page, 0x22, num_rl);
+    write_u16_le_at(page, U5_AT, u5);
+    write_u16_le_at(page, NUM_RL_AT, num_rl);
 }
 
 /// Whether a data page with `slot_count` row slots follows the transaction
@@ -339,17 +416,17 @@ pub const NEXT_PAGE_AT: usize = 0x0c;
 
 /// A page's table type.
 pub fn table_type(page: &[u8]) -> Option<u32> {
-    read_u32_le_at(page, 8)
+    read_u32_le_at(page, TABLE_TYPE_AT)
 }
 
 /// A page's flags byte.
 pub fn page_flags(page: &[u8]) -> u8 {
-    page.get(0x1b).copied().unwrap_or(0)
+    page.get(FLAGS_AT).copied().unwrap_or(0)
 }
 
 /// Whether a page was ever written: a blank page has page index 0.
 fn written(page: &[u8]) -> bool {
-    read_u32_le_at(page, 4).is_some_and(|index| index != 0)
+    read_u32_le_at(page, PAGE_INDEX_AT).is_some_and(|index| index != 0)
 }
 
 /// Whether a page is a written index page ([`INDEX_PAGE_FLAG`] set).
@@ -363,7 +440,7 @@ pub fn is_index_page(page: &[u8]) -> bool {
 pub fn is_data_page(page: &[u8]) -> bool {
     written(page)
         && page_flags(page) & INDEX_PAGE_FLAG == 0
-        && read_u16_le_at(page, 0x1e).is_some_and(|used| used > 0)
+        && used_size(page).is_some_and(|used| used > 0)
 }
 
 /// Every page of a PDB file after its header page, with its page number.
@@ -446,7 +523,7 @@ pub fn row_slots(page: &[u8]) -> Vec<RowSlot> {
     if page.len() < 64 {
         return Vec::new();
     }
-    let used = read_u16_le_at(page, 0x1e).unwrap_or(0) as usize;
+    let used = used_size(page).unwrap_or(0) as usize;
     let heap_len = used.min(page.len() - HEAP_START);
     if heap_len == 0 {
         return Vec::new();

@@ -152,17 +152,17 @@ pub fn standard_colors() -> Vec<PdbColorRow> {
 ///
 /// Order matches the eDB `menuItem_id` order seeded by `initialize_usb`.
 ///
-/// Rows are encoded via `encode_pdb_t16_row` so they round-trip byte-for-byte
+/// Rows are encoded via `encode_column_row` so they round-trip byte-for-byte
 /// against reference t16 rows on the same kind/name (see
-/// `encode_pdb_t16_row_roundtrips_*` tests).
+/// `encode_column_row_roundtrips_*` tests).
 pub fn standard_columns_raw() -> Vec<Vec<u8>> {
-    use crate::service::export_helpers::encode_pdb_t16_row;
+    use crate::pdb::encoding::encode_column_row;
     DEFAULT_PLAYER_MENU_FULL
         .iter()
         .enumerate()
         .map(|(idx, (kind, name))| {
             let id = u16::try_from(idx + 1).expect("default menu fits in u16");
-            encode_pdb_t16_row(id, *kind, name)
+            encode_column_row(id, *kind, name)
         })
         .collect()
 }

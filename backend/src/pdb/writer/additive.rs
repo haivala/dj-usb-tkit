@@ -27,7 +27,7 @@ pub(super) fn page_has_transaction_tombstones(page: &[u8], page_size: usize) -> 
     if page.len() < page_size || page_size < HEAP_START {
         return false;
     }
-    let used_s = read_u16_le_at(page, 0x1e).unwrap_or(0);
+    let used_s = pdb::page::used_size(page).unwrap_or(0);
     if used_s == 0 {
         return false;
     }
@@ -46,7 +46,7 @@ pub(super) fn read_page_footer_state(page: &[u8], page_size: usize) -> Option<Pa
     if page.len() < page_size || page_size < HEAP_START {
         return None;
     }
-    let used_s = read_u16_le_at(page, 0x1e).unwrap_or(0) as usize;
+    let used_s = pdb::page::used_size(page).unwrap_or(0) as usize;
     if used_s == 0 {
         return None;
     }
@@ -121,7 +121,7 @@ fn append_rows_to_existing_page_preserving_footer_state(
     let Some(mut footer) = read_page_footer_state(&page_snapshot, page_size) else {
         return Ok(0);
     };
-    let mut used_s = read_u16_le_at(&page_snapshot, 0x1e).unwrap_or(0) as usize;
+    let mut used_s = pdb::page::used_size(&page_snapshot).unwrap_or(0) as usize;
     let mut new_used_s = used_s;
     let mut absorbed = 0usize;
 
@@ -186,7 +186,6 @@ fn append_rows_to_existing_page_preserving_footer_state(
         .map(|group| (footer.rowpf_by_group[group.index] & group.mask()).count_ones() as usize)
         .sum();
     pdb::page::write_slot_counts(page, row_count, active_count);
-    page[0x1e..0x20].copy_from_slice(&(used_s as u16).to_le_bytes());
 
     // Keep existing page_flags. Pages must not be resealed or normalized
     // during additive export.
@@ -197,7 +196,7 @@ fn append_rows_to_existing_page_preserving_footer_state(
         page[HEAP_START + used_s..footer_start].fill(0);
     }
     let free_s = page_size.saturating_sub(HEAP_START + used_s + footer_size);
-    page[0x1c..0x1e].copy_from_slice(&(free_s as u16).to_le_bytes());
+    pdb::page::set_heap_sizes(page, used_s as u16, free_s as u16);
 
     let offsets: Vec<u16> = footer.offsets.iter().map(|&offset| offset as u16).collect();
     pdb::page::write_footer(page, &offsets, |group| {
@@ -500,16 +499,17 @@ fn append_rows_to_fresh_pages(
         // only one: it is sealed (0x24), as reference exporters write every
         // page of a multi-page chain.
         let new_off = (new_idx as usize) * page_size;
-        bytes[new_off + 0x04..new_off + 0x08].copy_from_slice(&new_idx.to_le_bytes());
-        bytes[new_off + 0x08..new_off + 0x0c].copy_from_slice(&table_type.to_le_bytes());
-        bytes[new_off + 0x0c..new_off + 0x10].copy_from_slice(&0u32.to_le_bytes());
         // seq must be strictly greater than every existing data-page seq
         // so the new page is unambiguously the most-recent commit.
         let seq = max_seqpage_in_file(bytes, page_size)
             .saturating_add(1)
             .max(2);
-        bytes[new_off + 0x10..new_off + 0x14].copy_from_slice(&seq.to_le_bytes());
-        bytes[new_off + 0x1b] = pdb::page::SEALED_PAGE_FLAGS;
+        let new_page = &mut bytes[new_off..new_off + page_size];
+        pdb::page::set_page_index(new_page, new_idx);
+        pdb::page::set_table_type(new_page, table_type);
+        pdb::page::set_next_page(new_page, 0);
+        pdb::page::set_seqpage(new_page, seq);
+        pdb::page::set_page_flags(new_page, pdb::page::SEALED_PAGE_FLAGS);
 
         let ok = rewrite_variable_page_rows_in_place(bytes, new_idx, &fitted, page_size);
         if !ok {
@@ -525,8 +525,7 @@ fn append_rows_to_fresh_pages(
         let page = &mut bytes[new_off..new_off + page_size];
         if table_type == pdb::table::HISTORY {
             let (u5, num_rl) = data_page_footer_fields(pdb::table::HISTORY, fitted.len() as u16);
-            page[0x20..0x22].copy_from_slice(&u5.to_le_bytes());
-            page[0x22..0x24].copy_from_slice(&num_rl.to_le_bytes());
+            pdb::page::write_transaction_header(page, u5, num_rl);
         } else {
             apply_page_footer_convention(page, table_type, fitted.len());
         }
@@ -534,14 +533,15 @@ fn append_rows_to_fresh_pages(
         // Link the previous tail to this fresh page.
         let prev_tail = fresh.last_page;
         if let Some(prev_off) = page_offset(prev_tail, page_size) {
-            let _ = write_u32_le_at(bytes, prev_off + 0x0c, new_idx);
+            let _ = write_u32_le_at(bytes, prev_off + pdb::page::NEXT_PAGE_AT, new_idx);
             // When the previous tail is the sentinel (first page), also
-            // update 0x2c ("redundant next_page"). Sentinel pages written
-            // for empty tables use magic 0x03FFFFFF at 0x2c; the first
+            // update its copy of next_page. Sentinel pages written
+            // for empty tables keep magic 0x03FFFFFF there; the first
             // real data-page append must flip it to the actual next_page
             // so firmware knows the table is populated.
             if prev_tail == first {
-                let _ = write_u32_le_at(bytes, prev_off + 0x2c, new_idx);
+                let _ =
+                    write_u32_le_at(bytes, prev_off + pdb::sentinel::NEXT_PAGE_COPY_AT, new_idx);
             }
         }
 
@@ -563,9 +563,9 @@ fn seal_old_tail_page(bytes: &mut [u8], chain: &[u32], last: u32, page_size: usi
         return;
     }
     if let Some(off) = page_offset(last, page_size)
-        && bytes.get(off + 0x1b).copied() == Some(pdb::page::ACTIVE_PAGE_FLAGS)
+        && bytes.get(off + pdb::page::FLAGS_AT).copied() == Some(pdb::page::ACTIVE_PAGE_FLAGS)
     {
-        bytes[off + 0x1b] = pdb::page::SEALED_PAGE_FLAGS;
+        bytes[off + pdb::page::FLAGS_AT] = pdb::page::SEALED_PAGE_FLAGS;
     }
 }
 
@@ -1522,30 +1522,6 @@ fn append_relocated_rows(
     Ok(())
 }
 
-/// Gives each changed page a new seq, in page order, above every seq in the
-/// file, and keeps seqdb above them all.
-fn stamp_changed_pages(bytes: &mut [u8], page_size: usize, pages: std::collections::HashSet<u32>) {
-    if pages.is_empty() {
-        return;
-    }
-    let mut next_seq = max_seqpage_in_file(bytes, page_size)
-        .saturating_add(1)
-        .max(2);
-    let mut pages: Vec<u32> = pages.into_iter().collect();
-    pages.sort_unstable();
-    for page_idx in pages {
-        if let Some(off) = page_offset(page_idx, page_size) {
-            let _ = write_u32_le_at(bytes, off + 0x10, next_seq);
-            next_seq = next_seq.saturating_add(1);
-        }
-    }
-    let seqdb = read_u32_le_at(bytes, 0x14)
-        .unwrap_or(0)
-        .max(next_seq)
-        .max(max_seqpage_in_file(bytes, page_size).saturating_add(1));
-    let _ = write_u32_le_at(bytes, 0x14, seqdb);
-}
-
 pub(crate) fn patch_playlist_tree_sort_orders_in_place(
     bytes: &mut [u8],
     patches: &[PdbPlaylistTreeSortOrderPatch],
@@ -1580,7 +1556,7 @@ pub(crate) fn patch_playlist_tree_sort_orders_in_place(
         patched_pages.insert(page_idx);
     }
     require_all_found(&desired_by_id, &patched_ids, WHAT, "t07")?;
-    stamp_changed_pages(bytes, page_size, patched_pages);
+    stamp_pages_seq(bytes, page_size, patched_pages);
     Ok(patched_ids.len())
 }
 
@@ -1639,7 +1615,7 @@ pub(crate) fn mutate_tracks_in_place(
         page_size,
         &mut patched_pages,
     )?;
-    stamp_changed_pages(bytes, page_size, patched_pages);
+    stamp_pages_seq(bytes, page_size, patched_pages);
     Ok(patched_ids.len())
 }
 
@@ -1723,7 +1699,7 @@ pub(crate) fn realign_dictionary_rows_in_place(
         page_size,
         &mut patched_pages,
     )?;
-    stamp_changed_pages(bytes, page_size, patched_pages);
+    stamp_pages_seq(bytes, page_size, patched_pages);
     Ok(patched_ids.len())
 }
 

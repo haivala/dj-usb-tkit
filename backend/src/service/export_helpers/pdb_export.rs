@@ -44,14 +44,9 @@ pub(super) fn validate_table_pure_append_or_unchanged(
         // Tail didn't move: its next_page must not have changed either, so
         // nothing was silently appended past a stale tail pointer.
         if let Some(last_off) = page_offset(before_last, page_size) {
-            let before_next = before
-                .get(last_off + 0x0c..last_off + 0x10)
-                .and_then(|b| b.try_into().ok())
-                .map(u32::from_le_bytes);
-            let after_next = after
-                .get(last_off + 0x0c..last_off + 0x10)
-                .and_then(|b| b.try_into().ok())
-                .map(u32::from_le_bytes);
+            let next_at = last_off + pdb::page::NEXT_PAGE_AT;
+            let before_next = crate::utils::read_u32_le_at(before, next_at);
+            let after_next = crate::utils::read_u32_le_at(after, next_at);
             if before_next != after_next {
                 issues.push(format!(
                     "t{table_type:02} tail next_page changed {:?}->{:?}",

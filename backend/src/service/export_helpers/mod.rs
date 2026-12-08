@@ -49,8 +49,8 @@ pub use export_paths::{canonical_artwork_target_path, export_analysis_bundle_for
 #[cfg(test)]
 pub(crate) use pdb_menu::inspect_pdb_columns_playlist_order;
 pub use pdb_menu::{
-    PdbT16Row, encode_pdb_t16_row, encode_pdb_t17_cat_row, load_pdb_t16_decoded, load_pdb_t16_raw,
-    load_pdb_t16_rows_from_bytes, load_pdb_t17_live_rows, patch_pdb_t17_category_snapshot,
+    PdbT16Row, load_pdb_t16_decoded, load_pdb_t16_raw, load_pdb_t16_rows_from_bytes,
+    load_pdb_t17_live_rows, patch_pdb_t17_category_snapshot,
 };
 #[cfg(test)]
 pub(crate) use playlist_ops::remove_playlist_and_tracks_from_pdb;

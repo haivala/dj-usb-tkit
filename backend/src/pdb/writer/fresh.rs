@@ -224,21 +224,14 @@ pub(super) fn build_data_page(
     let mut page = vec![0u8; PAGE_SIZE];
 
     // Common header — page_index and next_page set by assembler
-    page[0x08..0x0c].copy_from_slice(&table_type.to_le_bytes());
-    page[0x10..0x14].copy_from_slice(&seq.to_le_bytes());
-
-    // Row count header bytes.
-    let n = rows.len() as u32;
+    pdb::page::set_table_type(&mut page, table_type);
+    pdb::page::set_seqpage(&mut page, seq);
     if table_type == pdb::table::HISTORY {
-        // History runtime pages use explicit nrs/u3 profile in observed exports.
-        page[0x18] = (n & 0xFF) as u8;
-        page[0x19] = 0x20;
-        page[0x1a] = 0;
+        write_t19_slot_counts(&mut page, rows.len());
     } else {
-        // Standard packed form: bits 0-12 = num_row_offsets, bits 13-23 = num_rows
         pdb::page::write_slot_counts(&mut page, rows.len(), rows.len());
     }
-    page[0x1b] = pf;
+    pdb::page::set_page_flags(&mut page, pf);
 
     // Data page extended header (0x20-0x27)
     let trc = rows.len() as u16;
@@ -249,10 +242,7 @@ pub(super) fn build_data_page(
     } else {
         data_page_footer_fields(table_type, trc)
     };
-    page[0x20..0x22].copy_from_slice(&u5.to_le_bytes());
-    page[0x22..0x24].copy_from_slice(&num_rl.to_le_bytes());
-    // 0x24-0x25: u6 = 0
-    // 0x26-0x27: u7 = 0
+    pdb::page::write_transaction_header(&mut page, u5, num_rl);
 
     // Write rows into heap with 4-byte alignment. `pack_rows_into_pages` is
     // responsible for never handing us a set of rows that exceeds page size;
@@ -281,13 +271,10 @@ pub(super) fn build_data_page(
         heap_offset += align4(row_bytes.len());
     }
 
-    // used_size = actual bytes used in heap (including alignment padding)
-    page[0x1e..0x20].copy_from_slice(&(heap_offset as u16).to_le_bytes());
-
-    // free_size = space between heap end and footer start
+    // Used: the heap with its alignment padding; free: up to the footer.
     let ft_size = footer_size(rows.len());
     let free = PAGE_SIZE.saturating_sub(HEAP_START + heap_offset + ft_size);
-    page[0x1c..0x1e].copy_from_slice(&(free as u16).to_le_bytes());
+    pdb::page::set_heap_sizes(&mut page, heap_offset as u16, free as u16);
 
     // Row index footer: grows backward from page end (see `pdb::page`).
     pdb::page::write_footer_all_present(&mut page, &row_offsets);
@@ -317,8 +304,14 @@ fn baseline_payload_page(table_type: u32) -> u32 {
 }
 
 fn set_page_indices(page: &mut [u8], page_index: u32, next_page: u32) {
-    page[0x04..0x08].copy_from_slice(&page_index.to_le_bytes());
-    page[0x0c..0x10].copy_from_slice(&next_page.to_le_bytes());
+    pdb::page::set_page_index(page, page_index);
+    pdb::page::set_next_page(page, next_page);
+}
+
+/// The page `index` of the file being assembled.
+fn page_mut(file: &mut [u8], index: u32) -> &mut [u8] {
+    let offset = index as usize * PAGE_SIZE;
+    &mut file[offset..offset + PAGE_SIZE]
 }
 
 fn write_page_to_baseline_slot(file: &mut [u8], page_index: u32, page: &[u8]) {
@@ -393,7 +386,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
             // page was built as ACTV (0x34) by build_data_pages_from_rows (because
             // it was the first page flushed). Seal it now if overflow pages follow.
             if data_pages.len() > 1 && table_type == pdb::table::TRACKS {
-                first_page[0x1b] = pdb::page::SEALED_PAGE_FLAGS;
+                pdb::page::set_page_flags(&mut first_page, pdb::page::SEALED_PAGE_FLAGS);
             }
             write_page_to_baseline_slot(&mut file, baseline_idx, &first_page);
 
@@ -432,24 +425,18 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
         if tp.first_page == tp.last_page {
             // Empty table: sentinel's next_page already points to the zeroed
             // blank page. empty_candidate = that blank page index (matches reference exports).
-            let sentinel_off = tp.first_page as usize * PAGE_SIZE;
-            let blank_page = u32::from_le_bytes(
-                file[sentinel_off + 0x0c..sentinel_off + 0x10]
-                    .try_into()
-                    .unwrap(),
-            );
+            let sentinel = page_mut(&mut file, tp.first_page);
+            let blank_page = pdb::page::next_page(sentinel).unwrap_or(0);
             tp.empty_candidate = blank_page;
 
             // Observed behavior: selected empty tables keep the redundant next pointer
-            // at 0x2c synchronized to the blank-page index instead of 0x03FFFFFF.
+            // synchronized to the blank-page index instead of 0x03FFFFFF.
             if matches!(tp.table_type, 17..=19) {
-                file[sentinel_off + 0x2c..sentinel_off + 0x30]
-                    .copy_from_slice(&blank_page.to_le_bytes());
+                write_u32_le_at(sentinel, pdb::sentinel::NEXT_PAGE_COPY_AT, blank_page);
             }
         } else {
             // Table with data: assign ONE virtual page. Set it as both
             // empty_candidate AND last_data_page.next_page (matches reference exports).
-            let last_off = tp.last_page as usize * PAGE_SIZE;
             if tp.table_type == pdb::table::HISTORY {
                 // Keep runtime history table empty-candidate aligned to the page
                 // right after the data tail (reference behavior).
@@ -464,12 +451,12 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
                     candidate
                 };
                 tp.empty_candidate = ec;
-                file[last_off + 0x0c..last_off + 0x10].copy_from_slice(&ec.to_le_bytes());
+                pdb::page::set_next_page(page_mut(&mut file, tp.last_page), ec);
             } else {
                 let vp = virtual_page;
                 virtual_page += 1;
                 tp.empty_candidate = vp;
-                file[last_off + 0x0c..last_off + 0x10].copy_from_slice(&vp.to_le_bytes());
+                pdb::page::set_next_page(page_mut(&mut file, tp.last_page), vp);
             }
         }
     }
@@ -477,13 +464,9 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
     // Sync sentinel redundant next_page fields for tables with data
     for tp in &table_pointers {
         if tp.first_page != tp.last_page {
-            let sentinel_off = tp.first_page as usize * PAGE_SIZE;
-            let next = u32::from_le_bytes(
-                file[sentinel_off + 0x0c..sentinel_off + 0x10]
-                    .try_into()
-                    .unwrap(),
-            );
-            file[sentinel_off + 0x2c..sentinel_off + 0x30].copy_from_slice(&next.to_le_bytes());
+            let sentinel = page_mut(&mut file, tp.first_page);
+            let next = pdb::page::next_page(sentinel).unwrap_or(0);
+            write_u32_le_at(sentinel, pdb::sentinel::NEXT_PAGE_COPY_AT, next);
         }
     }
 
@@ -503,23 +486,18 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
             }
             let sentinel_off = tp.first_page as usize * PAGE_SIZE;
             // Collect pages with flags=0x34 by walking the chain.
-            let first_data = u32::from_le_bytes(
-                file[sentinel_off + 0x0c..sentinel_off + 0x10]
-                    .try_into()
-                    .unwrap(),
-            );
+            let first_data = pdb::page::next_page(page_mut(&mut file, tp.first_page)).unwrap_or(0);
             let mut active_pages: Vec<u32> = Vec::new();
             let mut current = first_data;
             for _ in 0..=total_physical {
                 if current as usize >= total_physical {
                     break;
                 }
-                let page_off = current as usize * PAGE_SIZE;
-                if file[page_off + 0x1b] == pdb::page::ACTIVE_PAGE_FLAGS {
+                let page = page_mut(&mut file, current);
+                if pdb::page::page_flags(page) == pdb::page::ACTIVE_PAGE_FLAGS {
                     active_pages.push(current);
                 }
-                let next =
-                    u32::from_le_bytes(file[page_off + 0x0c..page_off + 0x10].try_into().unwrap());
+                let next = pdb::page::next_page(page).unwrap_or(0);
                 if next as usize >= total_physical || next == current {
                     break;
                 }
@@ -540,14 +518,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
     // seqdb must be > max(seqpage) across all data pages. t19 history pages
     // use seqpage=29 to match reference exports, so we cannot hardcode a low
     // constant here — compute the actual maximum and add 1.
-    let max_seqpage = file
-        .as_chunks::<PAGE_SIZE>()
-        .0
-        .iter()
-        .skip(1) // skip header page 0
-        .map(|p| u32::from_le_bytes(p[0x10..0x14].try_into().unwrap_or([0; 4])))
-        .max()
-        .unwrap_or(0);
+    let max_seqpage = max_seqpage_in_file(&file, PAGE_SIZE);
     pdb::file::set_seqdb(&mut file, max_seqpage.saturating_add(1).max(6));
     for (position, pointer) in table_pointers.iter().enumerate() {
         pdb::file::set_table_pointer(&mut file, position, pointer);

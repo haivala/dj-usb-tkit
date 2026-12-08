@@ -106,14 +106,12 @@ pub(crate) fn rewrite_variable_page_rows_in_place(
     }
 
     pdb::page::write_slot_counts(page, row_offsets.len(), row_offsets.len());
-    page[0x20..0x22].copy_from_slice(&(row_offsets.len() as u16).to_le_bytes());
-    page[0x1e..0x20].copy_from_slice(&(used_s as u16).to_le_bytes());
     let free_s = page_size.saturating_sub(HEAP_START + used_s + footer_size);
-    page[0x1c..0x1e].copy_from_slice(&(free_s as u16).to_le_bytes());
+    pdb::page::set_heap_sizes(page, used_s as u16, free_s as u16);
     // Every slot's tranrf bit is set below, so the transaction rule gives
     // `(trc, 0)`: the shape t06/t07/t16/t17/t18 keep. Callers writing a
     // `u5 = 1` table restamp it (`apply_page_footer_convention`).
-    page[0x22..0x24].copy_from_slice(&0u16.to_le_bytes());
+    pdb::page::write_transaction_header(page, row_offsets.len() as u16, 0);
 
     if page_size > HEAP_START {
         page[HEAP_START..].fill(0u8);

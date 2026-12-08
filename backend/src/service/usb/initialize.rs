@@ -319,7 +319,7 @@ pub(crate) fn build_fullshape_pdb_bytes(created_date: &str) -> Vec<u8> {
 fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
     use crate::pdb::convention::PAGE_SIZE;
     use crate::pdb::file::set_table_ptr_fields;
-    use crate::utils::{write_u8_at, write_u16_le_at, write_u32_le_at};
+    use crate::utils::write_u8_at;
     if bytes.len() < PAGE_SIZE * 40 {
         return;
     }
@@ -329,7 +329,6 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
         table_type: u32,
         next_page: u32,
         seq: u32,
-        u3: u8,
     }
 
     fn write_data_page(
@@ -344,7 +343,6 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             table_type,
             next_page,
             seq,
-            u3,
         } = header;
         let base = page_idx as usize * PAGE_SIZE;
         let Some(page) = bytes.get_mut(base..base + PAGE_SIZE) else {
@@ -360,25 +358,19 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             payload.extend_from_slice(row);
         }
         let used_s = payload.len();
-        let groups = nrs.div_ceil(pdb::page::GROUP_SLOTS);
         let free_s = PAGE_SIZE
             .saturating_sub(pdb::page::HEAP_START)
             .saturating_sub(used_s)
             .saturating_sub(pdb::page::footer_size(nrs));
 
-        write_u32_le_at(page, 0x04, page_idx);
-        write_u32_le_at(page, 0x08, table_type);
-        write_u32_le_at(page, 0x0c, next_page);
-        write_u32_le_at(page, 0x2c, next_page);
-        write_u32_le_at(page, 0x10, seq);
-        page[0x18] = nrs as u8;
-        page[0x19] = u3;
-        page[0x1a] = if groups >= 2 { 2 } else { 0 };
-        page[0x1b] = 36;
-        write_u16_le_at(page, 0x1c, free_s as u16);
-        write_u16_le_at(page, 0x1e, used_s as u16);
-        write_u16_le_at(page, 0x20, nrs as u16);
-        write_u16_le_at(page, 0x22, 0);
+        pdb::page::set_page_index(page, page_idx);
+        pdb::page::set_table_type(page, table_type);
+        pdb::page::set_next_page(page, next_page);
+        pdb::page::set_seqpage(page, seq);
+        pdb::page::write_slot_counts(page, nrs, nrs);
+        pdb::page::set_page_flags(page, pdb::page::SEALED_PAGE_FLAGS);
+        pdb::page::set_heap_sizes(page, used_s as u16, free_s as u16);
+        pdb::page::write_transaction_header(page, nrs as u16, 0);
 
         page[pdb::page::HEAP_START..pdb::page::HEAP_START + used_s].copy_from_slice(&payload);
 
@@ -444,7 +436,6 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             table_type: pdb::table::CATEGORY_MENU,
             next_page: 44,
             seq: 4,
-            u3: 0xc0,
         },
         &t17_refs,
         &[0xffff, 0x003f],
@@ -457,7 +448,6 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             table_type: pdb::table::SORT_MENU,
             next_page: 45,
             seq: 5,
-            u3: 0x20,
         },
         &t18_refs,
         &[0xffff, 0x0001],
@@ -470,7 +460,6 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             table_type: pdb::table::HISTORY,
             next_page: 41,
             seq: 31,
-            u3: 0x20,
         },
         &[&crate::pdb::t19::t19_template_row(created_date)],
         &[0x0001],
@@ -485,18 +474,19 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
     set_table_ptr_fields(bytes, pdb::table::HISTORY, 41, 39, 40);
 
     // Reference baseline increments seq/next on populated colors/columns pages.
-    write_u32_le_at(bytes, 14 * PAGE_SIZE + 0x0c, 42);
-    write_u32_le_at(bytes, 14 * PAGE_SIZE + 0x10, 2);
+    for (page_idx, next, seq) in [(14, 42, 2), (34, 43, 3)] {
+        let page = &mut bytes[page_idx * PAGE_SIZE..(page_idx + 1) * PAGE_SIZE];
+        pdb::page::set_next_page(page, next);
+        pdb::page::set_seqpage(page, seq);
+    }
 
-    write_u32_le_at(bytes, 34 * PAGE_SIZE + 0x0c, 43);
-    write_u32_le_at(bytes, 34 * PAGE_SIZE + 0x10, 3);
-
-    // Match observed reference flags on these two pages.
-    write_u8_at(bytes, 14 * PAGE_SIZE + 0x19, 0x00);
-    write_u8_at(bytes, 34 * PAGE_SIZE + 0x19, 0x60);
+    // Match the reference live-row counts on these two pages (the high
+    // byte of the packed slot counts).
+    write_u8_at(bytes, 14 * PAGE_SIZE + pdb::page::SLOT_COUNTS_AT + 1, 0x00);
+    write_u8_at(bytes, 34 * PAGE_SIZE + pdb::page::SLOT_COUNTS_AT + 1, 0x60);
 
     // Keep file-level next-unallocated-page pointer consistent with highest virtual EC.
-    write_u32_le_at(bytes, 0x0c, 46);
+    pdb::file::set_next_unused_page(bytes, 46);
 }
 
 #[cfg(test)]

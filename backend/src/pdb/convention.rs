@@ -7,7 +7,7 @@ use crate::pdb;
 use crate::pdb::file::page_offset;
 use crate::pdb::page::{ACTIVE_PAGE_FLAGS, SEALED_PAGE_FLAGS};
 use crate::pdb::t19::write_t19_runtime_footer_groups;
-use crate::utils::read_u32_le_at;
+use crate::utils::{read_u32_le_at, write_u32_le_at};
 
 /// The page size of every PDB the app writes, as rekordbox writes it.
 pub const PAGE_SIZE: usize = 4096;
@@ -69,19 +69,17 @@ pub fn data_page_footer_fields(table_type: u32, trc: u16) -> (u16, u16) {
 /// full page slice. For `tt=19` this assumes the page holds the
 /// table's one live history row (see [`write_t19_runtime_footer_groups`]).
 pub(crate) fn apply_page_footer_convention(page: &mut [u8], table_type: u32, row_count: usize) {
-    if page.len() < 0x24 {
+    if page.len() < pdb::page::NUM_RL_AT + 2 {
         return;
     }
     if row_count == 0 {
-        page[0x20..0x22].copy_from_slice(&0u16.to_le_bytes());
-        page[0x22..0x24].copy_from_slice(&0u16.to_le_bytes());
+        pdb::page::write_transaction_header(page, 0, 0);
         return;
     }
 
     let trc = row_count as u16;
     let (u5, num_rl) = data_page_footer_fields(table_type, trc);
-    page[0x20..0x22].copy_from_slice(&u5.to_le_bytes());
-    page[0x22..0x24].copy_from_slice(&num_rl.to_le_bytes());
+    pdb::page::write_transaction_header(page, u5, num_rl);
 
     if table_type == pdb::table::HISTORY {
         // tt=19 "runtime profile": exactly one active row, in the last group.
@@ -127,9 +125,37 @@ pub(crate) fn max_seqpage_in_file(bytes: &[u8], page_size: usize) -> u32 {
         let Some(off) = page_offset(page_idx, page_size) else {
             continue;
         };
-        out = out.max(read_u32_le_at(bytes, off + 0x10).unwrap_or(0));
+        out = out.max(read_u32_le_at(bytes, off + pdb::page::SEQPAGE_AT).unwrap_or(0));
     }
     out
+}
+
+/// Give the changed `pages` new sequence numbers, in page order, above every
+/// page's, and keep `seqdb` above them all.
+pub(crate) fn stamp_pages_seq(
+    bytes: &mut [u8],
+    page_size: usize,
+    pages: impl IntoIterator<Item = u32>,
+) {
+    let mut pages: Vec<u32> = pages.into_iter().collect();
+    if pages.is_empty() {
+        return;
+    }
+    let mut next_seq = max_seqpage_in_file(bytes, page_size)
+        .saturating_add(1)
+        .max(2);
+    pages.sort_unstable();
+    for page_idx in pages {
+        if let Some(off) = page_offset(page_idx, page_size) {
+            let _ = write_u32_le_at(bytes, off + pdb::page::SEQPAGE_AT, next_seq);
+            next_seq = next_seq.saturating_add(1);
+        }
+    }
+    let seqdb = pdb::file::seqdb(bytes)
+        .unwrap_or(0)
+        .max(next_seq)
+        .max(max_seqpage_in_file(bytes, page_size).saturating_add(1));
+    pdb::file::set_seqdb(bytes, seqdb);
 }
 
 /// A data page whose `(u5, num_rl)` breaks the transaction rule.

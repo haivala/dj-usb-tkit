@@ -398,6 +398,57 @@ pub fn playlist_tree_id(row: &[u8]) -> Option<u32> {
 // Playlist entries (t08) and history entries (t12, t18)
 // ---------------------------------------------------------------------------
 
+// ── Menu rows: t16 columns, t17 category menu (docs/PDB.md "Menu Catalog") ──
+
+/// Column (t16) row offset of its id, the menu item id t17 rows name.
+pub const COLUMN_ID_AT: usize = 0;
+/// Column (t16) row offset of its kind (`128` GENRE, `132` PLAYLIST, ...).
+pub const COLUMN_KIND_AT: usize = 2;
+/// Column (t16) row offset of its label, a long UTF-16 string wrapped in
+/// `U+FFFA`..`U+FFFB`.
+pub const COLUMN_NAME_AT: usize = 4;
+
+/// A column (t16) row's id.
+pub fn column_id(row: &[u8]) -> Option<u16> {
+    read_u16_le_at(row, COLUMN_ID_AT)
+}
+
+/// A column (t16) row's kind.
+pub fn column_kind(row: &[u8]) -> Option<u16> {
+    read_u16_le_at(row, COLUMN_KIND_AT)
+}
+
+/// Length of a category menu (t17) row.
+pub const CATEGORY_ROW_LEN: usize = 8;
+/// Category menu (t17) row offset of its menu item id (a t16 row id).
+pub const CATEGORY_ITEM_AT: usize = 0;
+/// Category menu (t17) row offset of the eDB `category_id`.
+pub const CATEGORY_ID_AT: usize = 2;
+/// Category menu (t17) row offset of rekordbox's fixed value ([`CATEGORY_CONSTANT`]).
+pub const CATEGORY_CONSTANT_AT: usize = 4;
+/// Category menu (t17) row offset of its flag ([`CATEGORY_SHOWN`] and the rest).
+pub const CATEGORY_FLAG_AT: usize = 5;
+/// Category menu (t17) row offset of its `sequenceNo`.
+pub const CATEGORY_SEQUENCE_AT: usize = 6;
+/// The value rekordbox writes at [`CATEGORY_CONSTANT_AT`].
+pub const CATEGORY_CONSTANT: u8 = 0x63;
+/// Category flag: shown.
+pub const CATEGORY_SHOWN: u8 = 0;
+/// Category flag: hidden.
+pub const CATEGORY_HIDDEN: u8 = 1;
+/// Category flag: shown, for MATCHING.
+pub const CATEGORY_SHOWN_MATCHING: u8 = 2;
+
+/// A category menu (t17) row's menu item id.
+pub fn category_item(row: &[u8; CATEGORY_ROW_LEN]) -> u16 {
+    u16::from_le_bytes([row[CATEGORY_ITEM_AT], row[CATEGORY_ITEM_AT + 1]])
+}
+
+/// A category menu (t17) row's `sequenceNo`.
+pub fn category_sequence(row: &[u8; CATEGORY_ROW_LEN]) -> u16 {
+    u16::from_le_bytes([row[CATEGORY_SEQUENCE_AT], row[CATEGORY_SEQUENCE_AT + 1]])
+}
+
 /// Bytes in a playlist or history entry row.
 pub const ENTRY_ROW_LEN: usize = 12;
 /// Row offsets of a playlist entry's fields.
@@ -412,6 +463,43 @@ pub const HISTORY_ENTRY_INDEX_AT: usize = 8;
 /// which has no track.
 pub const SHORT_HISTORY_ENTRY_PLAYLIST_AT: usize = 0;
 pub const SHORT_HISTORY_ENTRY_INDEX_AT: usize = 4;
+
+/// The id a packed history field holds: its low word, or the whole field when
+/// the low word is 0. Players and rekordbox's seed rows pack ids into the high
+/// word too; history ids and entry indexes are read with this.
+pub fn packed_history_id(raw: u32) -> u32 {
+    let low = raw & 0xFFFF;
+    if low != 0 { low } else { raw }
+}
+
+/// The track a history entry names when its row has no track field (short
+/// rows): the high word of the playlist field, else bytes 1..3 of the second
+/// field.
+pub fn history_track_id(playlist_field: u32, second_field: u32) -> Option<u32> {
+    [
+        (playlist_field >> 16) & 0xFFFF,
+        (second_field >> 8) & 0xFFFF,
+    ]
+    .into_iter()
+    .find(|&id| id != 0)
+}
+
+/// The history playlist a history entry belongs to: the first of the playlist
+/// field's low word, its high word and bytes 1..3 of the second field that is
+/// a `known_history_ids` id.
+pub fn history_playlist_id(
+    playlist_field: u32,
+    second_field: u32,
+    known_history_ids: &std::collections::HashSet<u32>,
+) -> Option<u32> {
+    [
+        playlist_field & 0xFFFF,
+        (playlist_field >> 16) & 0xFFFF,
+        (second_field >> 8) & 0xFFFF,
+    ]
+    .into_iter()
+    .find(|&candidate| candidate != 0 && known_history_ids.contains(&candidate))
+}
 
 /// A playlist entry row.
 pub fn playlist_entry(row: &[u8]) -> Option<PdbPlaylistEntryRow> {
@@ -469,5 +557,90 @@ mod tests {
         let row = [0x90, 0xFF, 0, 0, b'h', 0];
         assert_eq!(pdb_string_len(&row, 0), None);
         assert_eq!(raw_pdb_string(&row, 0), None);
+    }
+
+    #[test]
+    fn decode_track_id_from_high_word() {
+        // Track ID 42 in high word of playlist field
+        let raw_playlist = 42u32 << 16;
+        assert_eq!(history_track_id(raw_playlist, 0), Some(42));
+    }
+
+    #[test]
+    fn decode_track_id_from_second_field() {
+        // High word of playlist is 0, falls back to second field
+        let raw_second = 99u32 << 8;
+        assert_eq!(history_track_id(0, raw_second), Some(99));
+    }
+
+    #[test]
+    fn decode_track_id_both_zero() {
+        assert_eq!(history_track_id(0, 0), None);
+    }
+
+    #[test]
+    fn decode_track_id_prefers_playlist_high_word() {
+        let raw_playlist = 10u32 << 16;
+        let raw_second = 20u32 << 8;
+        assert_eq!(history_track_id(raw_playlist, raw_second), Some(10));
+    }
+
+    #[test]
+    fn decode_playlist_id_matches_known() {
+        let mut known = std::collections::HashSet::new();
+        known.insert(5u32);
+        // Low word = 5
+        assert_eq!(history_playlist_id(5, 0, &known), Some(5));
+    }
+
+    #[test]
+    fn decode_playlist_id_tries_high_word() {
+        let mut known = std::collections::HashSet::new();
+        known.insert(7u32);
+        let raw_playlist = 7u32 << 16;
+        assert_eq!(history_playlist_id(raw_playlist, 0, &known), Some(7));
+    }
+
+    #[test]
+    fn decode_playlist_id_tries_second_field() {
+        let mut known = std::collections::HashSet::new();
+        known.insert(12u32);
+        let raw_second = 12u32 << 8;
+        assert_eq!(history_playlist_id(0, raw_second, &known), Some(12));
+    }
+
+    #[test]
+    fn decode_playlist_id_no_match() {
+        let mut known = std::collections::HashSet::new();
+        known.insert(99u32);
+        assert_eq!(history_playlist_id(1, 2, &known), None);
+    }
+
+    #[test]
+    fn decode_playlist_id_zero_not_matched() {
+        let mut known = std::collections::HashSet::new();
+        known.insert(0u32);
+        // Zero candidates are skipped
+        assert_eq!(history_playlist_id(0, 0, &known), None);
+    }
+
+    #[test]
+    fn packed_history_id_uses_low_word_for_sort_key() {
+        assert_eq!(packed_history_id(0x0005_0003), 3);
+    }
+
+    #[test]
+    fn packed_history_id_falls_back_to_full_for_sort_key() {
+        assert_eq!(packed_history_id(0x0005_0000), 0x0005_0000);
+    }
+
+    #[test]
+    fn packed_history_id_uses_low_word() {
+        assert_eq!(packed_history_id(0x0001_0042), 0x0042);
+    }
+
+    #[test]
+    fn packed_history_id_low_zero_uses_full() {
+        assert_eq!(packed_history_id(0x0001_0000), 0x0001_0000);
     }
 }

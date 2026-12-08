@@ -5,7 +5,6 @@ use serde::Serialize;
 
 use crate::edb::open_edb;
 use crate::service::usb::vendor_compat::{vendor_edb_path, vendor_pdb_path};
-use crate::utils::{read_u16_le_at as read_u16_le, read_u32_le_at as read_u32_le};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PdbTablePointer {
@@ -115,28 +114,15 @@ fn load_pdb_table_pointers(path: &Path) -> (u32, u32, Vec<PdbTablePointer>) {
 }
 
 fn load_pdb_table_shapes(path: &Path) -> Vec<PdbTableShape> {
+    use crate::pdb::page;
     let bytes = std::fs::read(path).expect("read PDB");
-    let len_page = read_u32_le(&bytes, 4).unwrap_or(4096) as usize;
-    if len_page == 0 || bytes.len() < len_page {
-        return Vec::new();
-    }
-    let total_pages = bytes.len() / len_page;
     let mut by_table = BTreeMap::<u32, PdbTableShape>::new();
-
-    // Skip page 0 (file header)
-    for page_idx in 1..total_pages {
-        let page_off = page_idx * len_page;
-        let tt = read_u32_le(&bytes, page_off + 0x08).unwrap_or(u32::MAX);
-        if tt == u32::MAX {
+    for (_, page_bytes) in page::pages(&bytes) {
+        let Some(tt) = page::table_type(page_bytes) else {
             continue;
-        }
-        let packed_lo = bytes.get(page_off + 0x18).copied().unwrap_or(0) as u32;
-        let packed_mid = bytes.get(page_off + 0x19).copied().unwrap_or(0) as u32;
-        let packed_hi = bytes.get(page_off + 0x1a).copied().unwrap_or(0) as u32;
-        let packed = packed_lo | (packed_mid << 8) | (packed_hi << 16);
-        let num_rl = (packed & 0x1FFF) as u16;
-        let used_size = read_u16_le(&bytes, page_off + 0x1e).unwrap_or(0);
-
+        };
+        let slots = page::read_slot_counts(page_bytes).map_or(0, |(slots, _)| slots);
+        let used_size = page::used_size(page_bytes).unwrap_or(0);
         let entry = by_table.entry(tt).or_insert(PdbTableShape {
             table_type: tt,
             pages: 0,
@@ -146,11 +132,10 @@ fn load_pdb_table_shapes(path: &Path) -> Vec<PdbTableShape> {
             sentinel_flag_pages: 0,
         });
         entry.pages += 1;
-        let page_flags = bytes.get(page_off + 0x1b).copied().unwrap_or(0);
-        if page_flags == 0x64 {
+        if page::page_flags(page_bytes) == page::INDEX_PAGE_FLAGS {
             entry.sentinel_flag_pages += 1;
         }
-        if num_rl == 8191 {
+        if slots == 0x1fff {
             entry.sentinel_8191_pages += 1;
         }
         if used_size == 0 {
@@ -159,7 +144,6 @@ fn load_pdb_table_shapes(path: &Path) -> Vec<PdbTableShape> {
             entry.rows_pages += 1;
         }
     }
-
     by_table.into_values().collect()
 }
 

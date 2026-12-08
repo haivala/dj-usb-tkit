@@ -34,7 +34,7 @@ fn inplace_data_pages(bytes: &[u8], len_page: usize, table_type: u32) -> Vec<Inp
         if num_row_offsets == 0 {
             continue;
         }
-        let Some(used_size) = read_u16_le_at(page, 0x1e) else {
+        let Some(used_size) = pdb::page::used_size(page) else {
             continue;
         };
         if HEAP_START + used_size as usize > len_page
@@ -94,8 +94,7 @@ fn tombstone_slots(
     );
     if restamp_convention {
         let last_slot = data_page.num_row_offsets.saturating_sub(1);
-        page[0x20..0x22].copy_from_slice(&1u16.to_le_bytes());
-        page[0x22..0x24].copy_from_slice(&(last_slot as u16).to_le_bytes());
+        pdb::page::write_transaction_header(page, 1, last_slot as u16);
         pdb::page::write_single_slot_tranrf(page, data_page.num_row_offsets, last_slot);
     }
 }
@@ -498,23 +497,11 @@ pub(crate) fn patch_t08_entry_indices_in_place(
         }
     }
 
-    if !touched_pages.is_empty() {
-        let mut next_seq = max_seqpage_in_file(bytes, page_size)
-            .saturating_add(1)
-            .max(2);
-        let mut pages: Vec<usize> = touched_pages.into_iter().collect();
-        pages.sort_unstable();
-        for page_idx in pages {
-            let off = page_idx * page_size;
-            let _ = write_u32_le_at(bytes, off + 0x10, next_seq);
-            next_seq = next_seq.saturating_add(1);
-        }
-        let seqdb = pdb::file::seqdb(bytes)
-            .unwrap_or(0)
-            .max(next_seq)
-            .max(max_seqpage_in_file(bytes, page_size).saturating_add(1));
-        pdb::file::set_seqdb(bytes, seqdb);
-    }
+    stamp_pages_seq(
+        bytes,
+        page_size,
+        touched_pages.into_iter().map(|page| page as u32),
+    );
 
     patched
 }

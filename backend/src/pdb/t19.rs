@@ -11,7 +11,13 @@ use crate::pdb::file::{collect_chain as collect_chain_pages, page_offset, table_
 use crate::pdb::page::{HEAP_START, align4, footer_size};
 use crate::pdb::sentinel::rebuild_sentinel_btrees_for_tables;
 use crate::pdb::writer::rewrite_variable_page_rows_in_place;
-use crate::utils::{read_u16_le_at, read_u32_le_at, write_u32_le_at};
+use crate::utils::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
+
+/// Write a tt=19 page's row-slot counts as rekordbox does: `rows` slots,
+/// one of them live (`nrs = rows`, `u3 = 0x20`), whatever the footer says.
+pub(crate) fn write_t19_slot_counts(page: &mut [u8], rows: usize) {
+    pdb::page::write_slot_counts(page, rows, 1);
+}
 
 /// Fixed width of a tt=19 (history_runtime) row.
 pub(crate) const T19_ROW_LEN: usize = 40;
@@ -253,8 +259,8 @@ pub(crate) fn t19_is_template_state(bytes: &[u8], page_size: usize) -> bool {
         return false;
     };
     if pdb::page::read_slot_counts(page).map(|(nro, _)| nro) != Some(1)
-        || page[0x1b] != 0x24
-        || read_u16_le_at(page, 0x20) != Some(1)
+        || pdb::page::page_flags(page) != pdb::page::SEALED_PAGE_FLAGS
+        || pdb::page::read_transaction_header(page).0 != 1
     {
         return false;
     }
@@ -276,7 +282,7 @@ fn t19_page_rows(bytes: &[u8], page_size: usize) -> Option<(u32, Vec<Vec<u8>>)> 
     let offsets: Vec<usize> = pdb::page::footer_groups(page_size, nrs)
         .flat_map(|group| (0..group.len).map(move |j| group.row_offset(page, j)))
         .collect();
-    let used = read_u16_le_at(page, 0x1e)? as usize;
+    let used = pdb::page::used_size(page)? as usize;
     let rows = offsets
         .iter()
         .map(|&start| {
@@ -395,12 +401,10 @@ pub(crate) fn sync_t19_ring_page(
     let seq = max_seqpage_in_file(bytes, page_size)
         .saturating_add(1)
         .max(2);
-    bytes[off + 0x10..off + 0x14].copy_from_slice(&seq.to_le_bytes());
-    bytes[off + 0x18] = rows.len() as u8;
-    bytes[off + 0x19] = 0x20;
-    bytes[off + 0x1a] = 0;
-    bytes[off + 0x1b] = page_flags_for_table(pdb::table::HISTORY);
     if let Some(page) = bytes.get_mut(off..off + page_size) {
+        pdb::page::set_seqpage(page, seq);
+        write_t19_slot_counts(page, rows.len());
+        pdb::page::set_page_flags(page, page_flags_for_table(pdb::table::HISTORY));
         apply_page_footer_convention(page, pdb::table::HISTORY, rows.len());
     }
     rebuild_sentinel_btrees_for_tables(bytes, &[19]);
@@ -544,7 +548,7 @@ pub(crate) fn write_t19_runtime_footer_groups(page: &mut [u8], row_count: usize)
     }
     let (active, previous) = t19_active_slots(page, row_count);
     let num_rl = previous.map_or(0, |prev| prev.min(active)) as u16;
-    page[0x22..0x24].copy_from_slice(&num_rl.to_le_bytes());
+    write_u16_le_at(page, pdb::page::NUM_RL_AT, num_rl);
     for group in pdb::page::footer_groups(page.len(), row_count) {
         let bit = |slot: usize| {
             if group.contains_slot(slot) {
