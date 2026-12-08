@@ -319,7 +319,7 @@ fn background_color_sets_both_databases_on_the_usb() {
     };
 
     let before = get();
-    let purple = Some(crate::pdb::writer::INIT_BACKGROUND_COLOR);
+    let purple = Some(crate::pdb::t19::INIT_BACKGROUND_COLOR);
     assert_eq!((before.pdb_color, before.edb_color), (purple, purple));
     assert!(before.writable);
 
@@ -334,10 +334,7 @@ fn background_color_sets_both_databases_on_the_usb() {
 
     // On the USB itself, not just the staged copies.
     let pdb = std::fs::read(vendor_pdb_path(&usb_root)).expect("read pdb");
-    assert_eq!(
-        crate::pdb::writer::t19_background_color(&pdb, 4096),
-        Some(5)
-    );
+    assert_eq!(crate::pdb::t19::t19_background_color(&pdb, 4096), Some(5));
     let conn = crate::edb::open_edb(
         &super::super::usb::vendor_compat::vendor_edb_path(&usb_root),
         &mut Vec::new(),
@@ -1701,7 +1698,7 @@ fn torn_growth_repair_zeroes_garbage_ec_page_and_truncates_tail() {
         "the reclaimed ec page must be all-zero"
     );
     let seqdb = u32::from_le_bytes(bytes[0x14..0x18].try_into().unwrap());
-    let max_seq = crate::pdb::writer::max_seqpage_in_file(&bytes, TEST_PAGE_SIZE);
+    let max_seq = crate::pdb::convention::max_seqpage_in_file(&bytes, TEST_PAGE_SIZE);
     assert!(
         seqdb > max_seq,
         "seqdb must stay strictly greater than max seqpage"

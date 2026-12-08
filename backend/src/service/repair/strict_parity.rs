@@ -1293,7 +1293,7 @@ fn collect_merge_write(
             &absorbed_pdb,
             crate::pdb::row::playlist_tree_id,
         );
-        crate::pdb::writer::rebuild_sentinel_btrees_inplace(&mut build.bytes);
+        crate::pdb::sentinel::rebuild_sentinel_btrees_inplace(&mut build.bytes);
     }
 
     result.edb_playlists_written = edb_results.len();

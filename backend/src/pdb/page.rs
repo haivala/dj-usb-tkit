@@ -324,6 +324,15 @@ pub const INDEX_PAGE_FLAG: u8 = 0x40;
 /// The page flags of a table's active data pages: the ones its index page's
 /// B-tree lists. Sealed pages (`0x24`) are reached through `next_page`.
 pub const ACTIVE_PAGE_FLAGS: u8 = 0x34;
+/// The page flags of a data page that is not active: `next_page` reaches it.
+pub const SEALED_PAGE_FLAGS: u8 = 0x24;
+/// The page flags of an index page ([`INDEX_PAGE_FLAG`] set).
+pub const INDEX_PAGE_FLAGS: u8 = 0x64;
+
+/// `n` rounded up to the 4-byte alignment rows keep in the heap.
+pub fn align4(n: usize) -> usize {
+    (n + 3) & !3
+}
 
 /// Page header offset of the next page in its table's chain.
 pub const NEXT_PAGE_AT: usize = 0x0c;

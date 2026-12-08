@@ -2910,7 +2910,7 @@ fn export_preserves_t17_t18_seed_shape_and_allows_t19_runtime_rows() {
     assert_eq!(&bytes[row0..row0 + 9], &before_bytes[row0..row0 + 9]);
     assert_eq!(
         before_bytes[row0 + 9],
-        crate::pdb::writer::INIT_BACKGROUND_COLOR
+        crate::pdb::t19::INIT_BACKGROUND_COLOR
     );
     assert_eq!(bytes[row0 + 9], 0);
     assert_eq!(
@@ -2928,12 +2928,12 @@ fn export_preserves_t17_t18_seed_shape_and_allows_t19_runtime_rows() {
     assert_eq!(u32le(row1), 0x0020_0280u32);
     assert_eq!(u32le(row1 + 4), 1u32);
     assert_eq!(bytes[row1 + 8], bytes[row0 + 8]);
-    assert_eq!(bytes[row1 + 9], crate::pdb::writer::INIT_BACKGROUND_COLOR);
+    assert_eq!(bytes[row1 + 9], crate::pdb::t19::INIT_BACKGROUND_COLOR);
     assert_eq!(&bytes[row1 + 10..row1 + 40], &bytes[row0 + 10..row0 + 40]);
     // The row players read keeps the init's purple.
     assert_eq!(
-        crate::pdb::writer::t19_background_color(&bytes, ps),
-        Some(crate::pdb::writer::INIT_BACKGROUND_COLOR)
+        crate::pdb::t19::t19_background_color(&bytes, ps),
+        Some(crate::pdb::t19::INIT_BACKGROUND_COLOR)
     );
     let row4 = row0 + 4 * 40;
     assert_eq!(u32le(row4), 0x0080_0280u32);
@@ -5226,7 +5226,7 @@ fn export_writes_edb_property_into_t19() {
     let row0 = 40 * 4096 + 40;
     assert_eq!(&bytes[row0 + 12..row0 + 23], b"\x172026-10-22");
     let row1 = row0 + 40;
-    assert_eq!(bytes[row1 + 9], crate::pdb::writer::INIT_BACKGROUND_COLOR);
+    assert_eq!(bytes[row1 + 9], crate::pdb::t19::INIT_BACKGROUND_COLOR);
     assert_eq!(&bytes[row1 + 12..row1 + 23], b"\x172026-10-22");
     assert_eq!(&bytes[row1 + 30..row1 + 41], b"\x17Test Stick");
 }

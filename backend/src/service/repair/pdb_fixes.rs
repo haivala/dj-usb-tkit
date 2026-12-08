@@ -52,14 +52,14 @@ pub(super) fn apply_pdb_header_compatibility_repair(
 /// and the eDB's `property` row: still the untouched init template (older
 /// players count 0 songs), or a ring whose newest id is not the track count
 /// or whose name or version differs (see
-/// [`crate::pdb::writer::t19_sync_target`]).
+/// [`crate::pdb::t19::t19_sync_target`]).
 pub(in crate::service) fn detect_pdb_t19_template_state(
     bytes: &[u8],
     track_count: usize,
-    property: Option<&crate::pdb::writer::T19Property>,
+    property: Option<&crate::pdb::t19::T19Property>,
 ) -> bool {
     let page_size = pdb::file::pdb_page_size(bytes).unwrap_or(0);
-    crate::pdb::writer::t19_sync_target(bytes, page_size, track_count, property).is_some()
+    crate::pdb::t19::t19_sync_target(bytes, page_size, track_count, property).is_some()
 }
 
 /// Rewrite tt=19 as the ring rekordbox keeps for the PDB's track count and
@@ -68,16 +68,16 @@ pub(in crate::service) fn detect_pdb_t19_template_state(
 /// sentinel and the header's seqdb.
 pub(in crate::service) fn apply_pdb_t19_template_state_repair(
     bytes: &mut [u8],
-    property: Option<&crate::pdb::writer::T19Property>,
+    property: Option<&crate::pdb::t19::T19Property>,
 ) -> BackendResult<bool> {
     let track_count = crate::pdb::reader::parse_pdb_bytes(bytes)?.tracks.len();
     let page_size = pdb::file::pdb_page_size(bytes)?;
     let Some((track_count, property)) =
-        crate::pdb::writer::t19_sync_target(bytes, page_size, track_count, property)
+        crate::pdb::t19::t19_sync_target(bytes, page_size, track_count, property)
     else {
         return Ok(false);
     };
-    crate::pdb::writer::sync_t19_ring_page(bytes, page_size, track_count, &property)?;
+    crate::pdb::t19::sync_t19_ring_page(bytes, page_size, track_count, &property)?;
     Ok(true)
 }
 
@@ -146,7 +146,7 @@ pub(super) fn apply_pdb_empty_duplicate_playlists_repair(
         &ids,
         crate::pdb::row::playlist_tree_id,
     );
-    crate::pdb::writer::rebuild_sentinel_btrees_inplace(bytes);
+    crate::pdb::sentinel::rebuild_sentinel_btrees_inplace(bytes);
     Ok(found)
 }
 
@@ -723,7 +723,7 @@ pub(super) fn apply_pdb_torn_growth_pages_repair(
     // seqdb must stay strictly greater than every remaining seqpage. The
     // garbage pages could have carried bogus huge seqpage values; recompute
     // now that they're zeroed/truncated away.
-    let max_seq = crate::pdb::writer::max_seqpage_in_file(bytes, page_size);
+    let max_seq = crate::pdb::convention::max_seqpage_in_file(bytes, page_size);
     let cur = pdb::file::seqdb(bytes).unwrap_or(0);
     pdb::file::set_seqdb(bytes, cur.max(max_seq.saturating_add(1)));
     Ok(patched)
@@ -1027,7 +1027,7 @@ pub(in crate::service) fn detect_pdb_inconsistent_page_footers(
         return Vec::new();
     };
     let mut out = Vec::new();
-    for mismatch in crate::pdb::reader::validate_pdb_page_conventions(bytes) {
+    for mismatch in crate::pdb::convention::validate_pdb_page_conventions(bytes) {
         let i = mismatch.page_index as usize;
         let Some(page) = bytes.get(i * page_size..(i + 1) * page_size) else {
             continue;
@@ -1055,7 +1055,7 @@ pub(in crate::service) fn detect_pdb_inconsistent_page_footers(
         } else {
             // No bits at all: the table's fresh-page shape.
             let (u5, num_rl) =
-                crate::pdb::writer::data_page_footer_fields(table_type, slots as u16);
+                crate::pdb::convention::data_page_footer_fields(table_type, slots as u16);
             let marked: Vec<usize> = if u5 == 1 {
                 vec![num_rl as usize]
             } else {
@@ -1135,7 +1135,7 @@ pub(in crate::service) struct StaleSentinelBtree {
 /// is NOT flagged. This means a freshly DJ-software-authored PDB with correct B-tree
 /// entries passes without error.
 pub(in crate::service) fn detect_pdb_stale_sentinel_btree(bytes: &[u8]) -> Vec<StaleSentinelBtree> {
-    use crate::utils::{read_u16_le_at, read_u32_le_at};
+    use crate::utils::read_u16_le_at;
     use std::collections::HashMap;
     let Some(page_size) = pdb::file::file_page_size(bytes) else {
         return Vec::new();
@@ -1155,9 +1155,8 @@ pub(in crate::service) fn detect_pdb_stale_sentinel_btree(bytes: &[u8]) -> Vec<S
     let mut out = Vec::new();
     for (index, page) in pdb::page::index_pages(bytes) {
         let i = index as usize;
-        let off = i * page_size;
-        let ne = read_u16_le_at(page, 0x38).unwrap_or(0);
-        let u7 = read_u16_le_at(page, 0x26).unwrap_or(0);
+        let ne = read_u16_le_at(page, pdb::sentinel::ENTRY_COUNT_AT).unwrap_or(0);
+        let u7 = read_u16_le_at(page, pdb::sentinel::WRITE_POINTER_AT).unwrap_or(0);
         let tt = pdb::page::table_type(page).unwrap_or(9999);
         let active = *active_pages_per_tt.get(&tt).unwrap_or(&0);
         // Quick-exit: clean sentinel — no active pages and no orphaned pointer.
@@ -1175,17 +1174,9 @@ pub(in crate::service) fn detect_pdb_stale_sentinel_btree(bytes: &[u8]) -> Vec<S
         // a free-list head at 0x3a, so the `ne` entries are not always the
         // first `ne` slots: check every used slot of the entry area, and
         // that there are `ne` of them.
-        let entry_area = off + 0x3c..off + page_size - 20;
         let mut used_entries = 0usize;
         let mut entries_valid = true;
-        for entry_off in entry_area.step_by(4) {
-            let Some(entry) = read_u32_le_at(bytes, entry_off) else {
-                entries_valid = false;
-                break;
-            };
-            if entry == 0x1fff_fff8 {
-                continue;
-            }
+        for entry in pdb::sentinel::btree_entries(page) {
             used_entries += 1;
             let page_idx = (entry / 8) as usize;
             let page_off = page_idx * page_size;
@@ -1237,7 +1228,7 @@ pub(super) fn apply_pdb_stale_sentinel_btree_repair(
             continue;
         };
         let active = pdb::page::active_data_pages(bytes, tt);
-        if crate::pdb::writer::fill_sentinel_btree(bytes, off, page_size, &active) {
+        if crate::pdb::sentinel::fill_sentinel_btree(bytes, off, page_size, &active) {
             patched += 1;
         }
     }

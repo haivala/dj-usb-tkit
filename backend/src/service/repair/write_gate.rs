@@ -35,7 +35,7 @@ pub fn pdb_shape_problems(bytes: &[u8]) -> Vec<String> {
     }
     let mut problems = Vec::new();
     let found = |kind: &str, finding: &dyn std::fmt::Debug| format!("{kind}: {finding:?}");
-    for page in crate::pdb::reader::validate_pdb_page_conventions(bytes) {
+    for page in crate::pdb::convention::validate_pdb_page_conventions(bytes) {
         problems.push(found("page footer breaks the transaction rule", &page));
     }
     for page in detect_pdb_damaged_page_headers(bytes) {
@@ -64,7 +64,7 @@ pub fn pdb_shape_problems(bytes: &[u8]) -> Vec<String> {
         problems.push(found("half-written growth pages", &torn));
     }
     problems.extend(broken_table_pointers(bytes, page_size));
-    let max_seq = crate::pdb::writer::max_seqpage_in_file(bytes, page_size);
+    let max_seq = crate::pdb::convention::max_seqpage_in_file(bytes, page_size);
     let seqdb = crate::pdb::file::seqdb(bytes).unwrap_or(0);
     if seqdb <= max_seq {
         problems.push(format!(

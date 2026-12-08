@@ -10,10 +10,13 @@
 //! - `reader`: a whole file parsed into tables.
 //! - `writer`: a whole file written, or an existing one edited in place.
 
+pub mod convention;
 pub mod encoding;
 pub mod file;
 pub mod page;
 pub mod reader;
 pub mod row;
+pub mod sentinel;
+pub mod t19;
 pub mod table;
 pub mod writer;

@@ -85,7 +85,7 @@ pub(super) fn validate_topology_locked_export_bytes(
     before: &[u8],
     after: &[u8],
 ) -> BackendResult<()> {
-    const PAGE_SIZE: usize = 4096;
+    use crate::pdb::convention::PAGE_SIZE;
     const CRITICAL_FIRST_PAGE_TABLES: &[u32] = &[0, 7, 8, 11, 12, 16, 17, 18, 19];
     const MENU_TABLES: &[u32] = &[16, 17, 18];
     // Tables nothing in this codebase writes rows into. Reference exporters
@@ -205,11 +205,11 @@ pub(super) fn validate_topology_locked_export_bytes(
     }
 }
 
-/// The t19 property for this USB (see [`crate::pdb::writer::T19Property`]):
+/// The t19 property for this USB (see [`crate::pdb::t19::T19Property`]):
 /// the eDB's `deviceName`, `backGroundColorType` and `createdDate`, with the
-/// app's [`crate::pdb::writer::T19_DB_VERSION`] rather than the eDB's
+/// app's [`crate::pdb::t19::T19_DB_VERSION`] rather than the eDB's
 /// `dbVersion`. `None` when the USB has no readable eDB.
-pub(crate) fn edb_t19_property(usb_root: &Path) -> Option<crate::pdb::writer::T19Property> {
+pub(crate) fn edb_t19_property(usb_root: &Path) -> Option<crate::pdb::t19::T19Property> {
     let conn = crate::service::usb::staging::UsbDatabases::present(usb_root)
         .ok()
         .flatten()?
@@ -221,16 +221,16 @@ pub(crate) fn edb_t19_property(usb_root: &Path) -> Option<crate::pdb::writer::T1
 /// read the property its own uncommitted transaction has written.
 pub(crate) fn t19_property_from_conn(
     conn: &rusqlite::Connection,
-) -> Option<crate::pdb::writer::T19Property> {
+) -> Option<crate::pdb::t19::T19Property> {
     conn.query_row(
         "SELECT COALESCE(deviceName, ''), createdDate, \
          COALESCE(backGroundColorType, 0) FROM property LIMIT 1",
         [],
         |row| {
             let name: String = row.get(0)?;
-            Ok(crate::pdb::writer::T19Property {
+            Ok(crate::pdb::t19::T19Property {
                 created_date: row.get(1)?,
-                db_version: crate::pdb::writer::T19_DB_VERSION.to_string(),
+                db_version: crate::pdb::t19::T19_DB_VERSION.to_string(),
                 device_name: (!name.is_empty()).then_some(name),
                 background_color: u8::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
             })
@@ -1346,7 +1346,7 @@ fn new_track_row(
 pub(crate) fn build_pdb_for_playlists(
     usb_root: &Path,
     writes: &[PdbPlaylistWrite<'_>],
-    t19_property: Option<crate::pdb::writer::T19Property>,
+    t19_property: Option<crate::pdb::t19::T19Property>,
     remove_duplicate_entries: bool,
     folder_paths: &[Vec<crate::pdb::reader::PdbPlaylistTreeRow>],
 ) -> BackendResult<PdbBuild> {

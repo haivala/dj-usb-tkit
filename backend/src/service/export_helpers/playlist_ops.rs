@@ -360,7 +360,7 @@ pub fn remove_playlist_and_tracks_from_pdb_in(
     let shared_track_count = shared_track_ids.len();
 
     // --- In-place deletion: mark rows as not-in-use, preserving page layout ---
-    use crate::pdb::writer::{rebuild_sentinel_btrees_inplace, remove_rows_inplace};
+    use crate::pdb::{sentinel::rebuild_sentinel_btrees_inplace, writer::remove_rows_inplace};
 
     let mut pdb_bytes = std::fs::read(&pdb_path)?;
 
@@ -453,7 +453,7 @@ pub fn remove_tracks_from_pdb(
     usb_root: &Path,
     track_ids: &HashSet<u32>,
 ) -> BackendResult<PdbTrackRemoval> {
-    use crate::pdb::writer::{rebuild_sentinel_btrees_inplace, remove_rows_inplace};
+    use crate::pdb::{sentinel::rebuild_sentinel_btrees_inplace, writer::remove_rows_inplace};
 
     let mut result = PdbTrackRemoval::default();
     if track_ids.is_empty() {
@@ -663,7 +663,7 @@ pub fn remove_orphaned_dropped_tracks_from_dbs(
     }
 
     // --- PDB: tombstone track rows + now-exclusive artwork rows in place ---
-    use crate::pdb::writer::{rebuild_sentinel_btrees_inplace, remove_rows_inplace};
+    use crate::pdb::{sentinel::rebuild_sentinel_btrees_inplace, writer::remove_rows_inplace};
 
     let exclusive_artwork_ids: HashSet<u32> = {
         let removed: HashSet<u32> = parsed

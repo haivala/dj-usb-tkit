@@ -124,18 +124,3 @@ pub(crate) fn rewrite_variable_page_rows_in_place(
     pdb::page::write_footer_all_present(page, &row_offsets);
     true
 }
-
-pub(crate) fn max_seqpage_in_file(bytes: &[u8], page_size: usize) -> u32 {
-    if bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
-        return 0;
-    }
-    let max_page = (bytes.len() / page_size).saturating_sub(1) as u32;
-    let mut out = 0u32;
-    for page_idx in 1..=max_page {
-        let Some(off) = page_offset(page_idx, page_size) else {
-            continue;
-        };
-        out = out.max(read_u32_le_at(bytes, off + 0x10).unwrap_or(0));
-    }
-    out
-}

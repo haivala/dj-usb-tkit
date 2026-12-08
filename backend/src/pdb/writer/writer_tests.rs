@@ -1,4 +1,5 @@
 use super::*;
+use crate::pdb::encoding::encode_pdb_string;
 
 /// The header layout as `docs/PDB.md` gives it, spelled out here so these
 /// tests check the writer independently of `pdb::file`.
@@ -33,7 +34,7 @@ fn test_sentinel_page_structure() {
     assert_eq!(read_u32_le(&page, 0x08), 2); // table_type = artists
     assert_eq!(read_u32_le(&page, 0x0c), 6); // next_page
     assert_eq!(read_u32_le(&page, 0x10), 1); // seqpage
-    assert_eq!(page[0x1b], PAGE_FLAGS_INDEX); // page_flags = 0x64
+    assert_eq!(page[0x1b], pdb::page::INDEX_PAGE_FLAGS); // page_flags = 0x64
 
     // Index extended header
     assert_eq!(read_u16_le(&page, 0x20), SENTINEL_UNKNOWNA);
@@ -123,7 +124,7 @@ fn test_data_page_header_fields() {
     assert_eq!(num_rows, 1);
 
     // page_flags
-    assert_eq!(page[0x1b], PAGE_FLAGS_DATA); // 0x24 for non-track
+    assert_eq!(page[0x1b], pdb::page::SEALED_PAGE_FLAGS); // 0x24 for non-track
 
     // used_size at 0x1e
     let used = read_u16_le(page, 0x1e);
@@ -177,7 +178,7 @@ fn test_track_page_uses_0x34_flags() {
     let row = encode_track_row(&track).unwrap();
     let mut seq = 100u32;
     let (pages, _) = pack_rows_into_pages(0, &[row], &mut seq);
-    assert_eq!(pages[0][0x1b], PAGE_FLAGS_DATA_TRACK);
+    assert_eq!(pages[0][0x1b], pdb::page::ACTIVE_PAGE_FLAGS);
 }
 
 fn minimal_track_row(title: &str, file_name: &str, file_path: &str) -> PdbTrackRowData {
@@ -512,7 +513,7 @@ fn test_empty_pdb_structure() {
 
         // Sentinel page should have correct flags
         let sentinel_page = &bytes[first as usize * PAGE_SIZE..];
-        assert_eq!(sentinel_page[0x1b], PAGE_FLAGS_INDEX);
+        assert_eq!(sentinel_page[0x1b], pdb::page::INDEX_PAGE_FLAGS);
         assert_eq!(read_u32_le(sentinel_page, 0x08), i as u32); // table_type
     }
 }
@@ -535,12 +536,12 @@ fn test_pdb_with_one_artist() {
 
     // Sentinel page
     let sentinel = &bytes[first as usize * PAGE_SIZE..];
-    assert_eq!(sentinel[0x1b], PAGE_FLAGS_INDEX);
+    assert_eq!(sentinel[0x1b], pdb::page::INDEX_PAGE_FLAGS);
     assert_eq!(read_u32_le(sentinel, 0x0c), last); // next = data page
 
     // Data page
     let data_page = &bytes[last as usize * PAGE_SIZE..];
-    assert_eq!(data_page[0x1b], PAGE_FLAGS_DATA);
+    assert_eq!(data_page[0x1b], pdb::page::SEALED_PAGE_FLAGS);
     let packed = read_u32_le(data_page, 0x18) & 0x00FF_FFFF;
     let num_rows = (packed >> 13) & 0x7FF;
     assert_eq!(num_rows, 1);
@@ -562,7 +563,7 @@ fn test_pdb_with_one_artist() {
 /// or all-equal seq must fail this test.
 #[test]
 fn pdb_page_conventions_synthetic_fixture() {
-    use crate::pdb::reader::validate_pdb_page_conventions;
+    use crate::pdb::convention::validate_pdb_page_conventions;
 
     let mut data = PdbData::empty();
 
@@ -688,7 +689,7 @@ fn pdb_page_conventions_synthetic_fixture() {
         if stored_idx == 0 {
             continue;
         }
-        if chunk[0x1b] == PAGE_FLAGS_INDEX {
+        if chunk[0x1b] == pdb::page::INDEX_PAGE_FLAGS {
             continue;
         }
         let tt = read_u32_le(chunk, 0x08);
@@ -1035,7 +1036,7 @@ pub(crate) fn build_tt8_test_page(rows: &[(u32, u32, u32)]) -> Vec<u8> {
     let page_end = PAGE_SIZE * 2;
     bytes[page_start + 4..page_start + 8].copy_from_slice(&1u32.to_le_bytes());
     bytes[page_start + 8..page_start + 12].copy_from_slice(&8u32.to_le_bytes());
-    bytes[page_start + 0x1b] = PAGE_FLAGS_DATA;
+    bytes[page_start + 0x1b] = pdb::page::SEALED_PAGE_FLAGS;
 
     let payload_start = page_start + HEAP_START;
     for (i, &(entry_index, track_id, playlist_id)) in rows.iter().enumerate() {
@@ -1165,7 +1166,7 @@ fn remove_duplicate_playlist_entries_sets_trc_minus_one_num_rl_when_removed_row_
         "num_rl must stay trc-1 (3), not the removed slot"
     );
 
-    let mismatches = crate::pdb::reader::validate_pdb_page_conventions(&bytes);
+    let mismatches = crate::pdb::convention::validate_pdb_page_conventions(&bytes);
     assert!(
         mismatches.is_empty(),
         "unexpected mismatches: {mismatches:?}"
@@ -1308,7 +1309,7 @@ fn test_fresh_write_multipage_tt0_all_pages_sealed() {
         let off = page_offset(pg, PAGE_SIZE).expect("page offset");
         assert_eq!(
             bytes[off + 0x1b],
-            PAGE_FLAGS_DATA,
+            pdb::page::SEALED_PAGE_FLAGS,
             "tt=0 data page[{pg}] must be SEAL (0x24) in a multi-page chain"
         );
     }

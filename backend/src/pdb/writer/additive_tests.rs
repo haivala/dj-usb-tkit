@@ -248,7 +248,7 @@ fn append_track_growth_preserves_existing_tail_transaction_state() {
         .expect("seed real track data page");
     let (_old_ec, _first, old_last) = table_ptr_fields(&bytes, 0).expect("track ptr");
     let old_off = page_offset(old_last, PAGE_SIZE).expect("track tail page");
-    bytes[old_off + 0x1b] = PAGE_FLAGS_DATA_TRACK;
+    bytes[old_off + 0x1b] = pdb::page::ACTIVE_PAGE_FLAGS;
     bytes[old_off + 0x20..old_off + 0x22].copy_from_slice(&2u16.to_le_bytes());
     bytes[old_off + 0x22..old_off + 0x24].copy_from_slice(&0u16.to_le_bytes());
     bytes[old_off + PAGE_SIZE - 4..old_off + PAGE_SIZE - 2]
@@ -275,7 +275,7 @@ fn append_track_growth_preserves_existing_tail_transaction_state() {
     // first data page must be sealed (0x24) — all pages in a multi-page tt=0
     // chain must be SEAL per reference-export convention.
     expected_old_tail[0x0c..0x10].copy_from_slice(&outcome.new_last_page.to_le_bytes());
-    expected_old_tail[0x1b] = PAGE_FLAGS_DATA; // sealed: was ACTV (0x34) as single-page chain
+    expected_old_tail[0x1b] = pdb::page::SEALED_PAGE_FLAGS; // sealed: was ACTV (0x34) as single-page chain
     assert_eq!(
         old_tail_after,
         expected_old_tail.as_slice(),
@@ -286,7 +286,7 @@ fn append_track_growth_preserves_existing_tail_transaction_state() {
     let new_off = page_offset(outcome.new_last_page, PAGE_SIZE).expect("new track page");
     // Overflow pages are SEAL (0x24) — all pages in a multi-page tt=0 chain
     // must use SEAL per reference-export convention.
-    assert_eq!(bytes[new_off + 0x1b], PAGE_FLAGS_DATA);
+    assert_eq!(bytes[new_off + 0x1b], pdb::page::SEALED_PAGE_FLAGS);
     assert_eq!(read_u16_le_at(&bytes, new_off + 0x20), Some(1));
     // num_rl = trc-1 for sealed tt=0 page (same u5=1 convention as active pages)
 }
@@ -322,7 +322,7 @@ fn append_track_growth_finalizes_pages_created_in_same_batch() {
     // Only single-page chains keep ACTV (0x34). Verified on working reference exports
     // which have flags=0x24 on every tt=0 page in multi-page chains.
     let first_data_off = page_offset(data_pages[0], PAGE_SIZE).expect("first data page");
-    assert_eq!(bytes[first_data_off + 0x1b], PAGE_FLAGS_DATA); // SEAL — multi-page chain
+    assert_eq!(bytes[first_data_off + 0x1b], pdb::page::SEALED_PAGE_FLAGS); // SEAL — multi-page chain
     assert_eq!(read_u16_le_at(&bytes, first_data_off + 0x20), Some(1));
     assert_eq!(read_u16_le_at(&bytes, first_data_off + 0x22), Some(1));
     assert_eq!(
@@ -331,7 +331,7 @@ fn append_track_growth_finalizes_pages_created_in_same_batch() {
     );
 
     let last_data_off = page_offset(data_pages[1], PAGE_SIZE).expect("last data page");
-    assert_eq!(bytes[last_data_off + 0x1b], PAGE_FLAGS_DATA); // SEAL — overflow addition
+    assert_eq!(bytes[last_data_off + 0x1b], pdb::page::SEALED_PAGE_FLAGS); // SEAL — overflow addition
     assert_eq!(read_u16_le_at(&bytes, last_data_off + 0x20), Some(1));
     // num_rl = trc-1 for the sealed overflow tt=0 page (same u5=1 convention)
 }
@@ -1999,7 +1999,7 @@ fn apply_additive_diff_grows_file_minimally() {
     );
 
     // Page-header conventions hold.
-    let mismatches = crate::pdb::reader::validate_pdb_page_conventions(&new_bytes);
+    let mismatches = crate::pdb::convention::validate_pdb_page_conventions(&new_bytes);
     assert!(
         mismatches.is_empty(),
         "convention mismatches: {:?}",
@@ -2186,9 +2186,9 @@ fn mirror_removal_leaves_tt8_pages_with_single_bit_tranrf() {
             .expect("mirror export accepted");
 
     assert!(
-        crate::pdb::reader::validate_pdb_page_conventions(&after_prune).is_empty(),
+        crate::pdb::convention::validate_pdb_page_conventions(&after_prune).is_empty(),
         "mirror-pruned pdb violates page conventions: {:?}",
-        crate::pdb::reader::validate_pdb_page_conventions(&after_prune)
+        crate::pdb::convention::validate_pdb_page_conventions(&after_prune)
     );
     assert_eq!(collect_t08_entry_keys(&after_prune, PAGE_SIZE).len(), 8);
 
@@ -2913,9 +2913,9 @@ fn first_export_activates_template_t19_into_rekordbox_shape() {
     assert!(read_u32_le_at(&out, 0x14).unwrap() > read_u32_le_at(page, 0x10).unwrap());
     assert!(!t19_is_template_state(&out, PAGE_SIZE));
     assert!(
-        crate::pdb::reader::validate_pdb_page_conventions(&out).is_empty(),
+        crate::pdb::convention::validate_pdb_page_conventions(&out).is_empty(),
         "{:?}",
-        crate::pdb::reader::validate_pdb_page_conventions(&out)
+        crate::pdb::convention::validate_pdb_page_conventions(&out)
     );
 }
 
@@ -3055,9 +3055,9 @@ fn export_keeps_app_t19_ring_at_track_count() {
     let diff = compute_additive_diff(&second, &next, vec![]).expect("additive");
     assert_eq!(diff.sync_t19_ring, None);
     assert!(
-        crate::pdb::reader::validate_pdb_page_conventions(&second).is_empty(),
+        crate::pdb::convention::validate_pdb_page_conventions(&second).is_empty(),
         "{:?}",
-        crate::pdb::reader::validate_pdb_page_conventions(&second)
+        crate::pdb::convention::validate_pdb_page_conventions(&second)
     );
 }
 
@@ -3391,9 +3391,9 @@ fn named_t19_ring_matches_rekordbox() {
         None
     );
     assert!(
-        crate::pdb::reader::validate_pdb_page_conventions(&out).is_empty(),
+        crate::pdb::convention::validate_pdb_page_conventions(&out).is_empty(),
         "{:?}",
-        crate::pdb::reader::validate_pdb_page_conventions(&out)
+        crate::pdb::convention::validate_pdb_page_conventions(&out)
     );
 }
 

@@ -135,9 +135,9 @@ fn seed_edb_defaults(conn: &rusqlite::Connection, created_date: &str) -> Backend
     conn.execute(
         "INSERT INTO property (deviceName, dbVersion, numberOfContents, createdDate, backGroundColorType, myTagMasterDBID) VALUES ('', ?1, 0, ?2, ?3, 969967066)",
         rusqlite::params![
-            crate::pdb::writer::EDB_DB_VERSION,
+            crate::pdb::t19::EDB_DB_VERSION,
             created_date,
-            crate::pdb::writer::INIT_BACKGROUND_COLOR
+            crate::pdb::t19::INIT_BACKGROUND_COLOR
         ],
     )?;
 
@@ -317,9 +317,9 @@ pub(crate) fn build_fullshape_pdb_bytes(created_date: &str) -> Vec<u8> {
 }
 
 fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
+    use crate::pdb::convention::PAGE_SIZE;
     use crate::pdb::file::set_table_ptr_fields;
     use crate::utils::{write_u8_at, write_u16_le_at, write_u32_le_at};
-    const PAGE_SIZE: usize = 4096;
     if bytes.len() < PAGE_SIZE * 40 {
         return;
     }
@@ -472,7 +472,7 @@ fn seed_rb_initialized_history_shape(bytes: &mut [u8], created_date: &str) {
             seq: 31,
             u3: 0x20,
         },
-        &[&crate::pdb::writer::t19_template_row(created_date)],
+        &[&crate::pdb::t19::t19_template_row(created_date)],
         &[0x0001],
         &[0x0001],
     );
@@ -577,10 +577,10 @@ mod tests {
         let property = crate::service::export_helpers::edb_t19_property(&tmp).expect("eDB");
         assert_eq!(property.created_date, today);
         // Both databases start purple.
-        assert_eq!(pdb[row0 + 9], crate::pdb::writer::INIT_BACKGROUND_COLOR);
+        assert_eq!(pdb[row0 + 9], crate::pdb::t19::INIT_BACKGROUND_COLOR);
         assert_eq!(
             property.background_color,
-            crate::pdb::writer::INIT_BACKGROUND_COLOR
+            crate::pdb::t19::INIT_BACKGROUND_COLOR
         );
 
         // Running initialize again should be idempotent (no error)
@@ -716,7 +716,7 @@ mod tests {
         .expect("update property");
         drop(conn);
         let property = crate::service::export_helpers::edb_t19_property(tmp.path()).expect("eDB");
-        assert_eq!(property.db_version, crate::pdb::writer::T19_DB_VERSION);
+        assert_eq!(property.db_version, crate::pdb::t19::T19_DB_VERSION);
         assert_eq!(property.device_name.as_deref(), Some("Stick"));
     }
 

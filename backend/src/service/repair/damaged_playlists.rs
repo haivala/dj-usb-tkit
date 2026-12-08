@@ -369,6 +369,6 @@ pub(super) fn apply_damaged_playlist_tree(
             .collect();
         crate::pdb::writer::append_playlist_tree_in_place(bytes, &rows, page_size)?;
     }
-    crate::pdb::writer::rebuild_sentinel_btrees_for_tables(bytes, &[7]);
+    crate::pdb::sentinel::rebuild_sentinel_btrees_for_tables(bytes, &[7]);
     Ok(renamed + tombstoned)
 }

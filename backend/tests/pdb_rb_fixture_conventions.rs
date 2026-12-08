@@ -8,7 +8,7 @@
 //! large fixtures don't belong in the repo, but local
 //! development still gets coverage.
 
-use backend::pdb::reader::validate_pdb_page_conventions;
+use backend::pdb::convention::validate_pdb_page_conventions;
 
 #[test]
 fn reference_exported_pdb_matches_documented_conventions() {

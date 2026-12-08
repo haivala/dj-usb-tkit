@@ -107,73 +107,6 @@ fn encode_all_tables(data: &PdbData) -> BackendResult<[Vec<Vec<u8>>; 20]> {
 
 // ── Page Building ────────────────────────────────────────────────────────────
 
-/// Round up to 4-byte alignment.
-pub(super) fn align4(n: usize) -> usize {
-    (n + 3) & !3
-}
-
-/// Build a sentinel/index page.
-/// `has_data`: if false, next_page_dup at 0x2c is set to magic 0x03FFFFFF
-/// (matches reference-export behavior for empty tables).
-pub(super) fn build_sentinel_page(
-    page_index: u32,
-    table_type: u32,
-    next_page: u32,
-    has_data: bool,
-) -> Vec<u8> {
-    let mut page = vec![0u8; PAGE_SIZE];
-
-    // Common header (0x00-0x1f)
-    page[0x04..0x08].copy_from_slice(&page_index.to_le_bytes());
-    page[0x08..0x0c].copy_from_slice(&table_type.to_le_bytes());
-    page[0x0c..0x10].copy_from_slice(&next_page.to_le_bytes());
-    page[0x10..0x14].copy_from_slice(&1u32.to_le_bytes()); // seqpage = 1
-    // 0x18-0x1a: num_row_offsets=0, num_rows=0 → all zero
-    page[0x1b] = PAGE_FLAGS_INDEX;
-    // 0x1c-0x1d: free_size = 0
-    // 0x1e-0x1f: used_size = 0
-
-    // Index page extended header (0x20+)
-    page[0x20..0x22].copy_from_slice(&SENTINEL_UNKNOWNA.to_le_bytes());
-    page[0x22..0x24].copy_from_slice(&SENTINEL_UNKNOWNB.to_le_bytes());
-    page[0x24..0x26].copy_from_slice(&SENTINEL_MAGIC_03EC.to_le_bytes());
-    // 0x26-0x27: next_offset = 0
-    page[0x28..0x2c].copy_from_slice(&page_index.to_le_bytes()); // redundant page_index
-    if has_data {
-        page[0x2c..0x30].copy_from_slice(&next_page.to_le_bytes()); // redundant next_page
-    } else {
-        // Reference exports use magic at 0x2c instead of next_page
-        page[0x2c..0x30].copy_from_slice(&SENTINEL_MAGIC_03FFFFFF.to_le_bytes());
-    }
-    page[0x30..0x34].copy_from_slice(&SENTINEL_MAGIC_03FFFFFF.to_le_bytes());
-    // 0x34-0x37: zeros
-    // 0x38-0x39: num_entries = 0
-    page[0x3a..0x3c].copy_from_slice(&SENTINEL_FIRST_EMPTY.to_le_bytes());
-    page[0x3c..0x40].copy_from_slice(&SENTINEL_EMPTY_ENTRY.to_le_bytes());
-
-    // Initialized sentinels carry repeated empty-entry markers
-    // through the page footer area, with a small trailing zero tail.
-    let mut off = 0x40usize;
-    while off + 4 <= PAGE_SIZE - SENTINEL_TAIL_ZERO_BYTES {
-        page[off..off + 4].copy_from_slice(&SENTINEL_EMPTY_ENTRY.to_le_bytes());
-        off += 4;
-    }
-
-    page
-}
-
-/// Determine page_flags for a given table type.
-pub(crate) fn page_flags_for_table(table_type: u32) -> u8 {
-    match table_type {
-        // 0x34: tables where the DJ software marks the last/active page with the transaction flag.
-        // tt=0 (tracks) and tt=19 (history_runtime) use 0x34.
-        // tt=7 (playlist_tree) uses 0x24 — reference exports confirmed 0x24 on playlist_tree
-        // pages; using 0x34 here caused DJ software to reject the PDB as corrupted.
-        0 | 19 => PAGE_FLAGS_DATA_TRACK,
-        _ => PAGE_FLAGS_DATA,
-    }
-}
-
 /// Pack encoded rows into one or more data pages.
 /// Returns a list of complete 4096-byte pages plus any warnings produced
 /// while packing (e.g. rows skipped because they were too large to fit on a
@@ -234,7 +167,7 @@ pub(super) fn pack_rows_into_pages(
             let pf = if pages.is_empty() {
                 active_pf
             } else {
-                PAGE_FLAGS_DATA
+                pdb::page::SEALED_PAGE_FLAGS
             };
             pages.push(build_data_page(
                 table_type,
@@ -258,7 +191,7 @@ pub(super) fn pack_rows_into_pages(
         let last_pf = if pages.is_empty() {
             active_pf
         } else {
-            PAGE_FLAGS_DATA
+            pdb::page::SEALED_PAGE_FLAGS
         };
         pages.push(build_data_page(
             table_type,
@@ -269,28 +202,6 @@ pub(super) fn pack_rows_into_pages(
         ));
     }
     (pages, warnings)
-}
-
-/// Conformant `(u5, num_rl)` pair for a data page.
-///
-/// player firmware validates these per-table conventions; pages with values
-/// matching only our internal reader's tolerant fallback (e.g. `num_rl=0`
-/// with the real count in `nrs`) are rejected at mount time with a
-/// "communication error". See `docs/PDB.md` "Per-table page-header
-/// conventions" for the source-of-truth table.
-pub fn data_page_footer_fields(table_type: u32, trc: u16) -> (u16, u16) {
-    if trc == 0 {
-        return (0, 0);
-    }
-    match table_type {
-        0 | 1 | 2 | 3 | 4 | 5 | 8 | 13 => (1, trc.saturating_sub(1)),
-        6 | 7 | 16 | 17 | 18 => (trc, 0),
-        19 => {
-            let num_rl = if trc > 1 { trc.saturating_sub(2) } else { 0 };
-            (2, num_rl)
-        }
-        _ => (1, trc.saturating_sub(1)),
-    }
 }
 
 /// Build a single data page from rows.
@@ -395,123 +306,6 @@ pub(super) fn build_data_page(
     page
 }
 
-/// Single source of truth for a data page's footer-convention fields: `u5`
-/// (0x20), `num_rl` (0x22), and the per-16-row-group `tranrf` bitmasks.
-///
-/// `pdb::page::write_footer_all_present` and
-/// `rewrite_variable_page_rows_in_place` both leave a page with all-bits `rowpf`/`tranrf` in every group — correct only
-/// for `(trc, 0)`-convention tables (t06/t07/t16/t17/t18). Every other
-/// in-place rewrite must call this afterward so the page's shape matches
-/// what [`build_data_page`] (the from-scratch writer) would emit for the
-/// same row set. See docs/PDB.md "Page Footer Conventions" and "Row Footer".
-///
-/// `row_count` is the page's active row-slot count (`trc`). `page` must be a
-/// full page slice. For `tt=19` this assumes the page holds the
-/// table's one live history row (see [`write_t19_runtime_footer_groups`]).
-pub(super) fn apply_page_footer_convention(page: &mut [u8], table_type: u32, row_count: usize) {
-    if page.len() < 0x24 {
-        return;
-    }
-    if row_count == 0 {
-        page[0x20..0x22].copy_from_slice(&0u16.to_le_bytes());
-        page[0x22..0x24].copy_from_slice(&0u16.to_le_bytes());
-        return;
-    }
-
-    let trc = row_count as u16;
-    let (u5, num_rl) = data_page_footer_fields(table_type, trc);
-    page[0x20..0x22].copy_from_slice(&u5.to_le_bytes());
-    page[0x22..0x24].copy_from_slice(&num_rl.to_le_bytes());
-
-    if table_type == pdb::table::HISTORY {
-        // tt=19 "runtime profile": exactly one active row, in the last group.
-        write_t19_runtime_footer_groups(page, row_count);
-        return;
-    }
-
-    // `(trc, 0)` tables (t06/t07/t16/t17/t18) keep `tranrf == rowpf ==
-    // all-bits`, which is exactly what the row-index footer writer already
-    // wrote — nothing left to do.
-    if u5 != 1 {
-        return;
-    }
-
-    // `u5 == 1` tables: `tranrf` carries a single bit — the page's last row
-    // slot (`num_rl`), in the group that holds it. Every other group's
-    // `tranrf` is 0.
-    pdb::page::write_single_slot_tranrf(page, row_count, num_rl as usize);
-}
-
-/// Write the tt=19 (history_runtime) "runtime profile" rowpf/tranrf footer
-/// and `num_rl` for a page holding `row_count` rows, into a full page buffer.
-///
-/// tt=19 is a ring of row slots (see [`t19_ring_rows`]): every row carries a
-/// sequence id at bytes `4..8`, and only the newest row (and the one before
-/// it) is "active"/current -- every other row is committed history. rowpf
-/// marks the newest row's slot, tranrf that slot plus the previous id's slot,
-/// and `num_rl` is the lower of the two slots. Until the ring wraps the newest
-/// row is the last slot; once it wraps it can sit anywhere. This holds across
-/// ALL footer groups: verified against real rekordbox's own tt=19 output
-/// (growing 2- and 3-row pages, a reference export of 88 rows across 6
-/// groups, and full wrapped 80- and 96-slot rings), which always has exactly
-/// one rowpf bit and at most two tranrf bits set globally.
-/// `write_footer_all_present` defaults every group's rowpf/tranrf to "all
-/// rows active", which is correct for ordinary tables but wrong here for any
-/// group -- this overwrites every group's rowpf/tranrf accordingly.
-///
-/// Both call sites of this used to only handle the single-group case,
-/// `row_count <= 16`; a page with more than 16 history rows silently kept
-/// every row falsely marked simultaneously active once history rows
-/// accumulated past one footer group (a real-world case: a drive from a
-/// corruption report already had 75 history rows across 5 groups, all
-/// falsely marked active).
-fn write_t19_runtime_footer_groups(page: &mut [u8], row_count: usize) {
-    if row_count == 0 {
-        return;
-    }
-    let (active, previous) = t19_active_slots(page, row_count);
-    let num_rl = previous.map_or(0, |prev| prev.min(active)) as u16;
-    page[0x22..0x24].copy_from_slice(&num_rl.to_le_bytes());
-    for group in pdb::page::footer_groups(page.len(), row_count) {
-        let bit = |slot: usize| {
-            if group.contains_slot(slot) {
-                1u16 << (slot - group.first_slot)
-            } else {
-                0
-            }
-        };
-        let rowpf = bit(active);
-        group.set_rowpf(page, rowpf);
-        group.set_tranrf(page, rowpf | previous.map_or(0, bit));
-    }
-}
-
-/// Slots of the newest tt=19 row and of the row whose id precedes it, read
-/// from the row ids at bytes `4..8`. Falls back to the last two slots when
-/// a row cannot be read.
-fn t19_active_slots(page: &[u8], row_count: usize) -> (usize, Option<usize>) {
-    let last = row_count - 1;
-    let fallback = (last, last.checked_sub(1));
-    let ids: Option<Vec<u32>> = pdb::page::footer_groups(page.len(), row_count)
-        .flat_map(|group| (0..group.len).map(move |j| (group, j)))
-        .map(|(group, j)| read_u32_le_at(page, HEAP_START + group.row_offset(page, j) + 4))
-        .collect();
-    let Some(ids) = ids.filter(|ids| ids.len() == row_count) else {
-        return fallback;
-    };
-    // Ties keep the later slot, so equal ids behave like a growing ring.
-    let Some((active, &newest)) = ids.iter().enumerate().max_by_key(|&(slot, id)| (id, slot))
-    else {
-        return fallback;
-    };
-    // Without a row one id older (e.g. equal ids), the slot before stands in.
-    let previous = newest
-        .checked_sub(1)
-        .and_then(|id| ids.iter().rposition(|&other| other == id))
-        .or_else(|| active.checked_sub(1));
-    (active, previous)
-}
-
 // ── File Assembly ────────────────────────────────────────────────────────────
 
 fn baseline_sentinel_page(table_type: u32) -> u32 {
@@ -599,7 +393,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
             // page was built as ACTV (0x34) by build_data_pages_from_rows (because
             // it was the first page flushed). Seal it now if overflow pages follow.
             if data_pages.len() > 1 && table_type == pdb::table::TRACKS {
-                first_page[0x1b] = PAGE_FLAGS_DATA;
+                first_page[0x1b] = pdb::page::SEALED_PAGE_FLAGS;
             }
             write_page_to_baseline_slot(&mut file, baseline_idx, &first_page);
 
@@ -721,7 +515,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
                     break;
                 }
                 let page_off = current as usize * PAGE_SIZE;
-                if file[page_off + 0x1b] == PAGE_FLAGS_DATA_TRACK {
+                if file[page_off + 0x1b] == pdb::page::ACTIVE_PAGE_FLAGS {
                     active_pages.push(current);
                 }
                 let next =
@@ -734,23 +528,7 @@ pub(crate) fn write_pdb_with_warnings(data: &PdbData) -> BackendResult<(Vec<u8>,
             if active_pages.is_empty() {
                 continue; // no active pages — leave sentinel with ne=0
             }
-            let n = active_pages.len();
-            let fill_end = sentinel_off + PAGE_SIZE - SENTINEL_TAIL_ZERO_BYTES;
-            for (i, &page_idx) in active_pages.iter().enumerate() {
-                let entry_off = sentinel_off + 0x3c + i * 4;
-                if entry_off + 4 > fill_end {
-                    break;
-                }
-                let entry_val = page_idx * 8;
-                file[entry_off..entry_off + 4].copy_from_slice(&entry_val.to_le_bytes());
-            }
-            let ne = n.min(0x1FFF) as u16;
-            file[sentinel_off + 0x38..sentinel_off + 0x3a].copy_from_slice(&ne.to_le_bytes());
-            // first_empty = 0x1FFF (no free list)
-            file[sentinel_off + 0x3a..sentinel_off + 0x3c]
-                .copy_from_slice(&0x1fffu16.to_le_bytes());
-            // u7 (write-pointer) = n
-            file[sentinel_off + 0x26..sentinel_off + 0x28].copy_from_slice(&ne.to_le_bytes());
+            fill_sentinel_btree(&mut file, sentinel_off, PAGE_SIZE, &active_pages);
         }
     }
 

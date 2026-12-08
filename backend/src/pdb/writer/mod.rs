@@ -23,16 +23,19 @@ use std::path::Path;
 
 use crate::error::{BackendError, BackendResult};
 use crate::pdb;
+use crate::pdb::convention::*;
 use crate::pdb::encoding::{
     PdbTrackRowData, apply_page_local_index_shift, encode_album_row, encode_artist_row,
     encode_artwork_row, encode_color_row, encode_genre_row, encode_history_entry_row,
-    encode_key_row, encode_label_row, encode_pdb_string, encode_playlist_entry_row,
-    encode_playlist_tree_row, encode_track_row, track_row_fields, track_string_slots,
+    encode_key_row, encode_label_row, encode_playlist_entry_row, encode_playlist_tree_row,
+    encode_track_row, track_row_fields, track_string_slots,
 };
 use crate::pdb::file::{
     collect_chain as collect_chain_pages, page_offset, set_table_ptr_fields, table_ptr_fields,
 };
-use crate::pdb::page::{HEAP_START, footer_size};
+use crate::pdb::page::{HEAP_START, align4, footer_size};
+use crate::pdb::sentinel::*;
+use crate::pdb::t19::*;
 use crate::service::export_helpers::sanitize_metadata;
 use crate::utils::{read_u16_le_at, read_u32_le_at, write_u32_le_at};
 
@@ -54,27 +57,3 @@ pub use model::*;
 pub(crate) use rows::*;
 
 // ── Constants ────────────────────────────────────────────────────────────────
-
-const PAGE_SIZE: usize = 4096;
-// `nrs` (the page-local row-slot count at offset 0x18) is a single byte and
-// wraps silently past 255. Our own reader tolerates that wraparound (see
-// docs/PDB.md "Page Footer Conventions"), but real player parsers are not
-// verified to -- the writer must never rely on it. A page must never hold
-// more than 255 rows regardless of remaining byte capacity, even for tables
-// with small rows (e.g. tt=8 playlist_entries, 12 bytes/row) where a large
-// enough playlist could otherwise pack 300+ rows on a single 4096-byte page.
-const MAX_ROWS_PER_PAGE: usize = 255;
-
-// Sentinel/index page magic values
-const SENTINEL_UNKNOWNA: u16 = 0x1fff;
-const SENTINEL_UNKNOWNB: u16 = 0x1fff;
-const SENTINEL_MAGIC_03EC: u16 = 0x03ec;
-const SENTINEL_MAGIC_03FFFFFF: u32 = 0x03ff_ffff;
-const SENTINEL_FIRST_EMPTY: u16 = 0x1fff;
-const SENTINEL_EMPTY_ENTRY: u32 = 0x1fff_fff8;
-const SENTINEL_TAIL_ZERO_BYTES: usize = 20;
-
-// Page flags
-const PAGE_FLAGS_INDEX: u8 = 0x64;
-const PAGE_FLAGS_DATA: u8 = 0x24;
-const PAGE_FLAGS_DATA_TRACK: u8 = 0x34;

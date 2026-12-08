@@ -193,7 +193,7 @@ fn read_stick_identity(session: &mut staging::UsbWriteSession<'_>) -> BackendRes
         Some(path) => {
             let bytes = std::fs::read(path)?;
             let page_size = crate::pdb::file::pdb_page_size(&bytes).unwrap_or(0);
-            crate::pdb::writer::t19_background_color(&bytes, page_size)
+            crate::pdb::t19::t19_background_color(&bytes, page_size)
         }
         None => None,
     };
@@ -255,7 +255,7 @@ pub(crate) fn start_from_empty_databases(
     {
         let mut bytes = std::fs::read(&path)?;
         let page_size = crate::pdb::file::pdb_page_size(&bytes).unwrap_or(0);
-        if crate::pdb::writer::set_t19_background_color(&mut bytes, page_size, color)? {
+        if crate::pdb::t19::set_t19_background_color(&mut bytes, page_size, color)? {
             session.write_pdb(&bytes)?;
         }
     }

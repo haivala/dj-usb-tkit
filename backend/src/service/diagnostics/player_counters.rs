@@ -45,7 +45,7 @@ pub(super) fn table_signal(
 pub(super) fn compute_player_counter_snapshot(
     pdb_path: &std::path::Path,
     parsed: &crate::pdb::reader::ParsedPdb,
-    property: Option<&crate::pdb::writer::T19Property>,
+    property: Option<&crate::pdb::t19::T19Property>,
 ) -> Option<PlayerCounterSnapshot> {
     let bytes = std::fs::read(pdb_path).ok()?;
     let page_size = crate::pdb::file::pdb_page_size(&bytes).ok()?;
@@ -77,7 +77,7 @@ pub(super) fn compute_player_counter_snapshot(
     };
 
     let t19_template_state =
-        crate::pdb::writer::t19_sync_target(&bytes, page_size, t00_tracks, property).is_some();
+        crate::pdb::t19::t19_sync_target(&bytes, page_size, t00_tracks, property).is_some();
 
     let baseline_init_like = t11.ec == 24
         && t11.first == 23
