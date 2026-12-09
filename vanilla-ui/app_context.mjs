@@ -1,4 +1,4 @@
-import * as trackTable from "./track_table.mjs";
+import * as trackTable from "./components/track-list/track_table.mjs";
 import * as playback from "./components/playback/actions.mjs";
 import * as playlist from "./components/playlist/actions.mjs";
 import * as usb from "./components/usb/actions.mjs";
@@ -9,7 +9,6 @@ import * as eventLog from "./components/event-log/actions.mjs";
 import * as backupsUi from "./components/backups/actions.mjs";
 import * as library from "./components/library/actions.mjs";
 import * as settings from "./components/settings/actions.mjs";
-import * as shell from "./components/shell/actions.mjs";
 import * as trackDetail from "./components/track-detail/actions.mjs";
 import * as jobMgr from "./job_manager.mjs";
 import * as actionBlocks from "./action_blocks.mjs";
@@ -21,7 +20,9 @@ import { renderWaveformsIn } from "./waveform.mjs";
 import { createGroupEditDialogController } from "./components/shared/track_metadata_edits.mjs";
 import { createAddToDialogController } from "./components/shared/add_to_playlists.mjs";
 import { createConvertDialogController } from "./components/shared/transcodes.mjs";
-import * as trackColumns from "./components/shared/track_columns.mjs";
+import * as trackRows from "./components/track-list/track_rows.mjs";
+import * as trackSort from "./components/track-list/track_sort.mjs";
+import * as trackColumns from "./components/track-list/track_columns.mjs";
 
 // Every element with an `id` in index.html, by id (`el.statusText`, …). Ids
 // inside <template>s aren't part of the document, so they're never collected.
@@ -86,7 +87,7 @@ export function createAppContext(env) {
     syncLibraryOnboardingMode bindEvents`);
   bindActions(settings, "persistSetting hydrateLocalStorageFromFrontendSettingsDb");
   bindActions(bootstrap, "switchView debugFrontendLog handleBackendLogEvent");
-  bindActions(shell, "handleSortHeaderClick");
+  bindActions(trackSort, "handleSortHeaderClick");
   bindActions(playback, `toPlayableUrl updateTransportButtonsInDom clearAllWaveformPlayheads
     pausePlaybackFromUi resumePlaybackFromUi moveActiveWaveform stopPlaybackFromUi stopPlaybackIfActive
     resolveLocalTrackIdAsync isTrackCurrentlyPlaying playTrackFromOrigin handlePlaybackEvent
@@ -98,13 +99,13 @@ export function createAppContext(env) {
     getCurrentPlaylist isPlaylistSortActive clearPlaylistTrackSort renderCurrentPlaylistTracksFromState
     refreshCurrentPlaylistTracks importExternalPlaylist renderOpenPlaylistExportStatus
     refreshPlaylistExportSpace reloadPlaylistForUsb`);
-  bindActions(library, `normalizeTrack applyLibrarySources
+  bindActions(library, `applyLibrarySources
     refreshLibrarySources showExternalLibrary applyRealtimeAnalyzedTrackUpdate
     relocateSourceRoot renderSourceChips applyLibraryDurationSummary renderLibraryRows
     scheduleLibrarySearch resetAndLoadLibraryTracks
     reloadTrackListsForKeyNotation analyzeLibrary reanalyzeTracks
     importExternalLibrary detectExternalLibrary resolveImportConflicts analyzeTrackIds analyzeSingleTrack setTrackAnalyzingState setTracksWaitingState
-    showTrackRow`);
+    showTrackRow detectedExternalLibraries`);
   bindActions(usb, `applyPlaylistUsbExportStatus
     clearUsbDiagnostics hideUsbDiagnostics loadUsbRootFromStorage usbContentChanged
     pickSourceFolders
@@ -122,6 +123,7 @@ export function createAppContext(env) {
   bindActions(exportPlaylists, `openExportPlaylistsPage renderExportPlaylistsControls selectExportPlaylists
     toggleExportPlaylist clickExportPlaylistRow runExportPlaylists refreshExportPlaylistsPage
     analyzeExportPlaylistsMissing refreshExportPlaylistsSpace`);
+  bindActions(trackRows, "normalizeTrack");
   bindActions(trackTable, "buildTrackTableRow renderEmptyTrackTable finishTrackRows");
   bindActions(trackDetail, "openTrackDetail");
   bindActions(trackColumns, "applyTrackColumns renderTrackColumnsButtons");

@@ -1,40 +1,11 @@
-import { createAppTrackListController } from "../shared/track_list_controller.mjs";
+import { createAppTrackListController } from "../track-list/track_list_controller.mjs";
 import { applyPlaylistReorderLockToGrid } from "../shared/export_reorder_lock.mjs";
-import { clearTrackSort, renderEmptyState } from "../shell/actions.mjs";
-import { cssEscape, cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
+import { catchErr, cloneTemplate, cssEscape, errorText, renderEmptyState } from "../../ui_utils.mjs";
 import { t, tCount } from "../../ui_texts.mjs";
-import { detectedExternalLibraries } from "../library/actions.mjs";
+import { clearTrackSort } from "../track-list/track_sort.mjs";
+import { addTracksProgressTexts, applyAddResolutions, toAddTrackCandidatePayload } from "../shared/add_to_playlists.mjs";
 
 const PLAYLIST_LOAD_LIMIT_DEFAULT = 150;
-
-// Builds the wire payload for add_track_candidates_to_playlists from a UI track object,
-// keeping only the fields AddTrackCandidate (backend/src/models/playlists.rs) declares, so the
-// UI's own row fields never reach the backend's strict types.
-export function toAddTrackCandidatePayload(track) {
-  return {
-    // Backend's AddTrackCandidate.track_id declares `id` as a serde alias of
-    // `trackId` -- sending both keys at once (even one as null) makes serde
-    // reject the request with "duplicate field trackId", so only one may go out.
-    trackId: track?.trackId ?? track?.id ?? null,
-    localTrackId: track?.localTrackId ?? null,
-    title: track?.title ?? "",
-    artist: track?.artist ?? "",
-    album: track?.album ?? null,
-    // `bpm`: Option<f64>. A 0 isn't a BPM: it would be stored as one.
-    bpm: track?.bpm > 0 ? track.bpm : null,
-    filePath: track?.filePath ?? null,
-    fileSizeBytes: track?.fileSizeBytes ?? null,
-    trackNumber: track?.trackNumber ?? null,
-    key: track?.key ?? null,
-    formatExt: track?.formatExt ?? null,
-    sampleRateHz: track?.sampleRateHz ?? null,
-    bitDepth: track?.bitDepth ?? null,
-    bitrateKbps: track?.bitrateKbps ?? null,
-    usbAnalysisPath: track?.usbAnalysisPath ?? null,
-    usbRoot: track?.usbRoot ?? null,
-    usbRootValid: !!track?.usbRootValid
-  };
-}
 
 export function renderPlaylistList(ctx) {
   const { state, el, document } = ctx;
@@ -457,7 +428,7 @@ export async function importExternalPlaylist(ctx) {
   const { state, withProgress, command, updateModeText, switchView, emitStatus } = ctx;
 
   // Each detected library is offered; importing turns its source chip on.
-  const sources = detectedExternalLibraries(state);
+  const sources = ctx.detectedExternalLibraries();
   const listed = await Promise.all(sources.map(async (source) => {
     const { path } = source;
     try {
@@ -582,27 +553,6 @@ export async function deletePlaylist(ctx, playlistId) {
   } finally {
     state.deletingPlaylistId = null;
   }
-}
-
-// An add's per-candidate resolutions, onto the rows it was sent from: each
-// row learns its local track id, and a listed file given its library row
-// shows that row in place of its own.
-// The progress bar's texts for adding tracks to a playlist, shared by every add.
-export function addTracksProgressTexts() {
-  return {
-    working: t("ui-playlist-add-adding"),
-    done: t("ui-playlist-add-progress-done"),
-    failed: t("ui-playlist-add-progress-failed")
-  };
-}
-
-export function applyAddResolutions(ctx, tracks, resolutions) {
-  (resolutions || []).forEach((resolution, i) => {
-    const resolvedId = resolution?.trackId;
-    if (!resolvedId) return;
-    if (resolution.track) ctx.showTrackRow(resolution.track, { replaces: resolution.previousId });
-    if (tracks?.[i]) tracks[i].localTrackId = resolvedId;
-  });
 }
 
 export async function addTracksToCurrentPlaylist(ctx, tracks) {

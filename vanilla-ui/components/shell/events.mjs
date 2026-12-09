@@ -7,6 +7,7 @@ import {
 } from "../../settings_keys.mjs";
 import { applySidebarWidth, clampSidebarWidth, SIDEBAR_WIDTH_DEFAULT } from "./actions.mjs";
 import { catchErr, listenPointerDrag } from "../../ui_utils.mjs";
+import { handleSortHeaderClick } from "../track-list/track_sort.mjs";
 
 export function bindShellEvents(ctx) {
   const {

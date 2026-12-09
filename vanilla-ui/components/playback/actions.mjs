@@ -1,4 +1,4 @@
-import { transportIcon } from "../../track_table.mjs";
+import { transportIcon } from "../track-list/track_table.mjs";
 import { isPlaybackTarget } from "../../playback_ui_state.mjs";
 import { t } from "../../ui_texts.mjs";
 import { errorText } from "../../ui_utils.mjs";
@@ -49,14 +49,6 @@ export function clearAllWaveformPlayheads(ctx) {
   ctx.document.querySelectorAll(".waveform").forEach((wf) => {
     setWaveformPlayhead(wf, 0, false);
   });
-}
-
-export function scrubRatioFromPointer(event, waveformElement) {
-  if (!waveformElement) return 0;
-  const rect = waveformElement.getBoundingClientRect();
-  if (!rect.width) return 0;
-  const x = event.clientX - rect.left;
-  return Math.max(0, Math.min(1, x / rect.width));
 }
 
 /// How often a running playhead re-anchors on the backend's position.

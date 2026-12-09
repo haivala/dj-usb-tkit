@@ -1,24 +1,7 @@
 import { openExternalUrl, cloneTemplate, errorText, setChoiceValue } from "../../ui_utils.mjs";
-import { normalizeAnalysisBpmRange } from "../library/actions.mjs";
 import { refreshUpdateCheck } from "../../update_check.mjs";
 import { t, uiLanguage, uiLanguageChoice, uiLanguages } from "../../ui_texts.mjs";
-import {
-  STORAGE_KEY_HELP_SEEN,
-  FRONTEND_DB_KEY_HELP_SEEN,
-  STORAGE_KEY_EXPORT_PRUNE_STALE,
-  STORAGE_KEY_EXPORT_BACKUP,
-  FRONTEND_DB_KEY_EXPORT_BACKUP,
-  STORAGE_KEY_BACKUP_RETENTION_COUNT,
-  FRONTEND_DB_KEY_BACKUP_RETENTION_COUNT,
-  STORAGE_KEY_ANALYSIS_BPM_RANGE,
-  FRONTEND_DB_KEY_ANALYSIS_BPM_RANGE,
-  STORAGE_KEY_BPM_ENGINE,
-  FRONTEND_DB_KEY_BPM_ENGINE,
-  STORAGE_KEY_KEY_ENGINE,
-  FRONTEND_DB_KEY_KEY_ENGINE,
-  STORAGE_KEY_KEY_NOTATION,
-  FRONTEND_DB_KEY_KEY_NOTATION
-} from "../../settings_keys.mjs";
+import { FRONTEND_DB_KEY_ANALYSIS_BPM_RANGE, FRONTEND_DB_KEY_BACKUP_RETENTION_COUNT, FRONTEND_DB_KEY_BPM_ENGINE, FRONTEND_DB_KEY_EXPORT_BACKUP, FRONTEND_DB_KEY_HELP_SEEN, FRONTEND_DB_KEY_KEY_ENGINE, FRONTEND_DB_KEY_KEY_NOTATION, normalizeAnalysisBpmRange, STORAGE_KEY_ANALYSIS_BPM_RANGE, STORAGE_KEY_BACKUP_RETENTION_COUNT, STORAGE_KEY_BPM_ENGINE, STORAGE_KEY_EXPORT_BACKUP, STORAGE_KEY_EXPORT_PRUNE_STALE, STORAGE_KEY_HELP_SEEN, STORAGE_KEY_KEY_ENGINE, STORAGE_KEY_KEY_NOTATION } from "../../settings_keys.mjs";
 
 const NODE_JS_URL = "https://nodejs.org/";
 const WEBSITE_URL = "https://chiph.art/en/projects/dj-usb-tkit?utm_source=djtkit&utm_medium=app&utm_campaign=sidebar";

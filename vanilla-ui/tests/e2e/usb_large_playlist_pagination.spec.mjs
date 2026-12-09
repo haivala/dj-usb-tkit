@@ -1,7 +1,7 @@
 import { test, expect, openUsb } from "./coverage-fixture.mjs";
 
 // The USB-playlist track view is driven by the shared TrackListController
-// (vanilla-ui/components/shared/track_list_controller.mjs) over the
+// (vanilla-ui/components/track-list/track_list_controller.mjs) over the
 // server-paginated `fetch_usb_playlist_tracks` command: each page arrives
 // already hydrated (bpm/key/waveform), and search + sort are backend query
 // params so they span the whole playlist, not just the loaded rows. Pages are

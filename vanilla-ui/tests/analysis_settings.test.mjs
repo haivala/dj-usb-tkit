@@ -1,10 +1,8 @@
+import { DEFAULT_ANALYSIS_BPM_RANGE, normalizeAnalysisBpmRange } from "../settings_keys.mjs";
+
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  DEFAULT_ANALYSIS_BPM_RANGE,
-  normalizeAnalysisBpmRange
-} from "../components/library/actions.mjs";
 
 // The BPM-range string is parsed + validated in Rust
 // (service::analysis::resolve_analysis_bpm_range, tested there). The frontend

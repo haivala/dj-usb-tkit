@@ -4,25 +4,8 @@ import { loadUiTexts, t } from "./ui_texts.mjs";
 import { createThemeManager, createAccentManager, createAppearanceManager } from "./components/settings/actions.mjs";
 import { usesEssentia } from "./components/settings/events.mjs";
 import { refreshUpdateCheck, UPDATE_RECHECK_INTERVAL_MS } from "./update_check.mjs";
-import { normalizeAnalysisBpmRange, DEFAULT_ANALYSIS_BPM_RANGE } from "./components/library/actions.mjs";
 import { applySidebarWidth, clampSidebarWidth } from "./components/shell/actions.mjs";
-import {
-  STORAGE_KEY_EXPORT_PRUNE_STALE,
-  STORAGE_KEY_EXPORT_BACKUP,
-  STORAGE_KEY_BACKUP_RETENTION_COUNT,
-  STORAGE_KEY_ANALYSIS_BPM_RANGE,
-  STORAGE_KEY_BPM_ENGINE,
-  STORAGE_KEY_KEY_ENGINE,
-  STORAGE_KEY_KEY_NOTATION,
-  STORAGE_KEY_SIDEBAR_COLLAPSED,
-  STORAGE_KEY_SIDEBAR_WIDTH,
-  STORAGE_KEY_HELP_SEEN,
-  STORAGE_KEY_CUE_START_ON_FIRST_BEAT,
-  STORAGE_KEY_CUE_BEATGRID_LEVEL,
-  STORAGE_KEY_CUE_QUANTIZE,
-  STORAGE_KEY_CUE_FOLLOW_GRID,
-  STORAGE_KEY_CUE_METRONOME_MIX,
-} from "./settings_keys.mjs";
+import { DEFAULT_ANALYSIS_BPM_RANGE, normalizeAnalysisBpmRange, STORAGE_KEY_ANALYSIS_BPM_RANGE, STORAGE_KEY_BACKUP_RETENTION_COUNT, STORAGE_KEY_BPM_ENGINE, STORAGE_KEY_CUE_BEATGRID_LEVEL, STORAGE_KEY_CUE_FOLLOW_GRID, STORAGE_KEY_CUE_METRONOME_MIX, STORAGE_KEY_CUE_QUANTIZE, STORAGE_KEY_CUE_START_ON_FIRST_BEAT, STORAGE_KEY_EXPORT_BACKUP, STORAGE_KEY_EXPORT_PRUNE_STALE, STORAGE_KEY_HELP_SEEN, STORAGE_KEY_KEY_ENGINE, STORAGE_KEY_KEY_NOTATION, STORAGE_KEY_SIDEBAR_COLLAPSED, STORAGE_KEY_SIDEBAR_WIDTH } from "./settings_keys.mjs";
 import { errorText, setChoiceValue } from "./ui_utils.mjs";
 
 async function hydrateAppVersionLabel(ctx) {

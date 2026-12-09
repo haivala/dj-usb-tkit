@@ -1,6 +1,6 @@
-import { scrubRatioFromPointer } from "../playback/actions.mjs";
 import { t } from "../../ui_texts.mjs";
 import { catchErr } from "../../ui_utils.mjs";
+import { scrubRatioFromPointer } from "../../waveform.mjs";
 
 
 // Resolve the track a row action/click targets, from the array the table

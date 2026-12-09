@@ -13,10 +13,10 @@
 
 import { t } from "../../ui_texts.mjs";
 import { cloneTemplate, errorText } from "../../ui_utils.mjs";
-import { createDialogLifecycle } from "./dialog_lifecycle.mjs";
-import { bindListDragReorder } from "./list_drag_reorder.mjs";
-import { clearTrackSort, trackListControllerFor } from "../shell/actions.mjs";
-import { isUsbOrderEditing } from "../usb/order_edit.mjs";
+import { createDialogLifecycle } from "../shared/dialog_lifecycle.mjs";
+import { bindListDragReorder } from "../shared/list_drag_reorder.mjs";
+import { clearTrackSort, trackListControllerFor } from "./track_sort.mjs";
+import { isUsbOrderEditing } from "../../app_state.mjs";
 
 function trackGrids(document) {
   return [...document.querySelectorAll("[data-track-grid]")];

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attachCoverFallbackHandlers } from "../components/library/actions.mjs";
-import { buildTrackTableRow, finishTrackRows } from "../track_table.mjs";
+import { buildTrackTableRow, finishTrackRows } from "../components/track-list/track_table.mjs";
 import { makeTestCtx } from "./test_helpers.mjs";
+import { attachCoverFallbackHandlers } from "../components/track-list/track_rows.mjs";
 
 test("attachCoverFallbackHandlers shows the placeholder for a cover that fails to load", () => {
   const ctx = makeTestCtx();

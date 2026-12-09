@@ -2,16 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 
-import {
-  clearAllWaveformPlayheads,
-  scrubRatioFromPointer,
-  setWaveformPlayhead,
-  startPlayheadInterpolation,
-  stopPlaybackFromUi,
-  stopPlayheadInterpolation,
-  updateTransportButtonsInDom
-} from "../components/playback/actions.mjs";
+import { clearAllWaveformPlayheads, setWaveformPlayhead, startPlayheadInterpolation, stopPlaybackFromUi, stopPlayheadInterpolation, updateTransportButtonsInDom } from "../components/playback/actions.mjs";
 import { APP_TEMPLATES } from "./test_helpers.mjs";
+import { scrubRatioFromPointer } from "../waveform.mjs";
 
 test("transport buttons reflect playing state", () => {
   const dom = new JSDOM(`

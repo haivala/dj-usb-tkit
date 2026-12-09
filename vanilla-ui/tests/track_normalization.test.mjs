@@ -1,8 +1,7 @@
+import { normalizeTrack } from "../components/track-list/track_rows.mjs";
+
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  normalizeTrack
-} from "../components/library/actions.mjs";
 
 // The backend sends tracks fully typed (models.rs Track / UsbTrack);
 // normalizeTrack only adds the frontend-owned bits.

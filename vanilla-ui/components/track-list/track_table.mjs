@@ -1,9 +1,8 @@
-import { formatBpm, applyAnalyzeButtonState } from "./track_utils.mjs";
-import { cloneTemplate } from "./ui_utils.mjs";
-import { coverUrl, attachCoverFallbackHandlers } from "./components/library/actions.mjs";
-import { isTrackCurrentlyPlaying, moveActiveWaveform, updateTransportButtonsInDom } from "./components/playback/actions.mjs";
-import { renderWaveforms } from "./waveform.mjs";
-import { t } from "./ui_texts.mjs";
+import { formatBpm, applyAnalyzeButtonState } from "../../track_utils.mjs";
+import { cloneTemplate } from "../../ui_utils.mjs";
+import { renderWaveforms } from "../../waveform.mjs";
+import { t } from "../../ui_texts.mjs";
+import { attachCoverFallbackHandlers, coverElement, coverUrl } from "./track_rows.mjs";
 
 // The BPM cell: the formatted value in a pill, with the backend's
 // `bpmSourceText` (where the BPM came from) as its tooltip, or "-" before
@@ -64,15 +63,6 @@ export function trackHasWaveform(track) {
   return false;
 }
 
-// A cover <img> of `src` (see attachCoverFallbackHandlers), or the empty
-// placeholder when there is none.
-export function coverElement(doc, src) {
-  if (!src) return cloneTemplate(doc, "tplCoverPlaceholder");
-  const img = cloneTemplate(doc, "tplCoverImg");
-  img.src = src;
-  return img;
-}
-
 export function transportIcon(doc, playing) {
   return cloneTemplate(doc, playing ? "tplIconStop" : "tplIconPlay");
 }
@@ -131,7 +121,7 @@ export function createTrackRow(ctx, track, options) {
   cell("cover").firstElementChild.prepend(coverElement(doc, coverUrl(track)));
 
   const transport = row.querySelector(".transport-btn");
-  const playing = isTrackCurrentlyPlaying(ctx, track, rowKey);
+  const playing = ctx.isTrackCurrentlyPlaying(track, rowKey);
   const label = t(playing ? "ui-track-row-stop" : "ui-common-play");
   transport.classList.toggle("is-playing", playing);
   Object.assign(transport.dataset, {
@@ -277,7 +267,7 @@ export async function finishTrackRows(ctx, rows) {
   const waveforms = [];
   for (const row of rows) {
     attachCoverFallbackHandlers(row);
-    updateTransportButtonsInDom(ctx, row);
+    ctx.updateTransportButtonsInDom(row);
     row.classList.toggle("is-last-edited", !!state.lastEditedRowKey && row.dataset.playbackRow === state.lastEditedRowKey);
     waveforms.push(...row.querySelectorAll(".waveform.waveform-canvas"));
     const playingHere = state.playbackActive
@@ -285,7 +275,7 @@ export async function finishTrackRows(ctx, rows) {
       && row.dataset.playbackRow === state.playbackRowKey
       && !state.activeWaveform?.isConnected;
     if (playingHere) {
-      moveActiveWaveform(ctx, row.querySelector(".waveform"))
+      ctx.moveActiveWaveform(row.querySelector(".waveform"))
         .catch((err) => ctx.warn("Playhead re-attach failed:", err));
     }
   }

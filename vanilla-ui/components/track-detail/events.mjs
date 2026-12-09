@@ -1,9 +1,9 @@
 // DOM event wiring for the track-detail (cues + beat grid) editor.
 
-import { scrubRatioFromPointer } from "../playback/actions.mjs";
 import { HOTCUE_PALETTE } from "./cue_model.mjs";
 import { cloneTemplate, listenPointerDrag } from "../../ui_utils.mjs";
 import { t } from "../../ui_texts.mjs";
+import { scrubRatioFromPointer } from "../../waveform.mjs";
 
 export function bindTrackDetailEvents(ctx) {
   const { el, trackDetailDialog } = ctx;

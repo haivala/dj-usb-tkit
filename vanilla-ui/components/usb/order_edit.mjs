@@ -1,7 +1,8 @@
 import { t } from "../../ui_texts.mjs";
-import { clearTrackSort, renderTrackSortHeader } from "../shell/actions.mjs";
 import { clearUsbDiagnostics, refreshUsb, renderUsbPlaylists } from "./actions.mjs";
 import { errorText } from "../../ui_utils.mjs";
+import { clearTrackSort, renderTrackSortHeader } from "../track-list/track_sort.mjs";
+import { isUsbOrderEditing } from "../../app_state.mjs";
 
 // Edit order: the USB playlists' order and the order of the tracks in them,
 // edited as one pending change the backend holds (`begin_usb_order_edit` …
@@ -9,10 +10,6 @@ import { errorText } from "../../ui_utils.mjs";
 // `state.usbOrderEdit` is the backend's `UsbOrderEditState`, as last answered.
 
 const BODY_ID = "usbPlaylistTracks";
-
-export function isUsbOrderEditing(state) {
-  return !!state.usbOrderEdit?.active;
-}
 
 // Stores the backend's edit state (and, from a list read, why Edit order can't
 // start) and re-renders what shows it.

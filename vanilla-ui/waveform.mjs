@@ -209,3 +209,11 @@ export async function renderWaveforms(elements) {
     }
   }
 }
+
+export function scrubRatioFromPointer(event, waveformElement) {
+  if (!waveformElement) return 0;
+  const rect = waveformElement.getBoundingClientRect();
+  if (!rect.width) return 0;
+  const x = event.clientX - rect.left;
+  return Math.max(0, Math.min(1, x / rect.width));
+}

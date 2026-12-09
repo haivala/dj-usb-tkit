@@ -1,10 +1,10 @@
 import { t } from "../../ui_texts.mjs";
-import { handleTrackAction, resolveRowActionTrack } from "../shared/track_actions.mjs";
-import { bindTrackSelection, clearTrackSelection } from "../shared/track_selection.mjs";
+import { handleTrackAction, resolveRowActionTrack } from "../track-list/track_actions.mjs";
+import { bindTrackSelection, clearTrackSelection } from "../track-list/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
 import { convertTrackSelection } from "../shared/transcodes.mjs";
-import { bindTrackDragReorder } from "../shared/track_drag_reorder.mjs";
+import { bindTrackDragReorder } from "../track-list/track_drag_reorder.mjs";
 import { bindTreeDragMove } from "../shared/tree_drag_move.mjs";
 import { errorText, catchErr } from "../../ui_utils.mjs";
 

@@ -1,7 +1,7 @@
 // App state and static UI state defaults.
 
-import { DEFAULT_ANALYSIS_BPM_RANGE } from "./components/library/actions.mjs";
 import { createEventLogStore } from "./event_log.mjs";
+import { DEFAULT_ANALYSIS_BPM_RANGE } from "./settings_keys.mjs";
 
 export const STATIC_TABS = ["library", "usb", "usb-playlists", "usb-history", "usb-player-menu", "export-playlists", "event-log", "backups"];
 const EVENT_LOG_MAX = 500;
@@ -63,7 +63,7 @@ export function createInitialState() {
     // resolution, analysis patching, and selection.
     tracks: [],
     libraryQuery: "",
-    // Each track list's selection (components/shared/track_selection.mjs):
+    // Each track list's selection (components/track-list/track_selection.mjs):
     // the ticked track ids, plus -- for the views whose bar actions need the
     // row itself (USB playlist / history) -- the rows by id. The library's
     // ids are also `selectedTrackIds`.
@@ -180,4 +180,8 @@ export function createTableSortState() {
 
 export function createEventLogState() {
   return createEventLogStore({ maxEntries: EVENT_LOG_MAX });
+}
+
+export function isUsbOrderEditing(state) {
+  return !!state.usbOrderEdit?.active;
 }

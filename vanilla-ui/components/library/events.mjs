@@ -1,6 +1,6 @@
 import { t } from "../../ui_texts.mjs";
-import { handleTrackAction, resolveRowActionTrack } from "../shared/track_actions.mjs";
-import { bindTrackSelection } from "../shared/track_selection.mjs";
+import { handleTrackAction, resolveRowActionTrack } from "../track-list/track_actions.mjs";
+import { bindTrackSelection } from "../track-list/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
 import { convertTrackSelection } from "../shared/transcodes.mjs";

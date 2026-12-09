@@ -53,3 +53,40 @@ export function listenPointerDrag(target, { onMove = null, onEnd, capture = fals
   target.addEventListener("pointercancel", onEnd, options);
   return () => listeners.abort();
 }
+
+export function setActiveListItem(container, activeButton) {
+  container.querySelectorAll("button").forEach((btn) => btn.classList.remove("active"));
+  if (activeButton) activeButton.classList.add("active");
+}
+
+export function renderEmptyState(container, { icon, heading, body, actionLabel, onAction, extraActions = [] }) {
+  const document = container.ownerDocument;
+  const tpl = document.getElementById("emptyStateTemplate");
+  if (!tpl) return;
+  const clone = tpl.content.cloneNode(true);
+  const iconEl = clone.querySelector(".empty-state-icon");
+  const headingEl = clone.querySelector(".empty-state-heading");
+  const bodyEl = clone.querySelector(".empty-state-body");
+  const actionEl = clone.querySelector(".empty-state-action");
+  if (iconEl) iconEl.textContent = icon || "";
+  if (headingEl) headingEl.textContent = heading || "";
+  if (bodyEl) bodyEl.textContent = body || "";
+  if (actionLabel && onAction && actionEl) {
+    actionEl.textContent = actionLabel;
+    actionEl.classList.remove("hidden");
+    actionEl.addEventListener("click", onAction, { once: true });
+  }
+  container.replaceChildren();
+  container.appendChild(clone);
+  const actionsEl = container.querySelector(".empty-state-actions") || container;
+  for (const extra of extraActions) {
+    if (!extra.label || !extra.onAction) continue;
+    // A secondary copy of the template's action button.
+    const btn = tpl.content.querySelector(".empty-state-action").cloneNode(true);
+    btn.classList.remove("hidden");
+    btn.removeAttribute("data-primary");
+    btn.textContent = extra.label;
+    btn.addEventListener("click", extra.onAction, { once: true });
+    actionsEl.appendChild(btn);
+  }
+}

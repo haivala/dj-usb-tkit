@@ -1,16 +1,14 @@
-import { handleTrackAction, resolveRowActionTrack } from "../shared/track_actions.mjs";
+import { handleTrackAction, resolveRowActionTrack } from "../track-list/track_actions.mjs";
 import { bindTreeDragMove } from "../shared/tree_drag_move.mjs";
-import { bindTrackDragReorder } from "../shared/track_drag_reorder.mjs";
-import {
-  beginUsbOrderEdit, cancelUsbOrderEdit, commitUsbViewSort, isUsbOrderEditing, isUsbViewSortActive,
-  moveUsbPlaylistInOrder, moveUsbPlaylistTrackInOrder, saveUsbOrderEdit
-} from "./order_edit.mjs";
+import { bindTrackDragReorder } from "../track-list/track_drag_reorder.mjs";
+import { beginUsbOrderEdit, cancelUsbOrderEdit, commitUsbViewSort, isUsbViewSortActive, moveUsbPlaylistInOrder, moveUsbPlaylistTrackInOrder, saveUsbOrderEdit } from "./order_edit.mjs";
 import { bindUsbAudioFormatEvents } from "./audio_formats.mjs";
 import { bindUsbEngineLibraryEvents } from "./engine_library.mjs";
-import { bindTrackSelection } from "../shared/track_selection.mjs";
+import { bindTrackSelection } from "../track-list/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
 import { catchErr } from "../../ui_utils.mjs";
+import { isUsbOrderEditing } from "../../app_state.mjs";
 
 export function bindUsbEvents(ctx) {
   const {

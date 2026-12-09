@@ -69,3 +69,16 @@ export const FRONTEND_SETTING_BINDINGS = [
   { storageKey: STORAGE_KEY_CUE_FOLLOW_GRID, dbKey: FRONTEND_DB_KEY_CUE_FOLLOW_GRID },
   { storageKey: STORAGE_KEY_KEY_NOTATION, dbKey: FRONTEND_DB_KEY_KEY_NOTATION }
 ];
+
+export const DEFAULT_ANALYSIS_BPM_RANGE = "70-180";
+
+// Format guard for the persisted analysis-BPM-range setting (a corrupt
+// localStorage value shouldn't reach the dropdown). Analysis reads the saved
+// setting and validates it backend-side
+// (service::analysis::resolve_analysis_bpm_range); the dropdown's `<option>`
+// list in index.html is the source of truth for the offered presets.
+export function normalizeAnalysisBpmRange(range) {
+  return /^\d{1,3}\s*-\s*\d{1,3}$/.test(String(range || "").trim())
+    ? String(range).trim()
+    : DEFAULT_ANALYSIS_BPM_RANGE;
+}

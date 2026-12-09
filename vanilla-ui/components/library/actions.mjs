@@ -1,35 +1,13 @@
-import { createAppTrackListController } from "../shared/track_list_controller.mjs";
+import { createAppTrackListController } from "../track-list/track_list_controller.mjs";
 import { showTracks } from "../shared/transcodes.mjs";
-import { renderEmptyState } from "../shell/actions.mjs";
-import { cssEscape, cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
-import { fillBpmCell, fillFormatCell, fillKeyCell, fillYearCell, coverElement, setCueButtonState, trackHasWaveform } from "../../track_table.mjs";
+import { catchErr, cloneTemplate, cssEscape, errorText, renderEmptyState } from "../../ui_utils.mjs";
+import { fillBpmCell, fillFormatCell, fillKeyCell, fillYearCell, setCueButtonState, trackHasWaveform } from "../track-list/track_table.mjs";
 import { applyAnalyzeButtonState } from "../../track_utils.mjs";
 import { t } from "../../ui_texts.mjs";
 import { drawWaveformCanvas, invalidateWaveformCache } from "../../waveform.mjs";
+import { appendUrlRevision, attachCoverFallbackHandlers, coverElement, coverUrl, normalizeTrack } from "../track-list/track_rows.mjs";
 
 const LIBRARY_SEARCH_DEBOUNCE_MS = 180;
-
-function trackArtworkChecked(track) {
-  return track?.artworkChecked === true;
-}
-
-// The backend sends every track fully typed (models.rs `Track` / `UsbTrack`):
-// analysis readiness, format compatibility, key display, the 0-100 waveform
-// preview, "Unknown Title" for a file with none. This adds only what the
-// frontend owns: the cover's asset URL (Tauri's convertFileSrc) and the
-// UI-side flags.
-export function normalizeTrack(ctx, track) {
-  const rawArtwork = track.artworkDataUrl || track.artworkPath || "";
-  return {
-    ...track,
-    // Revision-tagged so an updated cover isn't served from cache.
-    artworkUrl: appendUrlRevision(ctx.toPlayableUrl(rawArtwork) || "", track.updatedAt || ""),
-    artworkChecked: trackArtworkChecked(track),
-    // USB rows: "an inspect_usb_track could still fill display data in"; cleared
-    // by hydrateUsbTrackMetadata once it has inspected the row.
-    needsHydration: !!track.needsHydration
-  };
-}
 
 // The library's sources are the backend's (`get_library_sources`): the
 // folders with their switch and missing / analyzed state, and the imported
@@ -191,7 +169,8 @@ export const EXTERNAL_LIBRARIES = {
 };
 
 // The libraries whose database was detected.
-export function detectedExternalLibraries(state) {
+export function detectedExternalLibraries(ctx) {
+  const { state } = ctx;
   return Object.entries(EXTERNAL_LIBRARIES)
     .filter(([, spec]) => state[spec.pathKey])
     .map(([library, spec]) => ({ library, ...spec, path: state[spec.pathKey] }));
@@ -220,7 +199,7 @@ export async function detectExternalLibrary(ctx, library) {
 // `imported` comes from the backend's detect call; the chip's ↻ imports it.
 function renderLibraryChips(ctx) {
   const { state, el, document } = ctx;
-  const libraries = detectedExternalLibraries(state).map((spec) => ({
+  const libraries = detectedExternalLibraries(ctx).map((spec) => ({
     path: spec.path,
     imported: state[spec.importedKey],
     enabled: state.librarySources[spec.enabledKey],
@@ -282,7 +261,7 @@ export function renderSourceChips(ctx) {
     }
   });
 
-  el.importPlaylistBtn.classList.toggle("hidden", !detectedExternalLibraries(state).length);
+  el.importPlaylistBtn.classList.toggle("hidden", !detectedExternalLibraries(ctx).length);
   ctx.updateAnalyzeLibraryButtonLabel();
   el.sourceFilterIndicator.classList.toggle("active", state.librarySources.filtering);
 }
@@ -306,7 +285,7 @@ function renderLibraryChrome(ctx) {
   const noSources = !state.librarySources.everConfigured;
   el.libraryEmptyState.replaceChildren();
   if (noSources) {
-    const extraActions = detectedExternalLibraries(state).map((spec) => ({
+    const extraActions = detectedExternalLibraries(ctx).map((spec) => ({
       label: t(spec.emptyImportKey),
       onAction: () => importExternalLibrary(ctx, spec.library),
     }));
@@ -543,7 +522,6 @@ export async function analyzeSingleTrack(ctx, track) {
   await analyzeTrackIds(ctx, [localId]);
 }
 
-
 // Redraw the drawn local rows of `trackId`: its library row and its row in
 // the open app playlist (rows are keyed by `localTrackId || id`, as
 // `buildTrackTableRow` draws them).
@@ -753,45 +731,3 @@ function patchLibraryRowCells(ctx, row, track) {
 
 // --- analysis_settings.mjs ---
 
-export const DEFAULT_ANALYSIS_BPM_RANGE = "70-180";
-
-// Format guard for the persisted analysis-BPM-range setting (a corrupt
-// localStorage value shouldn't reach the dropdown). Analysis reads the saved
-// setting and validates it backend-side
-// (service::analysis::resolve_analysis_bpm_range); the dropdown's `<option>`
-// list in index.html is the source of truth for the offered presets.
-export function normalizeAnalysisBpmRange(range) {
-  return /^\d{1,3}\s*-\s*\d{1,3}$/.test(String(range || "").trim())
-    ? String(range).trim()
-    : DEFAULT_ANALYSIS_BPM_RANGE;
-}
-
-// --- cover_url.mjs ---
-
-// `revision`: the track's `updatedAt`, or a time (ms) for a cover just written.
-export function appendUrlRevision(url, revision) {
-  if (!url) return "";
-  if (url.startsWith("data:") || !revision) return url;
-  const joiner = url.includes("?") ? "&" : "?";
-  return `${url}${joiner}rev=${encodeURIComponent(revision)}`;
-}
-
-// A row's cover: the backend sends the image itself (`artworkDataUrl`, USB
-// rows) or its file (`artworkPath`, an absolute path), and `normalizeTrack`
-// makes that the row's one `artworkUrl`. Empty when the row has none.
-export function coverUrl(track) {
-  return track.artworkUrl;
-}
-
-// --- cover_fallback.mjs ---
-
-// A cover that fails to load shows the empty placeholder.
-export function attachCoverFallbackHandlers(root) {
-  root.querySelectorAll("img.cover-thumb").forEach((img) => {
-    if (img.dataset.fallbackBound === "1") return;
-    img.dataset.fallbackBound = "1";
-    img.addEventListener("error", () => {
-      img.replaceWith(coverElement(img.ownerDocument, ""));
-    });
-  });
-}

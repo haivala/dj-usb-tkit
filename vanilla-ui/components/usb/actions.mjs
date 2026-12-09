@@ -1,13 +1,10 @@
-import { createAppTrackListController } from "../shared/track_list_controller.mjs";
-import { cloneTemplate, errorText, catchErr } from "../../ui_utils.mjs";
+import { createAppTrackListController } from "../track-list/track_list_controller.mjs";
+import { catchErr, cloneTemplate, errorText, setActiveListItem } from "../../ui_utils.mjs";
 import { t, tCount } from "../../ui_texts.mjs";
 import { createDialogLifecycle } from "../shared/dialog_lifecycle.mjs";
-import { setActiveListItem } from "../shell/actions.mjs";
 import { STORAGE_KEY_USB_ROOT } from "../../settings_keys.mjs";
-import {
-  applyUsbOrderEdit, applyUsbOrderSortClick, forgetUsbOrderSort, isUsbOrderEditing,
-  renderUsbOrderEditControls
-} from "./order_edit.mjs";
+import { applyUsbOrderEdit, applyUsbOrderSortClick, forgetUsbOrderSort, renderUsbOrderEditControls } from "./order_edit.mjs";
+import { isUsbOrderEditing } from "../../app_state.mjs";
 
 // Index the backend's per-playlist `playlistUsbExportStatus` (see
 // PlaylistUsbExportStatus in backend/src/models/usb.rs) by playlist id, for O(1)

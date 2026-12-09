@@ -5,8 +5,7 @@
 import { createTrackDetailController } from "./editor.mjs";
 import { saveLibraryMetadataEdits, saveUsbMetadataEdits } from "../shared/track_metadata_edits.mjs";
 import { errorText } from "../../ui_utils.mjs";
-import { markLastEditedRow } from "../../track_table.mjs";
-import { coverUrl } from "../library/actions.mjs";
+import { markLastEditedRow } from "../track-list/track_table.mjs";
 import { t } from "../../ui_texts.mjs";
 import {
   STORAGE_KEY_CUE_START_ON_FIRST_BEAT,
@@ -20,6 +19,7 @@ import {
   STORAGE_KEY_CUE_FOLLOW_GRID,
   FRONTEND_DB_KEY_CUE_FOLLOW_GRID,
 } from "../../settings_keys.mjs";
+import { coverUrl } from "../track-list/track_rows.mjs";
 
 /// The cue editor's remembered preferences, kept in app state and persisted
 /// through the frontend settings.

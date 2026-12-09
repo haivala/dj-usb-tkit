@@ -1,6 +1,7 @@
+import { appendUrlRevision } from "../components/track-list/track_rows.mjs";
+
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendUrlRevision } from "../components/library/actions.mjs";
 
 test("appendUrlRevision appends revisions without rewriting data URLs", () => {
   assert.equal(

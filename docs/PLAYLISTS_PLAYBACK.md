@@ -53,7 +53,7 @@ button is off: save or cancel the edit first.
 
 The backend owns which columns exist and the saved layout, and cleans every layout it gets
 (`get_track_columns` / `set_track_columns` in `docs/COMMANDS.md`). The UI applies one to the
-row templates and each grid's header row (`components/shared/track_columns.mjs`): the cells are
+row templates and each grid's header row (`components/track-list/track_columns.mjs`): the cells are
 put in the layout's order and a hidden one is marked `hidden`, so filling a row never misses a
 cell; the rows on screen are then built again. The startup layout comes with
 `get_frontend_settings`, before the first table paint.
@@ -156,7 +156,7 @@ check finds playlists that players show differently (a playlist, folder, track o
 missing on some players, or a playlist's tracks or place differing between the databases): a new order
 can't be written the same way to both databases then, so the button's tooltip says to run Repair
 USB first. Restoring a backup runs the check again. The app playlist and the USB playlist share
-the track-row drag code (`components/shared/track_drag_reorder.mjs`), both committing a view sort
+the track-row drag code (`components/track-list/track_drag_reorder.mjs`), both committing a view sort
 the moment a drag starts.
 
 ![Edit order on the USB: a playlist and a track dragged, a BPM sort, then Save order](assets/usb-playlist-order.webp)

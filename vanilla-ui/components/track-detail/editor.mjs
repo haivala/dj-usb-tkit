@@ -20,13 +20,12 @@ import {
   mountRatingStars,
   toggledRating,
 } from "../shared/track_metadata_edits.mjs";
-import { coverElement } from "../../track_table.mjs";
-import { attachCoverFallbackHandlers } from "../library/actions.mjs";
 import { t } from "../../ui_texts.mjs";
 import { HOTCUE_PALETTE, createCueModel, hasOwnColor, newTempId, byPosition } from "./cue_model.mjs";
 import { createUndoHistory } from "./undo_history.mjs";
 import { createEditorView, DEFAULT_SPAN_MS } from "./editor_view.mjs";
 import { createEditorPanel } from "./editor_panel.mjs";
+import { attachCoverFallbackHandlers, coverElement } from "../track-list/track_rows.mjs";
 
 const BPM_NUDGE_STEP = 0.01;
 

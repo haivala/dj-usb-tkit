@@ -8,14 +8,13 @@ import { bindBackupsEvents } from "./components/backups/events.mjs";
 import { bindShellEvents } from "./components/shell/events.mjs";
 import { bindTrackDetailEvents } from "./components/track-detail/events.mjs";
 import { initTooltips } from "./tooltip.mjs";
-import { cloneTemplate } from "./ui_utils.mjs";
+import { cloneTemplate, renderEmptyState } from "./ui_utils.mjs";
 import { t, tCount } from "./ui_texts.mjs";
-import { setAddButtonState } from "./track_table.mjs";
-import { renderEmptyState } from "./components/shell/actions.mjs";
-import { renderAllSelectionBars, renderSelectionBar } from "./components/shared/track_selection.mjs";
+import { setAddButtonState } from "./components/track-list/track_table.mjs";
+import { renderAllSelectionBars, renderSelectionBar } from "./components/track-list/track_selection.mjs";
 import { clearManualUpdateCheck } from "./update_check.mjs";
 import { createDialogLifecycle } from "./components/shared/dialog_lifecycle.mjs";
-import { bindTrackColumnsEvents } from "./components/shared/track_columns.mjs";
+import { bindTrackColumnsEvents } from "./components/track-list/track_columns.mjs";
 
 export function updateActivePlaylistIndicators(ctx) {
   const { state, el } = ctx;
