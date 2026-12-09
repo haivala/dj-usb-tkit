@@ -616,16 +616,6 @@ fn read_edb_content_facts(
     let has_key_table = table_exists(&conn, "key");
     let has_artist_table = table_exists(&conn, "artist");
     let has_album_table = table_exists(&conn, "album");
-    let has_image_table = table_exists(&conn, "image");
-    let content_columns = crate::edb::load_table_columns(&conn, "content").unwrap_or_default();
-    let content_has_column = |column: &str| content_columns.iter().any(|c| c == column);
-    let image_fk_col = if has_image_table && content_has_column("imageFilePath_id") {
-        Some("c.imageFilePath_id")
-    } else if has_image_table && content_has_column("image_id") {
-        Some("c.image_id")
-    } else {
-        None
-    };
 
     let (key_select, key_join) = if has_key_table {
         ("k.name", "LEFT JOIN \"key\" k ON k.key_id = c.key_id")
@@ -645,13 +635,7 @@ fn read_edb_content_facts(
     } else {
         ("NULL", "")
     };
-    let (image_select, image_join) = match image_fk_col {
-        Some(fk_col) => (
-            "img.path",
-            format!("LEFT JOIN image img ON img.image_id = {fk_col}"),
-        ),
-        None => ("NULL", String::new()),
-    };
+    let (image_select, image_join) = crate::edb::content_image_select(&conn);
     let sql = format!(
         r#"
             SELECT

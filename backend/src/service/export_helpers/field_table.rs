@@ -8,7 +8,7 @@
 //! template `content` column in neither list below.
 
 use super::{ExportManifestTrack, load_table_columns, table_exists};
-use crate::edb::{column_or_null, content_image_column};
+use crate::edb::{column_or_null, content_image_select};
 
 use crate::error::BackendResult;
 use crate::pdb::encoding::PdbTrackRowData;
@@ -258,14 +258,10 @@ pub(crate) fn read_edb_content_fields(
     let genre = name_of("genre", "ge", "genre_id");
     let label = name_of("label", "lb", "label_id");
     let key = name_of("key", "ky", "key_id");
-    // `imageFilePath_id`, else older eDBs' `image_id`.
-    let artwork = match content_image_column(conn).as_str() {
-        "NULL" => "NULL".to_string(),
-        image => {
-            joins.push(format!("LEFT JOIN image im ON im.image_id = {image}"));
-            "im.path".to_string()
-        }
-    };
+    let (artwork, image_join) = content_image_select(conn);
+    if !image_join.is_empty() {
+        joins.push(image_join);
+    }
     let sql = format!(
         "SELECT c.content_id, {}, {}, {artist}, {album}, {genre}, {label}, {key}, {remixer}, \
          {composer}, {artwork}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, \

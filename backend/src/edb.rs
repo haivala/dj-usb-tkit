@@ -596,6 +596,19 @@ pub(crate) fn content_image_column(conn: &rusqlite::Connection) -> String {
     }
 }
 
+/// The select expression for a `content c` row's artwork path and the join
+/// it needs ([`content_image_column`]): `img.path` with a join on `image`,
+/// or `NULL` and no join.
+pub(crate) fn content_image_select(conn: &rusqlite::Connection) -> (String, String) {
+    match content_image_column(conn).as_str() {
+        "NULL" => ("NULL".to_string(), String::new()),
+        image_fk => (
+            "img.path".to_string(),
+            format!("LEFT JOIN image img ON img.image_id = {image_fk}"),
+        ),
+    }
+}
+
 /// A `releaseYear` value as a track's year: none for 0 (no year).
 fn edb_release_year(value: Option<i64>) -> Option<u32> {
     value
@@ -757,7 +770,7 @@ fn read_edb_content(conn: &rusqlite::Connection) -> Option<Vec<(u32, UsbTrack, O
     let release_year_expr = columns.or_null("releaseYear");
     let file_size_expr = columns.or_null("fileSize");
     let date_created_expr = columns.or_null("dateCreated");
-    let image_fk_col = columns.image();
+    let (image_select, image_join) = content_image_select(conn);
     let sql = format!(
         r#"
         SELECT
@@ -768,7 +781,7 @@ fn read_edb_content(conn: &rusqlite::Connection) -> Option<Vec<(u32, UsbTrack, O
           c.bpmx100,
           k.name AS key_name,
           c.path,
-          img.path AS image_path,
+          {image_select} AS image_path,
           c.analysisDataFilePath,
           {length_expr} AS length_seconds,
           {track_no_expr} AS track_no,
@@ -779,7 +792,7 @@ fn read_edb_content(conn: &rusqlite::Connection) -> Option<Vec<(u32, UsbTrack, O
         LEFT JOIN artist ar ON ar.artist_id = c.artist_id_artist
         LEFT JOIN album al ON al.album_id = c.album_id
         LEFT JOIN "key" k ON k.key_id = c.key_id
-        LEFT JOIN image img ON img.image_id = {image_fk_col}
+        {image_join}
         "#
     );
     let mut stmt = match conn.prepare(&sql) {
