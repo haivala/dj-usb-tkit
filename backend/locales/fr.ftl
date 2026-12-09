@@ -1159,6 +1159,7 @@ error-usb-analysis-unreadable = bundle d'analyse USB illisible : { $path }
 error-usb-analysis-empty = le bundle d'analyse USB est vide : { $path }
 error-usb-analysis-missing = bundle d'analyse USB manquant : { $path }
 error-usb-root-missing = le usbRoot demandé n'existe pas : { $path }
+error-usb-root-none = Sélectionnez d'abord une clé USB
 error-data-upgrade-running = Mise à niveau des données en cours, réessayez dans un instant
 
 ## export

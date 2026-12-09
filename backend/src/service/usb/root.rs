@@ -55,6 +55,8 @@ pub(crate) fn normalize_usb_root_path(path: PathBuf) -> PathBuf {
     path
 }
 
+/// The USB root a command works on: the requested folder (relative to the
+/// working folder), else `DJUSBTKIT_USB_ROOT`; an error with neither.
 pub(crate) fn resolve_usb_root(requested_root: Option<&str>) -> BackendResult<PathBuf> {
     if let Some(requested_root) = requested_root {
         let trimmed = requested_root.trim();
@@ -62,11 +64,6 @@ pub(crate) fn resolve_usb_root(requested_root: Option<&str>) -> BackendResult<Pa
             let candidate = PathBuf::from(trimmed);
             if candidate.exists() {
                 return Ok(normalize_usb_root_path(canonicalize_or_self(candidate)));
-            }
-            if candidate.is_relative()
-                && let Some(alt) = find_near_working_dir(trimmed)?
-            {
-                return Ok(normalize_usb_root_path(canonicalize_or_self(alt)));
             }
             return Err(BackendError::NotFound(tr::error_usb_root_missing(
                 candidate.display(),
@@ -84,23 +81,7 @@ pub(crate) fn resolve_usb_root(requested_root: Option<&str>) -> BackendResult<Pa
         )));
     }
 
-    if let Some(candidate) = find_near_working_dir("USB")? {
-        return Ok(normalize_usb_root_path(canonicalize_or_self(candidate)));
-    }
-
-    Err(BackendError::Internal(
-        "USB root not found; set usbRoot in request, DJUSBTKIT_USB_ROOT, or create project USB directory".to_string(),
-    ))
-}
-
-/// `relative` in the working folder or up to three folders above it,
-/// nearest first, when one exists.
-fn find_near_working_dir(relative: &str) -> BackendResult<Option<PathBuf>> {
-    let cwd = std::env::current_dir()?;
-    Ok(["", "..", "../..", "../../.."]
-        .into_iter()
-        .map(|up| cwd.join(up).join(relative))
-        .find(|candidate| candidate.exists()))
+    Err(BackendError::Validation(tr::error_usb_root_none()))
 }
 
 /// The file a path from the USB's databases names: `/Contents/…`,

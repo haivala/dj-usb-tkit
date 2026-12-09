@@ -1518,6 +1518,8 @@ error-usb-analysis-empty = USB analysis bundle is empty: { $path }
 error-usb-analysis-missing = USB analysis bundle missing: { $path }
 # $path: the USB folder.
 error-usb-root-missing = requested usbRoot does not exist: { $path }
+# A USB command was sent without a USB root.
+error-usb-root-none = Select a USB first
 # Refused while the data upgrade after an app update finishes.
 error-data-upgrade-running = Finishing a data upgrade, try again in a moment
 
