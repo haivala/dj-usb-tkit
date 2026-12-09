@@ -273,12 +273,11 @@ impl BackendService {
             let (total_duration_ms, duration_unknown_count) = duration_totals(&playlist_tracks);
             let id = candidate
                 .pdb_id
-                .map(|id| format!("usb-pl-{id}"))
+                .map(super::ids::pdb_playlist_view_id)
                 .unwrap_or_else(|| {
-                    format!(
-                        "usb-pl-name-{}",
-                        canonicalize_playlist_name(&candidate.display_name)
-                    )
+                    super::ids::edb_only_playlist_view_id(&canonicalize_playlist_name(
+                        &candidate.display_name,
+                    ))
                 });
             placed
                 .entry(id.clone())

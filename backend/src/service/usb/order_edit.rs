@@ -16,6 +16,9 @@
 //! [`apply_pending_order`], the same function that orders the view, so what
 //! the view shows is what gets written.
 
+use super::ids::{
+    edb_only_playlist_key_of, is_history_view_id, pdb_playlist_id_of, pdb_playlist_view_id,
+};
 use super::playlist_tree::{self, MoveRefusal, PendingTree, Placement, UsbTreeNode};
 use super::root::{can_write_file_at, has_write_access, resolve_usb_root};
 use super::staging::{SessionBackup, UsbDatabases, UsbWriteGuard};
@@ -142,25 +145,14 @@ pub(crate) fn move_before<T>(rows: &mut Vec<T>, from: usize, before: Option<usiz
     rows.insert(to, item);
 }
 
-fn is_history_id(id: &str) -> bool {
-    id.starts_with("usb-h-")
-}
-
-/// The PDB playlist id of a USB playlist id (`usb-pl-<id>`).
-fn pdb_playlist_id(id: &str) -> Option<u32> {
-    id.strip_prefix("usb-pl-")
-        .filter(|rest| !rest.starts_with("name-"))
-        .and_then(|rest| rest.parse::<u32>().ok())
-}
-
 /// The path keys an eDB playlist can have to be this USB playlist, as the
 /// playlist read pairs them: an eDB-only playlist's own key, a PDB
 /// playlist's path key.
 fn edb_playlist_names(id: &str, parsed: Option<&ParsedPdb>) -> Vec<String> {
-    if let Some(name) = id.strip_prefix("usb-pl-name-") {
+    if let Some(name) = edb_only_playlist_key_of(id) {
         return vec![name.to_string()];
     }
-    let (Some(pdb_id), Some(parsed)) = (pdb_playlist_id(id), parsed) else {
+    let (Some(pdb_id), Some(parsed)) = (pdb_playlist_id_of(id), parsed) else {
         return Vec::new();
     };
     let Some(leaf) = parsed
@@ -336,8 +328,9 @@ fn verify_saved_order(
     if let Some(parsed) = parsed {
         differing.extend(misplaced(&parsed.playlist_tree, pdb_places));
     }
-    if UsbDatabases::of(usb_root)?.edb().is_some() {
-        let conn = UsbDatabases::of(usb_root)?
+    let databases = UsbDatabases::of(usb_root)?;
+    if databases.edb().is_some() {
+        let conn = databases
             .open_edb_writable()
             .ok_or_else(|| BackendError::Validation(tr::usb_order_edit_edb_open_failed()))?;
         differing.extend(misplaced(
@@ -436,6 +429,12 @@ impl BackendService {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn order_edit_gate(&self) -> MutexGuard<'_, Option<OrderEditGate>> {
+        self.usb_order_edit_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The pending places of `usb_root`'s edit's playlists and folders;
     /// empty without one.
     pub(crate) fn pending_usb_playlist_order(&self, usb_root: &Path) -> PendingTree {
@@ -481,12 +480,7 @@ impl BackendService {
         if !has_write_access(usb_root) {
             return Some(tr::usb_order_edit_read_only());
         }
-        match self
-            .usb_order_edit_gate
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
+        match self.order_edit_gate().as_ref() {
             Some(gate) if gate.usb_root == usb_root => gate
                 .needs_parity_repair
                 .then(tr::usb_order_edit_needs_repair),
@@ -502,10 +496,7 @@ impl BackendService {
 
     /// Records the USB check's verdict on `usb_root` for Edit order.
     pub(crate) fn record_order_edit_gate(&self, usb_root: &Path, needs_parity_repair: bool) {
-        *self
-            .usb_order_edit_gate
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(OrderEditGate {
+        *self.order_edit_gate() = Some(OrderEditGate {
             usb_root: usb_root.to_path_buf(),
             needs_parity_repair,
         });
@@ -513,10 +504,7 @@ impl BackendService {
 
     /// Edit order waits for the next USB check.
     pub(crate) fn forget_order_edit_gate(&self) {
-        *self
-            .usb_order_edit_gate
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+        *self.order_edit_gate() = None;
     }
 
     /// `usb_root` (none: no USB) becomes the selected USB: another USB's edit
@@ -656,60 +644,23 @@ impl BackendService {
         Ok(data)
     }
 
-    /// Moves one row of a USB playlist in its pending track order. Not for a history.
-    pub fn move_usb_playlist_track(
+    /// Reorders a USB playlist's rows, in their pending order, with
+    /// `reorder`, and keeps the result as its pending track order. Not for a
+    /// history.
+    fn change_usb_track_order(
         &self,
-        req: MoveUsbPlaylistTrackRequest,
+        usb_root: Option<&str>,
+        playlist_id: &str,
+        reorder: impl FnOnce(&mut Vec<UsbTrack>) -> BackendResult<()>,
     ) -> BackendResult<UsbOrderEditData> {
-        if is_history_id(&req.playlist_id) {
+        if is_history_view_id(playlist_id) {
             return Err(BackendError::Validation(
                 tr::usb_order_edit_history_refused(),
             ));
         }
-        let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
+        let usb_root = resolve_usb_root(usb_root)?;
         self.require_usb_order_edit(&usb_root)?;
-        let playlist = self.resolved_usb_playlist(&usb_root, &req.playlist_id)?;
-        let base: Vec<String> = playlist.tracks.iter().map(track_order_key).collect();
-        self.change_usb_order_edit(&usb_root, |pending| {
-            let mut rows: Vec<&UsbTrack> = playlist.tracks.iter().collect();
-            apply_pending_order(
-                &mut rows,
-                pending
-                    .tracks
-                    .get(&playlist.id)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default(),
-                |track| track_order_key(track),
-            );
-            let position = |id: &str| {
-                rows.iter()
-                    .position(|track| track.id == id)
-                    .ok_or_else(|| BackendError::NotFound(tr::usb_order_edit_track_not_found(id)))
-            };
-            let from = position(&req.move_track_id)?;
-            let before = req.before_track_id.as_deref().map(position).transpose()?;
-            move_before(&mut rows, from, before);
-            let keys = rows.iter().map(|track| track_order_key(track)).collect();
-            pending.set_tracks(&playlist.id, keys, &base);
-            Ok(())
-        })
-    }
-
-    /// Puts a whole USB playlist's pending order in a column sort, the one
-    /// `fetch_usb_playlist_tracks` sorts a page with. Rows the sort ties keep
-    /// their pending order.
-    pub fn sort_usb_playlist_tracks(
-        &self,
-        req: SortUsbPlaylistTracksRequest,
-    ) -> BackendResult<UsbOrderEditData> {
-        if is_history_id(&req.playlist_id) {
-            return Err(BackendError::Validation(
-                tr::usb_order_edit_history_refused(),
-            ));
-        }
-        let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
-        self.require_usb_order_edit(&usb_root)?;
-        let playlist = self.resolved_usb_playlist(&usb_root, &req.playlist_id)?;
+        let playlist = self.resolved_usb_playlist(&usb_root, playlist_id)?;
         let base: Vec<String> = playlist.tracks.iter().map(track_order_key).collect();
         self.change_usb_order_edit(&usb_root, |pending| {
             let mut rows = playlist.tracks.clone();
@@ -722,10 +673,41 @@ impl BackendService {
                     .unwrap_or_default(),
                 track_order_key,
             );
-            crate::service::TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref())
-                .apply(&mut rows);
+            reorder(&mut rows)?;
             let keys = rows.iter().map(track_order_key).collect();
             pending.set_tracks(&playlist.id, keys, &base);
+            Ok(())
+        })
+    }
+
+    /// Moves one row of a USB playlist in its pending track order. Not for a history.
+    pub fn move_usb_playlist_track(
+        &self,
+        req: MoveUsbPlaylistTrackRequest,
+    ) -> BackendResult<UsbOrderEditData> {
+        self.change_usb_track_order(req.usb_root.as_deref(), &req.playlist_id, |rows| {
+            let position = |id: &str| {
+                rows.iter()
+                    .position(|track| track.id == id)
+                    .ok_or_else(|| BackendError::NotFound(tr::usb_order_edit_track_not_found(id)))
+            };
+            let from = position(&req.move_track_id)?;
+            let before = req.before_track_id.as_deref().map(position).transpose()?;
+            move_before(rows, from, before);
+            Ok(())
+        })
+    }
+
+    /// Puts a whole USB playlist's pending order in a column sort, the one
+    /// `fetch_usb_playlist_tracks` sorts a page with. Rows the sort ties keep
+    /// their pending order.
+    pub fn sort_usb_playlist_tracks(
+        &self,
+        req: SortUsbPlaylistTracksRequest,
+    ) -> BackendResult<UsbOrderEditData> {
+        self.change_usb_track_order(req.usb_root.as_deref(), &req.playlist_id, |rows| {
+            crate::service::TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref())
+                .apply(rows);
             Ok(())
         })
     }
@@ -867,7 +849,7 @@ impl BackendService {
         let pdb_places = match parsed {
             Some(parsed) => {
                 let rows = rows_by_tree_id(&parsed.playlist_tree, |row, _| {
-                    Some(format!("usb-pl-{}", row.id))
+                    Some(pdb_playlist_view_id(row.id))
                 });
                 row_places(&pending.tree, nodes, &rows, "PDB")?
             }
@@ -885,7 +867,7 @@ impl BackendService {
                 .map(|track| (track.id, usb_path_key(&track.track_file_path)))
                 .collect();
             for (playlist_id, order) in &pending.tracks {
-                let Some(pdb_id) = pdb_playlist_id(playlist_id) else {
+                let Some(pdb_id) = pdb_playlist_id_of(playlist_id) else {
                     continue;
                 };
                 let mut entries: Vec<&PdbPlaylistEntryRow> = parsed

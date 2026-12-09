@@ -1124,7 +1124,7 @@ fn collect_merge_write(
         .iter()
         .map(|mpl| {
             let playlist = ExportPlaylistData {
-                id: format!("usb-pl-{}", mpl.playlist_id),
+                id: crate::service::usb::ids::pdb_playlist_view_id(mpl.playlist_id),
                 name: mpl.name.clone(),
                 tracks: Vec::new(),
             };

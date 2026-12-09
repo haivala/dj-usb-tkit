@@ -10,6 +10,7 @@ pub(crate) mod engine_library;
 pub(crate) mod history;
 pub(super) mod history_tracklist;
 pub(crate) mod identity;
+pub(crate) mod ids;
 pub(crate) mod initialize;
 pub(crate) mod layout;
 pub(crate) mod mounts;

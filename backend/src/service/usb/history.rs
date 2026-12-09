@@ -634,7 +634,7 @@ impl BackendService {
             .map(|(number, (session, source, in_both))| {
                 let (total_duration_ms, duration_unknown_count) = duration_totals(&session.tracks);
                 UsbHistory {
-                    id: format!("usb-h-{number}"),
+                    id: super::ids::history_view_id(number),
                     name: session.name,
                     // Set from the export log and the tracks' dates below.
                     created_at: None,

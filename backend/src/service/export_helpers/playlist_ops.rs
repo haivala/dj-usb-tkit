@@ -20,11 +20,6 @@ use rusqlite::{OptionalExtension, params};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-fn parse_usb_playlist_numeric_id(raw: Option<&str>) -> Option<u32> {
-    let id_part = raw?.trim().strip_prefix("usb-pl-")?;
-    id_part.parse::<u32>().ok()
-}
-
 fn verify_optional_export_asset_exists(
     usb_root: &Path,
     path: Option<&str>,
@@ -294,7 +289,7 @@ pub fn remove_playlists_in(
     let pdb_targets = parsed
         .as_ref()
         .map(|parsed| {
-            let hinted = parse_usb_playlist_numeric_id(playlist_id_hint);
+            let hinted = playlist_id_hint.and_then(crate::service::usb::ids::pdb_playlist_id_of);
             let mut ids = pdb_playlist_ids_named(parsed, name_candidates);
             ids.extend(
                 parsed
@@ -835,34 +830,4 @@ pub fn verify_pdb_content(
         )));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_usb_playlist_numeric_id;
-
-    #[test]
-    fn parse_usb_playlist_numeric_id_valid() {
-        assert_eq!(parse_usb_playlist_numeric_id(Some("usb-pl-42")), Some(42));
-        assert_eq!(parse_usb_playlist_numeric_id(Some("usb-pl-0")), Some(0));
-        assert_eq!(
-            parse_usb_playlist_numeric_id(Some("usb-pl-4294967295")),
-            Some(u32::MAX)
-        );
-    }
-
-    #[test]
-    fn parse_usb_playlist_numeric_id_trims_whitespace() {
-        assert_eq!(parse_usb_playlist_numeric_id(Some("  usb-pl-7  ")), Some(7));
-    }
-
-    #[test]
-    fn parse_usb_playlist_numeric_id_rejects_bad_input() {
-        assert_eq!(parse_usb_playlist_numeric_id(None), None);
-        assert_eq!(parse_usb_playlist_numeric_id(Some("")), None);
-        assert_eq!(parse_usb_playlist_numeric_id(Some("42")), None);
-        assert_eq!(parse_usb_playlist_numeric_id(Some("pl-42")), None);
-        assert_eq!(parse_usb_playlist_numeric_id(Some("usb-pl-")), None);
-        assert_eq!(parse_usb_playlist_numeric_id(Some("usb-pl-abc")), None);
-    }
 }
