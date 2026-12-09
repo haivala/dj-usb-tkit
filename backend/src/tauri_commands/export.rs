@@ -20,11 +20,7 @@ pub async fn export_to_usb(
         "export_to_usb",
         tr::job_export_to_usb_started(),
         tr::job_export_to_usb_completed(),
-        move |mut progress| {
-            commands.export_to_usb_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.export_to_usb_with_progress(request, progress),
     )
     .await
 }
@@ -45,11 +41,7 @@ pub async fn export_playlists_to_usb(
         "export_playlists_to_usb",
         tr::job_export_playlists_to_usb_started(),
         tr::job_export_to_usb_completed(),
-        move |mut progress| {
-            commands.export_playlists_to_usb_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.export_playlists_to_usb_with_progress(request, progress),
     )
     .await
 }

@@ -39,6 +39,11 @@ impl DiagStatus {
         }
         result
     }
+
+    /// The worst status among `checks`: a section's status.
+    pub fn of_checks(checks: &[DiagCheck]) -> DiagStatus {
+        DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

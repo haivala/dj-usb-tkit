@@ -350,7 +350,7 @@ pub(crate) fn diagnose_pdb_integrity(
         ));
     }
 
-    let status = DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
+    let status = DiagStatus::of_checks(&checks);
     (
         DiagSection {
             key: "",

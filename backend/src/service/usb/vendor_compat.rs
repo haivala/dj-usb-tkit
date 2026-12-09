@@ -124,6 +124,16 @@ pub(crate) fn names_vendor_dir(path: &str) -> bool {
         .is_some_and(|(first, _)| VendorDir::from_name(first).is_some())
 }
 
+/// Whether a path (`/PIONEER/…`, `.PIONEER/…`, `/Contents/…`, `Contents/…`)
+/// starts in a vendor folder or `Contents`: a path on a stick, not on this
+/// computer.
+pub(crate) fn names_stick_dir(path: &str) -> bool {
+    names_vendor_dir(path)
+        || path
+            .trim_start_matches('/')
+            .starts_with(&USB_CONTENTS_PREFIX[1..])
+}
+
 /// The stick's vendor folder (see [`VendorDir`]).
 pub(crate) fn vendor_root_dir(usb_root: &Path) -> PathBuf {
     usb_root.join(VendorDir::of(usb_root).name())

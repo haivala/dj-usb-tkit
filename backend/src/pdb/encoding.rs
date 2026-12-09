@@ -50,6 +50,12 @@ pub struct PdbTrackRowData {
     pub file_path: String,
 }
 
+/// A BPM as the track row's `tempo_x100` stores it: hundredths, never
+/// negative. `0` is no BPM.
+pub fn tempo_x100(bpm: Option<f64>) -> u32 {
+    bpm.map_or(0, |bpm| (bpm * 100.0).round().max(0.0) as u32)
+}
+
 /// Whether a track row's on/off string slot (6, publish track info; 7,
 /// autoload hot cues) reads as on. The encoder writes "ON"; rows from other
 /// writers may carry "1" or another case.
@@ -379,11 +385,7 @@ pub(crate) fn track_row_fields(track: &PdbTrackRowData) -> Vec<u8> {
         field::TRACK_NUMBER,
         &track.track_number.unwrap_or(0).to_le_bytes(),
     );
-    let tempo_x100 = track
-        .bpm
-        .map(|v| (v * 100.0).round().max(0.0) as u32)
-        .unwrap_or(0);
-    put(field::TEMPO_X100, &tempo_x100.to_le_bytes());
+    put(field::TEMPO_X100, &tempo_x100(track.bpm).to_le_bytes());
     put(field::GENRE_ID, &track.genre_id.to_le_bytes());
     put(field::ALBUM_ID, &track.album_id.to_le_bytes());
     put(field::ARTIST_ID, &track.artist_id.to_le_bytes());

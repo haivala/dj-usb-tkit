@@ -244,7 +244,7 @@ pub(crate) fn start_from_empty_databases(
     let created_date = identity
         .created_date
         .clone()
-        .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+        .unwrap_or_else(crate::utils::local_today);
     session.recreate_database(DbKind::Pdb, &created_date)?;
     session.recreate_database(DbKind::Edb, &created_date)?;
     if let Some(conn) = session.edb()? {

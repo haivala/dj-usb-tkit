@@ -86,11 +86,7 @@ pub async fn commit_usb_order_edit(
         "commit_usb_order_edit",
         tr::job_commit_usb_order_edit_started(),
         tr::job_commit_usb_order_edit_completed(),
-        move |mut progress| {
-            commands.commit_usb_order_edit_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.commit_usb_order_edit_with_progress(request, progress),
     )
     .await
 }

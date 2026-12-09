@@ -118,7 +118,7 @@ pub(super) fn read_u32_be_at(bytes: &[u8], offset: usize) -> Option<u32> {
 /// On export, older players still expect the path embedded in the analysis
 /// file, encoded as UTF-16BE just like DJ-software-authored bundles.
 pub fn ensure_ppth_chunk(data: &[u8], track_path: &str) -> Vec<u8> {
-    if track_path.is_empty() || data.len() < 28 || data.get(0..4) != Some(b"PMAI") {
+    if track_path.is_empty() || !has_anlz_header(data) {
         return data.to_vec();
     }
     let Some(ppth_chunk) = ppth_chunk(track_path) else {
@@ -176,7 +176,7 @@ pub struct AnlzAnalysisEdits<'a> {
 /// no cue/first-beat edit at all) still lands on disk instead of silently
 /// leaving a stale/default beat grid in place.
 pub fn apply_analysis_edits_to_anlz(data: &[u8], edits: &AnlzAnalysisEdits<'_>) -> Vec<u8> {
-    if data.len() < 28 || data.get(0..4) != Some(b"PMAI") {
+    if !has_anlz_header(data) {
         return data.to_vec();
     }
     // The grid is only rebuilt with a known tempo and length; without them
@@ -282,10 +282,9 @@ pub fn build_anlz_dat_file(
                     + (low as f32 * PWAV_BLEND_LOW_WEIGHT)
                     + (mid as f32 * PWAV_BLEND_MID_WEIGHT))
                     / PWAV_BLEND_DENOM;
-                let h = ((blended.clamp(0.0, 31.0) / 31.0).powf(PWAV_BLEND_GAMMA) * 31.0)
-                    .round()
-                    .mul_add(PWAV_OUTPUT_GAIN, PWAV_OUTPUT_OFFSET)
-                    .clamp(0.0, PWAV_OUTPUT_CAP) as u8;
+                let shaped =
+                    ((blended.clamp(0.0, 31.0) / 31.0).powf(PWAV_BLEND_GAMMA) * 31.0).round();
+                let h = (shaped * PWAV_OUTPUT_GAIN).clamp(0.0, PWAV_OUTPUT_CAP) as u8;
                 (band << 5) | (h & 0x1F)
             })
             .collect();

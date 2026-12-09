@@ -842,8 +842,9 @@ impl BackendService {
     }
 }
 
+/// The local day a file timestamp (Unix seconds) falls on.
 pub(crate) fn timestamp_date(secs: Option<i64>) -> Option<String> {
-    let dt = chrono::Utc.timestamp_opt(secs?, 0).single()?;
+    let dt = chrono::Local.timestamp_opt(secs?, 0).single()?;
     Some(dt.format("%Y-%m-%d").to_string())
 }
 

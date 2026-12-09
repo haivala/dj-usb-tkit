@@ -339,11 +339,7 @@ pub(super) fn peaks_to_levels(peaks: &[u8], count: usize) -> Vec<u8> {
         return vec![0u8; count];
     }
     (0..count)
-        .map(|i| {
-            let idx = i * peaks.len() / count;
-            let v = peaks[idx.min(peaks.len().saturating_sub(1))];
-            ((u16::from(v) * 31) / 100) as u8
-        })
+        .map(|i| ((u16::from(nearest(peaks, i, count)) * 31) / 100) as u8)
         .collect::<Vec<_>>()
 }
 
@@ -380,11 +376,13 @@ pub(super) fn bands_to_levels(bands: &[u8], count: usize) -> Vec<u8> {
         return vec![3u8; count]; // default mid band
     }
     (0..count)
-        .map(|i| {
-            let idx = i * bands.len() / count;
-            bands[idx.min(bands.len().saturating_sub(1))].min(5)
-        })
+        .map(|i| nearest(bands, i, count).min(5))
         .collect::<Vec<_>>()
+}
+
+/// Entry `i` of `count` resampled from non-empty `src` by nearest neighbour.
+fn nearest(src: &[u8], i: usize, count: usize) -> u8 {
+    src[(i * src.len() / count).min(src.len() - 1)]
 }
 
 pub(super) fn resample_window(i: usize, src_len: usize, count: usize) -> (usize, usize) {
@@ -440,13 +438,13 @@ pub(super) fn detail_entry_count(duration_ms: u64) -> u32 {
 // PWAV: 400 entries, 1 byte each
 //   len_header = 0x14 (20)
 //   Offset 12-15: len_preview (u32, = 400)
-//   Offset 16-19: unknown (u32, observed 0x00100000)
+//   Offset 16-19: unknown (u32, 0x00010000)
 //   Each byte: bits 5-7 = whiteness (0-7), bits 0-4 = height (0-31)
 //
 // PWV2: 100 entries, 1 byte each
 //   len_header = 0x14 (20)
 //   Offset 12-15: len_preview (u32, = 100)
-//   Offset 16-19: unknown (u32, observed 0x00100000)
+//   Offset 16-19: unknown (u32, 0x00010000)
 //   Each byte: bits 0-3 = height (0-15), bits 4-7 = 0
 
 /// PWAV preview blend weights (normalized by PWAV_BLEND_DENOM):
@@ -458,7 +456,6 @@ pub(super) const PWAV_BLEND_DENOM: f32 =
     PWAV_BLEND_PEAK_WEIGHT + PWAV_BLEND_LOW_WEIGHT + PWAV_BLEND_MID_WEIGHT;
 pub(super) const PWAV_BLEND_GAMMA: f32 = 0.85;
 pub(super) const PWAV_OUTPUT_GAIN: f32 = 0.85;
-pub(super) const PWAV_OUTPUT_OFFSET: f32 = 0.0;
 /// Reference export profile: max height = 25, mean ≈ 18.4 (not full 31-range).
 pub(super) const PWAV_OUTPUT_CAP: f32 = 25.0;
 

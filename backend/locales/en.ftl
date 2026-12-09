@@ -2330,6 +2330,25 @@ track-table-format-bitrate = { $kbps } kbps
 track-table-format-loudness = { NUMBER($lufs) } LUFS
 track-table-format-peak = peak { NUMBER($db) } dBFS
 
+## format-compat
+
+# The FMT badge tooltip's warning when players may not play a library or USB file.
+format-compat-unlisted = Unlisted format
+format-compat-never-on-usb = Players don't play this format and the app can't convert it. Can't be added to playlists.
+format-compat-converted-on-export = Players don't play this format. Export converts it to a format the USB allows.
+format-compat-wav-extensible-autofix = Uses an extended WAV header (WAVE_FORMAT_EXTENSIBLE) that some CDJs reject. Will be automatically converted to standard PCM on export.
+format-compat-wav-extensible-unsupported = Uses an extended WAV header with a non-standard subformat - cannot be safely converted and may not play on CDJ hardware.
+format-compat-wave-extension = Uses the .wave extension, which CDJs don't recognise. Will be exported as .wav.
+# $format: FLAC, ALAC, AIFF, WAV, MP3 or AAC.
+format-compat-not-allowed-on-usb = { $format } is not allowed on this USB (USB audio formats)
+format-compat-outside-wav = Outside WAV support (16/24-bit, 44.1/48/96 kHz)
+format-compat-outside-mp3-sample-rate = Outside MP3 sample-rate support
+format-compat-outside-mp3-bitrate = Outside MP3 bitrate support
+format-compat-outside-aac = Outside AAC support (16-320 kbps, 16/22.05/24/32/44.1/48 kHz)
+format-compat-outside-m4a = Outside AAC/ALAC support for .m4a
+# $format: FLAC or AIFF.
+format-compat-outside-lossless = Outside { $format } support (16/24-bit, 44.1/48/88.2/96 kHz)
+
 ## track-row
 
 # A track row's title and artist when the file has none.

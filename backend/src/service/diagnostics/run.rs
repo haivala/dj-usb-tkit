@@ -261,13 +261,7 @@ impl BackendService {
                 status,
                 detail,
             ));
-            contents_integrity.status = DiagStatus::worst_of(
-                &contents_integrity
-                    .checks
-                    .iter()
-                    .map(|c| &c.status)
-                    .collect::<Vec<_>>(),
-            );
+            contents_integrity.status = DiagStatus::of_checks(&contents_integrity.checks);
         }
         note_stage("contents integrity");
 
@@ -351,13 +345,7 @@ impl BackendService {
             };
             analysis_integrity.checks.push(shared_check);
             note_stage("shared analysis check");
-            analysis_integrity.status = DiagStatus::worst_of(
-                &analysis_integrity
-                    .checks
-                    .iter()
-                    .map(|c| &c.status)
-                    .collect::<Vec<_>>(),
-            );
+            analysis_integrity.status = DiagStatus::of_checks(&analysis_integrity.checks);
         }
         note_stage("analysis integrity");
 
@@ -432,8 +420,7 @@ impl BackendService {
                     checks.insert(1.min(checks.len()), folder_parity_check(&folders));
                 }
                 rating_colour_mismatches = rating_colour.mismatched_tracks;
-                let status =
-                    DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
+                let status = DiagStatus::of_checks(&checks);
                 (
                     DiagSection {
                         key: "",

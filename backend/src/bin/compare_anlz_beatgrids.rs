@@ -476,10 +476,7 @@ fn read_bundle(usb_root: &Path, analysis_path: &str) -> BundleBeatGrid {
 /// encountered wins, which is harmless since such collisions share
 /// identical audio and therefore identical beat-grid data.
 fn load_track_map(usb_root: &Path) -> Result<BTreeMap<i64, TrackInfo>, String> {
-    let db = usb_root
-        .join("PIONEER")
-        .join("rekordbox")
-        .join("exportLibrary.db");
+    let db = backend::service::usb::vendor_compat::vendor_edb_path(usb_root);
     let conn = backend::edb::open_rekordbox_db_for_tools(&db)?;
     let analysis_by_path = backend::edb::read_content_analysis_paths(&conn)
         .map_err(|e| format!("read analysis paths: {e}"))?

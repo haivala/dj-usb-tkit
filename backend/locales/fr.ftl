@@ -1732,6 +1732,22 @@ track-table-format-bitrate = { $kbps } kbps
 track-table-format-loudness = { NUMBER($lufs) } LUFS
 track-table-format-peak = crête { NUMBER($db) } dBFS
 
+## format-compat
+
+format-compat-unlisted = Format non répertorié
+format-compat-never-on-usb = Les lecteurs ne lisent pas ce format et l'application ne peut pas le convertir. Impossible de l'ajouter aux playlists.
+format-compat-converted-on-export = Les lecteurs ne lisent pas ce format. L'export le convertit dans un format autorisé sur la clé USB.
+format-compat-wav-extensible-autofix = Utilise un en-tête WAV étendu (WAVE_FORMAT_EXTENSIBLE) que certains CDJ refusent. Sera converti automatiquement en PCM standard à l'export.
+format-compat-wav-extensible-unsupported = Utilise un en-tête WAV étendu avec un sous-format non standard : impossible à convertir sans risque, peut ne pas être lu sur les CDJ.
+format-compat-wave-extension = Utilise l'extension .wave, que les CDJ ne reconnaissent pas. Sera exporté en .wav.
+format-compat-not-allowed-on-usb = { $format } n'est pas autorisé sur cette clé USB (formats audio USB)
+format-compat-outside-wav = Hors de la prise en charge WAV (16/24 bits, 44,1/48/96 kHz)
+format-compat-outside-mp3-sample-rate = Fréquence d'échantillonnage MP3 non prise en charge
+format-compat-outside-mp3-bitrate = Débit MP3 non pris en charge
+format-compat-outside-aac = Hors de la prise en charge AAC (16-320 kbps, 16/22,05/24/32/44,1/48 kHz)
+format-compat-outside-m4a = Hors de la prise en charge AAC/ALAC pour .m4a
+format-compat-outside-lossless = Hors de la prise en charge { $format } (16/24 bits, 44,1/48/88,2/96 kHz)
+
 ## track-row
 
 track-row-unknown-title = Titre inconnu

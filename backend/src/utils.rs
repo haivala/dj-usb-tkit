@@ -134,6 +134,24 @@ pub fn track_list_total_time(total_ms: u64, left_out_count: usize, left_out: Lef
     .render()
 }
 
+/// Today in the computer's time zone, as "2026-04-07": every day the app
+/// writes (a track's added date, the USB's created date) is a local day.
+pub fn local_today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// The local day (as [`local_today`]) a stored RFC 3339 time falls on;
+/// `None` for text that isn't such a time.
+pub fn local_day(rfc3339: &str) -> Option<String> {
+    chrono::DateTime::parse_from_rfc3339(rfc3339.trim())
+        .ok()
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string()
+        })
+}
+
 /// A stored RFC 3339 time in the computer's time zone, as "2026-04-07 13:00": the same in
 /// every language, like the Backups page's times. Text that isn't such a time comes back
 /// as it is.

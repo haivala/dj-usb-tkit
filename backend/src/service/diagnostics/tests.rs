@@ -2,8 +2,7 @@ use super::{
     DISPLAY_EDB, DISPLAY_LAYOUT, DISPLAY_LOW_LEVEL, DISPLAY_PDB, DISPLAY_PLAYLISTS,
     ExportDbPlaylist, FieldNoteParity, RatingColourParity, T19_TEMPLATE_STATE_LABEL,
     build_usb_parity_comparison, compare_rating_colour, count_named_history_rows,
-    diagnose_analysis_integrity, diagnose_contents_integrity, regroup_sections, track_identity_key,
-    usb_path_key,
+    diagnose_analysis_integrity, regroup_sections, track_identity_key, usb_path_key,
 };
 use crate::models::UsbParityPlaylistDetail;
 use std::collections::{HashMap, HashSet};
@@ -269,21 +268,6 @@ fn normalize_contents_path_extracts_contents_segment() {
         super::normalize_contents_path(value),
         "/Contents/Artist/Album/Track.mp3"
     );
-}
-
-#[test]
-fn contents_integrity_treats_unindexed_audio_as_warning() {
-    let section = diagnose_contents_integrity(12, 0);
-    let count_match = section
-        .checks
-        .iter()
-        .find(|check| check.label == "Count match")
-        .expect("count match check");
-    assert!(matches!(count_match.status, DiagStatus::Warn));
-    let counts = section.counts.expect("contents counts");
-    assert_eq!(counts.contents_count, 12);
-    assert_eq!(counts.indexed_count, 0);
-    assert_eq!(counts.mismatch_count, 12);
 }
 
 fn make_usb_track(id: &str, title: &str, artist: &str, file_path: &str) -> UsbTrack {
@@ -1920,47 +1904,6 @@ fn diag_status_worst_of_includes_warn() {
 fn diag_status_worst_of_includes_fail() {
     let result = DiagStatus::worst_of(&[&DiagStatus::Pass, &DiagStatus::Warn, &DiagStatus::Fail]);
     assert!(matches!(result, DiagStatus::Fail));
-}
-
-#[test]
-fn contents_integrity_exact_match() {
-    let section = diagnose_contents_integrity(100, 100);
-    assert!(matches!(section.status, DiagStatus::Pass));
-    assert_eq!(section.checks.len(), 3);
-    let counts = section.counts.expect("contents counts");
-    assert_eq!(counts.contents_count, 100);
-    assert_eq!(counts.indexed_count, 100);
-    assert_eq!(counts.mismatch_count, 0);
-}
-
-#[test]
-fn contents_integrity_small_mismatch_warns() {
-    let section = diagnose_contents_integrity(103, 100);
-    assert!(matches!(section.status, DiagStatus::Warn));
-    let counts = section.counts.expect("contents counts");
-    assert_eq!(counts.contents_count, 103);
-    assert_eq!(counts.indexed_count, 100);
-    assert_eq!(counts.mismatch_count, 3);
-}
-
-#[test]
-fn contents_integrity_large_unindexed_audio_mismatch_warns() {
-    let section = diagnose_contents_integrity(110, 100);
-    assert!(matches!(section.status, DiagStatus::Warn));
-    let counts = section.counts.expect("contents counts");
-    assert_eq!(counts.contents_count, 110);
-    assert_eq!(counts.indexed_count, 100);
-    assert_eq!(counts.mismatch_count, 10);
-}
-
-#[test]
-fn contents_integrity_missing_files_fails() {
-    let section = diagnose_contents_integrity(90, 100);
-    assert!(matches!(section.status, DiagStatus::Fail));
-    let counts = section.counts.expect("contents counts");
-    assert_eq!(counts.contents_count, 90);
-    assert_eq!(counts.indexed_count, 100);
-    assert_eq!(counts.mismatch_count, -10);
 }
 
 // --- the health card: findings and summary ---

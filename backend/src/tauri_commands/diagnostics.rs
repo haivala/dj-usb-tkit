@@ -23,11 +23,7 @@ pub async fn run_usb_diagnostics(
         "run_usb_diagnostics",
         tr::job_run_usb_diagnostics_started(),
         tr::job_run_usb_diagnostics_completed(),
-        move |mut progress| {
-            commands.run_usb_diagnostics_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.run_usb_diagnostics_with_progress(request, progress),
     )
     .await
 }
@@ -45,11 +41,7 @@ pub async fn check_usb_files(
         "check_usb_files",
         tr::job_check_usb_files_started(),
         tr::job_check_usb_files_completed(),
-        move |mut progress| {
-            commands.check_usb_files_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.check_usb_files_with_progress(request, progress),
     )
     .await
 }
@@ -67,11 +59,7 @@ pub async fn repair_usb_diagnostics(
         "repair_usb_diagnostics",
         tr::repair_progress_apply(),
         tr::job_repair_usb_diagnostics_completed(),
-        move |mut progress| {
-            commands.repair_usb_diagnostics_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.repair_usb_diagnostics_with_progress(request, progress),
     )
     .await
 }

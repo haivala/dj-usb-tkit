@@ -25,73 +25,13 @@ pub(crate) fn diagnose_edb_access(
         checks.push(DiagCheck::new(tr::diagnostics_check_edb(), status, detail));
     }
 
-    let status = DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
+    let status = DiagStatus::of_checks(&checks);
     DiagSection {
         key: "",
         title: "Database Access".to_string(),
         status,
         checks,
         counts: None,
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn diagnose_contents_integrity(
-    contents_count: usize,
-    indexed_count: usize,
-) -> DiagSection {
-    let mut checks = Vec::new();
-
-    // Test-only, so its text stays English.
-    checks.push(DiagCheck::named(
-        "Audio files".to_string(),
-        DiagStatus::Pass,
-        format!("{contents_count} audio files found"),
-    ));
-
-    checks.push(DiagCheck::named(
-        "Indexed tracks".to_string(),
-        DiagStatus::Pass,
-        format!(
-            "{} in PDB/eDB",
-            counted(indexed_count, "indexed track path", "indexed track paths")
-        ),
-    ));
-
-    let mismatch = contents_count as i64 - indexed_count as i64;
-    let mismatch_status = if mismatch == 0 {
-        DiagStatus::Pass
-    } else if mismatch < 0 && mismatch.unsigned_abs() > 5 {
-        DiagStatus::Fail
-    } else {
-        DiagStatus::Warn
-    };
-    checks.push(DiagCheck::named(
-        "Count match".to_string(),
-        mismatch_status,
-        if mismatch == 0 {
-            "Exact match".to_string()
-        } else if mismatch > 0 {
-            format!("{mismatch} audio files not playlist-referenced in PDB/eDB")
-        } else {
-            format!(
-                "{} DB entries have no matching audio file",
-                mismatch.unsigned_abs()
-            )
-        },
-    ));
-
-    let status = DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
-    DiagSection {
-        key: "",
-        title: "Contents Integrity".to_string(),
-        status,
-        checks,
-        counts: Some(DiagCountsSummary {
-            contents_count,
-            indexed_count,
-            mismatch_count: mismatch,
-        }),
     }
 }
 
@@ -122,7 +62,7 @@ pub(crate) fn diagnose_contents_integrity_db_only(
     }
     let (Some(pdb_indexed_count), Some(edb_indexed_count)) = (pdb_indexed_count, edb_indexed_count)
     else {
-        let status = DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
+        let status = DiagStatus::of_checks(&checks);
         return DiagSection {
             key: "",
             title: "Contents Integrity".to_string(),
@@ -168,7 +108,7 @@ pub(crate) fn diagnose_contents_integrity_db_only(
     );
     checks.push(agreement);
 
-    let status = DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
+    let status = DiagStatus::of_checks(&checks);
     DiagSection {
         key: "",
         title: "Contents Integrity".to_string(),
@@ -213,6 +153,18 @@ struct EdbBpmKeyRow {
     bpmx100: Option<i64>,
     key: Option<String>,
     analysis_path: Option<String>,
+}
+
+impl EdbBpmKeyRow {
+    /// The row's BPM x100, when it holds one that fits.
+    fn tempo_x100(&self) -> Option<u32> {
+        self.bpmx100.and_then(|v| u32::try_from(v).ok())
+    }
+}
+
+/// A PDB track row's BPM x100; `0` means none.
+fn pdb_tempo_x100(track: &crate::pdb::reader::PdbTrackRow) -> Option<u32> {
+    (track.tempo_x100 > 0).then_some(track.tempo_x100)
 }
 
 /// The beat-grid tempo (x100) of the bundle at `dat`: the `.DAT`'s, else
@@ -312,7 +264,7 @@ pub(crate) fn detect_bpm_key_mismatches(
         let tempo_x100 = grid_tempo.or_else(|| {
             edb_rows
                 .iter()
-                .filter_map(|r| r.bpmx100.and_then(|v| u32::try_from(v).ok()))
+                .filter_map(|r| r.tempo_x100())
                 .chain(pdb_rows.iter().map(|t| t.tempo_x100))
                 .find(|t| *t > 0)
         });
@@ -331,7 +283,7 @@ pub(crate) fn detect_bpm_key_mismatches(
             .map(|t| {
                 (
                     t.id,
-                    tempo_differs((t.tempo_x100 > 0).then_some(t.tempo_x100)),
+                    tempo_differs(pdb_tempo_x100(t)),
                     key_differs(key_name(t).as_deref()),
                 )
             })
@@ -342,7 +294,7 @@ pub(crate) fn detect_bpm_key_mismatches(
             .map(|r| {
                 (
                     r.content_id,
-                    tempo_differs(r.bpmx100.and_then(|v| u32::try_from(v).ok())),
+                    tempo_differs(r.tempo_x100()),
                     key_differs(nonblank(&r.key).as_deref()),
                 )
             })
@@ -367,7 +319,7 @@ pub(crate) fn detect_bpm_key_mismatches(
             format!(
                 "PDB #{} {} / {}",
                 t.id,
-                bpm((t.tempo_x100 > 0).then_some(t.tempo_x100)),
+                bpm(pdb_tempo_x100(t)),
                 key_name(t).as_deref().unwrap_or("-")
             )
         }));
@@ -375,7 +327,7 @@ pub(crate) fn detect_bpm_key_mismatches(
             format!(
                 "eDB #{} {} / {}",
                 r.content_id,
-                bpm(r.bpmx100.and_then(|v| u32::try_from(v).ok())),
+                bpm(r.tempo_x100()),
                 nonblank(&r.key).as_deref().unwrap_or("-")
             )
         }));
@@ -535,7 +487,7 @@ pub(crate) fn diagnose_analysis_integrity(
         ));
     }
 
-    let status = DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>());
+    let status = DiagStatus::of_checks(&checks);
     DiagSection {
         key: "",
         title: "Analysis Files".to_string(),

@@ -337,12 +337,11 @@ pub(crate) fn build_pdb_tracks_patch(
         let mut data = crate::pdb::encoding::PdbTrackRowData::from_reader_row(row);
         let mut changed_fields = Vec::<&'static str>::new();
 
-        if let Some(bpm) = bpm {
-            let tempo_x100 = (bpm * 100.0).round().max(0.0) as u32;
-            if row.tempo_x100 != tempo_x100 {
-                data.bpm = Some(*bpm);
-                changed_fields.push("tempo_x100");
-            }
+        if let Some(bpm) = bpm
+            && row.tempo_x100 != crate::pdb::encoding::tempo_x100(Some(*bpm))
+        {
+            data.bpm = Some(*bpm);
+            changed_fields.push("tempo_x100");
         }
 
         if let Some(key) = key.map(str::trim).filter(|k| !k.is_empty()) {

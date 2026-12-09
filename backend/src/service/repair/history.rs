@@ -306,7 +306,7 @@ fn copy_unshared_played_tracks(
     let (to_edb, to_pdb) =
         super::strict_parity::played_tracks_to_copy(usb_root, &parsed, &edb_rows, &played);
     let manifest = |tracks: Vec<ExportManifestTrack>| ExportManifest {
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: crate::service::now(),
         playlist_id: "usb-history".to_string(),
         playlist_name: String::new(),
         usb_root: usb_root.to_string_lossy().to_string(),

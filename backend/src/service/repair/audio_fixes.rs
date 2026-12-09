@@ -843,7 +843,7 @@ impl BackendService {
         // its date-added slot from `generated_at`, and the eDB's
         // `dateCreated` (which rekordbox never leaves empty) gets the same.
         let generated_at = crate::service::now();
-        let date_created = crate::edb::normalize_export_date(Some(&generated_at));
+        let date_created = crate::utils::local_day(&generated_at);
         let app_master_db_id = Self::ensure_local_u32_setting(
             &local_conn,
             SETTING_EXPORT_MASTER_DB_ID,

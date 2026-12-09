@@ -308,23 +308,19 @@ fn set_page_indices(page: &mut [u8], page_index: u32, next_page: u32) {
     pdb::page::set_next_page(page, next_page);
 }
 
-/// The page `index` of the file being assembled.
+/// The page `index` of the file being assembled, which is sized to hold it.
 fn page_mut(file: &mut [u8], index: u32) -> &mut [u8] {
-    let offset = index as usize * PAGE_SIZE;
-    &mut file[offset..offset + PAGE_SIZE]
+    pdb::file::page_mut(file, PAGE_SIZE, index).expect("the assembled file holds the page")
 }
 
 fn write_page_to_baseline_slot(file: &mut [u8], page_index: u32, page: &[u8]) {
-    let offset = page_index as usize * PAGE_SIZE;
-    file[offset..offset + PAGE_SIZE].copy_from_slice(page);
+    page_mut(file, page_index).copy_from_slice(page);
 }
 
 /// Write a complete PDB file from a PdbData model.
 ///
-/// Backwards-compatible entry point. Any warnings produced while packing
-/// rows are emitted to stderr and otherwise dropped; callers that need
-/// structured warnings (e.g. surfaced in the export response so they reach
-/// the Event Log in the UI) should use [`write_pdb_with_warnings`] instead.
+/// The warnings produced while packing rows are dropped; callers that show
+/// them (the export, in the Event Log) use [`write_pdb_with_warnings`].
 pub fn write_pdb(data: &PdbData) -> PdbResult<Vec<u8>> {
     let (bytes, _warnings) = write_pdb_with_warnings(data)?;
     Ok(bytes)

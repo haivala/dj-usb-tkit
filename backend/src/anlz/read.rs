@@ -205,10 +205,15 @@ impl Iterator for AnlzChunks<'_> {
     }
 }
 
+/// Whether `file` starts with a whole 28-byte `PMAI` header.
+pub(super) fn has_anlz_header(file: &[u8]) -> bool {
+    file.len() >= 28 && file.starts_with(b"PMAI")
+}
+
 /// The chunks of an ANLZ file's bytes, after its 28-byte `PMAI` header. Bytes
 /// that aren't an ANLZ file have none and never walk to the end.
 pub fn anlz_chunks(file: &[u8]) -> AnlzChunks<'_> {
-    let is_anlz = file.len() >= 28 && file.starts_with(b"PMAI");
+    let is_anlz = has_anlz_header(file);
     AnlzChunks {
         data: file,
         pos: if is_anlz { 28 } else { 0 },

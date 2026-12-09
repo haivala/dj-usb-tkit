@@ -90,11 +90,13 @@ pub struct ExportManifest {
 }
 
 impl ExportManifest {
-    /// The export's day (`YYYY-MM-DD`): a new track's added date in both
-    /// databases. Today when `generated_at` isn't a date.
+    /// The export's local day (`YYYY-MM-DD`): a new track's added date in
+    /// both databases. `generated_at` as it is when it's a bare date; today
+    /// when it's neither.
     pub fn export_date(&self) -> String {
-        normalize_export_date(Some(&self.generated_at))
-            .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string())
+        crate::utils::local_day(&self.generated_at)
+            .or_else(|| normalize_export_date(Some(&self.generated_at)))
+            .unwrap_or_else(crate::utils::local_today)
     }
 }
 

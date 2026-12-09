@@ -36,10 +36,7 @@ fn resolve_edb_path(input: &Path) -> PathBuf {
     {
         return input.to_path_buf();
     }
-    input
-        .join("PIONEER")
-        .join("rekordbox")
-        .join("exportLibrary.db")
+    backend::service::usb::vendor_compat::vendor_edb_path(input)
 }
 
 fn list_app_playlists(input: &Path) {

@@ -206,13 +206,13 @@ impl TrackQuery {
         }
     }
 
-    /// Normalized search text; part of the page-cursor signature.
-    pub(crate) fn as_str(&self) -> &str {
-        &self.lowered
+    /// Whether the search is blank: it matches every track.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lowered.is_empty()
     }
 
     pub(crate) fn matches<T: ListTrack>(&self, track: &T) -> bool {
-        self.lowered.is_empty() || self.matches_text(&Self::search_text(track))
+        self.is_empty() || self.matches_text(&Self::search_text(track))
     }
 
     /// The text a search looks in: the searched fields, lowercased, one per
@@ -240,7 +240,7 @@ impl TrackQuery {
     }
 
     pub(crate) fn retain<T: ListTrack>(&self, items: &mut Vec<T>) {
-        if !self.lowered.is_empty() {
+        if !self.is_empty() {
             items.retain(|track| self.matches(track));
         }
     }
@@ -349,10 +349,10 @@ pub(crate) fn is_sort_key(key: &str) -> bool {
 /// (file path, playlist position or PDB entry order) untouched.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TrackSort<'a> {
-    /// Trimmed request value; part of the page-cursor signature.
-    pub(crate) by: &'a str,
-    /// Trimmed request value; part of the page-cursor signature.
-    pub(crate) dir: &'a str,
+    /// Trimmed request value.
+    by: &'a str,
+    /// Trimmed request value.
+    dir: &'a str,
 }
 
 impl<'a> TrackSort<'a> {
@@ -476,7 +476,8 @@ mod tests {
         assert_eq!(items.len(), 2);
         TrackQuery::new("someone").retain(&mut items);
         assert_eq!(titles(&items), ["Other"]);
-        assert_eq!(TrackQuery::new(" Mixed Case ").as_str(), "mixed case");
+        assert!(TrackQuery::new(" \t ").is_empty());
+        assert!(TrackQuery::new(" Mixed Case ").matches_text("mixed\ncase"));
     }
 
     #[test]

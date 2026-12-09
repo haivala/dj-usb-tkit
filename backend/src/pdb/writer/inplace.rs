@@ -11,7 +11,8 @@ use super::*;
 /// [`pdb::page::row_slots`], as every reader sees them.
 struct InplaceDataPage {
     idx: usize,
-    start: usize,
+    /// The page's bytes in the file.
+    range: std::ops::Range<usize>,
     num_row_offsets: usize,
     num_rows: usize,
 }
@@ -45,7 +46,7 @@ fn inplace_data_pages(bytes: &[u8], len_page: usize, table_type: u32) -> Vec<Inp
         let idx = idx as usize;
         out.push(InplaceDataPage {
             idx,
-            start: idx * len_page,
+            range: idx * len_page..(idx + 1) * len_page,
             num_row_offsets,
             num_rows,
         });
@@ -121,7 +122,7 @@ pub(crate) fn remove_rows_inplace(
 
     let mut removed = 0usize;
     for data_page in inplace_data_pages(bytes, len_page, table_type) {
-        let page = &mut bytes[data_page.start..data_page.start + len_page];
+        let page = &mut bytes[data_page.range.clone()];
         let doomed: Vec<_> = pdb::page::row_slots(page)
             .into_iter()
             .filter(|slot| {
@@ -166,7 +167,7 @@ pub(crate) fn playlist_tree_slots(bytes: &[u8]) -> Vec<PlaylistTreeSlot> {
     };
     let mut out = Vec::new();
     for data_page in inplace_data_pages(bytes, len_page, pdb::table::PLAYLIST_TREE) {
-        let page = &bytes[data_page.start..data_page.start + len_page];
+        let page = &bytes[data_page.range.clone()];
         for slot in pdb::page::row_slots(page) {
             let row = &page[slot.range()];
             let Some(fields) = pdb::row::playlist_tree_fields(row) else {
@@ -204,7 +205,7 @@ pub(crate) fn remove_playlist_tree_slots_inplace(
     };
     let mut removed = 0;
     for data_page in inplace_data_pages(bytes, len_page, pdb::table::PLAYLIST_TREE) {
-        let page = &mut bytes[data_page.start..data_page.start + len_page];
+        let page = &mut bytes[data_page.range.clone()];
         let doomed: Vec<_> = pdb::page::row_slots(page)
             .into_iter()
             .filter(|s| s.present && slots.contains(&(data_page.idx, s.footer.index)))
@@ -232,7 +233,7 @@ pub(crate) fn rename_playlist_tree_slot_inplace(
         if data_page.idx != page_idx {
             continue;
         }
-        let page = &mut bytes[data_page.start..data_page.start + len_page];
+        let page = &mut bytes[data_page.range.clone()];
         let Some(slot) = pdb::page::row_slots(page)
             .into_iter()
             .find(|s| s.footer.index == slot_idx)
@@ -307,7 +308,7 @@ pub(crate) fn merge_track_entries_inplace(
         let pages = inplace_data_pages(bytes, len_page, table_type);
         if table_type == pdb::table::PLAYLIST_ENTRIES {
             for data_page in &pages {
-                let page = &bytes[data_page.start..data_page.start + len_page];
+                let page = &bytes[data_page.range.clone()];
                 for (_, row) in entry_rows(page) {
                     present.insert((
                         row_u32(page, row.start, playlist_at),
@@ -317,7 +318,7 @@ pub(crate) fn merge_track_entries_inplace(
             }
         }
         for data_page in &pages {
-            let page = &mut bytes[data_page.start..data_page.start + len_page];
+            let page = &mut bytes[data_page.range.clone()];
             let mut doomed = Vec::new();
             for (slot, row) in entry_rows(page) {
                 let row = row.start;
@@ -380,7 +381,7 @@ pub(crate) fn remove_duplicate_playlist_entries_inplace(bytes: &mut [u8]) -> usi
     let mut locations: std::collections::HashMap<(u32, u32), Vec<PlaylistEntryLocation>> =
         std::collections::HashMap::new();
     for data_page in &data_pages {
-        let page = &bytes[data_page.start..data_page.start + len_page];
+        let page = &bytes[data_page.range.clone()];
         for slot in pdb::page::row_slots(page) {
             if !slot.present {
                 continue;
@@ -425,7 +426,7 @@ pub(crate) fn remove_duplicate_playlist_entries_inplace(bytes: &mut [u8]) -> usi
     // ── Pass 2: tombstone the selected rows, page by page ───────────────────
     let mut removed = 0usize;
     for data_page in &data_pages {
-        let page = &mut bytes[data_page.start..data_page.start + len_page];
+        let page = &mut bytes[data_page.range.clone()];
         let doomed: Vec<_> = pdb::page::row_slots(page)
             .into_iter()
             .filter(|slot| slot.present && to_remove.contains(&(data_page.idx, slot.footer.index)))
@@ -470,7 +471,7 @@ pub(crate) fn patch_t08_entry_indices_in_place(
     let mut patched = 0usize;
 
     for data_page in inplace_data_pages(bytes, page_size, pdb::table::PLAYLIST_ENTRIES) {
-        let page = &mut bytes[data_page.start..data_page.start + page_size];
+        let page = &mut bytes[data_page.range.clone()];
         let entries: Vec<_> = pdb::page::row_slots(page)
             .into_iter()
             .filter(|slot| slot.present)
@@ -515,7 +516,7 @@ pub(crate) fn fix_tt8_num_rl_conventions_inplace(bytes: &mut [u8]) {
         return;
     };
     for data_page in inplace_data_pages(bytes, len_page, pdb::table::PLAYLIST_ENTRIES) {
-        let page = &mut bytes[data_page.start..data_page.start + len_page];
+        let page = &mut bytes[data_page.range.clone()];
         let slots = data_page.num_row_offsets;
         if !pdb::page::footer_fits(len_page, slots)
             || pdb::page::transaction_consistent(page, slots)

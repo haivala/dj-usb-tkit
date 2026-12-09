@@ -7,7 +7,6 @@ use crate::models::{
     ApiResponse, PlayResolvedTrackData, PlayResolvedTrackRequest, PlaybackEventPayload,
     PlaybackMetronomeData, PlaybackStatusData, SetPlaybackMetronomeRequest, StopPlaybackData,
 };
-use chrono::Utc;
 use serde::Serialize;
 use std::panic::{self, AssertUnwindSafe};
 use std::thread;
@@ -28,7 +27,7 @@ pub(super) fn playback_panic_response<T: serde::Serialize>(
             "source": "playback",
             "code": "playback.crash",
             "message": message,
-            "timestamp": Utc::now().to_rfc3339(),
+            "timestamp": crate::service::now(),
         }),
     );
     ApiResponse::failure(ErrorPayload::new(ErrorCode::InternalError, message))
@@ -114,7 +113,7 @@ pub(super) fn emit_playback_event<R: tauri::Runtime>(app: &AppHandle<R>, event: 
             duration_ms,
             message: None,
             track_id,
-            timestamp: Utc::now().to_rfc3339(),
+            timestamp: crate::service::now(),
         },
         PlaybackEvent::Stopped { path, duration_ms } => PlaybackEventPayload {
             event: "playback.stopped".to_string(),
@@ -125,7 +124,7 @@ pub(super) fn emit_playback_event<R: tauri::Runtime>(app: &AppHandle<R>, event: 
             duration_ms,
             message: None,
             track_id: None,
-            timestamp: Utc::now().to_rfc3339(),
+            timestamp: crate::service::now(),
         },
         PlaybackEvent::PauseChanged(status) => PlaybackEventPayload {
             event: if status.paused {
@@ -141,7 +140,7 @@ pub(super) fn emit_playback_event<R: tauri::Runtime>(app: &AppHandle<R>, event: 
             duration_ms: status.duration_ms,
             message: None,
             track_id: None,
-            timestamp: Utc::now().to_rfc3339(),
+            timestamp: crate::service::now(),
         },
         PlaybackEvent::Error(message) => PlaybackEventPayload {
             event: "playback.error".to_string(),
@@ -152,7 +151,7 @@ pub(super) fn emit_playback_event<R: tauri::Runtime>(app: &AppHandle<R>, event: 
             duration_ms: None,
             message,
             track_id: None,
-            timestamp: Utc::now().to_rfc3339(),
+            timestamp: crate::service::now(),
         },
     };
 
@@ -191,7 +190,7 @@ pub fn start_playback_transition_relay(
                 "source": "playback",
                 "code": "playback.transition_relay_stopped",
                 "message": "playback transition relay stopped: worker channel disconnected; natural end-of-track detection is no longer active",
-                "timestamp": Utc::now().to_rfc3339(),
+                "timestamp": crate::service::now(),
             }),
         );
     });

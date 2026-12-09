@@ -2,7 +2,7 @@
 //! the stick's databases store against it, and whether it can be written.
 
 use super::vendor_compat::{
-    USB_CONTENTS_DIR, USB_ROOT_ENV_KEY, USB_VENDOR_DB_DIR_LOWER, VendorDir, names_vendor_dir,
+    USB_CONTENTS_DIR, USB_ROOT_ENV_KEY, USB_VENDOR_DB_DIR_LOWER, VendorDir, names_stick_dir,
 };
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -160,11 +160,7 @@ fn resolve_usb_side_path_with(
     // Resolve relative paths under usb_root, then verify containment
     let canon_root = normalize(usb_root.to_path_buf());
 
-    let looks_usb_relative = names_vendor_dir(&normalized)
-        || normalized.starts_with(format!("/{USB_CONTENTS_DIR}/").as_str())
-        || normalized.starts_with(format!("{USB_CONTENTS_DIR}/").as_str());
-
-    if looks_usb_relative {
+    if names_stick_dir(&normalized) {
         let rel = normalized.trim_start_matches('/');
         let resolved = normalize(usb_root.join(rel));
         if !resolved.starts_with(&canon_root) {

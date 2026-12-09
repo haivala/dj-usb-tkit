@@ -38,7 +38,7 @@ pub(crate) fn initialize_usb_for(
 
     // The day the USB is initialized: the eDB's `property.createdDate` and
     // the t19 template row carry it, as on a USB rekordbox initializes.
-    let created_date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let created_date = crate::utils::local_today();
 
     let mut created = Vec::new();
     for dir in &dirs_to_create {
@@ -326,7 +326,7 @@ mod tests {
         );
 
         // The t19 template row and the eDB's createdDate both carry today.
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let today = crate::utils::local_today();
         let pdb = std::fs::read(vendor_pdb_path(&tmp)).unwrap();
         let row0 = 40 * 4096 + crate::pdb::page::HEAP_START;
         assert_eq!(&pdb[row0 + 13..row0 + 23], today.as_bytes());

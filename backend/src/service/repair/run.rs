@@ -158,7 +158,7 @@ fn files_section_group(
         sections: vec![DiagSection {
             key: "",
             title: tr::repair_check_section().render(),
-            status: DiagStatus::worst_of(&checks.iter().map(|c| &c.status).collect::<Vec<_>>()),
+            status: DiagStatus::of_checks(&checks),
             checks,
             counts: None,
         }],

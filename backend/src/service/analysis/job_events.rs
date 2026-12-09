@@ -2,8 +2,6 @@
 //! same `job:event` payloads as every other job. No Tauri here, so the mapping
 //! is tested with the rest of the backend.
 
-use chrono::Utc;
-
 use super::AnalyzeTrackProgress;
 use super::coordinator::AnalysisEvent;
 use crate::job_conflicts::JobType;
@@ -50,7 +48,7 @@ fn job_payload(event: &str, job_id: &str, percent: usize, message: String) -> Jo
         waiting_track_ids: None,
         waiting_tooltip: None,
         warning_text: None,
-        timestamp: Utc::now().to_rfc3339(),
+        timestamp: crate::service::now(),
     }
 }
 

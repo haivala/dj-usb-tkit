@@ -850,11 +850,7 @@ pub(crate) fn compute_additive_diff(
             if existing.track_number != new_row.track_number.unwrap_or(0) {
                 changed_fields.push("track_number");
             }
-            let new_tempo_x100 = new_row
-                .bpm
-                .map(|v| (v * 100.0).round().max(0.0) as u32)
-                .unwrap_or(0);
-            if existing.tempo_x100 != new_tempo_x100 {
+            if existing.tempo_x100 != pdb::encoding::tempo_x100(new_row.bpm) {
                 changed_fields.push("tempo_x100");
             }
             if existing.release_year.unwrap_or(0) != new_row.release_year.unwrap_or(0) {

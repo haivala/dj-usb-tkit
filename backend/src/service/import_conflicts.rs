@@ -268,7 +268,6 @@ pub(crate) fn import_conflicts(
     if tracks.is_empty() {
         return None;
     }
-    let label = external_library_label(library);
     let rows = tracks
         .iter()
         .map(|track| ImportConflictRow {
@@ -280,15 +279,25 @@ pub(crate) fn import_conflicts(
             differs_text: differs_text(track.fields),
         })
         .collect();
-    Some(ImportConflicts {
+    Some(conflicts_question(library, path.map(str::to_string), rows))
+}
+
+/// The conflict dialog for `rows` of `library`'s import.
+fn conflicts_question(
+    library: ExternalLibrary,
+    path: Option<String>,
+    rows: Vec<ImportConflictRow>,
+) -> ImportConflicts {
+    let label = external_library_label(library);
+    ImportConflicts {
         library,
-        path: path.map(str::to_string),
-        track_ids: tracks.iter().map(|track| track.track_id.clone()).collect(),
+        path,
+        track_ids: rows.iter().map(|row| row.track_id.clone()).collect(),
         title_text: tr::import_conflicts_title(label).render(),
-        message_text: tr::import_conflicts_message(label, tracks.len()).render(),
+        message_text: tr::import_conflicts_message(label, rows.len()).render(),
         use_label: tr::import_conflicts_use(label).render(),
         rows,
-    })
+    }
 }
 
 fn differs_text(fields: DifferingFields) -> String {
@@ -331,18 +340,7 @@ pub(crate) fn merge_import_conflicts(all: Vec<ImportConflicts>) -> Vec<ImportCon
     }
     merged
         .into_iter()
-        .map(|(library, path, rows)| {
-            let label = external_library_label(library);
-            ImportConflicts {
-                library,
-                path,
-                track_ids: rows.iter().map(|row| row.track_id.clone()).collect(),
-                title_text: tr::import_conflicts_title(label).render(),
-                message_text: tr::import_conflicts_message(label, rows.len()).render(),
-                use_label: tr::import_conflicts_use(label).render(),
-                rows,
-            }
-        })
+        .map(|(library, path, rows)| conflicts_question(library, path, rows))
         .collect()
 }
 

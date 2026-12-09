@@ -128,18 +128,16 @@ pub fn pqtz_beats(dat: &[u8]) -> Option<Vec<(u16, u16, u32)>> {
         .find(|(tag, range)| tag == b"PQTZ" && range.len() >= 24)?;
     let header_len = read_u32_be_at(dat, range.start + 4)? as usize;
     let body = dat.get(range.start + header_len..range.end)?;
-    Some(
-        body.as_chunks::<8>()
-            .0
-            .iter()
-            .map(|e| {
-                (
-                    u16::from_be_bytes([e[0], e[1]]),
-                    u16::from_be_bytes([e[2], e[3]]),
-                    u32::from_be_bytes([e[4], e[5], e[6], e[7]]),
-                )
-            })
-            .collect(),
+    Some(body.as_chunks::<8>().0.iter().map(grid_entry).collect())
+}
+
+/// One 8-byte beat entry, as `PQTZ` lists them and `PQT2`'s header holds its
+/// first and last beat: (beat_number, tempo, time_ms).
+fn grid_entry(e: &[u8; 8]) -> (u16, u16, u32) {
+    (
+        u16::from_be_bytes([e[0], e[1]]),
+        u16::from_be_bytes([e[2], e[3]]),
+        u32::from_be_bytes([e[4], e[5], e[6], e[7]]),
     )
 }
 
@@ -503,10 +501,8 @@ fn first_grid_beat(data: &[u8]) -> Option<(u16, u32)> {
             b"PQT2" => data[chunk.range.start..chunk.body.start].get(24..32)?,
             _ => return None,
         };
-        Some((
-            u16::from_be_bytes([entry[2], entry[3]]),
-            read_u32_be_at(entry, 4)?,
-        ))
+        let (_, tempo_x100, time_ms) = grid_entry(entry.try_into().ok()?);
+        Some((tempo_x100, time_ms))
     })
 }
 

@@ -2,7 +2,7 @@
 //! bundles, and which bundle the app wrote for which track.
 
 use super::root::resolve_usb_side_path;
-use super::vendor_compat::{USB_ANALYSIS_DIR, USB_CONTENTS_DIR, names_vendor_dir, vendor_root_dir};
+use super::vendor_compat::{USB_ANALYSIS_DIR, USB_CONTENTS_DIR, names_stick_dir, vendor_root_dir};
 use crate::anlz::anlz_file_walks_cleanly;
 use crate::i18n::tr;
 use crate::logging;
@@ -244,10 +244,8 @@ pub(crate) fn analysis_bundle_usable(usb_root: &Path, anlz_path: &str) -> bool {
 /// not checked here; the export gate checks it against the target.
 pub(crate) fn local_analysis_bundle_unusable(anlz_path: &str) -> bool {
     let normalized = anlz_path.trim().replace('\\', "/");
-    let usb_side =
-        names_vendor_dir(&normalized) || normalized.starts_with(&format!("/{USB_CONTENTS_DIR}/"));
     let path = Path::new(&normalized);
-    !usb_side && path.is_absolute() && !bundle_usable(path)
+    !names_stick_dir(&normalized) && path.is_absolute() && !bundle_usable(path)
 }
 
 /// A library track's analysis bundle (`waveform_peaks_path`) when it has

@@ -618,7 +618,7 @@ pub(crate) fn build_usb_parity_comparison(
             let edb_bpm_x100 = edb_detail
                 .bpm
                 .filter(|v| *v > 0.0)
-                .map(|v| (v * 100.0).round() as u32);
+                .map(|v| crate::pdb::encoding::tempo_x100(Some(v)));
             let edb_duration_seconds = edb_detail.duration_ms.map(|v| (v / 1000) as u32);
 
             let pdb_gaps = core_gaps(

@@ -431,7 +431,7 @@ pub(super) fn merged_manifest_track(
             .filter(|d| !is_placeholder_date(d))
             .or_else(|| p_text(|t| t.date_added.as_deref()).filter(|d| !is_placeholder_date(d))),
     )
-    .or_else(|| Some(chrono::Utc::now().format("%Y-%m-%d").to_string()));
+    .or_else(|| Some(crate::utils::local_today()));
     let date_created = match edb.and_then(|row| row.date_created.clone()) {
         Some(date) => Some(date),
         None => {
@@ -938,7 +938,7 @@ pub(super) fn run_strict_parity_upgrade(
             "strict parity upgrade: a missing database is rebuilt only when applied".to_string(),
         ));
     };
-    let created_date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let created_date = crate::utils::local_today();
     session.create_database(kind, &created_date)?;
     let result = match session.edb() {
         Ok(edb_conn) => collect_merge_write(usb_root, None, edb_conn, true),

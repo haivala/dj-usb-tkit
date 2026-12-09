@@ -19,7 +19,7 @@ use std::path::Path;
 
 use crate::audio::WavFormatIssue;
 use crate::audio::{AudioFormat, is_alac_file};
-use crate::i18n::{Num, tr};
+use crate::i18n::{Num, Text, tr};
 use crate::models::{FormatCompat, FormatCompatSeverity};
 use crate::service::usb::identity::UsbAudioFormats;
 use crate::track_formats::{
@@ -36,10 +36,10 @@ impl FormatCompat {
         Self::default()
     }
 
-    fn warn(message: &str) -> Self {
+    fn warn(message: Text) -> Self {
         Self {
             severity: FormatCompatSeverity::Warn,
-            warning: Some(message.to_string()),
+            warning: Some(message.render()),
             ..Self::default()
         }
     }
@@ -49,16 +49,14 @@ impl FormatCompat {
     fn never_on_usb() -> Self {
         Self {
             add_blocked: true,
-            ..Self::warn(
-                "Players don't play this format and the app can't convert it. Can't be added to playlists.",
-            )
+            ..Self::warn(tr::format_compat_never_on_usb())
         }
     }
 
-    fn autofix(message: &str) -> Self {
+    fn autofix(message: Text) -> Self {
         Self {
             severity: FormatCompatSeverity::Autofix,
-            warning: Some(message.to_string()),
+            warning: Some(message.render()),
             ..Self::default()
         }
     }
@@ -177,27 +175,19 @@ fn format_compat_verdict(
         && let Some(issue) = wav_extensible_kind.and_then(WavFormatIssue::from_db_str)
     {
         return if issue.is_export_autofixable() {
-            FormatCompat::autofix(
-                "Uses an extended WAV header (WAVE_FORMAT_EXTENSIBLE) that some CDJs reject. \
-                 Will be automatically converted to standard PCM on export.",
-            )
+            FormatCompat::autofix(tr::format_compat_wav_extensible_autofix())
         } else {
-            FormatCompat::warn(
-                "Uses an extended WAV header with a non-standard subformat - cannot be safely \
-                 converted and may not play on CDJ hardware.",
-            )
+            FormatCompat::warn(tr::format_compat_wav_extensible_unsupported())
         };
     }
 
     let Some(format) = format else {
-        return FormatCompat::warn("Unlisted format");
+        return FormatCompat::warn(tr::format_compat_unlisted());
     };
     let verdict = format_verdict(format, sample_rate_hz, bit_depth, bitrate_kbps);
     let is_wave = format_ext.is_some_and(|ext| ext.trim().eq_ignore_ascii_case("wave"));
     if is_wave && verdict.severity == FormatCompatSeverity::Ok {
-        return FormatCompat::autofix(
-            "Uses the .wave extension, which CDJs don't recognise. Will be exported as .wav.",
-        );
+        return FormatCompat::autofix(tr::format_compat_wave_extension());
     }
     verdict
 }
@@ -225,7 +215,7 @@ fn usb_format_compat_verdict(
         return if format_ext.is_some_and(never_goes_on_usb) {
             FormatCompat::never_on_usb()
         } else {
-            FormatCompat::warn("Unlisted format")
+            FormatCompat::warn(tr::format_compat_unlisted())
         };
     };
     let format = match UsbAudioFormat::of_extension(ext) {
@@ -244,10 +234,7 @@ fn usb_format_compat_verdict(
     if formats.allows(format) {
         FormatCompat::ok()
     } else {
-        FormatCompat::warn(&format!(
-            "{} is not allowed on this USB (USB audio formats)",
-            format.label()
-        ))
+        FormatCompat::warn(tr::format_compat_not_allowed_on_usb(format.label()))
     }
 }
 
@@ -260,7 +247,7 @@ fn format_verdict(
     match format {
         AudioFormat::Wav => match (sample_rate_hz, bit_depth) {
             (Some(sr), Some(bd)) if !RATES_WAV.contains(&sr) || !BITS_LOSSLESS.contains(&bd) => {
-                FormatCompat::warn("Outside WAV support (16/24-bit, 44.1/48/96 kHz)")
+                FormatCompat::warn(tr::format_compat_outside_wav())
             }
             _ => FormatCompat::ok(),
         },
@@ -269,7 +256,7 @@ fn format_verdict(
                 return FormatCompat::ok();
             };
             if !RATES_AAC.contains(&sr) {
-                return FormatCompat::warn("Outside MP3 sample-rate support");
+                return FormatCompat::warn(tr::format_compat_outside_mp3_sample_rate());
             }
             // A CBR MPEG-1/2 Layer III stream can't exceed its tier's ceiling
             // (320 kbps at 32/44.1/48 kHz, 160 at the lower rates), so a higher
@@ -277,14 +264,14 @@ fn format_verdict(
             // fine. Only an implausibly low bitrate is worth flagging.
             match bitrate_kbps {
                 Some(br) if br < mp3_bitrate_floor(sr) => {
-                    FormatCompat::warn("Outside MP3 bitrate support")
+                    FormatCompat::warn(tr::format_compat_outside_mp3_bitrate())
                 }
                 _ => FormatCompat::ok(),
             }
         }
         AudioFormat::Aac | AudioFormat::Mp4 => match (sample_rate_hz, bitrate_kbps) {
             (Some(sr), Some(br)) if !RATES_AAC.contains(&sr) || !(16..=320).contains(&br) => {
-                FormatCompat::warn("Outside AAC support (16-320 kbps, 16/22.05/24/32/44.1/48 kHz)")
+                FormatCompat::warn(tr::format_compat_outside_aac())
             }
             _ => FormatCompat::ok(),
         },
@@ -303,27 +290,26 @@ fn format_verdict(
             if aac_ok || alac_ok {
                 FormatCompat::ok()
             } else {
-                FormatCompat::warn("Outside AAC/ALAC support for .m4a")
+                FormatCompat::warn(tr::format_compat_outside_m4a())
             }
         }
-        AudioFormat::Flac => match (sample_rate_hz, bit_depth) {
+        AudioFormat::Flac | AudioFormat::Aiff => match (sample_rate_hz, bit_depth) {
             (Some(sr), Some(bd)) if !RATES_HIRES.contains(&sr) || !BITS_LOSSLESS.contains(&bd) => {
-                FormatCompat::warn("Outside FLAC support (16/24-bit, 44.1/48/88.2/96 kHz)")
-            }
-            _ => FormatCompat::ok(),
-        },
-        AudioFormat::Aiff => match (sample_rate_hz, bit_depth) {
-            (Some(sr), Some(bd)) if !RATES_HIRES.contains(&sr) || !BITS_LOSSLESS.contains(&bd) => {
-                FormatCompat::warn("Outside AIFF support (16/24-bit, 44.1/48/88.2/96 kHz)")
+                let name = if format == AudioFormat::Flac {
+                    "FLAC"
+                } else {
+                    "AIFF"
+                };
+                FormatCompat::warn(tr::format_compat_outside_lossless(name))
             }
             _ => FormatCompat::ok(),
         },
         // Export leaves these off the USB (`split_off_unplayable_tracks`).
         AudioFormat::M4p => FormatCompat::never_on_usb(),
-        AudioFormat::Ogg | AudioFormat::Opus => FormatCompat::warn(
-            "Players don't play this format. Export converts it to a format the USB allows.",
-        ),
-        AudioFormat::Alac => FormatCompat::warn("Unlisted format"),
+        AudioFormat::Ogg | AudioFormat::Opus => {
+            FormatCompat::warn(tr::format_compat_converted_on_export())
+        }
+        AudioFormat::Alac => FormatCompat::warn(tr::format_compat_unlisted()),
     }
 }
 

@@ -54,11 +54,7 @@ pub async fn save_usb_track_metadata_edits(
         "save_usb_track_metadata_edits",
         tr::job_save_usb_track_metadata_edits_started(),
         tr::job_save_usb_track_metadata_edits_completed(),
-        move |mut progress| {
-            commands.save_usb_track_metadata_edits_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.save_usb_track_metadata_edits_with_progress(request, progress),
     )
     .await
 }
@@ -91,11 +87,7 @@ pub async fn save_usb_track_analysis_edits(
         "save_usb_track_analysis_edits",
         tr::job_save_usb_track_analysis_edits_started(),
         tr::job_save_usb_track_analysis_edits_completed(),
-        move |mut progress| {
-            commands.save_usb_track_analysis_edits_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.save_usb_track_analysis_edits_with_progress(request, progress),
     )
     .await
 }
@@ -270,11 +262,7 @@ pub async fn fetch_usb_playlists(
         "fetch_usb_playlists",
         tr::job_fetch_usb_playlists_started(),
         tr::job_fetch_usb_playlists_completed(),
-        move |mut progress| {
-            commands.fetch_usb_playlists_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.fetch_usb_playlists_with_progress(request, progress),
     )
     .await
 }
@@ -292,11 +280,7 @@ pub async fn fetch_usb_histories(
         "fetch_usb_histories",
         tr::job_fetch_usb_histories_started(),
         tr::job_fetch_usb_histories_completed(),
-        move |mut progress| {
-            commands.fetch_usb_histories_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.fetch_usb_histories_with_progress(request, progress),
     )
     .await
 }
@@ -390,11 +374,7 @@ pub async fn remove_usb_playlist(
         "remove_usb_playlist",
         tr::job_remove_usb_playlist_started(),
         tr::job_remove_usb_playlist_completed(),
-        move |mut progress| {
-            commands.remove_usb_playlist_with_progress(request, move |c, t, m| {
-                progress(c, t, m);
-            })
-        },
+        move |progress| commands.remove_usb_playlist_with_progress(request, progress),
     )
     .await
 }

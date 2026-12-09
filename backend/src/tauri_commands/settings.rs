@@ -103,9 +103,7 @@ pub async fn run_data_migrations(
         "migrate",
         tr::job_migrate_started(),
         tr::job_migrate_completed(),
-        move |mut progress| {
-            commands.run_data_migrations_with_progress(move |c, t, m| progress(c, t, m))
-        },
+        move |progress| commands.run_data_migrations_with_progress(progress),
     )
     .await
 }

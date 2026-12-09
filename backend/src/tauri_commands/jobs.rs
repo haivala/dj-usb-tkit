@@ -7,7 +7,6 @@ use crate::error::{ErrorCode, ErrorPayload};
 use crate::i18n::{Text, tr};
 use crate::job_conflicts::{ActionGroup, Blocker, JobType, blocked_actions, refusal};
 use crate::models::{ApiResponse, JobEventPayload};
-use chrono::Utc;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
@@ -178,7 +177,7 @@ pub(super) fn emit_job_event<R: tauri::Runtime>(
         waiting_track_ids: None,
         waiting_tooltip: None,
         warning_text: None,
-        timestamp: Utc::now().to_rfc3339(),
+        timestamp: crate::service::now(),
     };
 
     emit_job_payload(app, event_name, payload);

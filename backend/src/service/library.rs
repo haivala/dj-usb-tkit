@@ -495,7 +495,7 @@ impl BuiltLibrary {
         self.tracks
             .iter()
             .zip(&self.search_texts)
-            .filter(move |(_, text)| query.as_str().is_empty() || query.matches_text(text))
+            .filter(move |(_, text)| query.is_empty() || query.matches_text(text))
             .map(|(track, _)| &**track)
     }
 
