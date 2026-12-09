@@ -24,6 +24,8 @@ use crate::pdb::reader::{
     ParsedPdb, PdbPlaylistEntryRow, PdbPlaylistTreeRow, PdbTrackRow, parse_pdb_bytes,
 };
 use crate::service::anlz_read::anlz_chunk_payload;
+use crate::service::diagnostics::usb_path_key;
+use crate::service::export_helpers::artwork_size_variants;
 use crate::service::usb::root::resolve_usb_side_path;
 use crate::service::usb::text::canonicalize_playlist_name;
 use std::collections::{HashMap, HashSet};
@@ -281,11 +283,6 @@ fn engine_source(
     }
 }
 
-/// The match key of a track's file path.
-fn track_path_key(path: &str) -> String {
-    path.trim().trim_start_matches('/').to_lowercase()
-}
-
 /// Ids for names (artists, albums, ...) in one id space: an existing name
 /// keeps its id, a new one gets the next free id.
 struct NameIds<'m> {
@@ -354,7 +351,7 @@ fn merge_edb_into_pdb(mut merged: ParsedPdb, edb: &ParsedPdb) -> ParsedPdb {
     let mut by_path = merged
         .tracks
         .iter()
-        .map(|t| (track_path_key(&t.track_file_path), t.id))
+        .map(|t| (usb_path_key(&t.track_file_path), t.id))
         .collect::<HashMap<_, _>>();
     let mut next_track = merged.tracks.iter().map(|t| t.id).max().unwrap_or(0);
     let mut track_ids = HashMap::<u32, u32>::new();
@@ -366,7 +363,7 @@ fn merge_edb_into_pdb(mut merged: ParsedPdb, edb: &ParsedPdb) -> ParsedPdb {
         let mut keys = NameIds::new(&mut merged.keys);
         let mut artworks = NameIds::new(&mut merged.artworks);
         for row in &edb.tracks {
-            let key = track_path_key(&row.track_file_path);
+            let key = usb_path_key(&row.track_file_path);
             if key.is_empty() {
                 continue;
             }
@@ -514,8 +511,9 @@ fn engine_track(
     let (Some(rate), Some(count)) = (sample_rate, sample_count) else {
         return track;
     };
-    if let Some(beats) = pqtz_beats(&dat) {
-        track.grid = engine_grid(&beats, rate, count);
+    let beats = pqtz_beats(&dat);
+    if let Some(beats) = &beats {
+        track.grid = engine_grid(beats, rate, count);
     }
     track.overview = overview_from_ext(&ext);
 
@@ -545,7 +543,8 @@ fn engine_track(
         .or_else(|| cues.iter().find(|c| c.memory))
         .map(|c| to_samples(c.position_ms))
         .or_else(|| {
-            pqtz_beats(&dat)
+            beats
+                .as_ref()
                 .and_then(|b| b.first().copied())
                 .map(|(_, _, ms)| to_samples(ms))
         });
@@ -767,15 +766,11 @@ impl<'a> ArtCollector<'a> {
 /// The medium (`_m`) artwork when present, else the small one, as stored
 /// (JPEG; the player decodes it), with its USB path as the hash.
 fn load_art(usb_root: &Path, raw: &str) -> Option<(String, Vec<u8>)> {
-    let small = resolve_usb_side_path(usb_root, raw)?;
-    let medium = small.with_file_name(format!(
-        "{}_m.{}",
-        small.file_stem()?.to_string_lossy(),
-        small.extension()?.to_string_lossy()
-    ));
-    let bytes = std::fs::read(&medium)
-        .or_else(|_| std::fs::read(&small))
-        .ok()?;
+    // `artwork_size_variants`: the small file, then the medium one.
+    let bytes = artwork_size_variants(raw)
+        .iter()
+        .rev()
+        .find_map(|path| std::fs::read(resolve_usb_side_path(usb_root, path)?).ok())?;
     image::guess_format(&bytes).ok()?;
     Some((raw.to_string(), bytes))
 }
