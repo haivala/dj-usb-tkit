@@ -28,6 +28,73 @@ function setGridColumns(grid) {
   grid.style.setProperty("--track-grid-cols", [...cells].map((cell) => cell.dataset.width).join(" "));
 }
 
+const pendingDragColumnHides = new WeakMap();
+
+function usbOrderDragHandles(grid) {
+  return grid.querySelectorAll("[data-usb-order-drag-handle]");
+}
+
+function stopPendingDragColumnHide(grid) {
+  const pending = pendingDragColumnHides.get(grid);
+  if (!pending) return;
+  pending.win.cancelAnimationFrame?.(pending.frame);
+  pending.win.clearTimeout(pending.timer);
+  pendingDragColumnHides.delete(grid);
+}
+
+// USB playlist rows keep a drag cell so Edit order can reveal its handles
+// without rebuilding the list. Collapse that column while browsing, then let
+// its grid width animate open when an order edit starts.
+export function setTrackGridDragColumn(grid, visible) {
+  const drag = grid?.querySelector(".track-grid-head .td-drag");
+  if (!drag) return;
+  if (!visible && pendingDragColumnHides.has(grid)) return;
+  stopPendingDragColumnHide(grid);
+  grid.classList.add("has-animated-drag-column");
+  drag.dataset.width = visible ? "24px" : "0px";
+  for (const handle of usbOrderDragHandles(grid)) {
+    if (visible) {
+      handle.hidden = false;
+      handle.classList.remove("disabled");
+      handle.dataset.playlistTrackDragHandle = "";
+      handle.draggable = true;
+    } else {
+      delete handle.dataset.playlistTrackDragHandle;
+      handle.draggable = false;
+      handle.classList.add("disabled");
+      handle.hidden = true;
+    }
+  }
+  setGridColumns(grid);
+}
+
+// Leaving USB playlist Edit order: make the existing row handles inert first,
+// then collapse their column, and hide the handles only after the slide.
+export function closeTrackGridDragColumn(grid) {
+  const drag = grid?.querySelector(".track-grid-head .td-drag");
+  const win = grid?.ownerDocument.defaultView;
+  if (!drag || !win) return setTrackGridDragColumn(grid, false);
+  if (pendingDragColumnHides.has(grid)) return;
+  stopPendingDragColumnHide(grid);
+  for (const handle of usbOrderDragHandles(grid)) {
+    delete handle.dataset.playlistTrackDragHandle;
+    handle.draggable = false;
+    handle.classList.add("disabled");
+  }
+  const pending = { win, frame: null, timer: null };
+  pendingDragColumnHides.set(grid, pending);
+  pending.frame = win.requestAnimationFrame(() => {
+    if (pendingDragColumnHides.get(grid) !== pending) return;
+    drag.dataset.width = "0px";
+    setGridColumns(grid);
+    pending.timer = win.setTimeout(() => {
+      if (pendingDragColumnHides.get(grid) !== pending) return;
+      for (const handle of usbOrderDragHandles(grid)) handle.hidden = true;
+      pendingDragColumnHides.delete(grid);
+    }, 180);
+  });
+}
+
 // Puts the shared header row (tplTrackGridHead) into every track grid, before
 // the context collects its elements (the library's select-all box has an id).
 export function buildTrackGridHeads(document) {

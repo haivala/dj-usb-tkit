@@ -503,13 +503,13 @@ const USB_LISTS = {
 // `state.usbListReads[viewId]` is the list's running read. Clearing the list or
 // starting a newer read replaces it, and a read that is no longer the running
 // one drops its response: the stick may have changed since it started.
-function startUsbListRead(ctx, viewId) {
+function startUsbListRead(ctx, viewId, options = {}) {
   const { state, el } = ctx;
   const { list, read } = USB_LISTS[viewId];
   delete el[list].dataset.loaded;
   const run = {};
   state.usbListReads[viewId] = run;
-  run.promise = read(ctx, () => state.usbListReads[viewId] === run).finally(() => {
+  run.promise = read(ctx, () => state.usbListReads[viewId] === run, options).finally(() => {
     if (state.usbListReads[viewId] === run) state.usbListReads[viewId] = null;
   });
   return run.promise;
@@ -580,32 +580,34 @@ export function openHistoryRow(ctx, btn) {
 
 // A read that must see the stick as it is now (after a write), so it doesn't
 // join one that started earlier.
-export function refreshUsb(ctx) {
-  return startUsbListRead(ctx, "usb-playlists");
+export function refreshUsb(ctx, { silent = false } = {}) {
+  return startUsbListRead(ctx, "usb-playlists", { silent });
 }
 
-async function readUsbPlaylists(ctx, isCurrent) {
+async function readUsbPlaylists(ctx, isCurrent, { silent = false } = {}) {
   const { state, el, setProgress, startProgressHeartbeat, stopProgressHeartbeat, emitStatus } = ctx;
-  emitStatus(t("ui-usb-playlists-loading"));
-  setProgress(true, 5, t("ui-usb-playlists-reading"));
-  startProgressHeartbeat();
+  if (!silent) {
+    emitStatus(t("ui-usb-playlists-loading"));
+    setProgress(true, 5, t("ui-usb-playlists-reading"));
+    startProgressHeartbeat();
+  }
   let data;
   try {
     data = await ctx.command("fetch_usb_playlists", {
       usbRoot: state.usbRoot
     });
   } catch (err) {
-    stopProgressHeartbeat();
+    if (!silent) stopProgressHeartbeat();
     if (!isCurrent()) {
-      ctx.scheduleProgressIdle(0);
+      if (!silent) ctx.scheduleProgressIdle(0);
       return;
     }
-    setProgress(true, 100, t("ui-usb-playlists-read-failed"), { error: true, dismissable: true });
+    if (!silent) setProgress(true, 100, t("ui-usb-playlists-read-failed"), { error: true, dismissable: true });
     throw err;
   }
-  stopProgressHeartbeat();
+  if (!silent) stopProgressHeartbeat();
   if (!isCurrent()) {
-    ctx.scheduleProgressIdle(0);
+    if (!silent) ctx.scheduleProgressIdle(0);
     return;
   }
 
@@ -625,9 +627,11 @@ async function readUsbPlaylists(ctx, isCurrent) {
   keepOpenUsbPlaylist(ctx);
   // The freshly scanned status may flip an open local playlist's reorder lock.
   await ctx.renderCurrentPlaylistTracksFromState();
-  setProgress(true, 100, data.doneText);
-  emitStatus(data.statusText, { warningText: data.warningText });
-  ctx.scheduleProgressIdle(1200);
+  if (!silent) {
+    setProgress(true, 100, data.doneText);
+    emitStatus(data.statusText, { warningText: data.warningText });
+    ctx.scheduleProgressIdle(1200);
+  }
 }
 
 // After a read, the open playlist stays open if it still exists. Its table loads
@@ -1148,6 +1152,8 @@ export function createUsbPlaylistTracksController(ctx) {
       const editing = isUsbOrderEditing(ctx.state);
       return {
         reservesDragColumn: true,
+        usbOrderDragHandle: true,
+        keepDragHandle: !editing,
         enableDragReorder: editing && !ctl.query,
         dragDisabledTooltip: editing && ctl.query ? t("ui-usb-playlists-drag-search-active") : null,
       };

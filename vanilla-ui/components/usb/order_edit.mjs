@@ -2,6 +2,7 @@ import { t } from "../../ui_texts.mjs";
 import { clearUsbDiagnostics, refreshUsb, renderUsbPlaylists } from "./actions.mjs";
 import { errorText } from "../../ui_utils.mjs";
 import { clearTrackSort, renderTrackSortHeader } from "../track-list/track_sort.mjs";
+import { closeTrackGridDragColumn, setTrackGridDragColumn } from "../track-list/track_columns.mjs";
 import { isUsbOrderEditing } from "../../app_state.mjs";
 
 // Edit order: the USB playlists' order and the order of the tracks in them,
@@ -20,16 +21,18 @@ export function applyUsbOrderEdit(ctx, orderEdit, blockedText) {
   if (blockedText !== undefined) state.usbOrderEditBlockedText = blockedText || null;
   const edited = new Set(state.usbOrderEdit.editedPlaylistIds);
   for (const playlist of state.usbPlaylists) playlist.orderEdited = edited.has(playlist.id);
-  if (wasEditing && !isUsbOrderEditing(state)) forgetUsbOrderSort(ctx);
-  renderUsbOrderEditControls(ctx);
+  const editing = isUsbOrderEditing(state);
+  if (wasEditing && !editing) forgetUsbOrderSort(ctx);
+  renderUsbOrderEditControls(ctx, { closing: wasEditing && !editing });
   renderUsbPlaylists(ctx);
-  // The track rows' drag handles show only while editing.
-  if (wasEditing !== isUsbOrderEditing(state)) ctx.usbPlaylistTracksCtl.rerender();
 }
 
-export function renderUsbOrderEditControls(ctx) {
+export function renderUsbOrderEditControls(ctx, { closing = false } = {}) {
   const { state, el } = ctx;
   const editing = isUsbOrderEditing(state);
+  const grid = el.usbPlaylistTracks.closest("[data-track-grid]");
+  if (closing) closeTrackGridDragColumn(grid);
+  else setTrackGridDragColumn(grid, editing);
   el.usbOrderEditBar.classList.toggle("hidden", !state.usbRootValid && !editing);
   el.usbOrderEditText.textContent = editing ? state.usbOrderEdit.editingText : "";
   el.usbOrderEditText.classList.toggle("hidden", !editing);
@@ -58,10 +61,12 @@ export async function beginUsbOrderEdit(ctx) {
 
 // Drops the pending order. `status` false: no status line (the caller has its own).
 export async function cancelUsbOrderEdit(ctx, { status = true } = {}) {
+  const changed = ctx.state.usbOrderEdit.changed;
   const data = await ctx.command("cancel_usb_order_edit", { usbRoot: ctx.state.usbRoot });
   applyUsbOrderEdit(ctx, data.orderEdit);
-  // Back to the order on the stick.
-  await refreshUsb(ctx).catch((err) => console.error("USB playlist re-read failed:", err));
+  // An untouched edit has nothing to restore; otherwise show the read that
+  // brings the on-stick order back.
+  await refreshUsb(ctx, { silent: !changed }).catch((err) => console.error("USB playlist re-read failed:", err));
   if (status) ctx.emitStatus(data.statusText, { warningText: data.warningText });
 }
 

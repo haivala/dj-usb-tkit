@@ -1278,8 +1278,11 @@ test("USB playlist reorder", async ({ page }) => {
 
   // The columns can't change while editing (a header sort is the pending order then).
   const columnsBtn = page.locator('#panel-usb-playlists [data-track-columns-button]');
+  const selectCell = page.locator("#usbPlaylistTracks .track-grid-row .td-select").first();
+  const browseSelectX = (await selectCell.boundingBox()).x;
   await expect(columnsBtn).toBeEnabled();
   await editBtn.click();
+  await expect.poll(async () => (await selectCell.boundingBox()).x).toBeGreaterThan(browseSelectX + 10);
   await expect(editText).toHaveText("Editing order: nothing changed yet");
   await expect(saveBtn).toBeDisabled();
   await expect(columnsBtn).toBeDisabled();
@@ -1445,6 +1448,10 @@ test("USB playlist reorder", async ({ page }) => {
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-l", "t-b", "t-k"]);
   const sortsBefore = (await sentRequests(page, "sort_usb_playlist_tracks")).length;
   await editBtn.click();
+  // Let the drag column finish entering before starting the native drag: its
+  // target rows slide sideways with it.
+  await expect.poll(async () => (await selectCell.boundingBox()).x).toBeGreaterThan(browseSelectX + 20);
+  await page.waitForTimeout(200);
   await dragViaHandle(page, usbTrackHandle("t-k"), usbTrackRow("t-l"), "top");
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-k", "t-l", "t-b"]);
   expect((await sentRequests(page, "sort_usb_playlist_tracks")).slice(sortsBefore)).toEqual([

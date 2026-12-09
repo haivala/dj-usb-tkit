@@ -100,16 +100,22 @@ export function createTrackRow(ctx, track, options) {
   const dragCell = cell("drag");
   if (!options.reservesDragColumn) {
     dragCell.remove();
-  } else if (!options.enableDragReorder) {
+  } else {
     const handle = dragCell.firstElementChild;
-    if (options.dragDisabledTooltip) {
-      handle.classList.add("disabled");
-      handle.removeAttribute("draggable");
+    if (options.usbOrderDragHandle) handle.dataset.usbOrderDragHandle = "";
+    if (options.keepDragHandle) {
       delete handle.dataset.playlistTrackDragHandle;
-      handle.dataset.tooltip = options.dragDisabledTooltip;
-      handle.setAttribute("aria-label", options.dragDisabledTooltip);
-    } else {
-      handle.remove();
+      handle.draggable = false;
+    } else if (!options.enableDragReorder) {
+      if (options.dragDisabledTooltip) {
+        handle.classList.add("disabled");
+        handle.removeAttribute("draggable");
+        delete handle.dataset.playlistTrackDragHandle;
+        handle.dataset.tooltip = options.dragDisabledTooltip;
+        handle.setAttribute("aria-label", options.dragDisabledTooltip);
+      } else {
+        handle.remove();
+      }
     }
   }
 

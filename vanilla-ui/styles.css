@@ -2467,6 +2467,14 @@ td.num, th.num {
   transition: background 100ms ease;
 }
 
+/* USB playlist Edit order reveals the otherwise collapsed drag column. */
+.track-grid.has-animated-drag-column .track-grid-row {
+  transition: background 100ms ease, grid-template-columns 180ms ease;
+}
+.track-grid.has-animated-drag-column .td-drag {
+  overflow: hidden;
+}
+
 .track-grid-body .track-grid-row.is-alt {
   background: var(--bg-raised);
 }
@@ -2558,6 +2566,7 @@ td.num, th.num {
 
 @media (prefers-reduced-motion: reduce) {
   .track-grid-row-skeleton .track-grid-skeleton::after { display: none; }
+  .track-grid.has-animated-drag-column .track-grid-row { transition: background 100ms ease; }
 }
 
 .track-grid-body[data-loading="page"] > .track-grid-row {
