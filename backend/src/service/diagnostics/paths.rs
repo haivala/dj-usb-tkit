@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// `track_identity_key` of a track with no path, title, artist or id.
+pub(crate) const UNKNOWN_TRACK_KEY: &str = "unknown";
+
 pub(crate) fn track_identity_key(
     file_path: &str,
     title: &str,
@@ -22,7 +25,7 @@ pub(crate) fn track_identity_key(
         return format!("id:{id}");
     }
 
-    "unknown".to_string()
+    UNKNOWN_TRACK_KEY.to_string()
 }
 
 /// A PDB track row's identity key; its id is the last fallback.

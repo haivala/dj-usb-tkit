@@ -7,7 +7,7 @@ use crate::error::{BackendError, BackendResult};
 use crate::models::{UsbHistory, UsbTrack};
 
 use super::anlz::atomic_write_bytes;
-use super::diagnostics::track_identity_key;
+use super::diagnostics::{UNKNOWN_TRACK_KEY, track_identity_key};
 use super::export_helpers::{ExportManifest, ExportPlaylistData};
 use super::usb::backups::move_file;
 use super::usb::identity::app_marker_dir;
@@ -60,12 +60,58 @@ fn default_export_mode() -> String {
 /// (`update_app_analysis_files`) replaced the waveforms analysis up to
 /// 0.6.6 drew stretched, for the tracks it lists. Every reader of exports
 /// leaves these records out.
-pub(crate) const WAVEFORM_REDRAWN_MODE: &str = "waveform-redrawn";
+const WAVEFORM_REDRAWN_MODE: &str = "waveform-redrawn";
 
 impl UsbExportLogRecord {
     fn is_export(&self) -> bool {
         self.mode != WAVEFORM_REDRAWN_MODE
     }
+
+    /// What orders records in time: `exported_at`, else `export_date`.
+    fn sort_key(&self) -> &str {
+        if self.exported_at.trim().is_empty() {
+            &self.export_date
+        } else {
+            &self.exported_at
+        }
+    }
+}
+
+/// The day of an RFC 3339 time, as `export_date` holds it.
+fn date_of(exported_at: &str) -> String {
+    exported_at
+        .split('T')
+        .next()
+        .unwrap_or(exported_at)
+        .to_string()
+}
+
+/// The tracks whose latest record (by [`UsbExportLogRecord::sort_key`]) gets
+/// `true` from `flag`; a record it gives `None` is left out.
+fn fingerprints_whose_latest_record(
+    log: &UsbExportLog,
+    flag: impl Fn(&UsbExportLogRecord) -> Option<bool>,
+) -> std::collections::HashSet<String> {
+    let mut latest = HashMap::<&str, (&str, bool)>::new();
+    for record in &log.records {
+        let Some(flagged) = flag(record) else {
+            continue;
+        };
+        let sort_key = record.sort_key();
+        for fingerprint in &record.track_fingerprints {
+            let entry = latest
+                .entry(fingerprint.as_str())
+                .or_insert((sort_key, flagged));
+            if sort_key >= entry.0 {
+                *entry = (sort_key, flagged);
+            }
+        }
+    }
+    latest
+        .into_iter()
+        .filter(|(_, (_, flagged))| *flagged)
+        .map(|(fingerprint, _)| fingerprint.to_string())
+        .collect()
 }
 
 impl Default for UsbExportLog {
@@ -181,11 +227,7 @@ pub(crate) fn apply_history_dates_from_export_log(
             continue;
         }
         let fingerprints = normalize_fingerprints(record.track_fingerprints.iter().cloned());
-        let record_sort_key = if record.exported_at.trim().is_empty() {
-            record.export_date.clone()
-        } else {
-            record.exported_at.clone()
-        };
+        let record_sort_key = record.sort_key().to_string();
         match latest_by_fingerprint.get_mut(&fingerprints) {
             Some((current_sort_key, current_export_date)) => {
                 if record_sort_key > *current_sort_key {
@@ -239,11 +281,7 @@ pub(crate) fn build_export_log_record(
     let exported_at = chrono::DateTime::parse_from_rfc3339(&manifest.generated_at)
         .map(|dt| dt.with_timezone(&chrono::Local).to_rfc3339())
         .unwrap_or_else(|_| manifest.generated_at.clone());
-    let export_date = exported_at
-        .split('T')
-        .next()
-        .unwrap_or(exported_at.as_str())
-        .to_string();
+    let export_date = date_of(&exported_at);
     let track_fingerprints = fingerprints_in_order(manifest.tracks.iter().map(|track| {
         track_identity_key(
             &track.exported_path,
@@ -276,28 +314,11 @@ pub(crate) fn build_export_log_record(
 pub(crate) fn fingerprints_last_exported_before_versioning(
     log: &UsbExportLog,
 ) -> std::collections::HashSet<String> {
-    let mut latest = HashMap::<&str, (&str, bool)>::new();
-    for record in log.records.iter().filter(|record| record.is_export()) {
-        let sort_key = if record.exported_at.trim().is_empty() {
-            record.export_date.as_str()
-        } else {
-            record.exported_at.as_str()
-        };
-        let unversioned = record.app_version.trim().is_empty();
-        for fingerprint in &record.track_fingerprints {
-            let entry = latest
-                .entry(fingerprint.as_str())
-                .or_insert((sort_key, unversioned));
-            if sort_key >= entry.0 {
-                *entry = (sort_key, unversioned);
-            }
-        }
-    }
-    latest
-        .into_iter()
-        .filter(|(_, (_, unversioned))| *unversioned)
-        .map(|(fingerprint, _)| fingerprint.to_string())
-        .collect()
+    fingerprints_whose_latest_record(log, |record| {
+        record
+            .is_export()
+            .then(|| record.app_version.trim().is_empty())
+    })
 }
 
 /// Fingerprints of the tracks whose waveform on this stick analysis up to
@@ -308,28 +329,9 @@ pub(crate) fn fingerprints_last_exported_before_versioning(
 /// record from the repair, clears it. Whether a track is long enough to have
 /// been stretched is the caller's check.
 pub(crate) fn waveforms_maybe_stretched(log: &UsbExportLog) -> std::collections::HashSet<String> {
-    let mut latest = HashMap::<&str, (&str, bool)>::new();
-    for record in &log.records {
-        let sort_key = if record.exported_at.trim().is_empty() {
-            record.export_date.as_str()
-        } else {
-            record.exported_at.as_str()
-        };
-        let suspect = record.is_export() && !record.waveforms_synced;
-        for fingerprint in &record.track_fingerprints {
-            let entry = latest
-                .entry(fingerprint.as_str())
-                .or_insert((sort_key, suspect));
-            if sort_key >= entry.0 {
-                *entry = (sort_key, suspect);
-            }
-        }
-    }
-    latest
-        .into_iter()
-        .filter(|(_, (_, suspect))| *suspect)
-        .map(|(fingerprint, _)| fingerprint.to_string())
-        .collect()
+    fingerprints_whose_latest_record(log, |record| {
+        Some(record.is_export() && !record.waveforms_synced)
+    })
 }
 
 /// Fingerprints of every track an export on this stick wrote, by any app
@@ -354,11 +356,7 @@ pub(crate) fn append_waveform_redrawn_record(
     }
     let mut log = load_export_log(usb_root)?.unwrap_or_default();
     let exported_at = chrono::Local::now().to_rfc3339();
-    let export_date = exported_at
-        .split('T')
-        .next()
-        .unwrap_or(exported_at.as_str())
-        .to_string();
+    let export_date = date_of(&exported_at);
     log.records.push(UsbExportLogRecord {
         playlist_id: String::new(),
         playlist_name: String::new(),
@@ -396,12 +394,11 @@ where
     out
 }
 
-/// Same cleanup as `normalize_fingerprints` (trim, drop empty/"unknown"
-/// values) but preserves the caller's order -- used when *writing* a record
-/// so the log reflects actual playlist order. Order-sensitive matching
-/// (`apply_history_dates_from_export_log`, `history_track_fingerprints`)
-/// always re-sorts via `normalize_fingerprints` before comparing, so it
-/// doesn't matter that this list isn't sorted.
+/// Same cleanup as `normalize_fingerprints` (trim, drop empty and
+/// [`UNKNOWN_TRACK_KEY`] values) but preserves the caller's order -- used
+/// when *writing* a record so the log reflects actual playlist order.
+/// Matching a history to a record (`apply_history_dates_from_export_log`)
+/// ignores order: both sides go through `normalize_fingerprints`.
 fn fingerprints_in_order<I>(fingerprints: I) -> Vec<String>
 where
     I: IntoIterator<Item = String>,
@@ -409,7 +406,7 @@ where
     fingerprints
         .into_iter()
         .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty() && value != "unknown")
+        .filter(|value| !value.is_empty() && value != UNKNOWN_TRACK_KEY)
         .collect::<Vec<_>>()
 }
 
