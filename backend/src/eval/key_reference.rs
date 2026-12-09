@@ -281,10 +281,7 @@ fn analyze(path: &Path, reference: (u8, bool)) -> Option<Outcome> {
 
 /// `KEY_REFERENCE_JOBS`: tracks analyzed at a time (default 4).
 fn jobs() -> usize {
-    std::env::var("KEY_REFERENCE_JOBS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(4)
+    super::env_usize("KEY_REFERENCE_JOBS").unwrap_or(4)
 }
 
 fn load_list(path: &Path) -> Vec<(PathBuf, (u8, bool))> {
@@ -599,12 +596,10 @@ fn analysis_memory_batch() {
         paths: vec![root.to_string_lossy().into_owned()],
     });
     assert!(added.ok, "add source folder: {:?}", added.error);
-    let limit = std::env::var("MEM_BATCH_LIMIT")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok());
+    let limit = super::env_usize("MEM_BATCH_LIMIT");
     let track_ids = limit.map(|limit| {
         let listed = backend.browse_source_files(BrowseSourceFilesRequest {
-            limit: usize::MAX / 2,
+            limit: 0,
             ..Default::default()
         });
         let mut tracks = listed.data.expect("library tracks").items;

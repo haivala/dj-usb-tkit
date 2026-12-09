@@ -321,23 +321,20 @@ impl SortColumn {
     }
 }
 
-/// The most rows one track-list page holds.
-pub(crate) const TRACK_PAGE_LIMIT_MAX: usize = 5000;
-
 /// The rows of a `total`-row list a page request takes: from `offset` (none:
-/// the start), `limit` rows, at most [`TRACK_PAGE_LIMIT_MAX`] (`0`: the rest
-/// of the list). The one paging rule of the track-list commands.
+/// the start), `limit` rows (`0`: the rest of the list). The one paging rule
+/// of the track-list commands.
 pub(crate) fn page_range(
     total: usize,
     offset: Option<usize>,
     limit: usize,
 ) -> std::ops::Range<usize> {
     let start = offset.unwrap_or(0).min(total);
-    let len = match limit {
-        0 => total - start,
-        limit => limit.min(TRACK_PAGE_LIMIT_MAX),
+    let end = match limit {
+        0 => total,
+        limit => start.saturating_add(limit).min(total),
     };
-    start..(start + len).min(total)
+    start..end
 }
 
 /// Whether `key` is a column sort key `TrackSort` sorts by.
@@ -579,11 +576,12 @@ mod tests {
     }
 
     #[test]
-    fn page_range_starts_at_offset_and_caps_the_length() {
+    fn page_range_starts_at_offset_and_stops_at_the_end() {
         assert_eq!(page_range(10, None, 3), 0..3);
         assert_eq!(page_range(10, Some(8), 3), 8..10);
         assert_eq!(page_range(10, Some(20), 3), 10..10);
         assert_eq!(page_range(10, Some(4), 0), 4..10);
-        assert_eq!(page_range(9000, None, 6000), 0..TRACK_PAGE_LIMIT_MAX);
+        assert_eq!(page_range(9000, None, 6000), 0..6000);
+        assert_eq!(page_range(9000, Some(10), usize::MAX), 10..9000);
     }
 }

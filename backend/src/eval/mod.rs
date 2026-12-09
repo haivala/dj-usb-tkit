@@ -2,8 +2,9 @@
 //! detection against reference sets, the release gate's long-track timing,
 //! memory measurements. Not part of the app.
 //!
-//! This module holds what they share: running tracks on worker threads and
-//! where a run's per-track CSV goes by default.
+//! This module holds what they share: running tracks on worker threads,
+//! number settings from the environment and where a run's per-track CSV
+//! goes by default.
 
 mod bpm_reference;
 mod key_reference;
@@ -37,6 +38,12 @@ pub(crate) fn on_workers<T: Sync, R: Send>(
         }
     });
     results.into_inner().unwrap()
+}
+
+/// The environment variable `name` as a whole number; none when unset or
+/// not one.
+pub(crate) fn env_usize(name: &str) -> Option<usize> {
+    std::env::var(name).ok()?.trim().parse().ok()
 }
 
 /// `test-results/<folder>/<local time>_<set>.csv` in the repository, `set`

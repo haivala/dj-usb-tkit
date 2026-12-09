@@ -4149,7 +4149,7 @@ fn export_to_usb_test_matches_expected_usb_content_rows_for_exported_tracks() {
     );
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
-        limit: 10_000,
+        limit: 0,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");

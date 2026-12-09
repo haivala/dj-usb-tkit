@@ -282,10 +282,7 @@ fn setup() -> Option<Setup> {
         .split_once('-')
         .and_then(|(lo, hi)| Some((lo.trim().parse().ok()?, hi.trim().parse().ok()?)))
         .expect("BPM_REFERENCE_RANGE like 70-180");
-    let jobs = std::env::var("BPM_REFERENCE_JOBS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(6usize);
+    let jobs = super::env_usize("BPM_REFERENCE_JOBS").unwrap_or(6);
     let mut references = match (&list, &pdb) {
         (Some(list), _) => load_reference_list(list),
         (None, Some(pdb)) => {
@@ -302,10 +299,8 @@ fn setup() -> Option<Setup> {
     for (bucket, count) in &histogram {
         println!("  {bucket:>3}-{:<3} {count}", bucket + 9);
     }
-    let sample = std::env::var("BPM_REFERENCE_SAMPLE")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|&n| n > 0 && n < references.len());
+    let sample =
+        super::env_usize("BPM_REFERENCE_SAMPLE").filter(|&n| n > 0 && n < references.len());
     if let Some(n) = sample {
         let stride = references.len() as f64 / n as f64;
         let picked = (0..n)
