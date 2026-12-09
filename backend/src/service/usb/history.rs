@@ -2,7 +2,7 @@
 //! and paging a session's tracks.
 
 use super::root::resolve_usb_root;
-use super::staging::{UsbDatabases, UsbDatabasesExt};
+use super::staging::{DbKind, UsbDatabases, UsbDatabasesExt};
 use super::text::sanitize_text;
 use super::tracks::{build_usb_track_index, hydrate_usb_page, paginate_usb_tracks};
 use super::{push_usb_stage_timing, push_usb_stage_timing_with_threshold, slow_stage_threshold_ms};
@@ -33,9 +33,7 @@ pub(crate) fn pdb_history_track_ids(parsed: &ParsedPdb) -> HashSet<u32> {
 }
 
 /// The eDB content ids in a play history; none without `history_content`.
-pub(crate) fn edb_history_content_ids(
-    conn: &rusqlite::Connection,
-) -> crate::error::BackendResult<HashSet<i64>> {
+pub(crate) fn edb_history_content_ids(conn: &rusqlite::Connection) -> BackendResult<HashSet<i64>> {
     if !crate::edb::table_exists(conn, "history_content") {
         return Ok(HashSet::new());
     }
@@ -59,17 +57,30 @@ pub(crate) fn played_track_path_keys(
         .filter(|t| history_ids.contains(&t.id))
         .map(|t| usb_path_key(&t.track_file_path))
         .collect::<HashSet<_>>();
-    if let Some(conn) = edb_conn
-        && crate::edb::table_exists(conn, "history_content")
-        && crate::edb::table_exists(conn, "content")
-        && let Ok(mut stmt) = conn.prepare(
-            "SELECT c.path FROM history_content hc JOIN content c ON c.content_id = hc.content_id WHERE c.path IS NOT NULL",
-        )
-        && let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0))
-    {
-        keys.extend(rows.flatten().map(|p| usb_path_key(&p)));
+    if let Some(Ok(rows)) = edb_conn.map(edb_history_content_paths) {
+        keys.extend(rows.iter().map(|(_, path)| usb_path_key(path)));
     }
     keys
+}
+
+/// The eDB's played tracks as (content id, path), in history order; none
+/// without `history_content` or `content`.
+fn edb_history_content_paths(conn: &rusqlite::Connection) -> BackendResult<Vec<(i64, String)>> {
+    use crate::edb::table_exists;
+    if !table_exists(conn, "history_content") || !table_exists(conn, "content") {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT hc.content_id, c.path FROM history_content hc \
+         JOIN content c ON c.content_id = hc.content_id WHERE c.path IS NOT NULL \
+         ORDER BY hc.history_id, hc.sequenceNo",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
 }
 
 /// Played tracks only one database has a row for, matched by path: the
@@ -137,22 +148,10 @@ pub(crate) fn unshared_played_tracks(
         }
     }
 
-    if table_exists(conn, "history_content") {
-        let mut stmt = conn.prepare(
-            "SELECT hc.content_id, c.path FROM history_content hc \
-             JOIN content c ON c.content_id = hc.content_id WHERE c.path IS NOT NULL \
-             ORDER BY hc.history_id, hc.sequenceNo",
-        )?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        for (content_id, path) in rows {
-            let key = usb_path_key(&path);
-            if !key.is_empty() && !pdb_keys.contains(&key) && seen.insert(key) {
-                out.edb.push(content_id);
-            }
+    for (content_id, path) in edb_history_content_paths(conn)? {
+        let key = usb_path_key(&path);
+        if !key.is_empty() && !pdb_keys.contains(&key) && seen.insert(key) {
+            out.edb.push(content_id);
         }
     }
     Ok(out)
@@ -162,34 +161,29 @@ pub(crate) fn select_history_rows(
     playlists: &[PdbHistoryPlaylistRow],
     entries: &[PdbHistoryEntryRow],
 ) -> (Vec<PdbHistoryPlaylistRow>, Vec<PdbHistoryEntryRow>) {
-    let t17_playlists = playlists
-        .iter()
-        .filter(|row| row.source_table == crate::pdb::table::CATEGORY_MENU)
-        .cloned()
-        .collect::<Vec<_>>();
-    let t18_entries = entries
-        .iter()
-        .filter(|row| row.source_table == crate::pdb::table::SORT_MENU)
-        .cloned()
-        .collect::<Vec<_>>();
-    let t11_playlists = playlists
-        .iter()
-        .filter(|row| row.source_table == crate::pdb::table::HISTORY_PLAYLISTS)
-        .cloned()
-        .collect::<Vec<_>>();
-    let t12_entries = entries
-        .iter()
-        .filter(|row| row.source_table == crate::pdb::table::HISTORY_ENTRIES)
-        .cloned()
-        .collect::<Vec<_>>();
-
-    // Runtime history import policy: prefer t11/t12 whenever present.
-    // t17/t18 on initialized/exported sticks can contain seed/template rows
-    // that should not be surfaced as user history playlists.
+    use crate::pdb::table::{CATEGORY_MENU, HISTORY_ENTRIES, HISTORY_PLAYLISTS, SORT_MENU};
+    let playlists_in = |table| {
+        playlists
+            .iter()
+            .filter(|row| row.source_table == table)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let entries_in = |table| {
+        entries
+            .iter()
+            .filter(|row| row.source_table == table)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    // t11/t12 whenever they hold rows: t17/t18 on initialized/exported
+    // sticks can hold seed/template rows that aren't user history.
+    let (t11_playlists, t12_entries) =
+        (playlists_in(HISTORY_PLAYLISTS), entries_in(HISTORY_ENTRIES));
     if !t11_playlists.is_empty() || !t12_entries.is_empty() {
         (t11_playlists, t12_entries)
     } else {
-        (t17_playlists, t18_entries)
+        (playlists_in(CATEGORY_MENU), entries_in(SORT_MENU))
     }
 }
 
@@ -256,7 +250,7 @@ pub(crate) fn stored_history_sessions(
                 row_id,
                 StoredHistorySession {
                     // Never empty: only "HISTORY ..." sessions get here.
-                    name: sanitize_history_name(&row.name),
+                    name: sanitize_text(&row.name),
                     entries,
                 },
             )
@@ -284,22 +278,6 @@ pub(crate) fn history_session_count(
     numbers.len()
 }
 
-/// A database holding play history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HistoryDb {
-    Pdb,
-    Edb,
-}
-
-impl HistoryDb {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Pdb => "PDB",
-            Self::Edb => "eDB",
-        }
-    }
-}
-
 /// Whose copy of a session USB History shows and the history sync writes to
 /// the other database: the PDB's when it has tracks, else the eDB's when that
 /// has any, else whichever has the session.
@@ -307,11 +285,11 @@ pub(crate) fn history_session_source<T>(
     pdb: Option<&T>,
     edb: Option<&T>,
     has_tracks: impl Fn(&T) -> bool,
-) -> Option<HistoryDb> {
+) -> Option<DbKind> {
     match (pdb, edb) {
-        (Some(p), Some(e)) if !has_tracks(p) && has_tracks(e) => Some(HistoryDb::Edb),
-        (Some(_), _) => Some(HistoryDb::Pdb),
-        (None, Some(_)) => Some(HistoryDb::Edb),
+        (Some(p), Some(e)) if !has_tracks(p) && has_tracks(e) => Some(DbKind::Edb),
+        (Some(_), _) => Some(DbKind::Pdb),
+        (None, Some(_)) => Some(DbKind::Edb),
         (None, None) => None,
     }
 }
@@ -373,8 +351,8 @@ pub(super) fn merge_history_sessions(
             let in_both = p.is_some() && e.is_some();
             let source = history_session_source(p.as_ref(), e.as_ref(), |s| !s.tracks.is_empty())?;
             let picked = match source {
-                HistoryDb::Pdb => p?,
-                HistoryDb::Edb => e?,
+                DbKind::Pdb => p?,
+                DbKind::Edb => e?,
             };
             Some((number, (picked, source.label(), in_both)))
         })
@@ -414,12 +392,8 @@ pub(super) fn unknown_history_track(track_id: u32) -> UsbTrack {
 }
 
 pub(super) fn normalize_date_created(value: &str) -> Option<NaiveDate> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let ten = trimmed.chars().take(10).collect::<String>();
-    NaiveDate::parse_from_str(&ten, "%Y-%m-%d").ok()
+    let date = crate::edb::normalize_export_date(Some(value))?;
+    NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok()
 }
 
 /// Dates the undated sessions from their tracks' added dates, carried
@@ -445,7 +419,7 @@ pub(super) fn apply_history_dates_from_track_date_created(
             continue;
         }
 
-        let date_created_by_track_id = if history.source == "eDB" {
+        let date_created_by_track_id = if history.source == DbKind::Edb.label() {
             edb_dates
         } else {
             pdb_dates
@@ -671,9 +645,15 @@ impl BackendService {
             "usb-import",
             format!(
                 "history import: {} sessions from PDB ({} entries), {} from eDB ({} entries)",
-                items.iter().filter(|h| h.source == "PDB").count(),
+                items
+                    .iter()
+                    .filter(|h| h.source == DbKind::Pdb.label())
+                    .count(),
                 pdb_history_entries.len(),
-                items.iter().filter(|h| h.source == "eDB").count(),
+                items
+                    .iter()
+                    .filter(|h| h.source == DbKind::Edb.label())
+                    .count(),
                 edb_history_entries.len(),
             ),
         );
@@ -745,10 +725,6 @@ impl BackendService {
         );
         Ok(data)
     }
-}
-
-pub(crate) fn sanitize_history_name(value: &str) -> String {
-    sanitize_text(value)
 }
 
 /// Real rekordbox-recorded history sessions are always named `"HISTORY NNN"`.

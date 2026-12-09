@@ -553,7 +553,8 @@ pub(crate) fn stage_pdb_on_connect(usb_root: &Path) -> BackendResult<PathBuf> {
     )
 }
 
-fn vendor_path(usb_root: &Path, kind: DbKind) -> PathBuf {
+/// Where the database of `kind` lives on the USB.
+pub(crate) fn vendor_path(usb_root: &Path, kind: DbKind) -> PathBuf {
     match kind {
         DbKind::Pdb => crate::service::usb::vendor_compat::vendor_pdb_path(usb_root),
         DbKind::Edb => crate::service::usb::vendor_compat::vendor_edb_path(usb_root),

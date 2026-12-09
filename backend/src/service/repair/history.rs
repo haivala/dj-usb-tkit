@@ -3,8 +3,7 @@
 
 use super::*;
 use crate::service::usb::history::{
-    HistoryDb, StoredHistorySession, history_session_source, select_history_rows,
-    stored_history_sessions,
+    StoredHistorySession, history_session_source, select_history_rows, stored_history_sessions,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -131,7 +130,7 @@ fn plan_from_sessions(
     for id in numbers {
         let (pdb, edb) = (pdb_sessions.get(&id), edb_sessions.get(&id));
         match history_session_source(pdb, edb, |s| !s.entries.is_empty()) {
-            Some(HistoryDb::Pdb) => {
+            Some(staging::DbKind::Pdb) => {
                 let Some(pdb) = pdb else { continue };
                 let entries = map_entries(&pdb.entries, &ids.pdb_to_edb);
                 match edb {
@@ -149,7 +148,7 @@ fn plan_from_sessions(
                     }
                 }
             }
-            Some(HistoryDb::Edb) => {
+            Some(staging::DbKind::Edb) => {
                 let Some(edb) = edb else { continue };
                 // The PDB has no entries for the session here (else it
                 // would win), so only a session with tracks to add counts.

@@ -2,10 +2,8 @@
 //! shaped like the ones rekordbox writes to a freshly prepared stick.
 
 use super::root::can_write_file_at;
-use super::vendor_compat::{
-    DEFAULT_USB_EDB_KEY, USB_CONTENTS_DIR, VendorDir, vendor_db_dir, vendor_edb_path,
-    vendor_pdb_path,
-};
+use super::staging::{DbKind, SessionBackup, UsbDatabases, UsbWriteSession, vendor_path};
+use super::vendor_compat::{DEFAULT_USB_EDB_KEY, USB_CONTENTS_DIR, VendorDir, vendor_db_dir};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::pdb;
@@ -56,28 +54,19 @@ pub(crate) fn initialize_usb_for(
     // Staged afresh, as on connect: a local copy left from an earlier
     // session isn't this stick's database.
     let mut session = match (service, write_guard.as_ref()) {
-        (Some(service), Some(guard)) => service.usb_write_session(
-            guard,
-            root,
-            crate::service::usb::staging::SessionBackup::None,
-            &mut Vec::new(),
-        ),
-        _ => crate::service::usb::staging::UsbWriteSession::without_service(root),
+        (Some(service), Some(guard)) => {
+            service.usb_write_session(guard, root, SessionBackup::None, &mut Vec::new())
+        }
+        _ => UsbWriteSession::without_service(root),
     };
-    let present = crate::service::usb::staging::UsbDatabases::on_connect(root);
+    let present = UsbDatabases::on_connect(root);
     let mut created_files = Vec::new();
-    for kind in [
-        crate::service::usb::staging::DbKind::Pdb,
-        crate::service::usb::staging::DbKind::Edb,
-    ] {
+    for kind in [DbKind::Pdb, DbKind::Edb] {
         if present.as_ref().is_some_and(|dbs| dbs.has(kind)) {
             continue;
         }
         session.create_database(kind, &created_date)?;
-        created_files.push(match kind {
-            crate::service::usb::staging::DbKind::Pdb => vendor_pdb_path(root),
-            crate::service::usb::staging::DbKind::Edb => vendor_edb_path(root),
-        });
+        created_files.push(vendor_path(root, kind));
     }
     session.commit()?;
     created.extend(
@@ -89,7 +78,7 @@ pub(crate) fn initialize_usb_for(
     Ok(crate::models::InitializeUsbData {
         path: root.to_string_lossy().into_owned(),
         created_dirs: created,
-        status_text: crate::i18n::tr::usb_initialized().render(),
+        status_text: tr::usb_initialized().render(),
     })
 }
 
