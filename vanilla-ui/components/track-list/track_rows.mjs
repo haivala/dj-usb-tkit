@@ -3,10 +3,6 @@
 
 import { cloneTemplate } from "../../ui_utils.mjs";
 
-function trackArtworkChecked(track) {
-  return track?.artworkChecked === true;
-}
-
 // The backend sends every track fully typed (models.rs `Track` / `UsbTrack`):
 // analysis readiness, format compatibility, key display, the 0-100 waveform
 // preview, "Unknown Title" for a file with none. This adds only what the
@@ -18,7 +14,7 @@ export function normalizeTrack(ctx, track) {
     ...track,
     // Revision-tagged so an updated cover isn't served from cache.
     artworkUrl: appendUrlRevision(ctx.toPlayableUrl(rawArtwork) || "", track.updatedAt || ""),
-    artworkChecked: trackArtworkChecked(track),
+    artworkChecked: track.artworkChecked === true,
     // USB rows: "an inspect_usb_track could still fill display data in"; cleared
     // by hydrateUsbTrackMetadata once it has inspected the row.
     needsHydration: !!track.needsHydration

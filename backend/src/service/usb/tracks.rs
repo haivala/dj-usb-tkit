@@ -549,8 +549,7 @@ impl BackendService {
         let analysis_path = candidate
             .usb_analysis_path
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(crate::utils::non_blank)
             .map(ToString::to_string);
 
         // What the candidate doesn't carry comes from the stick's own row.
@@ -680,8 +679,7 @@ impl BackendService {
             let key = track
                 .key
                 .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
+                .and_then(crate::utils::non_blank)
                 .map(ToString::to_string);
 
             tx.execute(

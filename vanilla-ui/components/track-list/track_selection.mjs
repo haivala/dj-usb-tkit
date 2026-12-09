@@ -50,7 +50,7 @@ export function renderSelectionBar(ctx, view) {
   }
   const box = selectAllBoxOf(ctx, view);
   if (box) {
-    const total = Number(barCtl(ctx, view)?.total || 0);
+    const { total } = barCtl(ctx, view);
     box.checked = count > 0 && count >= total;
     box.indeterminate = count > 0 && count < total;
   }
@@ -61,7 +61,7 @@ export function renderSelectionBar(ctx, view) {
 // while no list is shown.
 function selectionList(ctx, view) {
   if (view === "library") return {};
-  const id = barCtl(ctx, view)?.scopeId;
+  const id = barCtl(ctx, view).scopeId;
   return id == null ? null : { id, usbRoot: ctx.state.usbRoot || null };
 }
 
@@ -106,7 +106,7 @@ function barCtl(ctx, view) {
 }
 
 async function rerender(ctx, view) {
-  await barCtl(ctx, view)?.rerender();
+  await barCtl(ctx, view).rerender();
   renderSelectionBar(ctx, view);
 }
 
@@ -140,7 +140,7 @@ export function narrowTrackSelectionToLoaded(ctx, view, loaded) {
 export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions }) {
   const { emitStatus } = ctx;
 
-  const rowIndexOf = (box) => Number(box.closest(".track-grid-row")?.dataset?.trackIndex);
+  const rowIndexOf = (box) => Number(box.closest(".track-grid-row").dataset.trackIndex);
   const setTicked = (selection, id, track, ticked) => {
     if (ticked) {
       selection.ids.add(id);
@@ -151,10 +151,10 @@ export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions })
     }
   };
 
-  body?.addEventListener("change", (event) => {
-    const box = event.target.closest?.(".td-select input[type='checkbox']");
+  body.addEventListener("change", (event) => {
+    const box = event.target.closest(".td-select input[type='checkbox']");
     if (!box) return;
-    const id = String(box.dataset.id || "");
+    const id = box.dataset.id;
     if (!id) return;
     setTicked(trackSelection(ctx, view), id, ctl.view[rowIndexOf(box)], box.checked);
     renderSelectionBar(ctx, view);
@@ -164,10 +164,10 @@ export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions })
   // this box's state. The anchor is kept by id, so a list that changed since
   // (search, sort, more pages) still finds it, or drops it.
   let anchorId = null;
-  body?.addEventListener("click", (event) => {
-    const box = event.target.closest?.(".td-select input[type='checkbox']");
+  body.addEventListener("click", (event) => {
+    const box = event.target.closest(".td-select input[type='checkbox']");
     if (!box) return;
-    const id = String(box.dataset.id || "");
+    const id = box.dataset.id;
     if (!id) return;
     const index = rowIndexOf(box);
     const anchorIndex =

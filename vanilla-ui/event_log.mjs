@@ -51,9 +51,7 @@ export function normalizeEventLogEntry(input = {}) {
 }
 
 function buildEventLogCoalesceKey(entry) {
-  if (entry?.coalesceKey) {
-    return String(entry.coalesceKey);
-  }
+  if (entry.coalesceKey) return entry.coalesceKey;
   return `${entry.level}|${entry.source}|${entry.code}|${entry.signature}`;
 }
 
@@ -81,7 +79,6 @@ export function createEventLogStore({ maxEntries = 500 } = {}) {
       const existing = byKey.get(coalesceKey);
       if (existing) {
         existing.count += 1;
-        existing.lastTs = normalized.ts;
         if (normalized.details) existing.details = normalized.details;
         const idx = entries.findIndex((item) => item.id === existing.id);
         if (idx >= 0) entries.splice(idx, 1);
@@ -94,8 +91,6 @@ export function createEventLogStore({ maxEntries = 500 } = {}) {
       const entry = {
         id: seq,
         ts: normalized.ts,
-        firstTs: normalized.ts,
-        lastTs: normalized.ts,
         level: normalized.level,
         source: normalized.source,
         code: normalized.code,

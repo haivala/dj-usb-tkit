@@ -25,23 +25,23 @@ import { coverUrl } from "../track-list/track_rows.mjs";
 /// through the frontend settings.
 export function createAppTrackDetailController(ctx) {
   return createTrackDetailController(ctx.el, {
-    getStartOnFirstBeatPref: () => !!ctx.state.cueStartOnFirstBeat,
+    getStartOnFirstBeatPref: () => ctx.state.cueStartOnFirstBeat,
     setStartOnFirstBeatPref: (on) => {
-      ctx.state.cueStartOnFirstBeat = !!on;
+      ctx.state.cueStartOnFirstBeat = on;
       ctx.persistSetting(STORAGE_KEY_CUE_START_ON_FIRST_BEAT, FRONTEND_DB_KEY_CUE_START_ON_FIRST_BEAT, on ? "1" : "0");
     },
     setPlaybackMetronome: (request) => ctx.command("set_playback_metronome", request),
     onClosed: (rowKey) => {
       if (rowKey) markLastEditedRow(ctx, rowKey);
     },
-    getQuantizePref: () => ctx.state.cueQuantize !== false,
+    getQuantizePref: () => ctx.state.cueQuantize,
     setQuantizePref: (on) => {
-      ctx.state.cueQuantize = !!on;
+      ctx.state.cueQuantize = on;
       ctx.persistSetting(STORAGE_KEY_CUE_QUANTIZE, FRONTEND_DB_KEY_CUE_QUANTIZE, on ? "1" : "0");
     },
-    getFollowGridPref: () => !!ctx.state.cueFollowGrid,
+    getFollowGridPref: () => ctx.state.cueFollowGrid,
     setFollowGridPref: (on) => {
-      ctx.state.cueFollowGrid = !!on;
+      ctx.state.cueFollowGrid = on;
       ctx.persistSetting(STORAGE_KEY_CUE_FOLLOW_GRID, FRONTEND_DB_KEY_CUE_FOLLOW_GRID, on ? "1" : "0");
     },
     getBeatgridLevelPref: () => ctx.state.cueBeatgridLevel,
@@ -137,7 +137,7 @@ async function saveTrackDetailEdits(ctx, payload, { analysisCommand, analysisArg
 async function openUsbTrackDetail(ctx, track, { rowKey = null } = {}) {
   const { emitStatus, state } = ctx;
 
-  if (!state?.usbRootValid || !state?.usbRoot) {
+  if (!state.usbRootValid || !state.usbRoot) {
     emitStatus(t("ui-track-detail-connect-usb-first"));
     return;
   }
@@ -183,7 +183,7 @@ async function openUsbTrackDetail(ctx, track, { rowKey = null } = {}) {
 /// Open the editor for a track: resolve to a local id, fetch detail, and on Save
 /// persist the edits.
 export async function openTrackDetail(ctx, track, opts = {}) {
-  if (track?.origin === "usb") {
+  if (track.origin === "usb") {
     return openUsbTrackDetail(ctx, track, opts);
   }
 

@@ -219,13 +219,12 @@ pub(crate) fn detect_bpm_key_mismatches(
         parsed
             .keys
             .get(&row.key_id)
-            .map(|name| name.trim().to_string())
-            .filter(|name| !name.is_empty())
+            .and_then(|name| crate::utils::non_blank(name))
+            .map(str::to_string)
     };
     let nonblank = |key: &Option<String>| {
         key.as_deref()
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
+            .and_then(crate::utils::non_blank)
             .map(str::to_string)
     };
     let mut files =

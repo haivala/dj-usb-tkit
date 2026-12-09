@@ -19,7 +19,7 @@ use super::external_import::{
     ExternalSource, SourceArtwork, SourceExtras, SourceTrack, external_db_path,
 };
 use super::key_notation::camelot_position;
-use super::{BackendService, annotate_imported_playlists, non_empty_db_value};
+use super::{BackendService, annotate_imported_playlists};
 use crate::edb::{column_or_null, load_table_columns, table_exists};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
@@ -30,6 +30,7 @@ use crate::models::{
     ImportExternalPlaylistRequest, ListExternalPlaylistsData, ListExternalPlaylistsRequest,
     ScanLibraryData, ScanMixxxDbRequest, TrackCue, WarningEntry,
 };
+use crate::utils::non_blank;
 
 pub(crate) const MIXXX_DB_ENV_KEY: &str = "DJUSBTKIT_MIXXX_DB_PATH";
 /// `playlists.import_source` prefix of playlists imported from Mixxx.
@@ -85,7 +86,7 @@ pub(crate) fn mixxx_key_name(key_id: Option<i64>, key_text: Option<&str>) -> Opt
         return Some(KEY_OPTIONS[(id - 1) as usize].to_string());
     }
     key_text
-        .and_then(non_empty_db_value)
+        .and_then(non_blank)
         .filter(|k| camelot_position(k).is_some())
         .map(str::to_string)
 }
@@ -251,11 +252,7 @@ pub(crate) fn mixxx_cues_to_track_cues(cues: &[MixxxCue], sample_rate: u32) -> V
                             .map(nearest_palette_color_id)
                             .unwrap_or(super::cues::DEFAULT_HOTCUE_COLOR_ID),
                     ),
-                    name: c
-                        .label
-                        .as_deref()
-                        .and_then(non_empty_db_value)
-                        .map(str::to_string),
+                    name: c.label.as_deref().and_then(non_blank).map(str::to_string),
                     playback_start: false,
                     memory: false,
                 },
@@ -380,7 +377,7 @@ fn load_mixxx_tracks(conn: &Connection) -> BackendResult<Vec<MixxxTrack>> {
                 genre: row
                     .get::<_, Option<String>>(12)?
                     .as_deref()
-                    .and_then(non_empty_db_value)
+                    .and_then(non_blank)
                     .map(str::to_string),
                 first_beat_ms: beats.zip(sample_rate).and_then(|(beats, sr)| {
                     mixxx_first_beat_ms(beats_version.as_deref(), &beats, sr)

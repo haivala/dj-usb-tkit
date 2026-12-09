@@ -84,6 +84,7 @@ function installSelectionMock(page, mockOpts = {}) {
           jobId: "j1", transcoded: 1, skipped: trackIds.length - 1, failed: 0, cancelled: false,
           messages: trackIds.slice(1).map(() => "two.mp3: not a lossless, OGG or Opus file"),
           tracks: [converted],
+          replaced: [],
           summary: `Converting done: 1 track converted, ${trackIds.length - 1} skipped`,
         });
       }

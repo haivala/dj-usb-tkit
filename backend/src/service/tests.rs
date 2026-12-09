@@ -508,13 +508,6 @@ fn has_core_analysis_fields_requires_waveform_bpm_and_positive_duration() {
 }
 
 #[test]
-fn non_empty_db_value_filters_blank_and_trims() {
-    assert_eq!(non_empty_db_value("  hello  "), Some("hello"));
-    assert_eq!(non_empty_db_value("   "), None);
-    assert_eq!(non_empty_db_value(""), None);
-}
-
-#[test]
 fn looks_like_windows_absolute_path_detects_drive_letter() {
     assert!(looks_like_windows_absolute_path("C:/Users/dj"));
     assert!(looks_like_windows_absolute_path("D:\\Music"));

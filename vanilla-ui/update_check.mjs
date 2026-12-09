@@ -44,7 +44,7 @@ function renderUpdateActions(ctx, container) {
   };
 
   install.classList.toggle("hidden", action !== "install");
-  install.disabled = !!state.updateInstalling;
+  install.disabled = state.updateInstalling;
   install.onclick = () => {
     installUpdate(ctx);
   };
@@ -78,8 +78,8 @@ function renderUpdateNotice(ctx) {
   const checkBtn = el.settingsUpdateCheckBtn;
   if (checkBtn) {
     checkBtn.classList.toggle("hidden", !info && !state.updateChecking);
-    checkBtn.classList.toggle("is-checking", !!state.updateChecking);
-    checkBtn.disabled = !!state.updateChecking || !!state.updateInstalling;
+    checkBtn.classList.toggle("is-checking", state.updateChecking);
+    checkBtn.disabled = state.updateChecking || state.updateInstalling;
   }
 
   const section = el.settingsUpdateSection;
@@ -101,7 +101,7 @@ function renderUpdateNotice(ctx) {
 // Closing the drawer drops a manual check's "Up to date": it answered that
 // click, and isn't news the next time the drawer opens.
 export function clearManualUpdateCheck(ctx) {
-  if (!ctx.state?.updateCheckManual) return;
+  if (!ctx.state.updateCheckManual) return;
   ctx.state.updateCheckManual = false;
   renderUpdateNotice(ctx);
 }

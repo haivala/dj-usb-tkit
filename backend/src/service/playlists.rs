@@ -257,16 +257,25 @@ pub(crate) fn save_imported_playlist(
     ))
 }
 
-fn non_empty(text: Option<&str>) -> Option<&str> {
-    text.map(str::trim).filter(|text| !text.is_empty())
-}
-
 /// "Last exported 2026-04-07 13:00 to MY USB (12 tracks).", naming the USB by its name, else
 /// its folder; `None` for a playlist never exported.
 pub(crate) fn last_export_text(playlist: &Playlist) -> Option<Text> {
-    let date = crate::utils::local_date_time(non_empty(playlist.last_exported_at.as_deref())?);
-    let drive = non_empty(playlist.last_exported_usb_name.as_deref())
-        .or_else(|| non_empty(playlist.last_exported_usb_root.as_deref()));
+    let date = crate::utils::local_date_time(
+        playlist
+            .last_exported_at
+            .as_deref()
+            .and_then(crate::utils::non_blank)?,
+    );
+    let drive = playlist
+        .last_exported_usb_name
+        .as_deref()
+        .and_then(crate::utils::non_blank)
+        .or_else(|| {
+            playlist
+                .last_exported_usb_root
+                .as_deref()
+                .and_then(crate::utils::non_blank)
+        });
     Some(match (drive, playlist.last_exported_track_count) {
         (Some(drive), Some(count)) => tr::playlist_export_last(date, drive, count),
         (None, Some(count)) => tr::playlist_export_last_no_drive(date, count),
@@ -284,9 +293,19 @@ pub(crate) fn export_status_text(playlist: &Playlist) -> String {
 
 /// The USB's folder, when the line names the USB by its name.
 pub(crate) fn export_status_tooltip(playlist: &Playlist) -> Option<String> {
-    non_empty(playlist.last_exported_at.as_deref())?;
-    non_empty(playlist.last_exported_usb_name.as_deref())?;
-    non_empty(playlist.last_exported_usb_root.as_deref()).map(str::to_string)
+    playlist
+        .last_exported_at
+        .as_deref()
+        .and_then(crate::utils::non_blank)?;
+    playlist
+        .last_exported_usb_name
+        .as_deref()
+        .and_then(crate::utils::non_blank)?;
+    playlist
+        .last_exported_usb_root
+        .as_deref()
+        .and_then(crate::utils::non_blank)
+        .map(str::to_string)
 }
 
 impl BackendService {
@@ -1006,7 +1025,7 @@ impl BackendService {
         let ids: Vec<&str> = req
             .track_ids
             .iter()
-            .filter_map(|id| id.as_deref().map(str::trim).filter(|id| !id.is_empty()))
+            .filter_map(|id| id.as_deref().and_then(crate::utils::non_blank))
             .collect();
         let wanted: HashSet<&str> = ids.iter().copied().collect();
 
@@ -1077,16 +1096,14 @@ impl BackendService {
         let usb_anlz = candidate
             .usb_analysis_path
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(crate::utils::non_blank)
             .map(Path::new);
 
         // The stick's audio file the bundle belongs to.
         let usb_media = candidate
             .file_path
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(crate::utils::non_blank)
             .map(Path::new);
 
         let usb_origin = add_candidate_is_usb_origin(candidate, request_usb_root);

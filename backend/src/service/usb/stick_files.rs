@@ -296,11 +296,12 @@ pub(crate) fn load_existing_analysis_paths_by_pdb_track_path(
     };
     let mut out = HashMap::<String, String>::new();
     for track in parsed.tracks {
-        let path = track.track_file_path.trim();
-        let anlz = track.anlz_path.trim();
-        if path.is_empty() || anlz.is_empty() {
+        let (Some(path), Some(anlz)) = (
+            crate::utils::non_blank(&track.track_file_path),
+            crate::utils::non_blank(&track.anlz_path),
+        ) else {
             continue;
-        }
+        };
         out.insert(
             crate::service::export_helpers::usb_path_key(path),
             anlz.to_string(),

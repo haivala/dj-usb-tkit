@@ -22,18 +22,18 @@ export function renderUsbAudioFormats(ctx) {
   el.usbAudioFormatsRow.classList.toggle("hidden", !data);
   el.usbAudioFormatsList.replaceChildren();
   if (!data) return;
-  const writable = !!data.writable;
+  const { writable } = data;
   el.usbAudioFormatsList.classList.toggle("is-readonly", !writable);
-  el.usbAudioFormatsHint.textContent = data.hint || "";
+  el.usbAudioFormatsHint.textContent = data.hint;
   for (const item of data.formats) {
     const chip = cloneTemplate(document, "tplUsbAudioFormatChip");
     chip.dataset.usbAudioFormat = item.format;
     const handle = chip.querySelector("[data-usb-audio-format-drag-handle]");
     handle.draggable = writable;
     const box = chip.querySelector(".usb-cfg-setting-check");
-    box.checked = !!item.allowed;
+    box.checked = item.allowed;
     box.dataset.usbAudioFormat = item.format;
-    box.disabled = !!item.locked;
+    box.disabled = item.locked;
     if (item.tooltip) chip.querySelector(".usb-cfg-setting-label").dataset.tooltip = item.tooltip;
     chip.querySelector(".usb-cfg-setting-name").textContent = item.label;
     el.usbAudioFormatsList.appendChild(chip);
@@ -82,7 +82,7 @@ export function bindUsbAudioFormatEvents(ctx) {
     itemSelector: ".usb-cfg-setting-chip",
     horizontal: true,
     onMove: (fromIndex, toIndex) => {
-      if (!state.usbAudioFormats?.writable) {
+      if (!state.usbAudioFormats.writable) {
         renderUsbAudioFormats(ctx);
         return;
       }

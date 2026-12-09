@@ -17,9 +17,9 @@ export function renderUsbEngineLibrary(ctx) {
   const data = state.usbEngineLibrary;
   el.usbEngineLibraryRow.classList.toggle("hidden", !data);
   if (!data) return;
-  el.usbEngineLibraryCheckbox.checked = !!data.enabled;
+  el.usbEngineLibraryCheckbox.checked = data.enabled;
   el.usbEngineLibraryCheckbox.disabled = !data.writable;
-  el.usbEngineLibraryHint.textContent = data.hint || "";
+  el.usbEngineLibraryHint.textContent = data.hint;
 }
 
 // Shows what the backend saved (a refused change shows the box as it was),
@@ -49,7 +49,7 @@ export async function writeUsbEngineLibrary(ctx) {
 export function bindUsbEngineLibraryEvents(ctx) {
   const { el } = ctx;
   el.usbEngineLibraryCheckbox.addEventListener("change", (event) => {
-    saveUsbEngineLibrary(ctx, !!event.target.checked).catch((err) => {
+    saveUsbEngineLibrary(ctx, event.target.checked).catch((err) => {
       console.error(err);
       ctx.emitStatus(errorText(err));
     });

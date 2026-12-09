@@ -8,11 +8,12 @@
 // to the local track), then any of `trackIds` (a row's own id and the local
 // id the backend resolved it to).
 export function isPlaybackTarget(state, { rowKey = "", trackIds = [] } = {}) {
-  if (!state || state.playbackPendingKind === "stop") return false;
+  if (state.playbackPendingKind === "stop") return false;
   const pending = state.playbackPendingKind === "play";
   if (!pending && !state.playbackActive) return false;
-  const targetRowKey = String((pending ? state.playbackPendingRowKey : state.playbackRowKey) || "");
-  const targetTrackId = String((pending ? state.playbackPendingTrackId : state.playbackTrackId) || "");
-  if (targetRowKey && String(rowKey || "") === targetRowKey) return true;
-  return !!targetTrackId && trackIds.some((id) => String(id ?? "") === targetTrackId);
+  // Ids and row keys are strings, or null when there is none.
+  const targetRowKey = pending ? state.playbackPendingRowKey : state.playbackRowKey;
+  const targetTrackId = pending ? state.playbackPendingTrackId : state.playbackTrackId;
+  if (targetRowKey && rowKey === targetRowKey) return true;
+  return !!targetTrackId && trackIds.includes(targetTrackId);
 }

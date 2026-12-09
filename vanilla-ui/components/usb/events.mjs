@@ -1,4 +1,4 @@
-import { handleTrackAction, resolveRowActionTrack } from "../track-list/track_actions.mjs";
+import { handleTrackAction, rowActionAt } from "../track-list/track_actions.mjs";
 import { bindTreeDragMove } from "../shared/tree_drag_move.mjs";
 import { bindTrackDragReorder } from "../track-list/track_drag_reorder.mjs";
 import { beginUsbOrderEdit, cancelUsbOrderEdit, commitUsbViewSort, isUsbViewSortActive, moveUsbPlaylistInOrder, moveUsbPlaylistTrackInOrder, saveUsbOrderEdit } from "./order_edit.mjs";
@@ -130,17 +130,17 @@ export function bindUsbEvents(ctx) {
   });
 
   el.tracklistExportTimesToggle.addEventListener("change", () => {
-    tracklistExportDialog?.syncPlacementVisibility();
+    tracklistExportDialog.syncPlacementVisibility();
   });
   el.tracklistExportOkBtn.addEventListener("click", () => {
-    const timesOn = !!el.tracklistExportTimesToggle.checked;
-    tracklistExportDialog?.close({
+    const timesOn = el.tracklistExportTimesToggle.checked;
+    tracklistExportDialog.close({
       timeMode: timesOn ? el.tracklistExportPlacement.value : "off",
       startIndex: Number(el.tracklistExportStartTrack.value) || 0
     });
   });
   el.tracklistExportCancelBtn.addEventListener("click", () => {
-    tracklistExportDialog?.close(null);
+    tracklistExportDialog.close(null);
   });
 
   el.usbPlayerMenuAddBtn.addEventListener("click", () => {
@@ -231,24 +231,16 @@ export function bindUsbEvents(ctx) {
     emitStatus,
   });
 
-  el.usbPlaylistTracks.addEventListener("click", async (event) => {
-    const target = event.target.closest("[data-action]");
-    const action = target?.dataset?.action;
-    const row = target?.closest(".track-grid-row") || event.target.closest(".track-grid-row");
-    const rowKey = row?.dataset?.playbackRow || null;
-    const track = resolveRowActionTrack(usbPlaylistTracksCtl.view, target || event.target);
-    if (!track) return;
-
-    if (!action) {
-      // Rows arrive hydrated from fetch_usb_playlist_tracks; this is the
-      // belt-and-suspenders re-hydrate for a row that somehow still isn't.
-      await hydrateUsbTrackMetadata(track);
-      return;
-    }
-
-    await hydrateUsbTrackMetadata(track);
-    handleTrackAction({ action, track, origin: "usb", target, event, rowKey, ctx });
+  // A USB row click: hydrate the row (rows arrive hydrated from the backend;
+  // this re-hydrates one that somehow still isn't), then run its action.
+  const bindUsbRowClicks = (body, ctl) => body.addEventListener("click", async (event) => {
+    const hit = rowActionAt(ctl.view, event);
+    if (!hit.track) return;
+    await hydrateUsbTrackMetadata(hit.track);
+    handleTrackAction({ ...hit, origin: "usb", event, ctx });
   });
+  bindUsbRowClicks(el.usbPlaylistTracks, usbPlaylistTracksCtl);
+  bindUsbRowClicks(el.historyTracks, usbHistoryTracksCtl);
 
   el.historyList.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-history-id]");
@@ -257,23 +249,6 @@ export function bindUsbEvents(ctx) {
       console.warn("Failed stopping playback on history change:", err);
     });
     ctx.openHistoryRow(btn);
-  });
-
-  el.historyTracks.addEventListener("click", async (event) => {
-    const target = event.target.closest("[data-action]");
-    const action = target?.dataset?.action;
-    const row = target?.closest(".track-grid-row") || event.target.closest(".track-grid-row");
-    const rowKey = row?.dataset?.playbackRow || null;
-    const track = resolveRowActionTrack(usbHistoryTracksCtl.view, target || event.target);
-    if (!track) return;
-
-    if (!action) {
-      await hydrateUsbTrackMetadata(track);
-      return;
-    }
-
-    await hydrateUsbTrackMetadata(track);
-    handleTrackAction({ action, track, origin: "usb", target, event, rowKey, ctx });
   });
 
   // The Export playlists page.

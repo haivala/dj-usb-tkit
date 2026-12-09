@@ -16,9 +16,9 @@ const BODY_ID = "usbPlaylistTracks";
 export function applyUsbOrderEdit(ctx, orderEdit, blockedText) {
   const { state } = ctx;
   const wasEditing = isUsbOrderEditing(state);
-  state.usbOrderEdit = orderEdit || { active: false };
+  state.usbOrderEdit = orderEdit;
   if (blockedText !== undefined) state.usbOrderEditBlockedText = blockedText || null;
-  const edited = new Set(state.usbOrderEdit.editedPlaylistIds || []);
+  const edited = new Set(state.usbOrderEdit.editedPlaylistIds);
   for (const playlist of state.usbPlaylists) playlist.orderEdited = edited.has(playlist.id);
   if (wasEditing && !isUsbOrderEditing(state)) forgetUsbOrderSort(ctx);
   renderUsbOrderEditControls(ctx);
@@ -39,7 +39,7 @@ export function renderUsbOrderEditControls(ctx) {
   const blocked = state.usbOrderEditBlockedText;
   el.usbEditOrderBtn.disabled = !!blocked;
   el.usbEditOrderBtn.dataset.tooltip = blocked || t("ui-usb-playlists-edit-order-tooltip");
-  el.usbSaveOrderBtn.disabled = !state.usbOrderEdit?.changed;
+  el.usbSaveOrderBtn.disabled = !state.usbOrderEdit.changed;
   el.usbPlaylists.classList.toggle("is-order-editing", editing);
   // No column changes while editing (track_columns.mjs).
   ctx.renderTrackColumnsButtons();

@@ -1,5 +1,5 @@
 import { t } from "../../ui_texts.mjs";
-import { handleTrackAction, resolveRowActionTrack } from "../track-list/track_actions.mjs";
+import { handleTrackAction, rowActionAt } from "../track-list/track_actions.mjs";
 import { bindTrackSelection } from "../track-list/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
@@ -173,12 +173,7 @@ export function bindLibraryEvents(ctx) {
   });
 
   el.libraryTableBody.addEventListener("click", (event) => {
-    const target = event.target.closest("[data-action]");
-    const action = target?.dataset?.action;
-    const rowKey = target?.closest(".track-grid-row")?.dataset?.playbackRow || null;
-    const track = resolveRowActionTrack(libraryTracksCtl.view, target);
-    if (!track) return;
-
-    handleTrackAction({ action, track, origin: "local", target, event, rowKey, ctx });
+    const hit = rowActionAt(libraryTracksCtl.view, event);
+    if (hit.track) handleTrackAction({ ...hit, origin: "local", event, ctx });
   });
 }

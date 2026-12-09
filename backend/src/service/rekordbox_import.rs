@@ -12,8 +12,8 @@ use super::external_import::{
 };
 use super::wine_paths::{translate_wine_path, wine_prefix_of};
 use super::{
-    BackendService, annotate_imported_playlists, non_empty_db_value,
-    rekordbox_db_analysis_file_candidates, resolve_rekordbox_db_resource_path,
+    BackendService, annotate_imported_playlists, rekordbox_db_analysis_file_candidates,
+    resolve_rekordbox_db_resource_path,
 };
 use crate::anlz::read_first_beat_from_anlz;
 use crate::edb::table_exists;
@@ -30,6 +30,7 @@ use crate::models::{
 use crate::service::usb::vendor_compat::{
     LEGACY_REKORDBOX_DB_ENV_KEY, REKORDBOX_DB_ENV_KEY, desktop_master_db_rel_path,
 };
+use crate::utils::non_blank;
 use rusqlite::{Connection, OpenFlags, params};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -153,7 +154,7 @@ fn load_rekordbox_db_tracks(conn: &Connection, master_path: &Path) -> BackendRes
                 genre: row
                     .get::<_, Option<String>>(10)?
                     .as_deref()
-                    .and_then(non_empty_db_value)
+                    .and_then(non_blank)
                     .map(str::to_string),
             })
         })
@@ -475,11 +476,7 @@ pub(crate) fn rekordbox_cues_to_track_cues(cues: &[RbCue]) -> Vec<TrackCue> {
             id: Uuid::now_v7().to_string(),
             position_ms: u32::try_from(c.in_msec).unwrap_or(u32::MAX),
             color_id,
-            name: c
-                .comment
-                .as_deref()
-                .and_then(non_empty_db_value)
-                .map(str::to_string),
+            name: c.comment.as_deref().and_then(non_blank).map(str::to_string),
             playback_start: false,
             memory,
         }
@@ -593,7 +590,7 @@ impl<'a> RekordboxSource<'a> {
     /// Waveform: store the original ANLZ path in place - no copy, no conversion.
     /// PWV4 bytes are extracted later when the track is loaded for display.
     fn resolve_anlz(&mut self, t: &RbTrack, warnings: &mut Vec<WarningEntry>) -> Option<PathBuf> {
-        let Some(anlz_rel) = t.anlz_path.as_deref().and_then(non_empty_db_value) else {
+        let Some(anlz_rel) = t.anlz_path.as_deref().and_then(non_blank) else {
             self.anlz_null += 1;
             return None;
         };
@@ -619,7 +616,7 @@ impl<'a> RekordboxSource<'a> {
 
     /// Artwork from djmdContent.ImagePath.
     fn artwork(&mut self, t: &RbTrack, warnings: &mut Vec<WarningEntry>) -> SourceArtwork {
-        let Some(img_rel) = t.image_path.as_deref().and_then(non_empty_db_value) else {
+        let Some(img_rel) = t.image_path.as_deref().and_then(non_blank) else {
             self.artwork_null += 1;
             return SourceArtwork::None;
         };

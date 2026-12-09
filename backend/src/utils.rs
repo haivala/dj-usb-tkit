@@ -185,6 +185,13 @@ pub fn suppress_console_window(cmd: &mut std::process::Command) {
     }
 }
 
+/// The text trimmed, or `None` when nothing is left. An `Option` goes through
+/// `.and_then(non_blank)`.
+pub fn non_blank(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -193,8 +200,15 @@ pub fn suppress_console_window(cmd: &mut std::process::Command) {
 mod list_text_tests {
     use super::{
         LeftOut, byte_size, byte_size_precise, duration_text, elapsed_text, local_date_time,
-        track_list_summary, track_list_total_time, warning_text,
+        non_blank, track_list_summary, track_list_total_time, warning_text,
     };
+
+    #[test]
+    fn non_blank_trims_and_drops_blank_text() {
+        assert_eq!(non_blank("  hello  "), Some("hello"));
+        assert_eq!(non_blank("   "), None);
+        assert_eq!(non_blank(""), None);
+    }
 
     #[test]
     fn warning_text_is_empty_without_warnings_and_counts_otherwise() {

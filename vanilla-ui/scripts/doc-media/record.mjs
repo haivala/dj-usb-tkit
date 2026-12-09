@@ -371,6 +371,14 @@ async function panToStart(s, wf) {
   await sleep(300);
 }
 
+/// Opens the editor showing the track's first 15 s, from 0:00; returns the waveform's box.
+async function openEditorAtIntro(s) {
+  const wf = await openEditor(s);
+  await zoomToIntro(s, wf);
+  await panToStart(s, wf);
+  return wf;
+}
+
 /// Pixels per beat on screen now, from two neighbouring beat-grid lines.
 const beatPx = (s) => s.evaluate(`(() => {
   const xs = [...document.querySelectorAll("#trackDetailBeatgrid .beatgrid-line")]
@@ -460,9 +468,7 @@ const SCENES = [
           { positionMs: grid.onBeat(20), colorId: 1, name: "Build" },
         ],
       });
-      const wf = await openEditor(s);
-      await zoomToIntro(s, wf);
-      await panToStart(s, wf);
+      const wf = await openEditorAtIntro(s);
       s.moveTo(wf.x + wf.width * 0.85, wf.y + wf.height * 0.3);
       await sleep(500);
       const px = await beatPx(s);
@@ -489,9 +495,7 @@ const SCENES = [
           { positionMs: grid.onBeat(24), colorId: 1, name: "Build" },
         ],
       });
-      const wf = await openEditor(s);
-      await zoomToIntro(s, wf);
-      await panToStart(s, wf);
+      const wf = await openEditorAtIntro(s);
       s.moveTo(wf.x + wf.width * 0.85, wf.y + wf.height * 0.3);
       await sleep(500);
       const px = await beatPx(s);
@@ -856,9 +860,7 @@ const SHOTS = [
       });
     },
     async run(s) {
-      const wf = await openEditor(s);
-      await zoomToIntro(s, wf);
-      await panToStart(s, wf);
+      const wf = await openEditorAtIntro(s);
       // A click on the waveform places the playhead there, paused (the
       // sandbox's sound device has no clock, so nothing plays in time).
       const at = 2.9 / (await viewSpanSeconds(s));

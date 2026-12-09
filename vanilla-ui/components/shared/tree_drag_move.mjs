@@ -1,4 +1,4 @@
-import { createDragAutoScroller } from "../../dnd_autoscroll.mjs";
+import { bindDragSession } from "../../dnd_autoscroll.mjs";
 
 // Drag-to-move for a tree drawn as a flat list (the sidebar's folders and
 // playlists). Each item carries `data-tree-kind` ("folder" or "playlist"),
@@ -9,10 +9,8 @@ import { createDragAutoScroller } from "../../dnd_autoscroll.mjs";
 // saves it and redraws. A folder can't land in itself or what it holds: those
 // rows show no drop place.
 export function bindTreeDragMove(list, { handleSelector, itemSelector, onMove }) {
-  let dragItem = null;
   let excluded = new Set();
   let drop = null;
-  const autoScroller = createDragAutoScroller(list);
   const ref = (li) => ({ kind: li.dataset.treeKind, id: li.dataset.treeId });
   const MARKS = ["drop-before", "drop-after", "drop-inside"];
 
@@ -21,62 +19,42 @@ export function bindTreeDragMove(list, { handleSelector, itemSelector, onMove })
     drop = null;
   };
 
-  list.addEventListener("dragstart", (event) => {
-    const handle = event.target.closest(handleSelector);
-    const item = handle?.closest(itemSelector);
-    if (!handle || !item) {
-      event.preventDefault();
-      return;
-    }
-    dragItem = item;
-    // The dragged row and, for a folder, the rows it holds (deeper rows right after it).
-    excluded = new Set([item]);
-    const depth = Number(item.dataset.depth || 0);
-    for (let next = item.nextElementSibling; next; next = next.nextElementSibling) {
-      if (!next.matches(itemSelector) || Number(next.dataset.depth || 0) <= depth) break;
-      excluded.add(next);
-    }
-    item.classList.add("dragging");
-    autoScroller.attachWheel();
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", item.dataset.treeId || "");
-    }
-  });
-
-  list.addEventListener("dragover", (event) => {
-    if (!dragItem) return;
-    event.preventDefault();
-    autoScroller.update(event.clientY);
-    const target = event.target.closest(itemSelector);
-    if (!target || excluded.has(target)) {
+  bindDragSession(list, {
+    handleSelector,
+    itemSelector,
+    dragData: (item) => item.dataset.treeId || "",
+    onStart: (item) => {
+      // The dragged row and, for a folder, the rows it holds (deeper rows right after it).
+      excluded = new Set([item]);
+      const depth = Number(item.dataset.depth || 0);
+      for (let next = item.nextElementSibling; next; next = next.nextElementSibling) {
+        if (!next.matches(itemSelector) || Number(next.dataset.depth || 0) <= depth) break;
+        excluded.add(next);
+      }
+    },
+    onOver: (event) => {
+      const target = event.target.closest(itemSelector);
+      if (!target || excluded.has(target)) {
+        clearMark();
+        return;
+      }
+      const rect = target.getBoundingClientRect();
+      const at = (event.clientY - rect.top) / rect.height;
+      const placement = target.dataset.treeKind === "folder"
+        ? (at < 0.25 ? "before" : at > 0.75 ? "after" : "inside")
+        : (at < 0.5 ? "before" : "after");
+      if (drop?.target === target && drop.placement === placement) return;
       clearMark();
-      return;
-    }
-    const rect = target.getBoundingClientRect();
-    const at = (event.clientY - rect.top) / rect.height;
-    const placement = target.dataset.treeKind === "folder"
-      ? (at < 0.25 ? "before" : at > 0.75 ? "after" : "inside")
-      : (at < 0.5 ? "before" : "after");
-    if (drop?.target === target && drop.placement === placement) return;
-    clearMark();
-    drop = { target, placement };
-    target.classList.add(`drop-${placement}`);
-  });
-
-  list.addEventListener("drop", (event) => {
-    if (!dragItem) return;
-    event.preventDefault();
-    if (drop) onMove(ref(dragItem), ref(drop.target), drop.placement);
-    clearMark();
-  });
-
-  list.addEventListener("dragend", () => {
-    autoScroller.stop();
-    autoScroller.detachWheel();
-    clearMark();
-    dragItem?.classList.remove("dragging");
-    dragItem = null;
-    excluded = new Set();
+      drop = { target, placement };
+      target.classList.add(`drop-${placement}`);
+    },
+    onDrop: (item) => {
+      if (drop) onMove(ref(item), ref(drop.target), drop.placement);
+      clearMark();
+    },
+    onEnd: () => {
+      clearMark();
+      excluded = new Set();
+    },
   });
 }

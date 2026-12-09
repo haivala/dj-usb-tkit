@@ -81,7 +81,7 @@ function getWaveformPeaksFromElement(element) {
   const cached = waveformPeakCache.get(element);
   if (cached) return cached;
 
-  const raw = String(element.dataset.peaks || "");
+  const raw = element.dataset.peaks || "";
   if (!raw) {
     waveformPeakCache.set(element, []);
     return [];

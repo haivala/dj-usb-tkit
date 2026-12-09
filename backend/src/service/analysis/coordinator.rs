@@ -873,8 +873,7 @@ fn select_tracks(
     let playlist_ids: Vec<&str> = request
         .playlist_ids
         .iter()
-        .map(|id| id.trim())
-        .filter(|id| !id.is_empty())
+        .filter_map(|id| crate::utils::non_blank(id))
         .collect();
     let scoped_ids = if !request.track_ids.is_empty() {
         None

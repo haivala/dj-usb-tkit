@@ -85,9 +85,8 @@ export function clearEventLogBadge(ctx) {
 // Offer each of `sources` in the source filter (once), keeping the selection.
 function ensureEventLogSourceOptions(ctx, sources) {
   const select = ctx.el.eventLogSourceFilter;
-  if (!select) return;
-  const current = String(select.value || "all");
-  const known = new Set([...select.options].map((opt) => String(opt.value || "")));
+  const current = select.value || "all";
+  const known = new Set([...select.options].map((opt) => opt.value));
   for (const src of [...new Set(sources)].sort()) {
     if (known.has(src)) continue;
     const option = new select.ownerDocument.defaultView.Option(src, src);
@@ -101,8 +100,8 @@ function ensureEventLogSourceOptions(ctx, sources) {
 // The entries the level/source filters let through, oldest first.
 function filteredEventLogEntries(ctx) {
   const { el } = ctx;
-  const levelFilter = String(el.eventLogLevelFilter.value || "all");
-  const sourceFilter = String(el.eventLogSourceFilter.value || "all");
+  const levelFilter = el.eventLogLevelFilter.value || "all";
+  const sourceFilter = el.eventLogSourceFilter.value || "all";
   return ctx.eventLogStore.list().filter((item) => {
     const levelMatch = levelFilter === "all" || item.level === levelFilter;
     const sourceMatch = sourceFilter === "all" || item.source === sourceFilter;
@@ -111,7 +110,7 @@ function filteredEventLogEntries(ctx) {
 }
 
 function renderEventLogSummary(ctx, entries) {
-  const totalOccurrences = entries.reduce((sum, item) => sum + Math.max(1, Number(item.count) || 1), 0);
+  const totalOccurrences = entries.reduce((sum, item) => sum + item.count, 0);
   ctx.el.eventLogSummary.textContent = totalOccurrences === entries.length
     ? tCount("ui-event-log-summary-count", entries.length)
     : tCount("ui-event-log-summary-count-repeats", entries.length, { occurrences: totalOccurrences });
@@ -129,19 +128,19 @@ function eventLogRow(doc, item) {
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
   const ss = String(date.getSeconds()).padStart(2, "0");
-  const rawCode = String(item.code || "unknown");
-  const sourceCodePrefix = String(item.source || "")
-    .toLowerCase()
+  const rawCode = item.code;
+  // The store's source is lowercase already; its separators become dots here.
+  const sourceCodePrefix = item.source
     .replace(/[^a-z0-9]+/g, ".")
     .replace(/^\.+|\.+$/g, "");
   const collapsedCode = sourceCodePrefix && rawCode.startsWith(`${sourceCodePrefix}.`)
     ? rawCode.slice(sourceCodePrefix.length + 1)
     : rawCode;
-  const count = Math.max(1, Number(item.count) || 1);
+  const { count } = item;
   const details = item.details || "";
 
   const row = cloneTemplate(doc, "tplEventLogRow");
-  row.dataset.entryId = String(item.id);
+  row.dataset.entryId = item.id;
   row.querySelector(".event-log-time").textContent = `${hh}:${mm}:${ss}`;
   const level = row.querySelector(".event-log-level");
   level.classList.add(`level-${item.level}`);

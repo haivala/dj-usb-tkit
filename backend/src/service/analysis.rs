@@ -744,8 +744,7 @@ pub(crate) fn kept_analysis_values(
     KeptAnalysis {
         bpm: bpm.filter(|b| *b > 0.0).filter(|_| kept_source(bpm_source)),
         key: key
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
+            .and_then(crate::utils::non_blank)
             .filter(|_| kept_source(key_source))
             .map(str::to_string),
     }

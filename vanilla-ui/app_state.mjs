@@ -90,7 +90,8 @@ export function createInitialState() {
     // The backend's `UsbOrderEditState` (Edit order on the USB Playlists page),
     // why Edit order can't start on this stick (read-only), and the column sort
     // the pending order last took (see components/usb/order_edit.mjs).
-    usbOrderEdit: { active: false },
+    // The backend's `UsbOrderEditState`.
+    usbOrderEdit: { active: false, changed: false, editedPlaylistIds: [], editingText: "" },
     usbOrderEditBlockedText: null,
     usbOrderSortChoice: null,
     // Keyed by local playlist id -- { sameNameExistsOnUsb, locksReorder },
@@ -183,5 +184,5 @@ export function createEventLogState() {
 }
 
 export function isUsbOrderEditing(state) {
-  return !!state.usbOrderEdit?.active;
+  return state.usbOrderEdit.active;
 }

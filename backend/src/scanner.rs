@@ -1293,8 +1293,7 @@ fn infer_album_from_path(path: &Path) -> Option<String> {
     let parent_name = parent
         .file_name()
         .and_then(|s| s.to_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
+        .and_then(crate::utils::non_blank)?;
 
     if let Some(cleaned) = strip_format_suffix_from_album_name(parent_name) {
         return Some(cleaned);
@@ -1305,8 +1304,7 @@ fn infer_album_from_path(path: &Path) -> Option<String> {
             .parent()
             .and_then(|p| p.file_name())
             .and_then(|s| s.to_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())?;
+            .and_then(crate::utils::non_blank)?;
         return Some(grandparent_name.to_string());
     }
 
@@ -1334,8 +1332,7 @@ fn strip_format_suffix_from_album_name(name: &str) -> Option<String> {
 
 fn clean_tag_text(value: Option<&str>) -> Option<String> {
     value
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
+        .and_then(crate::utils::non_blank)
         .map(ToString::to_string)
 }
 

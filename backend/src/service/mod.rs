@@ -153,10 +153,7 @@ pub(crate) const TRACK_COLS: &str = "id, title, artist, album, track_number, bpm
     COALESCE(mixxx_db_source, 0) AS mixxx_db_source, release_year, genre, loudness_lufs, peak_dbfs";
 
 fn trimmed_string(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
+    value.and_then(crate::utils::non_blank).map(str::to_string)
 }
 
 /// Which imported desktop libraries the library view includes alongside its

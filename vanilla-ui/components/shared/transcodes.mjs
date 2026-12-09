@@ -34,7 +34,7 @@ export function createConvertDialogController(el, document) {
         const row = cloneTemplate(document, "tplConvertFormatChoice");
         const input = row.querySelector("input");
         input.value = choice.format;
-        input.checked = !!choice.isDefault;
+        input.checked = choice.isDefault;
         row.querySelector("span").textContent = choice.label;
         el.convertFormatGroup.appendChild(row);
       }
@@ -47,7 +47,7 @@ export function createConvertDialogController(el, document) {
 // the backend says it replaces (a listed file it indexed: `replaced`).
 export function showTracks(ctx, tracks, replaced = []) {
   const previous = new Map(replaced.map((row) => [row.trackId, row.previousId]));
-  for (const track of tracks || []) {
+  for (const track of tracks) {
     ctx.showTrackRow(track, { replaces: previous.get(track.id) || null });
   }
 }

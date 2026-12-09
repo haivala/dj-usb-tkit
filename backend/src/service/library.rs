@@ -1699,7 +1699,7 @@ impl BackendService {
     ) -> BackendResult<Vec<String>> {
         let mut out = Vec::with_capacity(ids.len());
         let mut seen = HashSet::new();
-        for id in ids.iter().map(|id| id.trim()).filter(|id| !id.is_empty()) {
+        for id in ids.iter().filter_map(|id| crate::utils::non_blank(id)) {
             if !seen.insert(id.to_string()) {
                 continue;
             }

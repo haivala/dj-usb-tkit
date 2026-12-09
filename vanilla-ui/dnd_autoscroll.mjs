@@ -1,8 +1,7 @@
-// Shared auto-scroll behavior for native HTML5 drag-and-drop lists. Used by
-// the app-playlist track reorder (components/playlist/events.mjs) and the
-// playlist list reorders (components/shared/list_drag_reorder.mjs) so a drag
-// that's held near a scrollable list's edge -- or receives wheel input --
-// keeps scrolling the list instead of getting stuck off-screen.
+// Native HTML5 drag-and-drop for the app's drag lists: the shared drag
+// session (`bindDragSession`) and its auto-scroll, so a drag held near a
+// scrollable list's edge -- or receiving wheel input -- keeps scrolling the list
+// instead of getting stuck off-screen.
 export function createDragAutoScroller(container, options = {}) {
   const { edgePx = 48, maxSpeed = 18, requestFrame, cancelFrame } = options;
   // Chromium (and other browsers) suspend requestAnimationFrame callbacks
@@ -68,4 +67,81 @@ export function createDragAutoScroller(container, options = {}) {
       container?.removeEventListener("wheel", onWheel);
     }
   };
+}
+
+// One drag at a time on `list`: a drag starts on a `handleSelector` inside an
+// `itemSelector` item (and only when `canStart()`), the item carries
+// `.dragging` while it moves, and `scrollContainer` auto-scrolls. The hooks get
+// the dragged item: `onStart(item)`, `onOver(event, item)` on every dragover,
+// `onDrop(item)` on a drop, and `onEnd(item)` once the drag ends (dropped or
+// not). `dragData(item)` is the drag's text/plain data.
+export function bindDragSession(list, {
+  scrollContainer = list,
+  handleSelector,
+  itemSelector,
+  canStart = () => true,
+  dragData,
+  onStart = () => {},
+  onOver,
+  onDrop = () => {},
+  onEnd,
+}) {
+  let dragItem = null;
+  const autoScroller = createDragAutoScroller(scrollContainer);
+
+  list.addEventListener("dragstart", (event) => {
+    const handle = event.target.closest(handleSelector);
+    const item = handle?.closest(itemSelector);
+    if (!handle || !item || !canStart()) {
+      event.preventDefault();
+      return;
+    }
+    dragItem = item;
+    onStart(item);
+    item.classList.add("dragging");
+    autoScroller.attachWheel();
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", dragData(item));
+    }
+  });
+
+  list.addEventListener("dragover", (event) => {
+    if (!dragItem) return;
+    event.preventDefault();
+    autoScroller.update(event.clientY);
+    onOver(event, dragItem);
+  });
+
+  list.addEventListener("drop", (event) => {
+    if (!dragItem) return;
+    event.preventDefault();
+    onDrop(dragItem);
+  });
+
+  list.addEventListener("dragend", () => {
+    autoScroller.stop();
+    autoScroller.detachWheel();
+    if (!dragItem) return;
+    const item = dragItem;
+    dragItem = null;
+    item.classList.remove("dragging");
+    onEnd(item);
+  });
+}
+
+// Moves the dragged item live to before or after the `itemSelector` item under
+// the pointer, by which half of it the pointer is over.
+export function placeDraggedItem(event, dragItem, itemSelector, { horizontal = false } = {}) {
+  const target = event.target.closest(itemSelector);
+  if (!target || target === dragItem) return;
+  const rect = target.getBoundingClientRect();
+  const before = horizontal
+    ? event.clientX < rect.left + rect.width / 2
+    : event.clientY < rect.top + rect.height / 2;
+  if (before) {
+    target.before(dragItem);
+  } else {
+    target.after(dragItem);
+  }
 }

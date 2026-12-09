@@ -235,6 +235,8 @@ function installScanAnalysisMock(page, opts = {}) {
             message: ids.length
               ? `Analyzing ${ids.length} tracks`
               : alreadyAnalyzing.length ? "Already analyzing 1 track" : "No tracks need analysis",
+            replaced: [],
+            tracks: [],
           });
         }
         case "set_analysis_paused":

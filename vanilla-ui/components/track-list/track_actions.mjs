@@ -2,7 +2,6 @@ import { t } from "../../ui_texts.mjs";
 import { catchErr } from "../../ui_utils.mjs";
 import { scrubRatioFromPointer } from "../../waveform.mjs";
 
-
 // Resolve the track a row action/click targets, from the array the table
 // currently shows (`controller.view`). Every rendered row carries both its
 // position in that view (`data-index` on the control, `data-track-index` on
@@ -11,8 +10,8 @@ import { scrubRatioFromPointer } from "../../waveform.mjs";
 // `view` in exact order, so the index is the primary key; identity is the
 // fallback for a row that was patched in place out of order.
 export function resolveRowActionTrack(view, el) {
-  const row = el?.closest?.(".track-grid-row") || null;
-  const attrEl = el?.closest?.("[data-index],[data-id]") || null;
+  const row = el.closest(".track-grid-row");
+  const attrEl = el.closest("[data-index],[data-id]");
 
   const idx = Number(attrEl?.dataset.index ?? row?.dataset.trackIndex);
   if (Number.isInteger(idx) && idx >= 0 && idx < view.length) return view[idx];
@@ -24,8 +23,22 @@ export function resolveRowActionTrack(view, el) {
   return null;
 }
 
-// Handles add / analyze / play / scrub track table actions.
-// Returns true if the action was handled (caller should return after).
+// What a click in a track list hit: the action control (null for a plain row
+// click), its action, the row's playback key, and the track from the list's
+// `view`.
+export function rowActionAt(view, event) {
+  const target = event.target.closest("[data-action]");
+  const row = (target || event.target).closest(".track-grid-row");
+  return {
+    target,
+    action: target?.dataset.action,
+    rowKey: row?.dataset.playbackRow || null,
+    track: resolveRowActionTrack(view, target || event.target),
+  };
+}
+
+// Handles add / analyze / play / scrub track table actions; other actions are
+// left to the caller.
 export function handleTrackAction({ action, track, origin, target, event, rowKey, ctx }) {
   const {
     addTracksToCurrentPlaylist,
@@ -38,12 +51,12 @@ export function handleTrackAction({ action, track, origin, target, event, rowKey
 
   if (action === "add-library" || action === "add-usb" || action === "add-history") {
     addTracksToCurrentPlaylist([track]).catch(catchErr(emitStatus));
-    return true;
+    return;
   }
 
   if (action === "analyze-track") {
     analyzeSingleTrack(track).catch(catchErr(emitStatus, (error) => t("ui-common-analyze-failed", { error })));
-    return true;
+    return;
   }
 
   if (action === "edit-track-detail") {
@@ -51,27 +64,24 @@ export function handleTrackAction({ action, track, origin, target, event, rowKey
     // master (Library / app playlist) or the on-USB bundle directly. The row
     // is marked as last edited when the editor closes.
     ctx.openTrackDetail({ ...track, origin }, { rowKey }).catch(catchErr(emitStatus));
-    return true;
+    return;
   }
 
   if (action === "play-library" || action === "play-usb" || action === "play-history") {
     if (isTrackCurrentlyPlaying(track, rowKey)) {
       stopPlaybackFromUi().catch(catchErr(emitStatus, (error) => t("ui-track-table-stop-failed", { error })));
-      return true;
+      return;
     }
     const waveformEl = target.closest(".track-grid-row")?.querySelector(".waveform");
     playTrackFromOrigin(track, origin, { waveformEl, rowKey })
       .catch(catchErr(emitStatus, (error) => t("ui-common-playback-failed", { error })));
-    return true;
+    return;
   }
 
   if (action === "scrub-play") {
     const waveformEl = target.closest(".waveform");
     const startRatio = scrubRatioFromPointer(event, waveformEl);
-    playTrackFromOrigin(track, target?.dataset?.origin || origin, { startRatio, waveformEl, rowKey })
+    playTrackFromOrigin(track, target.dataset.origin || origin, { startRatio, waveformEl, rowKey })
       .catch(catchErr(emitStatus, (error) => t("ui-common-playback-failed", { error })));
-    return true;
   }
-
-  return false;
 }

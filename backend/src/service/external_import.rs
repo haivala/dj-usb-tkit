@@ -21,8 +21,7 @@ use super::import_conflicts::{
 use super::library::{ImportedFileCopies, file_size, import_status_with_copies};
 use super::{
     BackendService, build_track_match_fingerprint, external_playlist_key, has_tracks_flagged,
-    no_importable_tracks_error, non_empty_db_value, now, save_imported_playlist,
-    without_tracks_never_on_usb,
+    no_importable_tracks_error, now, save_imported_playlist, without_tracks_never_on_usb,
 };
 use crate::error::BackendResult;
 use crate::i18n::{Text, tr};
@@ -34,6 +33,7 @@ use crate::models::{
     WarningEntry,
 };
 use crate::scanner::is_library_audio_file;
+use crate::utils::non_blank;
 
 /// A library track's fields every source has.
 pub(super) struct SourceTrack<'a> {
@@ -77,7 +77,7 @@ pub(crate) fn external_db_path(
     picked: Option<&str>,
     candidates: fn() -> Vec<PathBuf>,
 ) -> Result<PathBuf, Option<PathBuf>> {
-    match picked.map(str::trim).filter(|p| !p.is_empty()) {
+    match picked.and_then(crate::utils::non_blank) {
         Some(picked) => {
             let path = PathBuf::from(picked);
             if path.is_file() {
@@ -575,7 +575,7 @@ impl BackendService {
         tracks: Vec<S::Track>,
     ) -> BackendResult<ImportExternalPlaylistData> {
         // A playlist with no name is called "<library> playlist".
-        let name = non_empty_db_value(name)
+        let name = non_blank(name)
             .map(str::to_string)
             .unwrap_or_else(|| format!("{} playlist", S::NAME));
         let name = name.as_str();

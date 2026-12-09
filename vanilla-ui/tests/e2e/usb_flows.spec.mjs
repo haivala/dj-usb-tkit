@@ -2477,7 +2477,7 @@ test("export playlists page: Analyze Missing Tracks makes the waiting playlists 
           window.__emitJobEvent({ ...job, event: "job.completed", current: 2, total: 2, percent: 100,
             message: "Analysis finished: analyzed 2, failed 0" });
         }, 0);
-        return backend.ok({ jobId: job.jobId, queued: 2, skipped: 0, message: "Analyzing 2 tracks" });
+        return backend.ok({ jobId: job.jobId, queued: 2, skipped: 0, message: "Analyzing 2 tracks", replaced: [], tracks: [] });
       }
     });
   });

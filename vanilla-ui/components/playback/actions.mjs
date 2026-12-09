@@ -11,6 +11,7 @@ export function toPlayableUrl(ctx, path) {
   // browser tests) the path is used as it is.
   return ctx.isTauriRuntime() ? ctx.tauriConvertFileSrc(path) : path;
 }
+
 // Playback UI helpers that coordinate DOM state with playback state.
 
 export function updateTransportButtonsInDom(ctx, root = ctx.document) {
@@ -277,6 +278,22 @@ function toNumberOrNull(value) {
   return Number.isFinite(numeric) ? numeric : null;
 }
 
+// The row's typed fields and the open USB, as `resolve_track_identity` and
+// `play_resolved_track` both take them to find the track's file.
+function trackRequestFields(state, track) {
+  return {
+    trackId: track.id,
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    bpm: track.bpm,
+    filePath: track.filePath,
+    fileSizeBytes: track.fileSizeBytes,
+    usbRoot: state.usbRoot || null,
+    usbRootValid: !!state.usbRootValid
+  };
+}
+
 // Track-identity resolution is backend-owned: `resolve_track_identity` sees the
 // whole library DB (the frontend only ever holds the loaded pages) and can
 // materialize a local row for an on-disk file. No client-side matching here --
@@ -288,16 +305,7 @@ export async function resolveLocalTrackIdAsync(ctx, track) {
 
   try {
     const data = await ctx.command("resolve_track_identity", {
-      // The row's typed fields, as the request takes them.
-      trackId: track.id,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      bpm: track.bpm,
-      filePath: track.filePath,
-      fileSizeBytes: track.fileSizeBytes,
-      usbRoot: state.usbRoot || null,
-      usbRootValid: !!state.usbRootValid,
+      ...trackRequestFields(state, track),
       usbAnalysisPath: track.usbAnalysisPath || null
     });
     if (data.trackId) {
@@ -317,7 +325,7 @@ export async function resolveLocalTrackIdAsync(ctx, track) {
 // carry -- no path or metadata scan over `state.tracks` (which is only the
 // loaded pages).
 export function isTrackCurrentlyPlaying(ctx, track, rowKey = "") {
-  return isPlaybackTarget(ctx.state, { rowKey, trackIds: [track?.id, track?.localTrackId] });
+  return isPlaybackTarget(ctx.state, { rowKey, trackIds: [track.id, track.localTrackId] });
 }
 
 async function playResolvedTrack(ctx, track, origin, options, generation) {
@@ -332,16 +340,8 @@ async function playResolvedTrack(ctx, track, origin, options, generation) {
     if (!isGenerationCurrent(state, generation)) return;
     try {
       const playback = await ctx.command("play_resolved_track", {
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        bpm: track.bpm,
-        filePath: track.filePath,
-        fileSizeBytes: track.fileSizeBytes,
-        trackId: track.id,
+        ...trackRequestFields(state, track),
         origin: originLower,
-        usbRoot: state.usbRoot || null,
-        usbRootValid: !!state.usbRootValid,
         startOffsetMs,
         startRatio,
         startPaused: !!options.startPaused

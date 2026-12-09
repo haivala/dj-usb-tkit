@@ -29,8 +29,8 @@ export function fillYearCell(cell, track) {
 // the button waits for the new one. `ready` is kept on the button, because
 // live patches of USB rows get the library track, which has no USB analysis.
 export function setCueButtonState(button, { ready = button.dataset.cueReady === "true", hasWaveform }) {
-  button.dataset.cueReady = String(!!ready);
-  const enabled = !!ready && !!hasWaveform;
+  button.dataset.cueReady = String(ready);
+  const enabled = ready && hasWaveform;
   button.disabled = !enabled;
   button.dataset.tooltip = t(enabled ? "ui-track-row-edit-cues-tooltip" : "ui-track-row-edit-cues-analyze-first-tooltip");
 }
@@ -41,7 +41,7 @@ export function setCueButtonState(button, { ready = button.dataset.cueReady === 
 // this only renders them. `key` itself is the classic value the
 // backend stores and exports.
 export function fillKeyCell(cell, track) {
-  const label = track?.keyDisplay || track?.key;
+  const label = track.keyDisplay || track.key;
   if (!label) {
     cell.textContent = "-";
     return;
@@ -154,8 +154,8 @@ export function createTrackRow(ctx, track, options) {
   cueButton.dataset.id = renderTrackId;
   setCueButtonState(cueButton, { ready: cueReady, hasWaveform });
 
-  row.querySelector(".track-title").textContent = track.title ?? "";
-  row.querySelector(".track-artist").textContent = track.artist ?? "";
+  row.querySelector(".track-title").textContent = track.title;
+  row.querySelector(".track-artist").textContent = track.artist;
   fillTrackSource(row, track);
   cell("album").textContent = track.album ?? "";
   cell("genre").textContent = track.genre ?? "";
@@ -171,13 +171,13 @@ export function createTrackRow(ctx, track, options) {
   primary.dataset.index = String(options.index);
   primary.dataset.id = track.id;
   if (options.actionType === "remove-playlist-track") {
-    const playlistName = state.playlists?.find((p) => p.id === state.currentPlaylistId)?.name;
+    const playlistName = state.playlists.find((p) => p.id === state.currentPlaylistId)?.name;
     primary.dataset.tooltip = playlistName
       ? t("ui-track-row-remove-from-tooltip", { playlist: playlistName })
       : t("ui-common-remove-from-playlist");
   } else {
     markAddBlocked(primary, track);
-    setAddButtonState(primary, state.playlists?.find((p) => p.id === state.currentPlaylistId));
+    setAddButtonState(primary, state.playlists.find((p) => p.id === state.currentPlaylistId));
   }
   primary.textContent = options.actionLabel;
   // Per-track analyze acts only on a local library copy, so USB playlist /
@@ -221,7 +221,7 @@ export function setAddButtonState(button, playlist) {
 // Backend-owned `formatCompat.addBlocked`: the track's format can never go
 // on a USB, so its "+" stays off and shows the format warning.
 function markAddBlocked(button, track) {
-  const compat = track?.formatCompat;
+  const compat = track.formatCompat;
   if (compat?.addBlocked) button.dataset.addBlocked = compat.warning ?? "";
 }
 
@@ -237,7 +237,7 @@ export function buildTrackTableRow(ctx, track, options) {
     } catch (error) {
       row = cloneTemplate(ctx.document, "tplTrackRowFallback");
       if (!options.reservesDragColumn) row.querySelector(".td-drag").remove();
-      row.querySelector(".td-track").textContent = track.title ?? "";
+      row.querySelector(".td-track").textContent = track.title;
       ctx.emitStatus(`Track render fallback used: ${error?.message || "unknown render error"}`);
     }
   }

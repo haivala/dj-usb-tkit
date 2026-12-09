@@ -377,7 +377,7 @@ pub(crate) fn apply_frontend_track_fields(
 /// Mixxx", "From rekordbox", or which of this app's analyzers found it.
 /// `None` without one.
 pub(crate) fn value_source_text(source: Option<&str>) -> Option<String> {
-    let source = source.map(str::trim).filter(|value| !value.is_empty())?;
+    let source = source.and_then(crate::utils::non_blank)?;
     Some(
         match source {
             "user" => tr::track_table_source_user(),

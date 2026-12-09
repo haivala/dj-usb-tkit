@@ -21,7 +21,7 @@ pub fn track_identity_key(
         return meta;
     }
 
-    if let Some(id) = id_fallback.map(str::trim).filter(|id| !id.is_empty()) {
+    if let Some(id) = id_fallback.and_then(crate::utils::non_blank) {
         return format!("id:{id}");
     }
 

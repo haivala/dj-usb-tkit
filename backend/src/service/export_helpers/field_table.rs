@@ -9,6 +9,7 @@
 
 use super::ExportManifestTrack;
 use crate::edb::{EdbContentFields, is_placeholder_date};
+use crate::utils::non_blank;
 
 use crate::pdb::encoding::PdbTrackRowData;
 use std::collections::HashMap;
@@ -179,11 +180,6 @@ fn pdb_track_row_fields_are_classified(row: &PdbTrackRowData) {
     } = row;
 }
 
-/// The text, or `None` when missing or blank.
-fn present(v: Option<&str>) -> Option<&str> {
-    v.map(str::trim).filter(|v| !v.is_empty())
-}
-
 /// The number, or `None` when missing or 0 (unknown on both sides).
 fn known(v: Option<i64>) -> Option<i64> {
     v.filter(|v| *v != 0)
@@ -199,20 +195,21 @@ pub(crate) fn note_field_differences(
     parsed: &crate::pdb::reader::ParsedPdb,
 ) -> Vec<&'static str> {
     fn name(map: &HashMap<u32, String>, id: u32) -> Option<&str> {
-        present(
-            (id != 0)
-                .then(|| map.get(&id).map(String::as_str))
-                .flatten(),
-        )
+        (id != 0)
+            .then(|| map.get(&id).map(String::as_str))
+            .flatten()
+            .and_then(non_blank)
     }
-    let text_differs = |e: Option<&str>, p: Option<&str>| present(e) != present(p);
+    let text_differs =
+        |e: Option<&str>, p: Option<&str>| e.and_then(non_blank) != p.and_then(non_blank);
     let num_differs = |e: Option<i64>, p: Option<i64>| known(e) != known(p);
     // Genre, label and artist names are dictionary rows that the PDB writer
     // matches by `dictionary_name_key` (and the eDB's by case), so a
     // name that differs only in case or punctuation is one the writers keep
     // as it is on each side.
     let name_differs = |e: Option<&str>, p: Option<&str>| {
-        present(e).map(super::dictionary_name_key) != present(p).map(super::dictionary_name_key)
+        e.and_then(non_blank).map(super::dictionary_name_key)
+            != p.and_then(non_blank).map(super::dictionary_name_key)
     };
     let mut out = Vec::new();
     let checks: [(&'static str, bool); 13] = [

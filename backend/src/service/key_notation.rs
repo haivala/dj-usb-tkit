@@ -133,7 +133,7 @@ pub(crate) fn key_display_fields(
     key: Option<&str>,
     notation: KeyNotation,
 ) -> (Option<String>, Option<u8>) {
-    match key.map(str::trim).filter(|key| !key.is_empty()) {
+    match key.and_then(crate::utils::non_blank) {
         Some(key) => (Some(display_key(key, notation)), key_color_index(key)),
         None => (None, None),
     }

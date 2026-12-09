@@ -87,7 +87,7 @@ test("playlist analyze-missing skips already-analyzed tracks and targets the res
           message: `Analysis finished: analyzed ${ids.length}, failed 0`
         });
       })();
-      return backend.ok({ jobId: job.jobId, queued: ids.length, skipped: 0, message: `Analyzing ${ids.length} tracks` });
+      return backend.ok({ jobId: job.jobId, queued: ids.length, skipped: 0, message: `Analyzing ${ids.length} tracks`, replaced: [], tracks: [] });
     }, { tauriRuntime: true });
 
     window.__playlistAnalysisTest = { analyzedRequests, releaseAnalysis: () => releaseAnalysis?.() };
@@ -216,7 +216,7 @@ test("playlist analyze-missing offers unanalyzed tracks that live on a USB drive
           .filter((t) => !t.analysisReady).map((t) => String(t.localTrackId || t.id));
       }
       analyzedRequests.push({ trackIds: ids, playlistIds: request.playlistIds });
-      return backend.ok({ jobId: "job-mock", queued: ids.length, skipped: 0, message: `Analyzing ${ids.length} tracks` });
+      return backend.ok({ jobId: "job-mock", queued: ids.length, skipped: 0, message: `Analyzing ${ids.length} tracks`, replaced: [], tracks: [] });
     }, { tauriRuntime: true });
     window.__playlistAnalysisTest = { analyzedRequests };
   });

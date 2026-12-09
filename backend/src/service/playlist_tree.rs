@@ -242,8 +242,7 @@ pub(crate) fn ensure_folder_path(
     let mut made = false;
     for name in names
         .iter()
-        .map(|name| name.trim())
-        .filter(|name| !name.is_empty())
+        .filter_map(|name| crate::utils::non_blank(name))
     {
         let existing = (!made)
             .then(|| {

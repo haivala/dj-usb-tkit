@@ -2,15 +2,6 @@
 
 use super::*;
 
-pub(super) fn non_empty_db_value(value: &str) -> Option<&str> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed)
-    }
-}
-
 /// A Windows absolute path (`C:/…` or `C:\…`).
 pub(super) fn looks_like_windows_absolute_path(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -35,7 +26,7 @@ pub(super) fn push_unique_path(paths: &mut Vec<PathBuf>, path: PathBuf) {
 }
 
 pub(super) fn rekordbox_db_resource_candidates(master_path: &Path, db_path: &str) -> Vec<PathBuf> {
-    let Some(raw) = non_empty_db_value(db_path) else {
+    let Some(raw) = crate::utils::non_blank(db_path) else {
         return Vec::new();
     };
 

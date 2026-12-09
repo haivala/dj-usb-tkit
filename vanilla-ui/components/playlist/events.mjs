@@ -1,5 +1,5 @@
 import { t } from "../../ui_texts.mjs";
-import { handleTrackAction, resolveRowActionTrack } from "../track-list/track_actions.mjs";
+import { handleTrackAction, rowActionAt } from "../track-list/track_actions.mjs";
 import { bindTrackSelection, clearTrackSelection } from "../track-list/track_selection.mjs";
 import { addSelectionToPlaylists } from "../shared/add_to_playlists.mjs";
 import { editTrackSelection } from "../shared/track_metadata_edits.mjs";
@@ -122,12 +122,12 @@ export function bindPlaylistEvents(ctx) {
   el.importPlaylistBtn.addEventListener("click", () => {
     importExternalPlaylist().catch(catchErr(emitStatus));
   });
-  el.playlistImportList.addEventListener("change", (event) => playlistImportDialog?.changed(event.target));
+  el.playlistImportList.addEventListener("change", (event) => playlistImportDialog.changed(event.target));
   el.playlistImportOkBtn.addEventListener("click", () => {
-    playlistImportDialog?.close(true);
+    playlistImportDialog.close(true);
   });
   el.playlistImportCancelBtn.addEventListener("click", () => {
-    playlistImportDialog?.close(false);
+    playlistImportDialog.close(false);
   });
   el.importConflictUseBtn.addEventListener("click", () => ctx.importConflictDialog.close(true));
   el.importConflictKeepBtn.addEventListener("click", () => ctx.importConflictDialog.close(false));
@@ -191,24 +191,14 @@ export function bindPlaylistEvents(ctx) {
   });
 
   el.panels.playlist.addEventListener("click", (event) => {
-    const actionTarget = event.target.closest("[data-action]");
-    if (actionTarget?.dataset?.action === "remove-playlist-track") {
-      const track = resolveRowActionTrack(playlistTracksCtl.view, actionTarget);
-      if (track?.id) removeFromCurrentPlaylist([track.id]);
+    const hit = rowActionAt(playlistTracksCtl.view, event);
+    if (!hit.track) return;
+    if (hit.action === "remove-playlist-track") {
+      removeFromCurrentPlaylist([hit.track.id]);
       return;
     }
-
-    const action = actionTarget?.dataset?.action;
-    if (
-      action === "play-library" ||
-      action === "scrub-play" ||
-      action === "edit-track-detail" ||
-      action === "analyze-track"
-    ) {
-      const track = resolveRowActionTrack(playlistTracksCtl.view, actionTarget);
-      if (!track) return;
-      const rowKey = actionTarget?.closest(".track-grid-row")?.dataset?.playbackRow || null;
-      handleTrackAction({ action, track, origin: "local", target: actionTarget, event, rowKey, ctx });
+    if (["play-library", "scrub-play", "edit-track-detail", "analyze-track"].includes(hit.action)) {
+      handleTrackAction({ ...hit, origin: "local", event, ctx });
     }
   });
 

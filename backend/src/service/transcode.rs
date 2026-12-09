@@ -205,7 +205,7 @@ impl BackendService {
         req: SetTranscodeFolderRequest,
     ) -> BackendResult<TranscodeFolderData> {
         let conn = self.db.connect()?;
-        match req.path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        match req.path.as_deref().and_then(crate::utils::non_blank) {
             Some(path) => {
                 if !Path::new(path).is_absolute() {
                     return Err(BackendError::Internal(

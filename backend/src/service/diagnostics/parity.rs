@@ -123,8 +123,7 @@ pub(crate) fn build_usb_parity_comparison(
 
     fn normalized_optional_str(value: Option<&str>) -> String {
         value
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
+            .and_then(crate::utils::non_blank)
             .unwrap_or_default()
             .to_string()
     }

@@ -76,13 +76,10 @@ impl FormatCompat {
 
 /// The FMT badge's text for a file: its extension in capitals, or "Unknown".
 pub(crate) fn format_badge(format_ext: Option<&str>) -> String {
-    format_ext
-        .map(str::trim)
-        .filter(|ext| !ext.is_empty())
-        .map_or_else(
-            || tr::track_table_format_unknown().render(),
-            str::to_ascii_uppercase,
-        )
+    format_ext.and_then(crate::utils::non_blank).map_or_else(
+        || tr::track_table_format_unknown().render(),
+        str::to_ascii_uppercase,
+    )
 }
 
 /// What the FMT column says about a file besides its format: `["44.1 kHz",

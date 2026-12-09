@@ -344,7 +344,7 @@ pub(crate) fn build_pdb_tracks_patch(
             changed_fields.push("tempo_x100");
         }
 
-        if let Some(key) = key.map(str::trim).filter(|k| !k.is_empty()) {
+        if let Some(key) = key.and_then(crate::utils::non_blank) {
             let current = parsed.keys.get(&row.key_id);
             if !current.is_some_and(|name| key_names_match(name, key)) {
                 let existing = parsed
@@ -815,8 +815,7 @@ fn normalize_cues(
         let name = input
             .name
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(crate::utils::non_blank)
             .map(str::to_string);
         if input.playback_start {
             out.push(TrackCue {
@@ -1456,7 +1455,7 @@ impl BackendService {
         let conn = self.db.connect().ok()?;
 
         // 1. Frontend hint — accept only when the row still exists.
-        if let Some(hint) = req.local_track_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(hint) = req.local_track_id.and_then(crate::utils::non_blank) {
             let existing: Option<String> = conn
                 .query_row("SELECT id FROM tracks WHERE id = ?1", params![hint], |r| {
                     r.get(0)
