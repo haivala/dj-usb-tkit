@@ -1472,7 +1472,7 @@ fn live_heap_rows(
         let Some(page) = bytes.get(off..off + page_size) else {
             continue;
         };
-        let used = read_u16_le_at(page, 30).unwrap_or(0) as usize;
+        let used = crate::pdb::page::used_size(page).unwrap_or(0) as usize;
         if used == 0 {
             continue;
         }

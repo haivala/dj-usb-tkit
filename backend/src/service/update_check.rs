@@ -131,17 +131,74 @@ pub enum UpdateAction {
     None,
 }
 
-/// The verdict handed to the frontend. Mirrors the object the old
-/// `vanilla-ui/update_check.mjs` `fetchUpdateInfo` produced.
+/// How urgently an available update is flagged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateSeverity {
+    /// Up to date, or the check couldn't run.
+    None,
+    Normal,
+    /// A newer release flags notable new features.
+    Feature,
+    /// A newer release flags a must-have fix; wins over `Feature`.
+    Critical,
+}
+
+/// What a critical fix is for, named in the changelog entry that carries it
+/// (`**Fix (CRITICAL: usb-database, analysis-files):**`). The areas follow
+/// the app's modules; the banner lists them so the user sees why the update
+/// matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UpdateArea {
+    /// The PDB and the eDB: what players and rekordbox read.
+    UsbDatabase,
+    /// The ANLZ files: waveforms, beat grids, cues.
+    AnalysisFiles,
+    EngineLibrary,
+    /// Decoding, playback and conversion.
+    Audio,
+    /// BPM and key detection.
+    Detection,
+    App,
+}
+
+impl UpdateArea {
+    /// The area a changelog tag names; `None` for a tag the app doesn't know.
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        Some(match tag.trim() {
+            "usb-database" => Self::UsbDatabase,
+            "analysis-files" => Self::AnalysisFiles,
+            "engine-library" => Self::EngineLibrary,
+            "audio" => Self::Audio,
+            "detection" => Self::Detection,
+            "app" => Self::App,
+            _ => return None,
+        })
+    }
+
+    fn label(self) -> crate::i18n::Text {
+        match self {
+            Self::UsbDatabase => tr::update_area_usb_database(),
+            Self::AnalysisFiles => tr::update_area_analysis_files(),
+            Self::EngineLibrary => tr::update_area_engine_library(),
+            Self::Audio => tr::update_area_audio(),
+            Self::Detection => tr::update_area_detection(),
+            Self::App => tr::update_area_app(),
+        }
+    }
+}
+
+/// The verdict handed to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
     pub update_available: bool,
-    /// `"none"` (up to date, or the check couldn't run), `"normal"`,
-    /// `"feature"` (a newer release flags notable new features), or
-    /// `"critical"` (a newer release flags a must-have fix; wins over
-    /// `"feature"`).
-    pub severity: String,
+    pub severity: UpdateSeverity,
+    /// What the newer releases' critical fixes are for, in [`UpdateArea`]
+    /// order; empty when they don't say (or nothing is critical). Shown
+    /// through `banner_text`.
+    #[serde(skip)]
+    pub critical_areas: Vec<UpdateArea>,
     pub current_version: String,
     pub latest_version: String,
     pub release_url: String,
@@ -170,7 +227,8 @@ impl UpdateInfo {
     pub fn none(current_version: &str, install_kind: InstallKind) -> Self {
         Self {
             update_available: false,
-            severity: "none".to_string(),
+            severity: UpdateSeverity::None,
+            critical_areas: Vec::new(),
             current_version: current_version.to_string(),
             latest_version: current_version.to_string(),
             release_url: RELEASES_PAGE_URL.to_string(),
@@ -207,17 +265,26 @@ impl UpdateInfo {
             tr::update_up_to_date()
         }
         .render();
-        self.banner_text = match self.severity.as_str() {
-            "critical" => tr::update_banner_critical(version).render(),
-            "feature" => tr::update_banner_feature(version).render(),
-            _ => String::new(),
+        self.banner_text = match self.severity {
+            UpdateSeverity::Critical if !self.critical_areas.is_empty() => {
+                let areas = self
+                    .critical_areas
+                    .iter()
+                    .map(|area| area.label().render())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                tr::update_banner_critical_areas(version, areas).render()
+            }
+            UpdateSeverity::Critical => tr::update_banner_critical(version).render(),
+            UpdateSeverity::Feature => tr::update_banner_feature(version).render(),
+            UpdateSeverity::None | UpdateSeverity::Normal => String::new(),
         };
         self
     }
 }
 
 /// `"v1.2.3"` / `"1.2.3-beta"` -> `[1, 2, 3]`; anything without three leading
-/// numeric components is `None` (matches the old `/^(\d+)\.(\d+)\.(\d+)/`).
+/// numeric components is `None`.
 pub fn parse_semver(tag: &str) -> Option<[u32; 3]> {
     let mut parts = tag
         .trim()
@@ -245,8 +312,37 @@ fn release_flags(body: &str, severity: &str) -> bool {
         .contains(&format!("severity: {severity}"))
 }
 
+/// Whether the release is flagged critical: a `**Severity:** critical`
+/// line, or an entry marked `(CRITICAL)` / `(CRITICAL: <areas>)`.
 pub fn release_is_critical(body: &str) -> bool {
-    release_flags(body, "critical")
+    release_flags(body, "critical") || critical_markers(body).next().is_some()
+}
+
+/// The text inside each `(CRITICAL…)` marker of `body`, lowercased, after
+/// `critical`: `""` for a bare marker, `": usb-database, audio"` for one
+/// naming areas. Markdown bold is ignored.
+fn critical_markers(body: &str) -> impl Iterator<Item = String> + '_ {
+    body.lines().filter_map(|line| {
+        let line = line.replace('*', "").to_lowercase();
+        let at = line.find("(critical")? + "(critical".len();
+        let marker = line[at..].split(')').next().unwrap_or_default();
+        // `(critical)` or `(critical: …)`; prose like "(critical path)" isn't one.
+        (marker.is_empty() || marker.starts_with(':')).then(|| marker.to_string())
+    })
+}
+
+/// The areas the `(CRITICAL: …)` markers of `body` name; tags the app
+/// doesn't know are left out.
+pub fn release_critical_areas(body: &str) -> Vec<UpdateArea> {
+    critical_markers(body)
+        .flat_map(|marker| {
+            marker
+                .trim_start_matches(':')
+                .split(',')
+                .filter_map(UpdateArea::from_tag)
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// `**Severity:** feature` (or `features`).
@@ -299,12 +395,20 @@ pub fn evaluate(
             .any(|(r, _)| r.body.as_deref().is_some_and(flag))
     };
     let severity = if any_flagged(release_is_critical) {
-        "critical"
+        UpdateSeverity::Critical
     } else if any_flagged(release_has_feature_flag) {
-        "feature"
+        UpdateSeverity::Feature
     } else {
-        "normal"
+        UpdateSeverity::Normal
     };
+
+    let mut critical_areas: Vec<UpdateArea> = newer
+        .iter()
+        .filter_map(|(r, _)| r.body.as_deref())
+        .flat_map(release_critical_areas)
+        .collect();
+    critical_areas.sort();
+    critical_areas.dedup();
 
     let download_url = download_url_for(latest, install_kind);
     // A release built without the updater signing key has no manifest, and
@@ -324,7 +428,8 @@ pub fn evaluate(
 
     UpdateInfo {
         update_available: true,
-        severity: severity.to_string(),
+        severity,
+        critical_areas,
         current_version: current_version.to_string(),
         latest_version: format!(
             "{}.{}.{}",
@@ -420,7 +525,7 @@ mod tests {
             &[rel("v0.1.35", None), rel("v0.1.34", None)],
         );
         assert!(!info.update_available);
-        assert_eq!(info.severity, "none");
+        assert_eq!(info.severity, UpdateSeverity::None);
     }
 
     #[test]
@@ -433,7 +538,7 @@ mod tests {
         let info = evaluate("0.1.35", InstallKind::Unknown, &releases);
         assert!(info.update_available);
         assert_eq!(info.latest_version, "0.2.0");
-        assert_eq!(info.severity, "normal");
+        assert_eq!(info.severity, UpdateSeverity::Normal);
         assert_eq!(info.release_url, "https://example.test/v0.2.0");
     }
 
@@ -461,7 +566,7 @@ mod tests {
             ),
         ];
         let info = evaluate("0.1.35", InstallKind::Unknown, &releases);
-        assert_eq!(info.severity, "critical");
+        assert_eq!(info.severity, UpdateSeverity::Critical);
         // ...but the link still points at the newest release.
         assert_eq!(info.latest_version, "0.1.37");
         assert_eq!(info.status_text, "Version 0.1.37 is available.");
@@ -483,8 +588,61 @@ mod tests {
             rel("v0.3.1", Some("Routine fixes.")),
         ];
         let info = evaluate("0.2.4", InstallKind::Unknown, &releases);
-        assert_eq!(info.severity, "feature");
+        assert_eq!(info.severity, UpdateSeverity::Feature);
         assert_eq!(info.latest_version, "0.3.1");
+    }
+
+    #[test]
+    fn the_banner_lists_what_the_critical_fixes_are_for() {
+        let releases = [
+            rel(
+                "v1.0.1",
+                Some("- **Fix (CRITICAL: analysis-files):** Waveforms …\n- **Fix:** Minor."),
+            ),
+            rel(
+                "v1.0.2",
+                Some("- **Fix (CRITICAL: usb-database, analysis-files, warp-drive):** Players …"),
+            ),
+        ];
+        let info = evaluate("1.0.0", InstallKind::Unknown, &releases);
+        assert_eq!(info.severity, UpdateSeverity::Critical);
+        assert_eq!(
+            info.critical_areas,
+            [UpdateArea::UsbDatabase, UpdateArea::AnalysisFiles]
+        );
+        assert_eq!(
+            info.banner_text,
+            tr::update_banner_critical_areas(
+                "1.0.2",
+                format!(
+                    "{}; {}",
+                    tr::update_area_usb_database().render(),
+                    tr::update_area_analysis_files().render()
+                )
+            )
+            .render()
+        );
+
+        // Prose isn't a marker.
+        let prose = rel(
+            "v1.0.1",
+            Some("- **Fix:** The critical path (critical path) …"),
+        );
+        assert_eq!(
+            evaluate("1.0.0", InstallKind::Unknown, &[prose]).severity,
+            UpdateSeverity::Normal
+        );
+
+        // A bare marker or the old Severity line: critical, no areas.
+        for body in ["- **Fix (CRITICAL):** …", "**Severity:** critical"] {
+            let info = evaluate("1.0.0", InstallKind::Unknown, &[rel("v1.0.1", Some(body))]);
+            assert_eq!(info.severity, UpdateSeverity::Critical, "{body}");
+            assert!(info.critical_areas.is_empty(), "{body}");
+            assert_eq!(
+                info.banner_text,
+                tr::update_banner_critical("1.0.1").render()
+            );
+        }
     }
 
     #[test]
@@ -495,7 +653,7 @@ mod tests {
         ];
         assert_eq!(
             evaluate("0.2.4", InstallKind::Unknown, &releases).severity,
-            "critical"
+            UpdateSeverity::Critical
         );
     }
 
@@ -508,7 +666,7 @@ mod tests {
         ];
         assert_eq!(
             evaluate("0.2.4", InstallKind::Unknown, &releases).severity,
-            "normal"
+            UpdateSeverity::Normal
         );
     }
 
@@ -665,6 +823,10 @@ mod tests {
 
     #[test]
     fn install_kind_serializes_lowercase() {
+        assert_eq!(
+            serde_json::to_string(&UpdateSeverity::Critical).unwrap(),
+            "\"critical\""
+        );
         assert_eq!(
             serde_json::to_string(&InstallKind::AppImage).unwrap(),
             "\"appimage\""

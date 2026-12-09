@@ -1348,6 +1348,13 @@ update-check-failed = Impossible de rechercher des mises à jour.
 update-up-to-date = À jour.
 update-banner-critical = Mise à jour critique disponible : { $version }
 update-banner-feature = Nouvelles fonctionnalités disponibles : { $version }
+update-banner-critical-areas = Mise à jour critique disponible : { $version }. Elle corrige : { $areas }
+update-area-usb-database = bases de données USB
+update-area-analysis-files = formes d’onde, grilles de temps et repères
+update-area-engine-library = la bibliothèque Engine DJ sur la clé USB
+update-area-audio = lecture et conversion audio
+update-area-detection = détection du BPM et de la tonalité
+update-area-app = l’application
 
 ## system
 

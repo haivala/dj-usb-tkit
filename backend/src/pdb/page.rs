@@ -104,7 +104,6 @@ pub fn used_size(page: &[u8]) -> Option<u16> {
     read_u16_le_at(page, USED_SIZE_AT)
 }
 
-/// Set the row heap's used bytes and the free bytes after it.
 /// Free bytes in the row heap, as the header says.
 pub fn free_size(page: &[u8]) -> Option<u16> {
     read_u16_le_at(page, FREE_SIZE_AT)
@@ -120,6 +119,7 @@ pub fn reserved_fields(page: &[u8]) -> (u16, u16) {
     )
 }
 
+/// Set the row heap's used bytes and the free bytes after it.
 pub fn set_heap_sizes(page: &mut [u8], used: u16, free: u16) {
     write_u16_le_at(page, USED_SIZE_AT, used);
     write_u16_le_at(page, FREE_SIZE_AT, free);
@@ -491,7 +491,7 @@ pub fn pages(bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
 /// written to a PDB does; a page that names another position is torn or
 /// garbage, not a page of the file at this one.
 fn self_indexed(index: u32, page: &[u8]) -> bool {
-    read_u32_le_at(page, 4) == Some(index)
+    page_index(page) == Some(index)
 }
 
 /// The pages of [`pages`] that hold rows ([`is_data_page`]) and carry their

@@ -67,7 +67,7 @@ fn titles_of(op: &Value, key: &str) -> Vec<String> {
 fn library(svc: &BackendService) -> Vec<Value> {
     let items = svc
         .browse_source_files(BrowseSourceFilesRequest {
-            limit: 1000,
+            limit: 0,
             ..Default::default()
         })
         .unwrap_or_else(|e| fail("browse_source_files", e))

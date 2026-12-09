@@ -1787,6 +1787,16 @@ update-up-to-date = Up to date.
 # $version: the newest release's version.
 update-banner-critical = Critical update available: { $version }
 update-banner-feature = New features available: { $version }
+# The critical banner when the release names what its critical fixes are for.
+# $areas: the update-area-* names below, joined with "; ".
+update-banner-critical-areas = Critical update available: { $version }. It fixes: { $areas }
+# What a critical fix is for, as the critical banner lists it.
+update-area-usb-database = USB databases
+update-area-analysis-files = waveforms, beat grids and cues
+update-area-engine-library = the Engine DJ library on the USB
+update-area-audio = audio playback and conversion
+update-area-detection = BPM and key detection
+update-area-app = the app
 
 ## system
 

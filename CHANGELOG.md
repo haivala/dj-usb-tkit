@@ -4,10 +4,26 @@
   The in-app update checker reads this file's content via the GitHub Release
   body (release.yml copies each `## <version>` section verbatim into the
   release notes). To flag a release as critical — shown as a prominent
-  red in-app banner instead of the quiet default notice — add a line right
-  under the version heading:
+  red in-app banner instead of the quiet default notice — mark the critical
+  entry/entries with `CRITICAL` and the area(s) each one fixes:
 
-  **Severity:** critical
+  - **Fix (CRITICAL: usb-database):** ...
+  - **Fix (CRITICAL: analysis-files, engine-library):** ...
+
+  The banner lists the areas in the app's language, so the user sees why
+  the update matters ("Critical update available: 1.0.1. It fixes: USB
+  databases; waveforms, beat grids and cues"). Areas:
+
+  - usb-database: the PDB and the eDB (what players and rekordbox read)
+  - analysis-files: waveforms, beat grids and cues (ANLZ files)
+  - engine-library: the Engine DJ library on the stick
+  - audio: decoding, playback and conversion
+  - detection: BPM and key detection
+  - app: anything else
+
+  A bare `(CRITICAL)` or a `**Severity:** critical` line under the version
+  heading still flags the release, with the plain "Critical update
+  available" banner.
 
   For a release worth updating to for its new features (not a must-have
   fix), use this instead; it gets the same banner in the accent colour,
@@ -16,7 +32,7 @@
   **Severity:** feature
 
   Critical wins: if any release newer than the user's version is critical,
-  they see the critical banner.
+  they see the critical banner, listing the areas of all of them.
 
   Every entry is prefixed with its category, bolded, followed by a colon:
 
@@ -26,15 +42,6 @@
     or adding a new capability
   - **Chore:** tests, docs, tooling, or other non-user-facing changes
 
-  When a release is flagged critical, the Severity line must point at which
-  item(s) below are the critical ones — not every entry in a critical release
-  is necessarily itself critical. Do this by appending `(CRITICAL)` to the
-  category prefix of the affected entry/entries, then referencing them from
-  the Severity line, e.g.:
-
-  **Severity:** critical — see item(s) marked **(CRITICAL)** below.
-  ...
-  - **Fix (CRITICAL):** ...
 -->
 
 ## Unreleased
@@ -50,6 +57,7 @@
 - **Fix:** A USB track with no title or artist now reads "Unknown Title" / "Unknown Artist" in the app's language, as library tracks do, instead of always in English, and Check USB no longer reports a title or artist difference between the two databases for such a track.
 - **Fix:** A track with no artist or album tag is exported as rekordbox exports it: with no artist or album in the databases, in `/Contents/UnknownArtist/UnknownAlbum/`, instead of under a made-up "Unknown Artist" artist or a folder named "Unknown". Adding such a track from a USB keeps it without an artist instead of saving the placeholder shown in the list.
 - **Improvement:** Paths on a USB are compared one way everywhere (export, mirror prune, purge, playlist removal, Check USB and Repair USB): differences in case, separators, the folder before `Contents` and a trailing space before the extension count as the same file, and copies named `-1`, `-2` and paths in the other vendor folder (`PIONEER` versus a Mac stick's `.PIONEER`) stay separate. Removing a playlist, a mirror export's prune and a purge also no longer look up every track's path on the stick, which makes them faster on large sticks.
+- **Improvement:** The critical update banner now says what the update fixes (USB databases, waveforms and cues, the Engine DJ library, audio, BPM and key detection or the app), so you can see why it matters.
 - **Chore:** Code cleanup before 1.0.0: the PDB, eDB, analysis file (ANLZ), Engine DJ library, audio decoding/encoding and BPM/key/loudness detection code each sit in their own module that the rest of the app goes through, and duplicated code across the app is merged into one shared way of doing each job.
 
 ## 0.7.8

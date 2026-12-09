@@ -3,8 +3,8 @@
 // and the banner for feature/critical releases.
 //
 // The check itself -- fetching GitHub Releases, comparing versions, and
-// deciding how urgently a release is flagged (its notes body carries a
-// `**Severity:** critical` or `**Severity:** feature` line) -- is done in Rust
+// deciding how urgently a release is flagged and why (the banner text) --
+// is done in Rust
 // (the `check_for_update` command / `backend/src/service/update_check.rs`).
 // This module only renders the `state.updateCheck` verdict:
 //   { updateAvailable, severity: "none"|"normal"|"feature"|"critical",

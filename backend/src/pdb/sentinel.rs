@@ -159,13 +159,13 @@ pub(crate) fn rebuild_sentinel_btrees_for_tables(bytes: &mut [u8], tables: &[u32
         // B-tree was never refreshed, which detected as corruption.
         let max_seq = pdb::page::pages(bytes)
             .filter(|(_, page)| {
-                !pdb::page::is_index_page(page) && read_u32_le_at(page, 4).unwrap_or(0) != 0
+                !pdb::page::is_index_page(page) && pdb::page::page_index(page).unwrap_or(0) != 0
             })
-            .filter_map(|(_, page)| read_u32_le_at(page, 0x10))
+            .filter_map(|(_, page)| pdb::page::seqpage(page))
             .max()
             .unwrap_or(1);
         let sentinel_seq = max_seq.saturating_add(1);
-        bytes[sent_off + 0x10..sent_off + 0x14].copy_from_slice(&sentinel_seq.to_le_bytes());
+        pdb::page::set_seqpage(&mut bytes[sent_off..sent_off + page_size], sentinel_seq);
     }
 }
 

@@ -328,7 +328,7 @@ mod tests {
         // The t19 template row and the eDB's createdDate both carry today.
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         let pdb = std::fs::read(vendor_pdb_path(&tmp)).unwrap();
-        let row0 = 40 * 4096 + 0x28;
+        let row0 = 40 * 4096 + crate::pdb::page::HEAP_START;
         assert_eq!(&pdb[row0 + 13..row0 + 23], today.as_bytes());
         let property = crate::service::export_helpers::edb_t19_property(&tmp).expect("eDB");
         assert_eq!(property.created_date, today);
