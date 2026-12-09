@@ -285,7 +285,7 @@ pub(crate) fn write_usb_audio_formats(
 pub(crate) fn read_usb_engine_library(root: &Path) -> bool {
     read_marker(root)
         .and_then(|marker| marker.engine_library)
-        .unwrap_or_else(|| root.join(crate::engine_db::ENGINE_LIBRARY_DIR).is_dir())
+        .unwrap_or_else(|| root.join(crate::engine::ENGINE_LIBRARY_DIR).is_dir())
 }
 
 /// Write the stick's Engine DJ library setting, keeping the rest of `drive.json`.

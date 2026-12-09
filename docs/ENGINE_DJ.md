@@ -37,7 +37,7 @@ database is not created.
 cargo run -p backend --bin write_engine_db -- /run/media/$USER/USB
 ```
 
-Code: `backend/src/engine_db.rs` (format) and
+Code: `backend/src/engine/` (format) and
 `backend/src/service/engine_export.rs` (reading the USB, `rebuild_engine_library`).
 
 ## Files
@@ -50,7 +50,7 @@ Code: `backend/src/engine_db.rs` (format) and
 | `OverviewData/<uuid>/` | created for m, hm and stm | empty, as on a device-written stick |
 
 The schema is **3.0.2**: `PRAGMA user_version = 4194305` and page size 4096.
-`backend/src/engine_schema/*.sql` is the `sqlite_master` DDL of a library a
+`backend/src/engine/schema/*.sql` is the `sqlite_master` DDL of a library a
 Mixstream Pro wrote, verbatim. A fresh database built from it has a `.schema`
 identical to the device's.
 
@@ -92,7 +92,7 @@ removed first, because SQLite would otherwise replay it onto the new file.
 | `loops` | raw, LE | i64 8, 8 × (u8 label length, label, f64 start, f64 end, u8 start set, u8 end set, ARGB) |
 
 The empty `quickCues` and `loops` blobs, and the two-cue blob of a test track,
-match the device's byte for byte (unit tests in `engine_db.rs`).
+match the device's byte for byte (unit tests in `engine/tests.rs`).
 
 Mapping from the USB:
 

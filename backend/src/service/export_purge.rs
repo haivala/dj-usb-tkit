@@ -187,7 +187,7 @@ pub(crate) fn purge_confirm_text(
         crate::utils::byte_size(summary.bytes),
     )
     .render();
-    if crate::engine_db::engine_db_dir(usb_root).is_dir() {
+    if crate::engine::engine_db_dir(usb_root).is_dir() {
         text.push(' ');
         text.push_str(&tr::export_purge_confirm_engine().render());
     }
@@ -391,8 +391,8 @@ pub(crate) fn delete_unused_files(
 /// one; the export writes a new library after this when the stick's Engine
 /// DJ setting is on.
 pub(crate) fn forget_engine_history(usb_root: &Path) -> BackendResult<()> {
-    let dir = crate::engine_db::engine_db_dir(usb_root);
-    if dir.is_dir() && crate::engine_db::remove_library_and_history(&dir)? {
+    let dir = crate::engine::engine_db_dir(usb_root);
+    if dir.is_dir() && crate::engine::remove_library_and_history(&dir)? {
         logging::debug(
             "export",
             "purge deleted the Engine DJ library and its history",

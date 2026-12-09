@@ -9,6 +9,7 @@ const MODULES: &[(&str, &[&str])] = &[
     ("anlz", &["mp3_frame", "atomic_write"]),
     ("mp3_frame", &[]),
     ("atomic_write", &[]),
+    ("engine", &[]),
 ];
 
 /// The path prefix searched for, built so this file doesn't match it.

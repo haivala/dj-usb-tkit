@@ -91,7 +91,7 @@ mod tests {
             "no Engine folder: off"
         );
 
-        std::fs::create_dir_all(usb.path().join(crate::engine_db::ENGINE_LIBRARY_DIR)).unwrap();
+        std::fs::create_dir_all(usb.path().join(crate::engine::ENGINE_LIBRARY_DIR)).unwrap();
         assert!(
             engine_library_data(usb.path()).enabled,
             "an Engine folder: on"
