@@ -308,7 +308,7 @@ export function fillFormatCell(cell, track) {
       badge.textContent += " ⚠";
     }
   } else {
-    const compat = track.formatCompat || {};
+    const compat = track.formatCompat;
     if (compat.tooltip) badge.dataset.tooltip = compat.tooltip;
     else delete badge.dataset.tooltip;
     badge.textContent = compat.badge || "";

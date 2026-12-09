@@ -95,7 +95,7 @@ function installTrackDetailMock(page, opts = {}) {
           }
           return backend.ok({
             items: saved.map((t) => ({ trackId: t.id, genre: r.genre ?? "Techno", rating: r.rating ?? 3, year: t.year ?? undefined })),
-            tracks: saved.map(withKeyLabel),
+            tracks: saved.map((track) => backend.track(withKeyLabel(track))),
             statusText: `Saved track details for ${saved.length} ${saved.length === 1 ? "track" : "tracks"}`,
           });
         }
@@ -135,7 +135,7 @@ function installTrackDetailMock(page, opts = {}) {
           });
           const cues = r.cues ?? [];
           return backend.ok({
-            track: withKeyLabel(t),
+            track: backend.track(withKeyLabel(t)),
             statusText: `Saved ${cues.length} ${cues.length === 1 ? "cue" : "cues"}`,
           });
         }
@@ -308,8 +308,8 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
           // The edited rows, whole, as the backend answers.
           return backend.ok({
             items: (r.tracks || []).map((t) => ({ usbMediaPathRaw: t.usbMediaPathRaw, localTrackId: "local-1", year })),
-            tracks: [{ ...usbTrack }],
-            localTracks: [{ ...localTrack }],
+            tracks: [backend.track(usbTrack)],
+            localTracks: [backend.track(localTrack)],
             statusText: `Saved track details for ${count} ${count === 1 ? "track" : "tracks"} to USB`,
           });
         }
@@ -330,8 +330,8 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
           return backend.ok({
             // The edited rows, whole, as the backend answers (it resolves the
             // library track itself, not only the hint).
-            track: { ...usbTrack },
-            localTrack: { ...localTrack },
+            track: backend.track(usbTrack),
+            localTrack: backend.track(localTrack),
             statusText: `Saved ${cues.length} ${cues.length === 1 ? "cue" : "cues"} to USB`,
           });
         }
@@ -1179,6 +1179,10 @@ test("memory cue collisions", async ({ page }) => {
     // Drag the memory cue onto the hot cue: it stops on the beat before.
     const memory = page.locator("#trackDetailCueMarkers .cue-marker.is-memory");
     const hot = page.locator("#trackDetailCueMarkers .cue-marker:not(.is-memory)");
+    await expect(memory).toBeVisible();
+    await expect(hot).toBeVisible();
+    await memory.scrollIntoViewIfNeeded();
+    await hot.scrollIntoViewIfNeeded();
     const from = await memory.boundingBox();
     const to = await hot.boundingBox();
     const y = from.y + 5;
@@ -1376,7 +1380,9 @@ test("adding, editing and saving cues", async ({ page }) => {
         .first()
         .evaluate((n) => Number(getComputedStyle(n).opacity));
     await expect(slider).toHaveValue("35");
+    await expect.poll(gridOpacity).toBeGreaterThan(0.1);
     const defaultOpacity = await gridOpacity();
+    await expect.poll(() => lineWidth(":not(.is-downbeat)")).toBeGreaterThan(0);
     const defaultBeatWidth = await lineWidth(":not(.is-downbeat)");
     const defaultBarWidth = await lineWidth(".is-downbeat");
 

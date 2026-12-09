@@ -83,7 +83,7 @@ function installSelectionMock(page, mockOpts = {}) {
         return backend.ok({
           jobId: "j1", transcoded: 1, skipped: trackIds.length - 1, failed: 0, cancelled: false,
           messages: trackIds.slice(1).map(() => "two.mp3: not a lossless, OGG or Opus file"),
-          tracks: [converted],
+          tracks: [backend.track(converted)],
           replaced: [],
           summary: `Converting done: 1 track converted, ${trackIds.length - 1} skipped`,
         });
@@ -91,13 +91,13 @@ function installSelectionMock(page, mockOpts = {}) {
       if (command === "remove_track_transcodes") {
         const ids = payload?.request?.trackIds || [];
         const cleared = tracks.filter((t) => ids.includes(t.id)).map((t) => Object.assign(t, { transcodes: [] }));
-        return { ok: true, data: { removed: 1, tracks: cleared, summary: "Removed 1 transcode" } };
+        return { ok: true, data: { removed: 1, tracks: cleared.map((t) => backend.track(t)), summary: "Removed 1 transcode" } };
       }
       if (command === "analyze_new_tracks") {
         const ids = payload?.request?.trackIds || [];
         // A listed file is added to the library first, under a new id.
         const replaced = ids.filter((id) => id.startsWith("/")).map((id) => ({ previousId: id, trackId: "t4" }));
-        const added = replaced.map((row) => ({ ...tracks.find((t) => t.id === row.previousId), id: row.trackId }));
+        const added = replaced.map((row) => backend.track({ ...tracks.find((t) => t.id === row.previousId), id: row.trackId }));
         return { ok: true, data: { jobId: "job-mock", queued: ids.length, skipped: 0, message: `Analyzing ${ids.length} tracks`, replaced, tracks: added } };
       }
       // What the selected tracks share: genres differ, the release date is shared.
@@ -119,7 +119,7 @@ function installSelectionMock(page, mockOpts = {}) {
         if (r.releaseDate !== undefined) for (const t of saved) t.year = year;
         return backend.ok({
           items: saved.map((t) => ({ trackId: t.id, genre: r.genre, rating: r.rating ?? 0, year: t.year ?? undefined })),
-          tracks: saved.map((t) => ({ ...t })),
+          tracks: saved.map((t) => backend.track(t)),
           statusText: `Saved track details for ${saved.length} ${saved.length === 1 ? "track" : "tracks"}`,
         });
       }
@@ -131,7 +131,7 @@ function installSelectionMock(page, mockOpts = {}) {
         if (r.releaseDate !== undefined) for (const t of saved) t.year = year;
         return backend.ok({
           items: (r.tracks || []).map((t) => ({ usbMediaPathRaw: t.usbMediaPathRaw, year: year ?? undefined })),
-          tracks: saved.map((t) => ({ ...t })),
+          tracks: saved.map((t) => backend.track(t)),
           localTracks: [],
           statusText: `Saved track details for ${r.tracks.length} ${r.tracks.length === 1 ? "track" : "tracks"} to USB`,
         });
@@ -145,7 +145,7 @@ function installSelectionMock(page, mockOpts = {}) {
           });
         }
         if (command === "fetch_usb_playlist_tracks") {
-          return { ok: true, data: { items: usbTracks, total: usbTracks.length, totalDurationMs: 0, durationUnknownCount: usbTracks.length, warnings: [] } };
+          return backend.ok(backend.listPage(usbTracks));
         }
       }
       // Three minutes per ticked track; "t3" has no length.
@@ -556,6 +556,7 @@ test("library selection and bulk add", async ({ page }) => {
     await expect(row("Late").locator("input")).toBeDisabled();
     await page.locator("#addToApplyBtn").click();
     await expect(dialog).toBeHidden();
+    await expect.poll(addCalls).toBe(addsBefore + 1);
     expect((await lastCall(page, "add_library_selection_to_playlists")).playlistIds).toEqual(["pl-2"]);
   }
 

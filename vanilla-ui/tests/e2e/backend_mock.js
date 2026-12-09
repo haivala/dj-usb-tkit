@@ -81,7 +81,9 @@
     const rows = sortRows(searchRows(all || [], request.query), request.sortBy, request.sortDir);
     const offset = Number(request.offset || 0) || 0;
     const limit = pageSize || Number(request.limit || 0) || rows.length;
-    const items = rows.slice(offset, offset + limit).map(map);
+    // A list command always serializes whole Track/UsbTrack rows. Keep the
+    // shared stub honest even when a spec's map only changes a few fields.
+    const items = rows.slice(offset, offset + limit).map((track) => backend.track(map(track)));
     const counted = rows.filter(countable);
     const totalDurationMs = counted.reduce((sum, t) => sum + t.durationMs, 0);
     return {
@@ -362,6 +364,54 @@
     applyReorder,
     totalTimeText,
     store,
+
+    // `Track` / `UsbTrack` rows sent by the backend. Specs can override only
+    // the fields their scenario needs, but every list/event result still has
+    // the backend contract that the UI reads directly.
+    track(overrides = {}) {
+      const { formatCompat, transcodes, ...rest } = overrides;
+      const isUsbTrack = "usbMediaPath" in overrides || "usbAnalysisPath" in overrides || "usbAnalysisPathRaw" in overrides;
+      return {
+        id: "track-1",
+        title: "Track",
+        artist: "Artist",
+        album: null,
+        year: null,
+        genre: null,
+        trackNumber: null,
+        bpm: null,
+        bpmAnalyzer: null,
+        bpmSourceText: null,
+        key: null,
+        keySource: null,
+        keySourceText: null,
+        keyDisplay: null,
+        keyColor: null,
+        filePath: "/music/track.mp3",
+        fileSizeBytes: null,
+        formatExt: "mp3",
+        sampleRateHz: null,
+        bitDepth: null,
+        bitrateKbps: null,
+        wavExtensibleKind: null,
+        durationMs: null,
+        durationText: "-",
+        artworkPath: null,
+        artworkDataUrl: null,
+        waveformPeaksPath: null,
+        waveformPreview: null,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+        rekordboxDbSource: false,
+        mixxxDbSource: false,
+        isUsbPath: false,
+        analysisReady: false,
+        formatCompat: { severity: "ok", badge: "MP3", warning: null, tooltip: null, addBlocked: false, ...formatCompat },
+        transcodes: transcodes ?? [],
+        ...(isUsbTrack ? { usbMediaPath: null, usbAnalysisPath: null, usbAnalysisPathRaw: null, needsHydration: false } : {}),
+        ...rest
+      };
+    },
 
     // Sets the library's tracks, the app's playlists and the column layout
     // the default answers use. A playlist's `tracks` are its rows, in order.
@@ -697,6 +747,7 @@
     releaseDate: null,
     genreOptions: [],
     ...data,
+    track: backend.track(data.track),
     // Each cue a whole `TrackCue`: a spec lists only the fields it cares about.
     cues: (data.cues || []).map((cue, i) => ({
       id: `cue-${i + 1}`, colorId: null, name: null, playbackStart: false, memory: false, ...cue

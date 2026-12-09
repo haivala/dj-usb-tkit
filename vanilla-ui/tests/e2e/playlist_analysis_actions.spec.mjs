@@ -18,14 +18,14 @@ test("playlist analyze-missing skips already-analyzed tracks and targets the res
       title: "Local Missing", artist: "Artist A", album: "Album A", filePath: "/music/local-missing.mp3",
       waveformPeaksPath: "", waveformPreview: [], durationMs: null, bpm: null, key: null, analysisReady: false
     };
-    const entry = { id: "playlist-entry-1", localTrackId: "local-missing-1", ...missing, fileSizeBytes: 1.5 * 1024 ** 3 };
-    const libraryTrack = { id: "local-missing-1", ...missing };
+    const entry = backend.track({ id: "playlist-entry-1", localTrackId: "local-missing-1", ...missing, fileSizeBytes: 1.5 * 1024 ** 3 });
+    const libraryTrack = backend.track({ id: "local-missing-1", ...missing });
     backend.seed({
       tracks: [libraryTrack],
       playlists: [{
         id: "pl-1",
         name: "Testi",
-        tracks: [entry, {
+        tracks: [entry, backend.track({
           id: "usb-track-1",
           localTrackId: "usb-track-1",
           title: "USB Ready",
@@ -40,7 +40,7 @@ test("playlist analyze-missing skips already-analyzed tracks and targets the res
           bpm: 128,
           key: null,
           analysisReady: true
-        }]
+        })]
       }]
     });
 
@@ -79,7 +79,7 @@ test("playlist analyze-missing skips already-analyzed tracks and targets the res
             current: 1, total: 1, percent: 100, message: "Analyzing 1/1: Local Missing",
             trackReady: true, failed: false, bpmAnalyzer: "mock-analyzer",
             // The track's row as saved, whole, as the backend sends it.
-            track: { ...libraryTrack }
+            track: backend.track(libraryTrack)
           });
         }
         window.__emitJobEvent({
@@ -1119,4 +1119,3 @@ test("leaving a sorted playlist", async ({ page }) => {
     expect(await reorderRequests(page).then((calls) => calls.length)).toBe(0);
   }
 });
-

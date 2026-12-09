@@ -66,7 +66,9 @@ function installScanAnalysisMock(page, opts = {}) {
       && Number.isFinite(track.durationMs) && track.durationMs > 0;
     const countedMs = (list) => list.filter(isCountable).reduce((sum, t) => sum + t.durationMs, 0);
     // A row as the backend sends it: its library id, and analysisReady from its fields.
-    const asRow = ({ localTrackId, ...row }) => ({ ...row, id: localTrackId || row.id, analysisReady: isCountable(row) });
+    const asRow = ({ localTrackId, ...row }) => backend.track({
+      ...row, id: localTrackId || row.id, analysisReady: isCountable(row)
+    });
 
     // Simulates the real backend's analyze_new_tracks_with_progress worker:
     // for each requested track, a trackStarted event as a worker picks it up,

@@ -378,7 +378,7 @@ function installTauriMock(page, mode) {
         let tracks = pendingPlaylists().find((p) => String(p.id) === String(id))?.tracks || [];
         if (query) tracks = tracks.filter((track) => track.title.toLowerCase().includes(query.toLowerCase()));
         if (sortBy) tracks = sortTracks(tracks, sortBy, sortDir);
-        return { ok: true, data: { items: tracks, total: tracks.length, listSummaryText: `${tracks.length} listed` } };
+        return backend.ok({ ...backend.listPage(tracks), listSummaryText: `${tracks.length} listed` });
       }
       if (command === "set_usb_audio_formats") {
         const sent = payload?.request?.formats || [];
@@ -839,7 +839,7 @@ test("USB lists read after leaving their pages open the first item on return, an
         await released;
         return backend.ok(backend.usbHistories({ items: [{ id: "h-1", name: "HISTORY 001", tracks: [{ title: "Track A" }] }] }));
       }
-      if (command === "fetch_usb_history_tracks") return backend.ok({ items: [{ title: "Track A" }], total: 1 });
+      if (command === "fetch_usb_history_tracks") return backend.ok(backend.listPage([backend.track({ title: "Track A", usbMediaPath: "/Contents/track-a.mp3" })]));
     });
   });
   await countPlaylistFetches(page);
@@ -2212,7 +2212,7 @@ test("in the test language, the USB pages, Backups, Event Log and Settings show 
   await installTauriMock(page, "valid");
   await page.addInitScript(() => {
     const backend = window.__e2eBackend;
-    const historyTracks = [{ title: "Session Opener", artist: "Made-up Artist", durationMs: 200000 }];
+    const historyTracks = [backend.track({ title: "Session Opener", artist: "Made-up Artist", durationMs: 200000, usbMediaPath: "/Contents/session-opener.mp3" })];
     backend.override(async (command, request, payload, next) => {
       if (command === "browse_source_files") return backend.ok({ total: 0, items: [] });
       if (command === "get_transcode_folder") return backend.ok({ path: "/data/transcodes", isDefault: true });
@@ -2223,7 +2223,7 @@ test("in the test language, the USB pages, Backups, Event Log and Settings show 
         }));
       }
       if (command === "fetch_usb_history_tracks") {
-        return backend.ok({ items: historyTracks, total: 1, listSummaryText: "the history list summary" });
+        return backend.ok({ ...backend.listPage(historyTracks), listSummaryText: "the history list summary" });
       }
       if (command === "get_usb_player_menu_config") {
         return backend.ok(backend.playerMenuConfig({

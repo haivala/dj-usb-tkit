@@ -4,6 +4,17 @@ import { buildTrackTableRow, finishTrackRows } from "../components/track-list/tr
 import { makeTestCtx } from "./test_helpers.mjs";
 import { attachCoverFallbackHandlers } from "../components/track-list/track_rows.mjs";
 
+const track = (overrides = {}) => ({
+  id: "track-1", title: "Track", artist: "Artist", album: null, year: null, genre: null,
+  trackNumber: null, bpm: null, bpmAnalyzer: null, bpmSourceText: null, key: null, keySource: null,
+  keySourceText: null, keyDisplay: null, keyColor: null, filePath: "/music/track.mp3", fileSizeBytes: null,
+  formatExt: "mp3", sampleRateHz: null, bitDepth: null, bitrateKbps: null, wavExtensibleKind: null,
+  durationMs: null, durationText: "-", artworkPath: null, artworkDataUrl: null, waveformPeaksPath: null,
+  waveformPreview: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+  rekordboxDbSource: false, mixxxDbSource: false, isUsbPath: false, analysisReady: false,
+  formatCompat: { severity: "ok", badge: "MP3", warning: null, tooltip: null, addBlocked: false }, transcodes: [], ...overrides
+});
+
 test("attachCoverFallbackHandlers shows the placeholder for a cover that fails to load", () => {
   const ctx = makeTestCtx();
   const cell = ctx.el.libraryTableBody;
@@ -23,8 +34,8 @@ test("finishTrackRows wires cover fallback handlers on the new rows", async () =
   const ctx = makeTestCtx();
   const tbody = ctx.el.usbPlaylistTracks;
   const rows = [
-    { id: "a", title: "A", artworkUrl: "data:image/png;base64,AAA" },
-    { id: "b", title: "B" },
+    track({ id: "a", title: "A", artworkUrl: "data:image/png;base64,AAA" }),
+    track({ id: "b", title: "B" }),
   ].map((track, index) => buildTrackTableRow(ctx, track, { origin: "usb", index }));
   tbody.append(...rows);
   await finishTrackRows(ctx, rows);
@@ -35,7 +46,7 @@ test("finishTrackRows wires cover fallback handlers on the new rows", async () =
 
 test("buildTrackTableRow carries the list position, stripes by it, and builds a skeleton for an unloaded slot", () => {
   const ctx = makeTestCtx();
-  const loaded = buildTrackTableRow(ctx, { id: "c" }, { origin: "usb", index: 7 });
+  const loaded = buildTrackTableRow(ctx, track({ id: "c" }), { origin: "usb", index: 7 });
   assert.equal(loaded.dataset.trackIndex, "7");
   assert.equal(loaded.classList.contains("is-alt"), true);
 
