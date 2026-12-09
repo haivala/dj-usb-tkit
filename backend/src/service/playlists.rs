@@ -1260,14 +1260,10 @@ impl BackendService {
         let Some(name) = find_playlist_name(&conn, playlist_id)? else {
             return Ok(false);
         };
-        let folder_path = super::playlist_tree::playlist_folder_rows(&conn, playlist_id)?
-            .into_iter()
-            .map(|folder| folder.name)
-            .collect::<Vec<_>>()
-            .join(" / ");
+        let folder_path = super::playlist_tree::playlist_folder_path(&conn, playlist_id)?;
         let same_name_exists_on_usb = self
             .usb_playlist_names(usb_root)
-            .contains(&name, Some(&folder_path));
+            .contains(&name, folder_path.as_deref());
         Ok(super::export::playlist_locks_reorder_on_export(
             prune_stale,
             same_name_exists_on_usb,

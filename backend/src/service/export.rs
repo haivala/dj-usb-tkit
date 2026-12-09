@@ -1619,7 +1619,8 @@ impl UsbPlaylistNames {
             Some(path) => self
                 .paths
                 .contains(&normalize_playlist_name_for_compare(&format!(
-                    "{path} / {name}"
+                    "{path}{}{name}",
+                    crate::usb_playlist_path::PATH_SEPARATOR
                 ))),
         }
     }

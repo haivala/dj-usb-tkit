@@ -6,6 +6,11 @@ use std::collections::HashMap;
 
 use crate::pdb::reader::PdbPlaylistTreeRow;
 
+/// Between folder names, and before the playlist's name, in a written-out
+/// path ("Sets / Friday / Warmup"): the USB's paths and the library's folder
+/// paths are compared as these strings.
+pub const PATH_SEPARATOR: &str = " / ";
+
 /// Where a playlist sits in its database's folder tree: the names of the
 /// folders above it, outermost first, then its own. Playlists in different
 /// folders may share a name; their paths tell them apart.
@@ -29,7 +34,7 @@ impl PlaylistPath {
     pub fn display(&self) -> String {
         let mut parts = self.folders.clone();
         parts.push(self.name.clone());
-        parts.join(" / ")
+        parts.join(PATH_SEPARATOR)
     }
 
     /// The key the two databases' playlists are matched by: the canonical

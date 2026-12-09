@@ -129,6 +129,16 @@ impl Tree {
         folders
     }
 
+    /// The folders `item` sits in as one string, outermost first
+    /// ("Sets / Friday"); none at the top level.
+    fn folder_path(&self, item: &PlaylistTreeItem) -> Option<String> {
+        let folders = self.folders_above(item);
+        (!folders.is_empty()).then(|| {
+            let names: Vec<&str> = folders.into_iter().rev().map(|f| self.name(f)).collect();
+            names.join(crate::usb_playlist_path::PATH_SEPARATOR)
+        })
+    }
+
     fn name(&self, folder: &str) -> &str {
         self.names.get(folder).map_or("", String::as_str)
     }
@@ -226,26 +236,25 @@ pub(crate) fn ensure_folder_path(
     names: &[String],
 ) -> BackendResult<Option<String>> {
     let canonical = crate::service::usb::text::canonicalize_playlist_name;
+    let tree = Tree::load(conn)?;
     let mut parent: Option<String> = None;
+    // Once a folder is made here, the ones below it are new too.
+    let mut made = false;
     for name in names
         .iter()
         .map(|name| name.trim())
         .filter(|name| !name.is_empty())
     {
-        let existing = {
-            let mut stmt = conn.prepare(
-                "SELECT id, name FROM playlist_folders WHERE parent_id IS ?1
-                 ORDER BY sort_order IS NULL, sort_order, created_at DESC",
-            )?;
-            let rows = stmt
-                .query_map(params![parent], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            rows.into_iter()
-                .find(|(_, existing)| canonical(existing) == canonical(name))
-                .map(|(id, _)| id)
-        };
+        let existing = (!made)
+            .then(|| {
+                tree.children(parent.as_deref())
+                    .iter()
+                    .filter(|item| item.kind == PlaylistTreeKind::Folder)
+                    .find(|item| canonical(tree.name(&item.id)) == canonical(name))
+                    .map(|item| item.id.clone())
+            })
+            .flatten();
+        made |= existing.is_none();
         parent = Some(match existing {
             Some(id) => id,
             None => insert_folder(conn, name, parent.as_deref())?,
@@ -293,6 +302,18 @@ pub(crate) fn playlist_folder_rows(
             name: tree.name(folder).to_string(),
         })
         .collect())
+}
+
+/// The library folders above `playlist_id` as one string ("Sets / Friday"),
+/// as the playlist list gives it; none for a top-level playlist.
+pub(crate) fn playlist_folder_path(
+    conn: &rusqlite::Connection,
+    playlist_id: &str,
+) -> BackendResult<Option<String>> {
+    Ok(Tree::load(conn)?.folder_path(&PlaylistTreeItem {
+        kind: PlaylistTreeKind::Playlist,
+        id: playlist_id.to_string(),
+    }))
 }
 
 pub(crate) fn ensure_folder_exists(
@@ -395,14 +416,6 @@ pub(crate) fn arrange_playlists(
         .map(|(id, _)| id.as_str())
         .collect();
 
-    let folder_path = |item: &PlaylistTreeItem| -> Option<String> {
-        let folders = tree.folders_above(item);
-        (!folders.is_empty()).then(|| {
-            let names: Vec<&str> = folders.into_iter().rev().map(|f| tree.name(f)).collect();
-            names.join(" / ")
-        })
-    };
-
     let mut by_id: HashMap<String, Playlist> = playlists
         .into_iter()
         .map(|playlist| (playlist.id.clone(), playlist))
@@ -414,7 +427,7 @@ pub(crate) fn arrange_playlists(
         }
         if let Some(mut playlist) = by_id.remove(&item.id) {
             playlist.folder_id = tree.parent_of(&item).map(str::to_string);
-            playlist.folder_path = folder_path(&item);
+            playlist.folder_path = tree.folder_path(&item);
             ordered.push(playlist);
         }
     }

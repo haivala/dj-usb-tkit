@@ -412,7 +412,7 @@ impl BackendService {
             &tr::usb_progress_resolving_playlist_identifiers().render(),
         );
         let mut name_candidates = vec![name.clone()];
-        if let Some((_, leaf)) = name.rsplit_once(" / ") {
+        if let Some((_, leaf)) = name.rsplit_once(crate::usb_playlist_path::PATH_SEPARATOR) {
             let leaf_trimmed = leaf.trim().to_string();
             if !leaf_trimmed.is_empty()
                 && !name_candidates.iter().any(|n| {
