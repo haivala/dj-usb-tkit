@@ -23,7 +23,7 @@ use super::transcode_export::{
 use super::usb::cache::UsbTrackSizes;
 use super::usb::staging;
 use super::usb::track_facts::{UsbTrackFact, UsbTrackFacts, UsbTrackIdentity};
-use super::usb::vendor_compat::{USB_CONTENTS_PREFIX, VendorDir};
+use super::usb::vendor_compat::{USB_CONTENTS_DIR, USB_CONTENTS_PREFIX, VendorDir};
 use super::{
     BackendService, SETTING_EXPORT_MASTER_DB_ID, export_prune_stale_setting, has_core_analysis, now,
 };
@@ -541,7 +541,7 @@ fn estimate_playlist_copy(
     playlist: &ExportPlaylistData,
     on_usb: &UsbTrackSizes,
 ) -> PlaylistCopyEstimate {
-    let media_root = usb_root.join("Contents");
+    let media_root = usb_root.join(USB_CONTENTS_DIR);
     let mut estimate = PlaylistCopyEstimate {
         bytes: 0,
         tracks: 0,
@@ -917,7 +917,7 @@ impl TrackPlanner<'_> {
         );
         let computed_target_relative = usb_relative_path(self.usb_root, &target);
         let existing_exported_path = existing_usb_relative_file(self.usb_root, &source)
-            .filter(|rel| rel.starts_with("/Contents/"))
+            .filter(|rel| rel.starts_with(USB_CONTENTS_PREFIX))
             .or_else(|| {
                 // The source file itself isn't inside this USB's Contents tree, but
                 // the same track may already be physically present under a path we
@@ -2372,7 +2372,7 @@ impl BackendService {
     {
         // 1. Plan.
         let mut runs = self.load_export_runs(usb_root, playlist_ids)?;
-        let media_root = usb_root.join("Contents");
+        let media_root = usb_root.join(USB_CONTENTS_DIR);
         std::fs::create_dir_all(&media_root)?;
         let total_steps = runs
             .iter()

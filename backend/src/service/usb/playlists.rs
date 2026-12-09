@@ -34,21 +34,6 @@ pub(super) fn with_usb_playlist_texts(playlist: &UsbPlaylist) -> UsbPlaylist {
     playlist
 }
 
-/// Recursively remove empty directories bottom-up.
-pub(super) fn cleanup_empty_dirs_recursive(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            cleanup_empty_dirs_recursive(&path);
-            // Try to remove if now empty (ignore errors)
-            let _ = std::fs::remove_dir(&path);
-        }
-    }
-}
-
 impl BackendService {
     /// Build the `FetchUsbPlaylistsData` response from a resolved parse: in
     /// the pending order while an order edit is on.
@@ -525,10 +510,9 @@ impl BackendService {
             100,
             &tr::usb_progress_cleaning_empty_directories().render(),
         );
-        let contents_dir = usb_root.join("Contents");
-        if contents_dir.is_dir() {
-            cleanup_empty_dirs_recursive(&contents_dir);
-        }
+        super::stick_files::remove_empty_dirs_below(
+            &usb_root.join(super::vendor_compat::USB_CONTENTS_DIR),
+        );
         push_usb_stage_timing("cleanup empty directories", &mut stage_started);
 
         // Stage 6: Finalize (95-100%)

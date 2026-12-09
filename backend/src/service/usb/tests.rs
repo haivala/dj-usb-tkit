@@ -5,8 +5,8 @@ use super::history::{
     resolve_history_sessions, select_history_rows,
 };
 use super::identity::UsbAudioFormats;
-use super::playlists::cleanup_empty_dirs_recursive;
 use super::staging::UsbWriteSession;
+use super::stick_files::remove_empty_dirs_below;
 use super::tracks::{
     build_usb_track_index, hydrate_usb_page, hydrate_usb_track_in_place, paginate_usb_tracks,
 };
@@ -835,21 +835,22 @@ fn build_usb_track_index_falls_back_when_title_artist_missing() {
     );
 }
 
-// --- cleanup_empty_dirs_recursive ---
+// --- remove_empty_dirs_below ---
 
 #[test]
-fn cleanup_empty_dirs_recursive_removes_empty_but_keeps_non_empty() {
+fn remove_empty_dirs_below_removes_empty_but_keeps_non_empty() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path();
     std::fs::create_dir_all(root.join("empty/nested")).unwrap();
     std::fs::create_dir_all(root.join("kept")).unwrap();
     std::fs::write(root.join("kept/file.txt"), b"data").unwrap();
 
-    cleanup_empty_dirs_recursive(root);
+    remove_empty_dirs_below(root);
 
     assert!(!root.join("empty").exists());
     assert!(root.join("kept").exists());
     assert!(root.join("kept/file.txt").exists());
+    assert!(root.exists(), "the folder itself stays");
 }
 
 // --- push_usb_stage_timing / push_usb_stage_timing_with_threshold ---

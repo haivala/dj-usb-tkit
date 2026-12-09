@@ -354,6 +354,24 @@ pub(crate) fn collect_contents_files(usb_root: &Path) -> Vec<String> {
     out
 }
 
+/// Removes every folder below `dir` that is empty, or holds only folders
+/// emptied here, deepest first; `dir` itself stays. Links aren't followed.
+pub(crate) fn remove_empty_dirs_below(dir: &Path) {
+    let mut dirs: Vec<PathBuf> = WalkDir::new(dir)
+        .min_depth(1)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.file_type().is_dir())
+        .map(walkdir::DirEntry::into_path)
+        .collect();
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in dirs {
+        // Not empty: kept.
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

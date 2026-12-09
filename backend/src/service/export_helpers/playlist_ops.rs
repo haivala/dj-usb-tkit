@@ -551,7 +551,7 @@ pub fn remove_orphaned_dropped_tracks_from_dbs(
     let target_keys: HashSet<String> = prunable_media_paths
         .iter()
         .filter_map(|p| normalize_owned_export_path(usb_root, p))
-        .filter(|p| p.starts_with("/Contents/"))
+        .filter(|p| p.starts_with(crate::service::usb::vendor_compat::USB_CONTENTS_PREFIX))
         .map(|p| usb_path_key(&p))
         .collect();
     if target_keys.is_empty() {

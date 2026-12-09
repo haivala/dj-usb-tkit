@@ -373,11 +373,9 @@ pub(crate) fn delete_unused_files(
         if !root.starts_with(usb_root) {
             continue;
         }
-        let mut emptied = Vec::<PathBuf>::new();
         for entry in WalkDir::new(&root).min_depth(1).follow_links(false) {
             let entry = entry.map_err(|err| BackendError::Internal(err.to_string()))?;
             if entry.file_type().is_dir() {
-                emptied.push(entry.into_path());
                 continue;
             }
             if (keep_top_level && entry.depth() == 1) || sources.hold(entry.path()) {
@@ -394,11 +392,7 @@ pub(crate) fn delete_unused_files(
             purged.files += 1;
             purged.bytes += size;
         }
-        // Deepest first, so a folder whose folders were all emptied goes too.
-        emptied.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
-        for dir in emptied {
-            let _ = std::fs::remove_dir(dir);
-        }
+        super::usb::stick_files::remove_empty_dirs_below(&root);
     }
     logging::debug(
         "export",
