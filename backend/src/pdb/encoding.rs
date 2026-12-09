@@ -1,5 +1,6 @@
 //! PDB rows built from their fields, and the DeviceSQL string encoder.
 
+use crate::pdb::bytes::{write_u16_le_at, write_u32_le_at};
 use crate::pdb::error::{PdbError, PdbResult};
 use crate::pdb::text::sanitize_metadata;
 
@@ -104,11 +105,11 @@ impl PdbTrackRowData {
 
 pub fn encode_pdb_string(value: &str) -> Vec<u8> {
     if !value.is_ascii() {
-        return encode_utf16le(value, false);
+        return encode_utf16le(value);
     }
     let bytes = value.as_bytes();
     if bytes.len() <= 126 {
-        return encode_short_ascii(bytes, false);
+        return encode_short_ascii(bytes);
     }
     encode_long_ascii(bytes)
 }
@@ -141,7 +142,7 @@ pub fn encode_playlist_tree_row(
         (PLAYLIST_TREE_ID_AT, id),
         (PLAYLIST_TREE_FOLDER_AT, u32::from(is_folder)),
     ] {
-        row[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        write_u32_le_at(&mut row, at, value);
     }
     row[PLAYLIST_TREE_NAME_AT..].copy_from_slice(&name_bytes);
     row
@@ -157,7 +158,7 @@ pub fn encode_playlist_entry_row(entry_index: u32, track_id: u32, playlist_id: u
         (PLAYLIST_ENTRY_TRACK_AT, track_id),
         (PLAYLIST_ENTRY_PLAYLIST_AT, playlist_id),
     ] {
-        row[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        write_u32_le_at(&mut row, at, value);
     }
     row
 }
@@ -167,7 +168,7 @@ pub fn encode_playlist_entry_row(entry_index: u32, track_id: u32, playlist_id: u
 fn named_id_row(id: u32, name_bytes: &[u8]) -> Vec<u8> {
     use crate::pdb::row::{NAMED_ID_AT, NAMED_NAME_AT};
     let mut row = vec![0u8; NAMED_NAME_AT + name_bytes.len()];
-    row[NAMED_ID_AT..NAMED_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
+    write_u32_le_at(&mut row, NAMED_ID_AT, id);
     row[NAMED_NAME_AT..].copy_from_slice(name_bytes);
     row
 }
@@ -203,9 +204,9 @@ pub fn encode_artist_row(id: u32, name: &str) -> Vec<u8> {
         ARTIST_SHORT_ASCII_NAME_AT
     };
     let mut row = vec![0u8; name_start + name_bytes.len()];
-    row[SUBTYPE_AT..SUBTYPE_AT + 2].copy_from_slice(&ARTIST_NEAR_SUBTYPE.to_le_bytes());
+    write_u16_le_at(&mut row, SUBTYPE_AT, ARTIST_NEAR_SUBTYPE);
     // The index shift is set by the page writer.
-    row[ARTIST_ID_AT..ARTIST_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
+    write_u32_le_at(&mut row, ARTIST_ID_AT, id);
     row[ARTIST_CONST_3_AT] = 3;
     row[ARTIST_NEAR_NAME_OFFSET_AT] = name_start as u8;
     row[name_start..].copy_from_slice(&name_bytes);
@@ -218,7 +219,7 @@ pub fn encode_artist_row(id: u32, name: &str) -> Vec<u8> {
 pub(crate) fn apply_page_local_index_shift(table_type: u32, row: &mut [u8], row_slot: usize) {
     use crate::pdb::row::{
         ALBUM_FAR_SUBTYPE, ALBUM_NEAR_SUBTYPE, ARTIST_FAR_SUBTYPE, ARTIST_NEAR_SUBTYPE,
-        INDEX_SHIFT_AT, subtype,
+        INDEX_SHIFT_AT, TRACK_SUBTYPE, subtype,
     };
     use crate::pdb::table::{ALBUMS, ARTISTS, TRACKS};
     let has_index_shift = match (table_type, subtype(row)) {
@@ -229,12 +230,9 @@ pub(crate) fn apply_page_local_index_shift(table_type: u32, row: &mut [u8], row_
     };
     if has_index_shift {
         let shift = row_slot.saturating_mul(32).min(u16::MAX as usize) as u16;
-        row[INDEX_SHIFT_AT..INDEX_SHIFT_AT + 2].copy_from_slice(&shift.to_le_bytes());
+        write_u16_le_at(row, INDEX_SHIFT_AT, shift);
     }
 }
-
-/// The track row subtype that carries an index shift.
-const TRACK_SUBTYPE: u16 = 0x0024;
 
 pub fn encode_album_row(id: u32, name: &str, artist_id: u32) -> Vec<u8> {
     use crate::pdb::row::{
@@ -257,10 +255,10 @@ pub fn encode_album_row(id: u32, name: &str, artist_id: u32) -> Vec<u8> {
         ALBUM_SHORT_ASCII_NAME_AT
     };
     let mut row = vec![0u8; name_start + name_bytes.len()];
-    row[SUBTYPE_AT..SUBTYPE_AT + 2].copy_from_slice(&ALBUM_NEAR_SUBTYPE.to_le_bytes());
+    write_u16_le_at(&mut row, SUBTYPE_AT, ALBUM_NEAR_SUBTYPE);
     // The index shift is set by the page writer; bytes 4..8 and 16..20 are 0.
-    row[ALBUM_ARTIST_ID_AT..ALBUM_ARTIST_ID_AT + 4].copy_from_slice(&artist_id.to_le_bytes());
-    row[ALBUM_ID_AT..ALBUM_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
+    write_u32_le_at(&mut row, ALBUM_ARTIST_ID_AT, artist_id);
+    write_u32_le_at(&mut row, ALBUM_ID_AT, id);
     row[ALBUM_CONST_3_AT] = 3; // matches reference exports
     row[ALBUM_NAME_OFFSET_AT] = name_start as u8;
     row[name_start..].copy_from_slice(&name_bytes);
@@ -271,8 +269,8 @@ pub fn encode_key_row(id: u32, name: &str) -> Vec<u8> {
     use crate::pdb::row::{KEY_ID_AT, KEY_ID_COPY_AT, KEY_NAME_AT};
     let name_bytes = encode_pdb_string(&sanitize_metadata(name));
     let mut row = vec![0u8; KEY_NAME_AT + name_bytes.len()];
-    row[KEY_ID_AT..KEY_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
-    row[KEY_ID_COPY_AT..KEY_ID_COPY_AT + 4].copy_from_slice(&id.to_le_bytes());
+    write_u32_le_at(&mut row, KEY_ID_AT, id);
+    write_u32_le_at(&mut row, KEY_ID_COPY_AT, id);
     row[KEY_NAME_AT..].copy_from_slice(&name_bytes);
     row
 }
@@ -282,7 +280,7 @@ pub(crate) fn encode_color_row(row: &crate::pdb::writer::PdbColorRow) -> Vec<u8>
     let name_bytes = encode_pdb_string(&row.name);
     let mut out = vec![0u8; COLOR_NAME_AT + name_bytes.len()];
     out[COLOR_ID_BYTE_AT] = row.id as u8;
-    out[COLOR_ID_AT..COLOR_ID_AT + 2].copy_from_slice(&row.id.to_le_bytes());
+    write_u16_le_at(&mut out, COLOR_ID_AT, row.id);
     out[COLOR_NAME_AT..].copy_from_slice(&name_bytes);
     out
 }
@@ -299,13 +297,11 @@ pub(crate) fn encode_history_entry_row(row: &crate::pdb::reader::PdbHistoryEntry
         (crate::pdb::row::HISTORY_ENTRY_PLAYLIST_AT, row.playlist_id),
         (crate::pdb::row::HISTORY_ENTRY_INDEX_AT, row.entry_index),
     ] {
-        out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        write_u32_le_at(&mut out, at, value);
     }
     out
 }
 
-/// A 12-byte history entry row (t12, and t18 as this writer writes it): a
-/// t18 seed row read without a track gets track 0.
 /// A t00 row's 21 string slots, encoded (see `docs/PDB.md` "Track row
 /// string slots"). The additive writer patches single slots from these.
 pub(crate) fn track_string_slots(track: &PdbTrackRowData) -> Vec<Vec<u8>> {
@@ -346,7 +342,9 @@ pub(crate) fn track_row_fields(track: &PdbTrackRowData) -> Vec<u8> {
     use crate::pdb::row::track_field as field;
     let mut row = vec![0u8; 136];
     let mut put = |at: std::ops::Range<usize>, bytes: &[u8]| row[at].copy_from_slice(bytes);
-    let header_flags = track.header_flags_u32.unwrap_or(0x0000_0024u32);
+    let header_flags = track
+        .header_flags_u32
+        .unwrap_or(u32::from(crate::pdb::row::TRACK_SUBTYPE));
     put(field::HEADER_FLAGS, &header_flags.to_le_bytes());
     put(
         field::CONTENT_LINK,
@@ -445,10 +443,9 @@ pub fn encode_track_row(track: &PdbTrackRowData) -> PdbResult<Vec<u8>> {
     Ok(row)
 }
 
-fn encode_utf16le(value: &str, trailing_nul: bool) -> Vec<u8> {
+fn encode_utf16le(value: &str) -> Vec<u8> {
     let utf16: Vec<u16> = value.encode_utf16().collect();
-    let data_bytes = utf16.len() * 2 + if trailing_nul { 2 } else { 0 };
-    let total_len = 4 + data_bytes;
+    let total_len = 4 + utf16.len() * 2;
     let mut out = Vec::with_capacity(total_len);
     out.push(0x90u8);
     out.extend_from_slice(&(total_len as u16).to_le_bytes());
@@ -456,19 +453,13 @@ fn encode_utf16le(value: &str, trailing_nul: bool) -> Vec<u8> {
     for &cu in &utf16 {
         out.extend_from_slice(&cu.to_le_bytes());
     }
-    if trailing_nul {
-        out.extend_from_slice(&[0x00, 0x00]);
-    }
     out
 }
 
-fn encode_short_ascii(bytes: &[u8], trailing_nul: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + if trailing_nul { 2 } else { 1 });
+fn encode_short_ascii(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 1);
     out.push((bytes.len() as u8).saturating_mul(2).saturating_add(3));
     out.extend_from_slice(bytes);
-    if trailing_nul {
-        out.push(0);
-    }
     out
 }
 
@@ -494,23 +485,15 @@ pub(crate) fn is_long_form_pdb_string(encoded: &[u8]) -> bool {
 /// `name` is the clean label (e.g. `"GENRE"`). Round-trips byte-for-byte
 /// against reference t16 rows across the test sample set.
 pub fn encode_column_row(id: u16, kind: u16, name: &str) -> Vec<u8> {
-    let mut label: Vec<u16> = vec![0xfffa];
-    label.extend(name.encode_utf16());
-    label.push(0xfffb);
-    let string_total = 4 + label.len() * 2;
-    if string_total > u16::MAX as usize {
+    let label = encode_utf16le(&format!("\u{fffa}{name}\u{fffb}"));
+    if label.len() > u16::MAX as usize {
         // Menu names this long never occur in practice; clamp defensively.
         return Vec::new();
     }
     let mut row = vec![0u8; crate::pdb::row::COLUMN_NAME_AT];
-    row[crate::pdb::row::COLUMN_ID_AT..][..2].copy_from_slice(&id.to_le_bytes());
-    row[crate::pdb::row::COLUMN_KIND_AT..][..2].copy_from_slice(&kind.to_le_bytes());
-    row.push(0x90);
-    row.extend_from_slice(&(string_total as u16).to_le_bytes());
-    row.push(0);
-    for code in label {
-        row.extend_from_slice(&code.to_le_bytes());
-    }
+    write_u16_le_at(&mut row, crate::pdb::row::COLUMN_ID_AT, id);
+    write_u16_le_at(&mut row, crate::pdb::row::COLUMN_KIND_AT, kind);
+    row.extend_from_slice(&label);
     row.resize(crate::pdb::page::align4(row.len()), 0);
     row
 }
@@ -532,11 +515,11 @@ pub fn encode_category_row(
         (true, _) => CATEGORY_SHOWN,
     };
     let mut row = [0u8; CATEGORY_ROW_LEN];
-    row[CATEGORY_ITEM_AT..][..2].copy_from_slice(&menu_item_id.to_le_bytes());
-    row[CATEGORY_ID_AT..][..2].copy_from_slice(&category_id.to_le_bytes());
+    write_u16_le_at(&mut row, CATEGORY_ITEM_AT, menu_item_id);
+    write_u16_le_at(&mut row, CATEGORY_ID_AT, category_id);
     row[CATEGORY_CONSTANT_AT] = CATEGORY_CONSTANT;
     row[CATEGORY_FLAG_AT] = flag;
-    row[CATEGORY_SEQUENCE_AT..][..2].copy_from_slice(&seq_no.to_le_bytes());
+    write_u16_le_at(&mut row, CATEGORY_SEQUENCE_AT, seq_no);
     row
 }
 

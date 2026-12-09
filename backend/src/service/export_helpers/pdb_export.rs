@@ -1099,7 +1099,7 @@ fn new_track_row(
         remixer_id: 0,
         // Bytes 2..4 are the page-local index_shift and are assigned when
         // the row is placed into its final PDB page.
-        header_flags_u32: Some(0x0000_0024),
+        header_flags_u32: Some(u32::from(crate::pdb::row::TRACK_SUBTYPE)),
         content_link: edb
             .and_then(|f| f.content_link)
             .or_else(|| from_manifest(track.content_link)),

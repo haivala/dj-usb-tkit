@@ -173,6 +173,9 @@ pub fn subtype(row: &[u8]) -> Option<u16> {
     read_u16_le_at(row, SUBTYPE_AT)
 }
 
+/// The track (t00) row subtype; it carries an index shift.
+pub const TRACK_SUBTYPE: u16 = 0x24;
+
 // ---------------------------------------------------------------------------
 // Artist (t02) and album (t03) rows
 // ---------------------------------------------------------------------------
