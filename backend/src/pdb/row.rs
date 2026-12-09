@@ -3,8 +3,7 @@
 //!
 //! The reader, the writers, the detectors and their repairs all read a row's
 //! fields through this, so they agree on where each one is and how long it
-//! is. The encoders that build rows live in
-//! `service::export_helpers::pdb_encoding`.
+//! is. The encoders that build rows are in `encoding`.
 
 use crate::pdb::bytes::{read_u8_at, read_u16_le_at, read_u32_le_at, write_u16_le_at};
 use crate::pdb::reader::PdbPlaylistEntryRow;

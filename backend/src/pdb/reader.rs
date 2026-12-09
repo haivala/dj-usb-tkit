@@ -879,8 +879,8 @@ mod tests {
         let total_len = path_start + path_pdb.len();
 
         let mut row = vec![0u8; total_len];
-        // Set track id at offset 72
-        row[72..76].copy_from_slice(&id.to_le_bytes());
+        let id_at = crate::pdb::row::TRACK_ID_AT;
+        row[id_at..id_at + 4].copy_from_slice(&id.to_le_bytes());
         // Set track_number at offset 52
         row[52..56].copy_from_slice(&1u32.to_le_bytes());
         if let Some(duration_seconds) = duration_seconds {

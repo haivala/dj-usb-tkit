@@ -1,4 +1,6 @@
+use super::writer_tests::raw_track_row;
 use super::*;
+use crate::pdb::row::{INDEX_SHIFT_AT, TRACK_ID_AT};
 
 // t08 playlist_entries rows are 12 bytes, so byte capacity alone lets a
 // single 4096-byte page hold well over 255 rows (see docs/PDB.md "Page
@@ -82,7 +84,7 @@ fn indexed_table_row_shift_by_id(
             }
             let row = &payload[slot.start..slot.end];
             if read_u32_le_at(row, id_offset) == Some(id) {
-                return Some((page_idx, row_idx, read_u16_le_at(row, 2)?));
+                return Some((page_idx, row_idx, read_u16_le_at(row, INDEX_SHIFT_AT)?));
             }
         }
     }
@@ -134,14 +136,6 @@ fn mark_playlist_tree_row_inactive_for_test(bytes: &mut [u8], id: u32) {
     bytes[off + 0x18] = (new_packed & 0xff) as u8;
     bytes[off + 0x19] = ((new_packed >> 8) & 0xff) as u8;
     bytes[off + 0x1a] = ((new_packed >> 16) & 0xff) as u8;
-}
-
-fn raw_track_row(id: u32) -> Vec<u8> {
-    let mut row = vec![0u8; 136];
-    row[0..2].copy_from_slice(&0x0024u16.to_le_bytes());
-    row[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
-    row[72..76].copy_from_slice(&id.to_le_bytes());
-    row
 }
 
 #[test]
@@ -232,7 +226,11 @@ fn append_rows_assigns_index_shift_on_fresh_indexed_page() {
     data.colors = standard_colors();
     data.columns_raw_rows = standard_columns_raw();
     let mut bytes = write_pdb(&data).expect("write empty pdb fixture");
-    let rows = vec![raw_track_row(11), raw_track_row(12), raw_track_row(13)];
+    let rows = vec![
+        raw_track_row(11, 136),
+        raw_track_row(12, 136),
+        raw_track_row(13, 136),
+    ];
 
     append_rows_to_chain_in_place(&mut bytes, 0, &rows, PAGE_SIZE).unwrap();
 
@@ -251,7 +249,7 @@ fn append_track_growth_preserves_existing_tail_transaction_state() {
     data.columns_raw_rows = standard_columns_raw();
     let mut bytes = write_pdb(&data).expect("write empty pdb fixture");
 
-    append_rows_to_chain_in_place(&mut bytes, 0, &[raw_track_row(1)], PAGE_SIZE)
+    append_rows_to_chain_in_place(&mut bytes, 0, &[raw_track_row(1, 136)], PAGE_SIZE)
         .expect("seed real track data page");
     let (_old_ec, _first, old_last) = table_ptr_fields(&bytes, 0).expect("track ptr");
     let old_off = page_offset(old_last, PAGE_SIZE).expect("track tail page");
@@ -263,10 +261,7 @@ fn append_track_growth_preserves_existing_tail_transaction_state() {
     bytes[old_off + PAGE_SIZE - 2..old_off + PAGE_SIZE].copy_from_slice(&0x0001u16.to_le_bytes());
     let old_tail_before = bytes[old_off..old_off + PAGE_SIZE].to_vec();
 
-    let mut huge_track = vec![0u8; MAX_ROW_LEN];
-    huge_track[0..2].copy_from_slice(&0x0024u16.to_le_bytes());
-    huge_track[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
-    huge_track[72..76].copy_from_slice(&2u32.to_le_bytes());
+    let huge_track = raw_track_row(2, MAX_ROW_LEN);
 
     let outcome = append_rows_to_chain_in_place(&mut bytes, 0, &[huge_track], PAGE_SIZE).unwrap();
     assert_eq!(
@@ -307,11 +302,7 @@ fn append_track_growth_finalizes_pages_created_in_same_batch() {
 
     let mut rows = Vec::<Vec<u8>>::new();
     for id in 1..=3u32 {
-        let mut row = vec![0u8; 2000];
-        row[0..2].copy_from_slice(&0x0024u16.to_le_bytes());
-        row[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
-        row[72..76].copy_from_slice(&id.to_le_bytes());
-        rows.push(row);
+        rows.push(raw_track_row(id, 2000));
     }
 
     let outcome = append_rows_to_chain_in_place(&mut bytes, 0, &rows, PAGE_SIZE).unwrap();
@@ -460,7 +451,7 @@ fn append_overflow_skips_pages_reserved_by_ec_pointers() {
     let mut big_rows = Vec::<Vec<u8>>::new();
     for id in 1..=3u32 {
         let mut row = vec![0u8; 2000];
-        row[72..76].copy_from_slice(&id.to_le_bytes());
+        row[TRACK_ID_AT..TRACK_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
         big_rows.push(row);
     }
     let _ = append_rows_to_chain_in_place(&mut bytes, 0, &big_rows, PAGE_SIZE).unwrap();

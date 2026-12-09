@@ -1092,7 +1092,7 @@ fn repair_usb_diagnostics_proposes_and_applies_string_alignment_fixes() {
 fn store_long_ascii_comment_in_place(bytes: &mut [u8], comment: &str) {
     use crate::pdb::file::{collect_chain, page_offset, table_ptr_fields};
     use crate::pdb::writer::rewrite_variable_page_rows_in_place;
-    use crate::utils::{read_u16_le_at, read_u32_le_at};
+    use crate::utils::read_u16_le_at;
     const PAGE_SIZE: usize = 4096;
     let (_ec, first, last) = table_ptr_fields(bytes, 0).expect("t00 pointer");
     let chain = collect_chain(bytes, PAGE_SIZE, first, last).expect("t00 chain");
@@ -1101,7 +1101,7 @@ fn store_long_ascii_comment_in_place(bytes: &mut [u8], comment: &str) {
         let mut rows = pdb::page::present_rows(&bytes[off..off + PAGE_SIZE]);
         let Some(row) = rows
             .iter_mut()
-            .find(|row| read_u32_le_at(row, 72) == Some(1))
+            .find(|row| crate::pdb::row::track_id(row) == Some(1))
         else {
             continue;
         };
@@ -1231,7 +1231,6 @@ fn diagnostics_fail_misaligned_long_ascii_until_the_user_repairs() {
 fn artist_name_layout_repair_moves_ascii_name_to_rekordbox_offset() {
     use crate::pdb::file::{collect_chain, table_ptr_fields};
     use crate::pdb::writer::rewrite_variable_page_rows_in_place;
-    use crate::utils::read_u32_le_at;
     const PAGE_SIZE: usize = 4096;
     let mut bytes = build_seed_pdb_bytes_for_alignment_test();
     assert!(
@@ -1248,7 +1247,7 @@ fn artist_name_layout_repair_moves_ascii_name_to_rekordbox_offset() {
         let mut rows = pdb::page::present_rows(&page);
         let mut changed = false;
         for row in rows.iter_mut() {
-            if read_u32_le_at(row, 4) == Some(1) {
+            if crate::pdb::row::artist_id(row) == Some(1) {
                 assert_eq!(row[9], 10);
                 row.splice(10..10, [0u8, 0u8]);
                 row[9] = 12;

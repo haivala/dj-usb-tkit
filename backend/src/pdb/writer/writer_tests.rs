@@ -13,11 +13,14 @@ fn read_u32_le(buf: &[u8], off: usize) -> u32 {
     u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
 }
 
-fn raw_indexed_track_row(id: u32) -> Vec<u8> {
-    let mut row = vec![0u8; 136];
-    row[0..2].copy_from_slice(&0x0024u16.to_le_bytes());
-    row[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
-    row[72..76].copy_from_slice(&id.to_le_bytes());
+/// A bare track row `len` bytes long: subtype 0x24, no index shift, `id`,
+/// the rest zeros.
+pub(crate) fn raw_track_row(id: u32, len: usize) -> Vec<u8> {
+    use crate::pdb::row::{INDEX_SHIFT_AT, SUBTYPE_AT, TRACK_ID_AT};
+    let mut row = vec![0u8; len];
+    row[SUBTYPE_AT..SUBTYPE_AT + 2].copy_from_slice(&0x0024u16.to_le_bytes());
+    row[INDEX_SHIFT_AT..INDEX_SHIFT_AT + 2].copy_from_slice(&0xffffu16.to_le_bytes());
+    row[TRACK_ID_AT..TRACK_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
     row
 }
 
@@ -467,9 +470,9 @@ fn test_row_offsets_are_4byte_aligned() {
 #[test]
 fn test_indexed_rows_get_page_local_index_shift() {
     let rows = vec![
-        raw_indexed_track_row(1),
-        raw_indexed_track_row(2),
-        raw_indexed_track_row(3),
+        raw_track_row(1, 136),
+        raw_track_row(2, 136),
+        raw_track_row(3, 136),
     ];
     let mut seq = 100u32;
     let (pages, warnings) = pack_rows_into_pages(0, &rows, &mut seq);
