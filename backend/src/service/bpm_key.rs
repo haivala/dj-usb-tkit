@@ -221,7 +221,7 @@ pub(crate) fn detect_bpm_key_stratum(
         BackendError::Internal(format!("stratum-dsp analysis failed: {e}"))
     };
     let (bpm_min, bpm_max) = (request.bpm_min, request.bpm_max);
-    // stratum's own key settings: `key_sweep` (key_reference_eval.rs) found no
+    // stratum's own key settings: `key_sweep` (eval/key_reference.rs) found no
     // change to them that helps on both GiantSteps key sets.
     let config = stratum_config(bpm_min, bpm_max);
 
@@ -291,7 +291,7 @@ pub(crate) fn detect_bpm_key_stratum(
     })
 }
 
-pub(super) fn stratum_config(bpm_min: u32, bpm_max: u32) -> stratum_dsp::AnalysisConfig {
+pub(crate) fn stratum_config(bpm_min: u32, bpm_max: u32) -> stratum_dsp::AnalysisConfig {
     let mut config = stratum_dsp::AnalysisConfig::default();
     config.tempo.min_bpm = bpm_min as f32;
     config.tempo.max_bpm = bpm_max as f32;
@@ -299,13 +299,13 @@ pub(super) fn stratum_config(bpm_min: u32, bpm_max: u32) -> stratum_dsp::Analysi
 }
 
 /// How much of the track the key is detected from.
-pub(super) const KEY_WINDOW_SECS: usize = 180;
+pub(crate) const KEY_WINDOW_SECS: usize = 180;
 
 /// The `window` samples (of `total`) whose waveform bins hold the most
 /// mid-band energy, where a track's harmony sits; the earliest such window
 /// on a tie, all of it when it is no longer than `window`. The bins spread
 /// evenly over the `total` samples.
-pub(super) fn key_window(mid_energy: &[u8], total: usize, window: usize) -> Range<usize> {
+pub(crate) fn key_window(mid_energy: &[u8], total: usize, window: usize) -> Range<usize> {
     let bins = mid_energy.len();
     if total <= window || bins == 0 {
         return 0..total.min(window);
@@ -361,7 +361,7 @@ const GRID_SNAP_COHERENCE: f64 = 0.9;
 /// real tempo under such a mistake scored 0.68 to 2.37 times as coherent,
 /// and down to 1.5 no track that was right turned wrong. Stepping up by 5:4
 /// at that lead would move tracks at 87-91 BPM to 108-114.
-pub(super) const TEMPO_FAMILY: [(f64, f64); 6] = [
+pub(crate) const TEMPO_FAMILY: [(f64, f64); 6] = [
     (1.5, 8.0),
     (0.75, 8.0),
     (2.0 / 3.0, 2.5),
@@ -386,7 +386,7 @@ pub(super) const TEMPO_FAMILY: [(f64, f64); 6] = [
 ///
 /// `onsets` are the stretches pinned on; `start` is the onset envelope of the
 /// track's first `BROAD_WINDOW_SECS`, for the broad search.
-pub(super) fn refine_bpm(
+pub(crate) fn refine_bpm(
     onsets: &Onsets,
     start: &Onsets,
     raw: f32,
@@ -415,7 +415,7 @@ pub(super) fn refine_bpm(
 /// across the gaps between them. The tempo is only as precise as the stretches
 /// are far apart: an error of 0.01 BPM moves the grid 0.03 beats in three
 /// minutes, 0.1 in ten.
-pub(super) struct Onsets {
+pub(crate) struct Onsets {
     frame_secs: f64,
     /// First frame (`ONSET_HOP` samples each) and the envelope from there.
     parts: Vec<(usize, Vec<f32>)>,
@@ -424,7 +424,7 @@ pub(super) struct Onsets {
 impl Onsets {
     /// All of `samples`, from the track's start.
     #[cfg(test)]
-    pub(super) fn of(samples: &[f32], sample_rate: u32) -> Self {
+    pub(crate) fn of(samples: &[f32], sample_rate: u32) -> Self {
         Self {
             frame_secs: ONSET_HOP as f64 / f64::from(sample_rate),
             parts: vec![(0, onset_envelope(samples))],
@@ -433,7 +433,7 @@ impl Onsets {
 
     /// The first `secs` seconds of `samples`.
     #[cfg(test)]
-    pub(super) fn start_of(samples: &[f32], sample_rate: u32, secs: usize) -> Self {
+    pub(crate) fn start_of(samples: &[f32], sample_rate: u32, secs: usize) -> Self {
         Self::of(
             &samples[..samples.len().min(sample_rate as usize * secs)],
             sample_rate,
@@ -476,12 +476,12 @@ impl Onsets {
 }
 
 /// How much of the track's start the broad search looks at.
-pub(super) const BROAD_WINDOW_SECS: usize = 120;
+pub(crate) const BROAD_WINDOW_SECS: usize = 120;
 
 /// `refine_bpm` over all of `samples`, the start being their first
 /// `BROAD_WINDOW_SECS`.
 #[cfg(test)]
-pub(super) fn refine_bpm_samples(
+pub(crate) fn refine_bpm_samples(
     samples: &[f32],
     sample_rate: u32,
     raw: f32,
@@ -498,7 +498,7 @@ pub(super) fn refine_bpm_samples(
 }
 
 /// `refine_bpm` without the tempo family check.
-pub(super) fn refine_near_estimate(onsets: &Onsets, raw: f32, bpm_min: u32, bpm_max: u32) -> f64 {
+pub(crate) fn refine_near_estimate(onsets: &Onsets, raw: f32, bpm_min: u32, bpm_max: u32) -> f64 {
     bpm_from_peak(find_tempo_peak(onsets, raw, bpm_min, bpm_max), raw)
 }
 
@@ -515,7 +515,7 @@ fn bpm_from_peak(peak: Option<TempoPeak>, raw: f32) -> f64 {
 /// 0.05 BPM resolution without slowing every successful local search. The
 /// full track is still used by `refine_near_estimate` for the final BPM.
 /// `start` is the onsets of the track's first `BROAD_WINDOW_SECS`.
-pub(super) fn broad_tempo_candidate(
+pub(crate) fn broad_tempo_candidate(
     start: &Onsets,
     raw: f32,
     bpm_min: u32,
@@ -567,7 +567,7 @@ pub(super) fn broad_tempo_candidate(
 /// best whole or half BPM within the search radius, which is enough to
 /// tell tempo families apart. The winning BPM is passed to the fine search
 /// so it stays within that search's radius.
-pub(super) fn tempo_family_alternative(
+pub(crate) fn tempo_family_alternative(
     onsets: &Onsets,
     raw: f32,
     bpm_min: u32,
@@ -581,7 +581,7 @@ pub(super) fn tempo_family_alternative(
 }
 
 /// One `TEMPO_FAMILY` relative of stratum's estimate.
-pub(super) struct FamilyLead {
+pub(crate) struct FamilyLead {
     /// Its best whole or half BPM within the search radius.
     pub bpm: f32,
     /// How many times as coherent as the estimate it is.
@@ -592,7 +592,7 @@ pub(super) struct FamilyLead {
 /// order, compared with the estimate at their best whole or half BPM; a
 /// relative outside the analysis range is `None`. `None` altogether when
 /// the estimate has no coherence at all.
-pub(super) fn tempo_family_leads(
+pub(crate) fn tempo_family_leads(
     onsets: &Onsets,
     raw: f32,
     bpm_min: u32,
@@ -629,7 +629,7 @@ pub(super) fn tempo_family_leads(
 
 /// The tempo that clearly keeps the onsets in phase best, near stratum's
 /// estimate, and the nearest whole or half BPM to it.
-pub(super) struct TempoPeak {
+pub(crate) struct TempoPeak {
     pub bpm: f64,
     pub coherence: f64,
     pub grid: f64,
@@ -637,7 +637,7 @@ pub(super) struct TempoPeak {
 }
 
 /// `None` when no tempo clearly wins, not even among whole and half BPMs.
-pub(super) fn find_tempo_peak(
+pub(crate) fn find_tempo_peak(
     onsets: &Onsets,
     raw: f32,
     bpm_min: u32,
@@ -750,14 +750,14 @@ impl OnsetAccumulator {
 /// The part of the track the first beat is placed from: the grid has to fit
 /// where it starts, and a tempo that wanders a little moves the phase
 /// measured over the whole track away from the start.
-pub(super) const FIRST_BEAT_WINDOW_SECS: usize = 60;
+pub(crate) const FIRST_BEAT_WINDOW_SECS: usize = 60;
 
 /// Time of the first beat at `bpm`, within the first beat period: the phase
 /// the onsets share on the beat picks which beat it is, and the phase on the
 /// 2× and then 4× subdivisions, whose onsets are sharper and more frequent,
 /// then places it more precisely. `None` for a silent start. `start` is the
 /// onsets of the track's first `FIRST_BEAT_WINDOW_SECS`.
-pub(super) fn first_beat_secs(start: &Onsets, bpm: f64) -> Option<f64> {
+pub(crate) fn first_beat_secs(start: &Onsets, bpm: f64) -> Option<f64> {
     let period = 60.0 / bpm;
     let mut first = None::<f64>;
     for multiple in [1.0, 2.0, 4.0] {

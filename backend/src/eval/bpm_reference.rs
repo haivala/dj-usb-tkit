@@ -23,20 +23,20 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::analysis::{
+use super::on_workers;
+
+use crate::pdb::reader::parse_pdb;
+use crate::service::analysis::{
     BPM_KEY_MAX_SAMPLES, CoreRequest, analyze_audio_core, decode_audio_mono_samples, first_pass,
     waveform_detail_bins_for_duration,
 };
-use super::anlz::{read_beatgrid_tempo_from_anlz, read_first_beat_from_anlz};
-use super::bpm_key::{
+use crate::service::anlz::{read_beatgrid_tempo_from_anlz, read_first_beat_from_anlz};
+use crate::service::bpm_key::{
     AnalysisEngines, BROAD_WINDOW_SECS, FIRST_BEAT_WINDOW_SECS, Onsets, TEMPO_FAMILY,
     broad_tempo_candidate, find_tempo_peak, first_beat_secs, refine_bpm, refine_bpm_samples,
     refine_near_estimate, stratum_config, tempo_family_alternative, tempo_family_leads,
 };
-use crate::pdb::reader::parse_pdb;
 
 struct Reference {
     title: String,
@@ -254,24 +254,7 @@ fn default_csv_path(list: Option<&Path>, playlist: &str) -> PathBuf {
         .and_then(|l| l.file_stem())
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| playlist.to_string());
-    let set: String = set
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let set = set.trim_matches('_');
-    let time = chrono::Local::now().format("%Y-%m-%d_%H%M%S");
-    let backend = Path::new(env!("CARGO_MANIFEST_DIR"));
-    backend
-        .parent()
-        .unwrap_or(backend)
-        .join("test-results/bpm-reference")
-        .join(format!("{time}_{set}.csv"))
+    super::default_csv_path("bpm-reference", &set)
 }
 
 /// What every run of a harness here reads from the environment.
@@ -365,33 +348,20 @@ fn bpm_reference_accuracy() {
     let cache_path = std::env::var_os("BPM_REFERENCE_CACHE").map(PathBuf::from);
     let cache = load_cache(cache_path.as_deref());
 
-    let next = AtomicUsize::new(0);
-    let outcomes = Mutex::new(Vec::with_capacity(references.len()));
-    std::thread::scope(|scope| {
-        for _ in 0..jobs {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(reference) = references.get(i) else {
-                        break;
-                    };
-                    let key = (range.clone(), reference.path.display().to_string());
-                    let outcome = analyze(reference, cache.get(&key).copied(), bpm_min, bpm_max);
-                    eprintln!(
-                        "[{}/{}] ref {:.2} raw {:?} final {:?}  {}",
-                        i + 1,
-                        references.len(),
-                        outcome.reference,
-                        outcome.raw,
-                        outcome.refined,
-                        outcome.title
-                    );
-                    outcomes.lock().unwrap().push(outcome);
-                }
-            });
-        }
+    let mut outcomes = on_workers(&references, jobs, |i, reference| {
+        let key = (range.clone(), reference.path.display().to_string());
+        let outcome = analyze(reference, cache.get(&key).copied(), bpm_min, bpm_max);
+        eprintln!(
+            "[{}/{}] ref {:.2} raw {:?} final {:?}  {}",
+            i + 1,
+            references.len(),
+            outcome.reference,
+            outcome.raw,
+            outcome.refined,
+            outcome.title
+        );
+        Some(outcome)
     });
-    let mut outcomes = outcomes.into_inner().unwrap();
     outcomes.sort_by(|a, b| a.path.cmp(&b.path));
 
     if let Some(cache_path) = &cache_path {
@@ -591,28 +561,14 @@ fn bpm_span() {
     else {
         return;
     };
-    let next = AtomicUsize::new(0);
-    let outcomes = Mutex::new(Vec::with_capacity(references.len()));
-    std::thread::scope(|scope| {
-        for _ in 0..jobs {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(reference) = references.get(i) else {
-                        break;
-                    };
-                    match analyze_span(reference, bpm_min, bpm_max) {
-                        Some(o) => {
-                            eprintln!("[{}/{}] {}", i + 1, references.len(), reference.title);
-                            outcomes.lock().unwrap().push(o);
-                        }
-                        None => eprintln!("FAILED to decode {}", reference.path.display()),
-                    }
-                }
-            });
+    let outcomes = on_workers(&references, jobs, |i, reference| {
+        let outcome = analyze_span(reference, bpm_min, bpm_max);
+        match &outcome {
+            Some(_) => eprintln!("[{}/{}] {}", i + 1, references.len(), reference.title),
+            None => eprintln!("FAILED to decode {}", reference.path.display()),
         }
+        outcome
     });
-    let outcomes = outcomes.into_inner().unwrap();
     let n = outcomes.len();
     let long = outcomes.iter().filter(|o| o.duration_s > 540.0).count();
     println!(

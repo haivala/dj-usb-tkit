@@ -8,8 +8,6 @@ pub mod anlz;
 pub(crate) mod anlz_read;
 mod anlz_seek;
 pub(crate) mod bpm_key;
-#[cfg(test)]
-mod bpm_reference_eval;
 pub mod cues;
 mod diagnostics;
 mod dropbox_paths;
@@ -22,8 +20,6 @@ mod external_import;
 pub(crate) mod format_compat;
 mod import_conflicts;
 pub(crate) mod key_notation;
-#[cfg(test)]
-mod key_reference_eval;
 mod migrations;
 mod mixxx_import;
 mod rekordbox_import;

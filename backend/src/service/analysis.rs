@@ -48,7 +48,7 @@ pub use job_events::analysis_event_payload;
 /// be drawn as the audio arrives, so it is drawn over what was kept, and the
 /// key window and beat pieces are picked within it. With a length, analysis
 /// streams a key window and rolling candidate (`decode_for_detection`).
-pub(super) const BPM_KEY_MAX_SAMPLES: usize = 24_000_000;
+pub(crate) const BPM_KEY_MAX_SAMPLES: usize = 24_000_000;
 // Reserved for the OS, the Tauri/WebKit UI process, and other running apps.
 const ANALYSIS_MEMORY_HEADROOM_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
 // Extra margin on top of the flat headroom, since per-worker budgets below are estimates.
@@ -57,7 +57,7 @@ const ANALYSIS_MEMORY_USABLE_FRACTION: f64 = 0.75;
 // buffers) dwarfs the ~96MB decode buffer. Each worker thread keeps the freed
 // memory of its allocator arena for the whole job (see process_memory.rs), so
 // what counts is its high point, not its average. Measured on a release build
-// with the opt-in `analysis_memory_batch` test (service/key_reference_eval.rs):
+// with the opt-in `analysis_memory_batch` test (eval/key_reference.rs):
 // 3,783 library tracks, among them hour-long mixes, with 14 workers peaked at
 // 18.8GB, ~1.34GB/worker, and held 16-17.7GB once every worker had met its
 // larger tracks. That is with the BPM and key detected apart and the key from

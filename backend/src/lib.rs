@@ -10,6 +10,8 @@ pub mod edb;
 pub mod engine_db;
 pub mod error;
 pub mod essentia_runtime;
+#[cfg(test)]
+mod eval;
 pub mod i18n;
 pub mod job_conflicts;
 pub mod logging;

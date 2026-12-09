@@ -227,7 +227,7 @@ if [[ "$RUN_TESTS" == "1" ]]; then
       cd "$BACKEND_DIR"
       ANALYSIS_RELEASE_GATE="$ANALYSIS_RELEASE_GATE" \
         cargo test --release -p backend --lib \
-          service::key_reference_eval::analysis_release_gate \
+          eval::key_reference::analysis_release_gate \
           -- --ignored --exact --nocapture
     )
   else

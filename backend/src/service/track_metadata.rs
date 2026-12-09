@@ -104,6 +104,24 @@ fn usb_release_date(edit: &str, existing: Option<&str>) -> String {
     }
 }
 
+/// A USB track's release date after `edit` (`Some(None)` clears it), from
+/// the date its row has: see [`usb_release_date`].
+fn usb_release_date_after(edit: &Option<String>, existing: Option<&str>) -> Option<String> {
+    edit.as_deref().map(|edit| usb_release_date(edit, existing))
+}
+
+/// Trimmed text, `None` when blank.
+fn non_blank(text: Option<String>) -> Option<String> {
+    text.map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+/// A USB row's release date as the editor shows it: the date string, else
+/// just the year.
+fn date_or_year(date: Option<String>, year: Option<i64>) -> Option<String> {
+    non_blank(date).or_else(|| year.filter(|y| *y > 0).map(|y| format!("{y:04}")))
+}
+
 fn validate_rating(rating: Option<u8>) -> BackendResult<Option<u8>> {
     match rating {
         Some(r) if r > MAX_RATING => Err(BackendError::Internal(format!(
@@ -174,12 +192,8 @@ pub(super) fn library_metadata(
         )
         .optional()?
         .unwrap_or_default();
-    let genre = row
-        .0
-        .map(|g| g.trim().to_string())
-        .filter(|g| !g.is_empty());
     Ok(EditableMetadata {
-        genre,
+        genre: non_blank(row.0),
         rating: rating_byte(row.1),
         release_date: resolve_release_date(row.2.as_deref(), row.3.filter(|y| *y > 0), row.4),
     })
@@ -283,16 +297,9 @@ fn edb_content_metadata(conn: &Connection, content_id: i64) -> BackendResult<Edi
         ))
     })?;
     Ok(EditableMetadata {
-        genre: genre
-            .map(|g| g.trim().to_string())
-            .filter(|g| !g.is_empty()),
+        genre: non_blank(genre),
         rating: rating_byte(rating),
-        release_date: date
-            .as_deref()
-            .map(str::trim)
-            .filter(|d| !d.is_empty())
-            .map(str::to_string)
-            .or_else(|| year.filter(|y| *y > 0).map(|y| format!("{y:04}"))),
+        release_date: date_or_year(date, year),
     })
 }
 
@@ -303,23 +310,9 @@ fn pdb_row_metadata(
     row: &crate::pdb::reader::PdbTrackRow,
 ) -> EditableMetadata {
     EditableMetadata {
-        genre: parsed
-            .genres
-            .get(&row.genre_id)
-            .map(|g| g.trim().to_string())
-            .filter(|g| !g.is_empty()),
+        genre: non_blank(parsed.genres.get(&row.genre_id).cloned()),
         rating: row.rating.min(MAX_RATING),
-        release_date: row
-            .release_date
-            .as_deref()
-            .map(str::trim)
-            .filter(|d| !d.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                row.release_year
-                    .filter(|y| *y > 0)
-                    .map(|y| format!("{y:04}"))
-            }),
+        release_date: date_or_year(row.release_date.clone(), row.release_year.map(i64::from)),
     }
 }
 
@@ -496,9 +489,7 @@ fn build_pdb_metadata_patch(
             changed_fields.push("rating");
         }
         if let Some(edit) = &edits.release_date {
-            let date = edit
-                .as_deref()
-                .map(|edit| usb_release_date(edit, row.release_date.as_deref()));
+            let date = usb_release_date_after(edit, row.release_date.as_deref());
             let year = date
                 .as_deref()
                 .and_then(year_of)
@@ -732,8 +723,7 @@ impl BackendService {
                 (None, Some(content_id), Some(conn)) => {
                     let existing = edb_content_metadata(conn, *content_id)?.release_date;
                     match &edits.release_date {
-                        Some(Some(edit)) => Some(usb_release_date(edit, existing.as_deref())),
-                        Some(None) => None,
+                        Some(edit) => usb_release_date_after(edit, existing.as_deref()),
                         None => existing,
                     }
                 }
@@ -816,18 +806,18 @@ impl BackendService {
                     )?;
                 }
                 if let Some(edit) = &edits.release_date {
-                    let date = match edit {
-                        Some(edit) if content_columns.contains("releaseDate") => {
-                            let existing: Option<String> = tx.query_row(
-                                "SELECT releaseDate FROM content WHERE content_id = ?1",
-                                params![content_id],
-                                |row| row.get(0),
-                            )?;
-                            Some(usb_release_date(edit, existing.as_deref()))
-                        }
-                        Some(edit) => Some(edit.clone()),
-                        None => None,
+                    // Without a releaseDate column only the year is written,
+                    // which completing the date leaves as it is.
+                    let existing: Option<String> = if content_columns.contains("releaseDate") {
+                        tx.query_row(
+                            "SELECT releaseDate FROM content WHERE content_id = ?1",
+                            params![content_id],
+                            |row| row.get(0),
+                        )?
+                    } else {
+                        None
                     };
+                    let date = usb_release_date_after(edit, existing.as_deref());
                     if content_columns.contains("releaseYear") {
                         tx.execute(
                             "UPDATE content SET releaseYear = ?1 WHERE content_id = ?2",

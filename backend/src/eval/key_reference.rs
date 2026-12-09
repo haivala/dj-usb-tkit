@@ -27,24 +27,26 @@
 //! The list has one `path<TAB>key` per line; keys such as `F# Major`,
 //! `Bb minor`, `Am` or `C#`. Optional: `KEY_REFERENCE_JOBS` (default 4) and
 //! `KEY_REFERENCE_OUT` (per-track CSV; by default
-//! `test-results/key-reference/<unix time>_<list name>.csv`).
+//! `test-results/key-reference/<local time>_<list name>.csv`).
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use stratum_dsp::{AnalysisConfig, Key};
 
-use super::analysis::{
+use super::{default_csv_path, on_workers};
+use crate::service::analysis::{
     BPM_KEY_MAX_SAMPLES, CoreRequest, analyze_audio_core, first_pass,
     waveform_detail_bins_for_duration,
 };
-use super::bpm_key::{
+use crate::service::bpm_key::{
     AnalysisEngines, KEY_WINDOW_SECS, key_window, refine_bpm_samples, stratum_config,
 };
+use crate::service::export_helpers::parse_key_pitch_mode;
 
 const BPM_MIN: u32 = 70;
 const BPM_MAX: u32 = 180;
@@ -142,45 +144,6 @@ fn chunked_key(samples: &[f32], rate: u32) -> Option<Key> {
         .rev()
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(k, _)| k)
-}
-
-/// Root (0 = C) and minor flag.
-fn parse_key(text: &str) -> Option<(u8, bool)> {
-    let text = text.trim();
-    let (root, minor) = if let Some((root, mode)) = text.split_once(' ') {
-        match mode.trim().to_ascii_lowercase().as_str() {
-            "major" | "maj" => (root, false),
-            "minor" | "min" => (root, true),
-            _ => return None,
-        }
-    } else if let Some(root) = text.strip_suffix('m') {
-        (root, true)
-    } else {
-        (text, false)
-    };
-    let names = [
-        ("C", 0),
-        ("C#", 1),
-        ("Db", 1),
-        ("D", 2),
-        ("D#", 3),
-        ("Eb", 3),
-        ("E", 4),
-        ("F", 5),
-        ("F#", 6),
-        ("Gb", 6),
-        ("G", 7),
-        ("G#", 8),
-        ("Ab", 8),
-        ("A", 9),
-        ("A#", 10),
-        ("Bb", 10),
-        ("B", 11),
-    ];
-    names
-        .iter()
-        .find(|(n, _)| *n == root)
-        .map(|&(_, i)| (i, minor))
 }
 
 fn key_parts(key: Key) -> (u8, bool) {
@@ -297,7 +260,7 @@ fn analyze(path: &Path, reference: (u8, bool)) -> Option<Outcome> {
     );
     if let Ok(app) = app {
         bpm_app = app.bpm;
-        keys.push(app.key.as_deref().and_then(parse_key));
+        keys.push(app.key.as_deref().and_then(parse_key_pitch_mode));
     } else {
         keys.push(None);
     }
@@ -316,13 +279,21 @@ fn analyze(path: &Path, reference: (u8, bool)) -> Option<Outcome> {
     })
 }
 
+/// `KEY_REFERENCE_JOBS`: tracks analyzed at a time (default 4).
+fn jobs() -> usize {
+    std::env::var("KEY_REFERENCE_JOBS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4)
+}
+
 fn load_list(path: &Path) -> Vec<(PathBuf, (u8, bool))> {
     std::fs::read_to_string(path)
         .expect("read KEY_REFERENCE_LIST")
         .lines()
         .filter_map(|line| {
             let (file, key) = line.split_once('\t')?;
-            Some((PathBuf::from(file), parse_key(key)?))
+            Some((PathBuf::from(file), parse_key_pitch_mode(key)?))
         })
         .collect()
 }
@@ -393,45 +364,22 @@ fn key_reference() {
         return;
     };
     let references = load_list(&list);
-    let jobs = std::env::var("KEY_REFERENCE_JOBS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(4usize);
-    let next = AtomicUsize::new(0);
-    let outcomes = Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for _ in 0..jobs {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((path, reference)) = references.get(i) else {
-                        break;
-                    };
-                    match analyze(path, *reference) {
-                        Some(o) => {
-                            eprintln!("{}/{} {}", i + 1, references.len(), path.display());
-                            outcomes.lock().unwrap().push(o);
-                        }
-                        None => eprintln!("FAILED to decode {}", path.display()),
-                    }
-                }
-            });
+    let jobs = jobs();
+    let mut outcomes = on_workers(&references, jobs, |i, (path, reference)| {
+        let outcome = analyze(path, *reference);
+        match &outcome {
+            Some(_) => eprintln!("{}/{} {}", i + 1, references.len(), path.display()),
+            None => eprintln!("FAILED to decode {}", path.display()),
         }
+        outcome
     });
-    let mut outcomes = outcomes.into_inner().unwrap();
     outcomes.sort_by(|a, b| a.path.cmp(&b.path));
 
     let out = std::env::var_os("KEY_REFERENCE_OUT")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or_default();
-            let name = list.file_stem().map(|s| s.to_string_lossy().into_owned());
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../test-results/key-reference")
-                .join(format!("{stamp}_{}.csv", name.unwrap_or_default()))
+            let set = list.file_stem().map(|s| s.to_string_lossy().into_owned());
+            default_csv_path("key-reference", &set.unwrap_or_default())
         });
     let mut csv = format!(
         "reference,duration_s,window_start_s,{},bpm_whole,bpm_chunked,bpm_app,path\n",
@@ -527,7 +475,7 @@ fn key_reference() {
 ///
 /// ```text
 /// MEM_FILE=<audio> MEM_SETUP=today|bpm|key_window|bpm_key_window \
-///   <test binary> --ignored --exact service::key_reference_eval::key_memory
+///   <test binary> --ignored --exact eval::key_reference::key_memory
 /// ```
 ///
 /// Prints `MEM|setup|seconds|MB after decode|peak MB|BPM|key|file`.
@@ -802,56 +750,39 @@ fn key_sweep() {
         })
         .collect();
     let references = load_list(&list);
-    let jobs = std::env::var("KEY_REFERENCE_JOBS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(4usize);
-    let next = AtomicUsize::new(0);
     // Per track: the reference and each variant's key.
     type Keys = Vec<(Option<(u8, bool)>, f64)>;
-    let results: Mutex<Vec<((u8, bool), Keys)>> = Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for _ in 0..jobs {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((path, reference)) = references.get(i) else {
-                        break;
-                    };
-                    let Ok(decoded) = first_pass(
-                        path,
-                        &|_| BPM_KEY_MAX_SAMPLES,
-                        waveform_detail_bins_for_duration,
-                    ) else {
-                        eprintln!("FAILED to decode {}", path.display());
-                        continue;
-                    };
-                    let rate = decoded.sample_rate;
-                    let mid = decoded
-                        .waveform
-                        .as_ref()
-                        .map(|w| w.mid_energy.as_slice())
-                        .unwrap_or(&[]);
-                    let window =
-                        key_window(mid, decoded.head.len(), KEY_WINDOW_SECS * rate as usize);
-                    let samples = &decoded.head[window];
-                    let keys = variants
-                        .iter()
-                        .map(|(_, changes)| {
-                            let mut config = base();
-                            changes.iter().for_each(|change| change(&mut config));
-                            let t = Instant::now();
-                            let key = key_of(samples, rate, &config).map(|k| key_parts(k.0));
-                            (key, t.elapsed().as_secs_f64())
-                        })
-                        .collect();
-                    eprintln!("{}/{}", i + 1, references.len());
-                    results.lock().unwrap().push((*reference, keys));
-                }
-            });
-        }
-    });
-    let results = results.into_inner().unwrap();
+    let results: Vec<((u8, bool), Keys)> =
+        on_workers(&references, jobs(), |i, (path, reference)| {
+            let Ok(decoded) = first_pass(
+                path,
+                &|_| BPM_KEY_MAX_SAMPLES,
+                waveform_detail_bins_for_duration,
+            ) else {
+                eprintln!("FAILED to decode {}", path.display());
+                return None;
+            };
+            let rate = decoded.sample_rate;
+            let mid = decoded
+                .waveform
+                .as_ref()
+                .map(|w| w.mid_energy.as_slice())
+                .unwrap_or(&[]);
+            let window = key_window(mid, decoded.head.len(), KEY_WINDOW_SECS * rate as usize);
+            let samples = &decoded.head[window];
+            let keys = variants
+                .iter()
+                .map(|(_, changes)| {
+                    let mut config = base();
+                    changes.iter().for_each(|change| change(&mut config));
+                    let t = Instant::now();
+                    let key = key_of(samples, rate, &config).map(|k| key_parts(k.0));
+                    (key, t.elapsed().as_secs_f64())
+                })
+                .collect();
+            eprintln!("{}/{}", i + 1, references.len());
+            Some((*reference, keys))
+        });
     let n = results.len();
     println!(
         "\n{n} tracks against the reference keys ({})",
@@ -894,11 +825,11 @@ mod tests {
 
     #[test]
     fn parses_reference_key_spellings() {
-        assert_eq!(parse_key("F# Major"), Some((6, false)));
-        assert_eq!(parse_key("Bb minor"), Some((10, true)));
-        assert_eq!(parse_key("A#m"), Some((10, true)));
-        assert_eq!(parse_key("C"), Some((0, false)));
-        assert_eq!(parse_key("H minor"), None);
+        assert_eq!(parse_key_pitch_mode("F# Major"), Some((6, false)));
+        assert_eq!(parse_key_pitch_mode("Bb minor"), Some((10, true)));
+        assert_eq!(parse_key_pitch_mode("A#m"), Some((10, true)));
+        assert_eq!(parse_key_pitch_mode("C"), Some((0, false)));
+        assert_eq!(parse_key_pitch_mode("H minor"), None);
     }
 
     #[test]

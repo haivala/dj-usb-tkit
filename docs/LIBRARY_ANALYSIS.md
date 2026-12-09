@@ -186,7 +186,7 @@ analysis change leaves behind:
 #### stratum speed by version
 
 The release gate (`analysis_release_gate` in
-`service/key_reference_eval.rs`, run by `scripts/release.sh` when
+`eval/key_reference.rs`, run by `scripts/release.sh` when
 `scripts/analysis-release-gate.mp3` is present) times one 15:24.7 track
 through decoding, waveform, duration and BPM/key detection in a release
 build; from 0.7.4 the same decode also measures loudness and peak, so the
@@ -215,7 +215,7 @@ track weren't read at all.
 `AnalysisEngine::bpm_analyzer` whenever a change here would give
 already-analyzed tracks a different BPM, and say in the table what changed.
 
-The opt-in `bpm_reference_accuracy` test (`service/bpm_reference_eval.rs`)
+The opt-in `bpm_reference_accuracy` test (`eval/bpm_reference.rs`)
 compares the BPM and first beat with rekordbox's analysis of a USB playlist
 or a list of tracks, for checking changes to these steps.
 

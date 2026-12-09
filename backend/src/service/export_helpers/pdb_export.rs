@@ -286,7 +286,9 @@ pub(super) fn move_playlist_tree_row_to_front(
     }
 }
 
-pub(super) fn parse_key_pitch_mode(value: &str) -> Option<(u8, bool)> {
+/// A key name's root (0 = C) and whether it is minor: `F#m`, `Bb minor`,
+/// `C major`, `Ebmin` and the like, any case.
+pub(crate) fn parse_key_pitch_mode(value: &str) -> Option<(u8, bool)> {
     let mut s = value.trim().to_ascii_lowercase();
     if s.is_empty() {
         return None;
