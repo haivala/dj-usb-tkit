@@ -1837,9 +1837,9 @@ pub(crate) fn try_write_pdb_additive_in_place(
     // USBs that already have seqdb > 34.
     {
         let max_seq = max_seqpage_in_file(&bytes, PAGE_SIZE);
-        let cur = read_u32_le_at(&bytes, 0x14).unwrap_or(0);
+        let cur = crate::pdb::file::seqdb(&bytes).unwrap_or(0);
         let seqdb = cur.max(max_seq.saturating_add(1)).max(34);
-        let _ = write_u32_le_at(&mut bytes, 0x14, seqdb);
+        crate::pdb::file::set_seqdb(&mut bytes, seqdb);
     }
 
     fix_tt8_num_rl_conventions_inplace(&mut bytes);

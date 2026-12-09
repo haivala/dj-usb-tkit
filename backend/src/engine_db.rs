@@ -6,7 +6,7 @@
 //! only knows the format; `service::engine_export` gathers the data from a USB.
 //! Format notes: `docs/ENGINE_DJ.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -139,8 +139,29 @@ pub struct PreviousLibrary {
     pub played_by_path: HashMap<String, PlayedState>,
 }
 
+/// The library database, in [`engine_db_dir`].
+const M_DB: &str = "m.db";
+
 pub fn engine_db_dir(usb_root: &Path) -> PathBuf {
     usb_root.join(ENGINE_LIBRARY_DIR).join(ENGINE_DB_DIR)
+}
+
+/// The USB's library database (`Database2/m.db`).
+pub fn engine_m_db_path(usb_root: &Path) -> PathBuf {
+    engine_db_dir(usb_root).join(M_DB)
+}
+
+/// An existing database file, opened read-only; `None` when there is none
+/// or it can't be opened.
+fn open_existing(path: &Path) -> Option<Connection> {
+    if !path.is_file() {
+        return None;
+    }
+    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
+}
+
+fn close_db(conn: Connection) -> BackendResult<()> {
+    conn.close().map_err(|(_, err)| BackendError::from(err))
 }
 
 // -----------------------------------------------------------------------------
@@ -276,11 +297,7 @@ pub fn engine_key_from_camelot(number: u8, minor: bool) -> Option<u8> {
 /// Read what a rebuild keeps from an existing `m.db`; `None` when there is
 /// none or it isn't a 3.x library this writer understands.
 pub fn read_previous_library(m_db: &Path) -> Option<PreviousLibrary> {
-    if !m_db.is_file() {
-        return None;
-    }
-    let conn =
-        Connection::open_with_flags(m_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let conn = open_existing(m_db)?;
     let (db_uuid, major, current_played_indicator): (String, i64, Option<i64>) = conn
         .query_row(
             "SELECT uuid, schemaVersionMajor, currentPlayedIndiciator FROM Information LIMIT 1",
@@ -334,18 +351,14 @@ pub fn read_previous_library(m_db: &Path) -> Option<PreviousLibrary> {
 /// The `export.pdb` sequence an existing `m.db` was written for (or the player
 /// last imported); `None` when there is no readable library or no import yet.
 pub fn read_pdb_import_counter(m_db: &Path) -> Option<i64> {
-    if !m_db.is_file() {
-        return None;
-    }
-    let conn =
-        Connection::open_with_flags(m_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.query_row(
-        "SELECT lastRekordBoxLibraryImportReadCounter FROM Information LIMIT 1",
-        [],
-        |row| row.get::<_, Option<i64>>(0),
-    )
-    .ok()
-    .flatten()
+    open_existing(m_db)?
+        .query_row(
+            "SELECT lastRekordBoxLibraryImportReadCounter FROM Information LIMIT 1",
+            [],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .ok()
+        .flatten()
 }
 
 /// Write `library` as `<dir>/m.db`, replacing any existing one. The database
@@ -375,12 +388,12 @@ fn build_m_db(path: &Path, library: &EngineLibrary) -> BackendResult<()> {
     insert_tracks(&tx, library)?;
     insert_playlists(&tx, library)?;
     tx.commit()?;
-    conn.close().map_err(|(_, err)| BackendError::from(err))
+    close_db(conn)
 }
 
 fn copy_m_db(local: &Path, dir: &Path) -> BackendResult<()> {
-    let target = dir.join("m.db");
-    let tmp = dir.join("m.db.tmp");
+    let target = dir.join(M_DB);
+    let tmp = dir.join(format!("{M_DB}.tmp"));
     remove_db_files(&tmp)?;
     std::fs::copy(local, &tmp)?;
     std::fs::File::open(&tmp)?.sync_all()?;
@@ -409,7 +422,7 @@ pub fn ensure_aux_dbs(dir: &Path, m_db_uuid: &str) -> BackendResult<()> {
                 remove_db_files(&path)?;
                 let conn = create_db(&path, schema)?;
                 insert_information(&conn, &uuid, None, None)?;
-                conn.close().map_err(|(_, err)| BackendError::from(err))?;
+                close_db(conn)?;
                 uuid
             }
         };
@@ -429,7 +442,7 @@ pub fn ensure_aux_dbs(dir: &Path, m_db_uuid: &str) -> BackendResult<()> {
 /// leaves. Returns whether there was anything to delete.
 pub fn remove_library_and_history(dir: &Path) -> BackendResult<bool> {
     let mut removed = false;
-    for name in ["m.db", "hm.db"] {
+    for name in [M_DB, "hm.db"] {
         let path = dir.join(name);
         if !path.is_file() {
             continue;
@@ -448,21 +461,16 @@ pub fn remove_library_and_history(dir: &Path) -> BackendResult<bool> {
 
 /// A database's `Information.uuid`, whatever its schema version.
 fn db_uuid(path: &Path) -> Option<String> {
-    let conn =
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.query_row("SELECT uuid FROM Information LIMIT 1", [], |row| {
-        row.get::<_, String>(0)
-    })
-    .ok()
-    .filter(|uuid| !uuid.is_empty() && !uuid.contains(['/', '\\', '.']))
+    open_existing(path)?
+        .query_row("SELECT uuid FROM Information LIMIT 1", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .ok()
+        .filter(|uuid| !uuid.is_empty() && !uuid.contains(['/', '\\', '.']))
 }
 
 fn compatible_db_uuid(path: &Path) -> Option<String> {
-    if !path.is_file() {
-        return None;
-    }
-    let conn =
-        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let conn = open_existing(path)?;
     let (uuid, version): (String, (i64, i64, i64)) = conn
         .query_row(
             "SELECT uuid, schemaVersionMajor, schemaVersionMinor, schemaVersionPatch
@@ -645,7 +653,7 @@ fn insert_playlists(conn: &Connection, library: &EngineLibrary) -> BackendResult
             next_sibling.get(&list.id).copied().unwrap_or(0)
         ])?;
         // A track appears once per list (`C_NAME_UNIQUE_FOR_LIST`).
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let tracks: Vec<i64> = list
             .track_ids
             .iter()

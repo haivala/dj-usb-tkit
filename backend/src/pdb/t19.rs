@@ -2,7 +2,7 @@
 //! ring, their footer profile, and syncing and reading them in place.
 
 use crate::pdb;
-use crate::pdb::bytes::{read_u16_le_at, read_u32_le_at, write_u16_le_at, write_u32_le_at};
+use crate::pdb::bytes::{read_u16_le_at, read_u32_le_at, write_u16_le_at};
 use crate::pdb::convention::{
     PAGE_SIZE, apply_page_footer_convention, max_seqpage_in_file, page_flags_for_table,
 };
@@ -408,10 +408,10 @@ pub(crate) fn sync_t19_ring_page(
     rebuild_sentinel_btrees_for_tables(bytes, &[19]);
 
     // seqdb must stay above every seqpage, the rebuilt sentinel's included.
-    let seqdb = read_u32_le_at(bytes, 0x14)
+    let seqdb = pdb::file::seqdb(bytes)
         .unwrap_or(0)
         .max(max_seqpage_in_file(bytes, page_size).saturating_add(1));
-    let _ = write_u32_le_at(bytes, 0x14, seqdb);
+    pdb::file::set_seqdb(bytes, seqdb);
 
     Ok(())
 }

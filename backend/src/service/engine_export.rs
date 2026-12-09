@@ -13,8 +13,8 @@ use super::usb::identity::read_usb_engine_library;
 use super::usb::staging;
 use crate::engine_db::{
     EngineAlbumArt, EngineCue, EngineLibrary, EnginePlaylist, EngineTrack, GridMarker,
-    HOT_CUE_SLOTS, OVERVIEW_ENTRIES, engine_db_dir, engine_key_from_camelot, ensure_aux_dbs,
-    read_pdb_import_counter, read_previous_library, write_engine_m_db,
+    HOT_CUE_SLOTS, OVERVIEW_ENTRIES, engine_db_dir, engine_key_from_camelot, engine_m_db_path,
+    ensure_aux_dbs, read_pdb_import_counter, read_previous_library, write_engine_m_db,
 };
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -155,7 +155,7 @@ pub(crate) struct EngineLibraryStatus {
 
 /// `None` when the USB has no Engine library (`Database2/m.db`).
 pub(crate) fn engine_library_status(usb_root: &Path) -> Option<EngineLibraryStatus> {
-    let m_db = engine_db_dir(usb_root).join("m.db");
+    let m_db = engine_m_db_path(usb_root);
     if !m_db.is_file() {
         return None;
     }
@@ -164,18 +164,11 @@ pub(crate) fn engine_library_status(usb_root: &Path) -> Option<EngineLibraryStat
         .flatten()
         .and_then(|databases| databases.pdb().map(Path::to_path_buf))
         .and_then(|path| std::fs::read(path).ok())
-        .and_then(|bytes| pdb_sequence(&bytes));
+        .and_then(|bytes| crate::pdb::file::seqdb(&bytes));
     Some(EngineLibraryStatus {
         library_counter: read_pdb_import_counter(&m_db),
         pdb_sequence,
     })
-}
-
-/// The `export.pdb` header sequence (u32 LE at offset 20), which every write
-/// bumps and the player compares with `m.db`.
-fn pdb_sequence(pdb: &[u8]) -> Option<u32> {
-    pdb.get(20..24)
-        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 /// Regenerate `Engine Library/Database2/m.db` (and any missing companion
@@ -186,7 +179,7 @@ pub fn rebuild_engine_library(usb_root: &Path) -> BackendResult<EngineLibrarySum
     let (pdb, pdb_sequence) = engine_source(usb_root, &mut warnings)?;
 
     let db_dir = engine_db_dir(usb_root);
-    let previous = read_previous_library(&db_dir.join("m.db")).unwrap_or_default();
+    let previous = read_previous_library(&engine_m_db_path(usb_root)).unwrap_or_default();
     let db_uuid = if previous.db_uuid.is_empty() {
         uuid::Uuid::new_v4().to_string()
     } else {
@@ -269,7 +262,7 @@ fn engine_source(
     let pdb = match databases.pdb() {
         Some(path) => {
             let bytes = std::fs::read(path)?;
-            let sequence = pdb_sequence(&bytes)
+            let sequence = crate::pdb::file::seqdb(&bytes)
                 .ok_or_else(|| BackendError::Internal("export.pdb is too short".into()))?;
             Some((parse_pdb_bytes(&bytes)?, sequence))
         }
