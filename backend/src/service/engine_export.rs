@@ -110,9 +110,7 @@ impl BackendService {
                 },
             ],
         };
-        let worst = checks.iter().fold(DiagStatus::Pass, |acc, c| {
-            DiagStatus::worst(&acc, &c.status)
-        });
+        let worst = DiagStatus::of_checks(&checks);
         DiagSection {
             key: "",
             title: "Engine DJ Library".into(),

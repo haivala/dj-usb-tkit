@@ -26,19 +26,13 @@ pub fn resolve_ext(usb_root: &Path, analysis_path: &str, ext: &str) -> PathBuf {
     base.with_extension(ext)
 }
 
-/// The payload of the first `tag` chunk in an ANLZ file, found by walking
-/// its chunks as the app does.
-pub fn find_chunk_payload<'a>(bytes: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
-    crate::anlz::anlz_chunk_payload(bytes, tag)
-}
-
 pub fn extract_pwav_levels(dat_bytes: &[u8]) -> Option<Vec<u8>> {
-    let payload = find_chunk_payload(dat_bytes, b"PWAV")?;
+    let payload = crate::anlz::anlz_chunk_payload(dat_bytes, b"PWAV")?;
     Some(payload.iter().map(|b| b & 0x1F).collect())
 }
 
 pub fn extract_pwv6_levels(twoex_bytes: &[u8]) -> Option<Vec<u8>> {
-    let payload = find_chunk_payload(twoex_bytes, b"PWV6")?;
+    let payload = crate::anlz::anlz_chunk_payload(twoex_bytes, b"PWV6")?;
     if payload.len() < 3 {
         return None;
     }
@@ -46,7 +40,7 @@ pub fn extract_pwv6_levels(twoex_bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn extract_pwv4_levels(ext_bytes: &[u8]) -> Option<Vec<u8>> {
-    let payload = find_chunk_payload(ext_bytes, b"PWV4")?;
+    let payload = crate::anlz::anlz_chunk_payload(ext_bytes, b"PWV4")?;
     if payload.len() < 6 {
         return None;
     }

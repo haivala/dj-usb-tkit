@@ -278,7 +278,7 @@ fn print_duplicates(results: &[PlaylistDump]) {
     for playlist in results {
         let mut counts = HashMap::<String, Vec<&TrackDump>>::new();
         for track in &playlist.tracks {
-            let key = track_identity_key(
+            let key = backend::service::track_identity_key(
                 track.track_file_path.as_deref().unwrap_or(""),
                 track.title.as_deref().unwrap_or(""),
                 track.artist.as_deref().unwrap_or(""),
@@ -311,58 +311,6 @@ fn print_duplicates(results: &[PlaylistDump]) {
             }
         }
     }
-}
-
-fn track_identity_key(
-    file_path: &str,
-    title: &str,
-    artist: &str,
-    id_fallback: Option<&str>,
-) -> String {
-    let path = usb_path_key(file_path);
-    if !path.is_empty() {
-        return format!("path:{path}");
-    }
-
-    let meta = format!(
-        "meta:{}|{}",
-        canonicalize_identity_part(title),
-        canonicalize_identity_part(artist)
-    );
-    if meta != "meta:|" {
-        return meta;
-    }
-
-    if let Some(id) = id_fallback.map(str::trim).filter(|id| !id.is_empty()) {
-        return format!("id:{id}");
-    }
-
-    "unknown".to_string()
-}
-
-fn usb_path_key(value: &str) -> String {
-    let normalized = value.trim().replace('\\', "/");
-    if normalized.is_empty() {
-        return String::new();
-    }
-
-    let lower = normalized.to_ascii_lowercase();
-    if let Some(idx) = lower.rfind("/contents/") {
-        normalized[idx..].to_string()
-    } else if lower.starts_with("contents/") {
-        format!("/{normalized}")
-    } else {
-        normalized
-    }
-}
-
-fn canonicalize_identity_part(value: &str) -> String {
-    value
-        .trim()
-        .chars()
-        .flat_map(|c| c.to_lowercase())
-        .filter(|c| c.is_alphanumeric())
-        .collect()
 }
 
 fn fmt_opt_u32(value: Option<u32>) -> String {

@@ -41,6 +41,53 @@ impl StagedFileSig {
     }
 }
 
+/// A cache of one value and the key it was made for: a lookup with another
+/// key misses, and a new value replaces the old. Shared across
+/// `BackendService` clones behind an `Arc`.
+#[derive(Debug)]
+pub(crate) struct OneEntryCache<K, V>(std::sync::Mutex<Option<(K, Arc<V>)>>);
+
+impl<K, V> Default for OneEntryCache<K, V> {
+    fn default() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+}
+
+impl<K: PartialEq, V> OneEntryCache<K, V> {
+    /// The value made for `key`, if it is the one kept.
+    pub(crate) fn get(&self, key: &K) -> Option<Arc<V>> {
+        let guard = self.0.lock().ok()?;
+        guard
+            .as_ref()
+            .filter(|(cached, _)| cached == key)
+            .map(|(_, value)| Arc::clone(value))
+    }
+
+    /// Keeps `value` for `key`, in place of what was kept.
+    pub(crate) fn put(&self, key: K, value: &Arc<V>) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = Some((key, Arc::clone(value)));
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = None;
+        }
+    }
+
+    /// The value kept, whatever its key.
+    #[cfg(test)]
+    pub(crate) fn last(&self) -> Option<Arc<V>> {
+        let guard = self.0.lock().ok()?;
+        guard.as_ref().map(|(_, value)| Arc::clone(value))
+    }
+}
+
+/// A staged file and its signature: the key of a cache of what was read
+/// from it.
+type StagedFileKey = (std::path::PathBuf, StagedFileSig);
+
 /// Cache key for one parsed + resolved USB stick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UsbParseCacheKey {
@@ -61,20 +108,12 @@ pub(crate) struct CachedUsbPlaylists {
     pub(super) warnings: Vec<WarningEntry>,
 }
 
-/// One-entry parse cache: `(key, resolved playlists)`, guarded for sharing
-/// across `BackendService` clones.
-pub(crate) type UsbPlaylistsCache =
-    std::sync::Mutex<Option<(UsbParseCacheKey, Arc<CachedUsbPlaylists>)>>;
+/// The resolved playlists of the last stick.
+pub(crate) type UsbPlaylistsCache = OneEntryCache<UsbParseCacheKey, CachedUsbPlaylists>;
 
-/// One-entry cache of a staged eDB's full read (`EdbRead::ALL`), keyed by its
-/// path and signature.
-pub(crate) type EdbLibraryCache = std::sync::Mutex<
-    Option<(
-        std::path::PathBuf,
-        StagedFileSig,
-        Arc<crate::service::usb::edb_library::EdbLibrary>,
-    )>,
->;
+/// A staged eDB's full read (`EdbRead::ALL`), keyed by its path and signature.
+pub(crate) type EdbLibraryCache =
+    OneEntryCache<StagedFileKey, crate::service::usb::edb_library::EdbLibrary>;
 
 /// A staged PDB parsed, with the page statistics the diagnostics report.
 #[derive(Debug)]
@@ -93,13 +132,12 @@ impl StagedPdbParse {
     }
 }
 
-/// One-entry cache of a staged PDB's parse, keyed by its path and signature.
-pub(crate) type ParsedPdbCache =
-    std::sync::Mutex<Option<(std::path::PathBuf, StagedFileSig, Arc<StagedPdbParse>)>>;
+/// A staged PDB's parse, keyed by its path and signature.
+pub(crate) type ParsedPdbCache = OneEntryCache<StagedFileKey, StagedPdbParse>;
 
-/// One-entry parse cache for USB histories.
+/// The resolved histories of the last stick.
 pub(crate) type UsbHistoriesCache =
-    std::sync::Mutex<Option<(UsbParseCacheKey, Arc<crate::models::FetchUsbHistoriesData>)>>;
+    OneEntryCache<UsbParseCacheKey, crate::models::FetchUsbHistoriesData>;
 
 /// Every track either staged database lists (`UsbTrackFacts`).
 #[derive(Debug, Default)]
@@ -134,28 +172,26 @@ impl UsbTrackSizes {
     }
 }
 
-/// One-entry cache of `UsbTrackSizes`, keyed by the stick and both staged
-/// databases' signatures, so the playlist heading's export estimate doesn't
-/// re-read them on every page load.
-pub(crate) type UsbTrackSizesCache = std::sync::Mutex<
-    Option<(
+/// `UsbTrackSizes`, keyed by the stick and both staged databases'
+/// signatures, so the playlist heading's export estimate doesn't re-read
+/// them on every page load.
+pub(crate) type UsbTrackSizesCache = OneEntryCache<
+    (
         std::path::PathBuf,
-        (Option<StagedFileSig>, Option<StagedFileSig>),
-        Arc<UsbTrackSizes>,
-    )>,
+        Option<StagedFileSig>,
+        Option<StagedFileSig>,
+    ),
+    UsbTrackSizes,
 >;
 
-/// One-entry cache of `detect_outdated_beat_grids`: keyed by the staged
+/// `detect_outdated_beat_grids`, keyed by the staged
 /// PDB's path and signature and the export log's signature (which tracks are
 /// candidates), so selecting a stick again doesn't re-read its analysis files.
 /// A change to the files themselves comes with a write this app makes (which
 /// clears it) or a rewritten PDB.
-pub(crate) type BeatGridCache = std::sync::Mutex<
-    Option<(
-        std::path::PathBuf,
-        (StagedFileSig, Option<StagedFileSig>),
-        Arc<Option<Vec<OutdatedBeatGrid>>>,
-    )>,
+pub(crate) type BeatGridCache = OneEntryCache<
+    (std::path::PathBuf, StagedFileSig, Option<StagedFileSig>),
+    Option<Vec<OutdatedBeatGrid>>,
 >;
 
 impl BackendService {
@@ -177,44 +213,25 @@ impl BackendService {
     /// the stick; the staged-signature key catches most changes on its own,
     /// this is the belt-and-suspenders.
     pub(crate) fn invalidate_usb_parse_cache(&self) {
-        if let Ok(mut guard) = self.beat_grid_cache.lock() {
-            *guard = None;
-        }
-        if let Ok(mut guard) = self.usb_playlists_cache.lock() {
-            *guard = None;
-        }
-        if let Ok(mut guard) = self.usb_histories_cache.lock() {
-            *guard = None;
-        }
-        if let Ok(mut guard) = self.usb_track_sizes_cache.lock() {
-            *guard = None;
-        }
-        if let Ok(mut guard) = self.edb_library_cache.lock() {
-            *guard = None;
-        }
-        if let Ok(mut guard) = self.parsed_pdb_cache.lock() {
-            *guard = None;
-        }
+        self.beat_grid_cache.clear();
+        self.usb_playlists_cache.clear();
+        self.usb_histories_cache.clear();
+        self.usb_track_sizes_cache.clear();
+        self.edb_library_cache.clear();
+        self.parsed_pdb_cache.clear();
     }
 
     /// The parse of the staged PDB at `pdb_path`, from the cache while the file is unchanged
     /// (same size and modification time); else parsed and kept. Every reader of a staged PDB
     /// that doesn't change it goes through here, so one stick is parsed once.
     pub(crate) fn parsed_staged_pdb(&self, pdb_path: &Path) -> BackendResult<Arc<StagedPdbParse>> {
-        let sig = StagedFileSig::of(pdb_path);
-        if let Some(sig) = &sig
-            && let Ok(guard) = self.parsed_pdb_cache.lock()
-            && let Some((path, cached_sig, parsed)) = guard.as_ref()
-            && path == pdb_path
-            && cached_sig == sig
-        {
-            return Ok(Arc::clone(parsed));
+        let key = StagedFileSig::of(pdb_path).map(|sig| (pdb_path.to_path_buf(), sig));
+        if let Some(parsed) = key.as_ref().and_then(|key| self.parsed_pdb_cache.get(key)) {
+            return Ok(parsed);
         }
         let parsed = Arc::new(StagedPdbParse::read(pdb_path)?);
-        if let Some(sig) = sig
-            && let Ok(mut guard) = self.parsed_pdb_cache.lock()
-        {
-            *guard = Some((pdb_path.to_path_buf(), sig, Arc::clone(&parsed)));
+        if let Some(key) = key {
+            self.parsed_pdb_cache.put(key, &parsed);
         }
         Ok(parsed)
     }
@@ -262,12 +279,9 @@ impl BackendService {
             .edb()?
             .to_path_buf();
         let sig = StagedFileSig::of(&edb_path)?;
-        if let Ok(guard) = self.edb_library_cache.lock()
-            && let Some((path, cached_sig, library)) = guard.as_ref()
-            && *path == edb_path
-            && *cached_sig == sig
-        {
-            return Some(Arc::clone(library));
+        let key = (edb_path, sig);
+        if let Some(library) = self.edb_library_cache.get(&key) {
+            return Some(library);
         }
         let owned_conn;
         let conn = match conn {
@@ -282,9 +296,7 @@ impl BackendService {
             usb_root,
             crate::service::usb::edb_library::EdbRead::ALL,
         )?);
-        if let Ok(mut guard) = self.edb_library_cache.lock() {
-            *guard = Some((edb_path, sig, Arc::clone(&library)));
-        }
+        self.edb_library_cache.put(key, &library);
         Some(library)
     }
 
@@ -297,25 +309,19 @@ impl BackendService {
         pdb_path: &Path,
         parsed: &ParsedPdb,
     ) -> Arc<Option<Vec<OutdatedBeatGrid>>> {
-        let sig = StagedFileSig::of(pdb_path).map(|pdb| {
+        let key = StagedFileSig::of(pdb_path).map(|pdb| {
             (
+                pdb_path.to_path_buf(),
                 pdb,
                 StagedFileSig::of(&crate::service::export_log::export_log_path(usb_root)),
             )
         });
-        if let Some(sig) = sig.as_ref()
-            && let Ok(guard) = self.beat_grid_cache.lock()
-            && let Some((path, cached_sig, found)) = guard.as_ref()
-            && path == pdb_path
-            && cached_sig == sig
-        {
-            return Arc::clone(found);
+        if let Some(found) = key.as_ref().and_then(|key| self.beat_grid_cache.get(key)) {
+            return found;
         }
         let found = Arc::new(detect_outdated_beat_grids(usb_root, parsed));
-        if let Some(sig) = sig
-            && let Ok(mut guard) = self.beat_grid_cache.lock()
-        {
-            *guard = Some((pdb_path.to_path_buf(), sig, Arc::clone(&found)));
+        if let Some(key) = key {
+            self.beat_grid_cache.put(key, &found);
         }
         found
     }
@@ -325,16 +331,13 @@ impl BackendService {
     /// when this stick's databases haven't been staged and verified yet.
     pub(crate) fn usb_track_sizes(&self, usb_root: &Path) -> BackendResult<Arc<UsbTrackSizes>> {
         let databases = UsbDatabases::of(usb_root)?;
-        let sig = (
+        let key = (
+            usb_root.to_path_buf(),
             databases.pdb().and_then(StagedFileSig::of),
             databases.edb().and_then(StagedFileSig::of),
         );
-        if let Ok(guard) = self.usb_track_sizes_cache.lock()
-            && let Some((path, cached_sig, sizes)) = guard.as_ref()
-            && path == usb_root
-            && *cached_sig == sig
-        {
-            return Ok(Arc::clone(sizes));
+        if let Some(sizes) = self.usb_track_sizes_cache.get(&key) {
+            return Ok(sizes);
         }
         let staged = databases
             .pdb()
@@ -360,32 +363,8 @@ impl BackendService {
             );
         }
         let sizes = Arc::new(sizes);
-        if let Ok(mut guard) = self.usb_track_sizes_cache.lock() {
-            *guard = Some((usb_root.to_path_buf(), sig, Arc::clone(&sizes)));
-        }
+        self.usb_track_sizes_cache.put(key, &sizes);
         Ok(sizes)
-    }
-
-    pub(super) fn usb_playlists_cache_hit(
-        &self,
-        key: &UsbParseCacheKey,
-    ) -> Option<Arc<CachedUsbPlaylists>> {
-        let guard = self.usb_playlists_cache.lock().ok()?;
-        guard
-            .as_ref()
-            .filter(|(cached_key, _)| cached_key == key)
-            .map(|(_, value)| Arc::clone(value))
-    }
-
-    pub(super) fn usb_histories_cache_hit(
-        &self,
-        key: &UsbParseCacheKey,
-    ) -> Option<Arc<crate::models::FetchUsbHistoriesData>> {
-        let guard = self.usb_histories_cache.lock().ok()?;
-        guard
-            .as_ref()
-            .filter(|(cached_key, _)| cached_key == key)
-            .map(|(_, value)| Arc::clone(value))
     }
 
     /// The resolved USB histories for a stick, from cache or a fresh parse.
@@ -394,7 +373,7 @@ impl BackendService {
         usb_root: &Path,
     ) -> BackendResult<Arc<crate::models::FetchUsbHistoriesData>> {
         let key = self.usb_parse_cache_key(usb_root);
-        if let Some(hit) = self.usb_histories_cache_hit(&key) {
+        if let Some(hit) = self.usb_histories_cache.get(&key) {
             return Ok(hit);
         }
         // The no-PDB branch returns without caching, so fall back to the
@@ -406,7 +385,8 @@ impl BackendService {
             |_, _, _| {},
         )?;
         Ok(self
-            .usb_histories_cache_hit(&key)
+            .usb_histories_cache
+            .get(&key)
             .unwrap_or_else(|| Arc::new(fresh)))
     }
 
@@ -418,7 +398,7 @@ impl BackendService {
         usb_root: &Path,
     ) -> BackendResult<Arc<CachedUsbPlaylists>> {
         let key = self.usb_parse_cache_key(usb_root);
-        if let Some(hit) = self.usb_playlists_cache_hit(&key) {
+        if let Some(hit) = self.usb_playlists_cache.get(&key) {
             return Ok(hit);
         }
         // Populate the cache via the full resolve, then read it back. This
@@ -430,7 +410,7 @@ impl BackendService {
             },
             |_, _, _| {},
         )?;
-        self.usb_playlists_cache_hit(&key).ok_or_else(|| {
+        self.usb_playlists_cache.get(&key).ok_or_else(|| {
             BackendError::Internal("USB playlist parse cache was not populated".to_string())
         })
     }

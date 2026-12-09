@@ -463,7 +463,8 @@ fn t19_live_rows(bytes: &[u8], page_size: usize) -> Option<Vec<T19LiveRow>> {
 /// the newest row is the highest id among the rows whose bit is set (the
 /// last such slot on a tie), or among all rows when none is. `None` without
 /// a tt=19 data page.
-pub(crate) fn t19_background_color(bytes: &[u8], page_size: usize) -> Option<u8> {
+pub(crate) fn t19_background_color(bytes: &[u8]) -> Option<u8> {
+    let page_size = pdb::file::pdb_page_size(bytes).ok()?;
     let rows = t19_live_rows(bytes, page_size)?;
     let newest = |present_only: bool| {
         rows.iter()
@@ -482,11 +483,8 @@ pub(crate) fn t19_background_color(bytes: &[u8], page_size: usize) -> Option<u8>
 /// of every row set and nothing else changed: no footer, seq, row layout or
 /// chain, so whichever row a player reads carries the color. Returns
 /// whether anything changed; an error without a tt=19 data page.
-pub(crate) fn set_t19_background_color(
-    bytes: &mut [u8],
-    page_size: usize,
-    color: u8,
-) -> PdbResult<bool> {
+pub(crate) fn set_t19_background_color(bytes: &mut [u8], color: u8) -> PdbResult<bool> {
+    let page_size = pdb::file::pdb_page_size(bytes)?;
     if page_size != PAGE_SIZE {
         return Err(PdbError::Invalid(format!(
             "t19 color requires page_size {PAGE_SIZE}, got {page_size}"

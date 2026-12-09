@@ -25,7 +25,6 @@ use image::imageops::FilterType;
 use lofty::file::TaggedFileExt;
 use lofty::picture::PictureType;
 use lofty::probe::read_from_path;
-use rusqlite::params;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -111,14 +110,9 @@ fn resolve_analysis_engines(
     requested_key: Option<&str>,
 ) -> AnalysisEngines {
     let resolve = |requested: Option<&str>, setting: &str| {
-        let raw = requested.map(str::to_string).or_else(|| {
-            conn.query_row(
-                "SELECT value FROM app_settings WHERE key = ?1",
-                params![setting],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
-        });
+        let raw = requested
+            .map(str::to_string)
+            .or_else(|| crate::service::app_setting(conn, setting).ok().flatten());
         raw.map_or(AnalysisEngine::Stratum, |raw| {
             AnalysisEngine::from_setting(&raw)
         })
@@ -583,13 +577,9 @@ fn resolve_analysis_bpm_range(bpm_range: Option<&str>) -> (u32, u32) {
 
 /// The BPM range analysis detects in, from the settings.
 pub(super) fn analysis_bpm_range(conn: &rusqlite::Connection) -> (u32, u32) {
-    let range: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_settings WHERE key = ?1",
-            params![crate::service::SETTING_UI_ANALYSIS_BPM_RANGE],
-            |row| row.get(0),
-        )
-        .ok();
+    let range = crate::service::app_setting(conn, crate::service::SETTING_UI_ANALYSIS_BPM_RANGE)
+        .ok()
+        .flatten();
     resolve_analysis_bpm_range(range.as_deref())
 }
 

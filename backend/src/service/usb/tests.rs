@@ -888,22 +888,10 @@ fn selecting_a_usb_its_diagnostics_and_playlists_share_one_pdb_parse_and_edb_rea
     let (_usb, usb_root) = test_usb_root();
     let root_text = usb_root.to_string_lossy().to_string();
     let cached = |service: &crate::service::BackendService| {
-        service
-            .parsed_pdb_cache
-            .lock()
-            .expect("cache lock")
-            .as_ref()
-            .map(|(_, _, staged)| std::sync::Arc::clone(staged))
-            .expect("a cached parse")
+        service.parsed_pdb_cache.last().expect("a cached parse")
     };
     let cached_edb = |service: &crate::service::BackendService| {
-        service
-            .edb_library_cache
-            .lock()
-            .expect("cache lock")
-            .as_ref()
-            .map(|(_, _, library)| std::sync::Arc::clone(library))
-            .expect("a cached eDB read")
+        service.edb_library_cache.last().expect("a cached eDB read")
     };
 
     let selected = service

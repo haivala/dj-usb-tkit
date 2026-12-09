@@ -2,7 +2,7 @@
 //! the stick's databases store against it, and whether it can be written.
 
 use super::vendor_compat::{
-    USB_CONTENTS_DIR, USB_ROOT_ENV_KEY, USB_VENDOR_DB_DIR_LOWER, VendorDir, names_stick_dir,
+    USB_CONTENTS_DIR, USB_ROOT_ENV_KEY, USB_VENDOR_DB_DIR, VendorDir, names_stick_dir,
 };
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -44,7 +44,7 @@ pub(crate) fn normalize_usb_root_path(path: PathBuf) -> PathBuf {
         return parent.to_path_buf();
     }
 
-    if name == USB_VENDOR_DB_DIR_LOWER
+    if name == USB_VENDOR_DB_DIR
         && let Some(parent) = path.parent()
         && VendorDir::from_name(&lower_name(parent)).is_some()
         && let Some(root) = parent.parent()
@@ -63,19 +63,10 @@ pub(crate) fn resolve_usb_root(requested_root: Option<&str>) -> BackendResult<Pa
             if candidate.exists() {
                 return Ok(normalize_usb_root_path(canonicalize_or_self(candidate)));
             }
-            if candidate.is_relative() {
-                let cwd = std::env::current_dir()?;
-                let relative_candidates = [
-                    cwd.join(trimmed),
-                    cwd.join("..").join(trimmed),
-                    cwd.join("../..").join(trimmed),
-                    cwd.join("../../..").join(trimmed),
-                ];
-                for alt in relative_candidates {
-                    if alt.exists() {
-                        return Ok(normalize_usb_root_path(canonicalize_or_self(alt)));
-                    }
-                }
+            if candidate.is_relative()
+                && let Some(alt) = find_near_working_dir(trimmed)?
+            {
+                return Ok(normalize_usb_root_path(canonicalize_or_self(alt)));
             }
             return Err(BackendError::NotFound(tr::error_usb_root_missing(
                 candidate.display(),
@@ -93,22 +84,23 @@ pub(crate) fn resolve_usb_root(requested_root: Option<&str>) -> BackendResult<Pa
         )));
     }
 
-    let cwd = std::env::current_dir()?;
-    let candidates = [
-        cwd.join("USB"),
-        cwd.join("../USB"),
-        cwd.join("../../USB"),
-        cwd.join("../../../USB"),
-    ];
-    for candidate in candidates {
-        if candidate.exists() {
-            return Ok(normalize_usb_root_path(canonicalize_or_self(candidate)));
-        }
+    if let Some(candidate) = find_near_working_dir("USB")? {
+        return Ok(normalize_usb_root_path(canonicalize_or_self(candidate)));
     }
 
     Err(BackendError::Internal(
         "USB root not found; set usbRoot in request, DJUSBTKIT_USB_ROOT, or create project USB directory".to_string(),
     ))
+}
+
+/// `relative` in the working folder or up to three folders above it,
+/// nearest first, when one exists.
+fn find_near_working_dir(relative: &str) -> BackendResult<Option<PathBuf>> {
+    let cwd = std::env::current_dir()?;
+    Ok(["", "..", "../..", "../../.."]
+        .into_iter()
+        .map(|up| cwd.join(up).join(relative))
+        .find(|candidate| candidate.exists()))
 }
 
 /// The file a path from the USB's databases names: `/Contents/…`,

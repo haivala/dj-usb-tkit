@@ -17,9 +17,9 @@ pub(super) fn playback_source_label(library_resolved: bool) -> String {
     .render()
 }
 
-/// The track as the status line names it: "Artist - Title", or the title
-/// alone with no artist.
-pub(super) fn playback_track_name(artist: &str, title: &str) -> String {
+/// A track named in one line, as the status line and the import conflict
+/// dialog show it: "Artist - Title", or the title alone with no artist.
+pub(super) fn track_name_line(artist: &str, title: &str) -> String {
     let title = title.trim();
     let title = if title.is_empty() {
         tr::track_row_unknown_title().render()
@@ -92,7 +92,7 @@ impl BackendService {
         playback: &PlaybackController,
         req: PlayResolvedTrackRequest,
     ) -> BackendResult<PlayResolvedTrackData> {
-        let name = playback_track_name(&req.artist, &req.title);
+        let name = track_name_line(&req.artist, &req.title);
         let mut data = self.play_resolved_source(playback, req)?;
         let source_label = playback_source_label(data.library_resolved);
         data.playing_text = tr::playback_playing(&source_label, name).render();

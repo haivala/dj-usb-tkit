@@ -948,22 +948,9 @@ mod tests {
         };
         let (_dir, svc) = service();
         let conn = svc.db.connect().unwrap();
-        let setting = |key: &str| -> Option<String> {
-            conn.query_row(
-                "SELECT value FROM app_settings WHERE key = ?1",
-                params![key],
-                |row| row.get(0),
-            )
-            .ok()
-        };
-        let set = |key: &str, value: &str| {
-            conn.execute(
-                "INSERT OR REPLACE INTO app_settings (key, value, updated_at)
-                 VALUES (?1, ?2, 'now')",
-                params![key, value],
-            )
-            .unwrap();
-        };
+        let setting = |key: &str| crate::service::app_setting(&conn, key).unwrap();
+        let set =
+            |key: &str, value: &str| crate::service::save_app_setting(&conn, key, value).unwrap();
         // Already split for the key: that choice stays.
         set(SETTING_UI_ANALYSIS_ENGINE, "essentia");
         set(SETTING_UI_KEY_ENGINE, "stratum");

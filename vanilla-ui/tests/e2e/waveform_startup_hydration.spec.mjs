@@ -244,7 +244,7 @@ function installSourceChipAnalysisMock(page) {
           messageText: `${label} has different cues, BPM, key or beat grid for 2 tracks than your library.`,
           useLabel: `Use ${label}'s`,
           rows: [
-            { trackId: `${library}-t1`, nameText: "Artist A – Track A", differsText: "cues, BPM" },
+            { trackId: `${library}-t1`, nameText: "Artist A - Track A", differsText: "cues, BPM" },
             { trackId: `${library}-t2`, nameText: "Track B", differsText: "key" }
           ]
         };
@@ -429,7 +429,7 @@ test("source chips and playlist import", async ({ page }) => {
     await expect(conflictOverlay).toBeVisible();
     await expect(page.locator("#importConflictTitle")).toHaveText("Different track data in rekordbox");
     await expect(page.locator("#importConflictMessage")).toContainText("for 2 tracks");
-    await expect(page.locator("#importConflictList .add-to-name")).toHaveText(["Artist A – Track A", "Track B"]);
+    await expect(page.locator("#importConflictList .add-to-name")).toHaveText(["Artist A - Track A", "Track B"]);
     await expect(page.locator("#importConflictList .add-to-note")).toHaveText(["cues, BPM", "key"]);
     await expect(page.locator("#importConflictUseBtn")).toHaveText("Use rekordbox's");
     await expect(page.locator("#importConflictKeepBtn")).toHaveText("Keep library's");

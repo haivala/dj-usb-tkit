@@ -41,6 +41,11 @@ pub fn split_owned(text: String) -> (String, Option<String>) {
     }
 }
 
+/// How far `done` of `total` items is, 0-100; 0 for no items.
+pub fn percent(done: usize, total: usize) -> usize {
+    (done * 100 / total.max(1)).min(100)
+}
+
 /// `done/total`, the detail of a step that works through items.
 pub fn count(message: impl AsRef<str>, done: usize, total: usize) -> String {
     with_detail(message, tr::progress_detail_count(done, total).render())

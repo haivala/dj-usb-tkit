@@ -64,6 +64,7 @@ use track_matching::{
 
 // Re-export functions used by commands.rs via crate::service::*
 use crate::anlz::load_waveform_preview_from_analysis_path;
+pub use diagnostics::track_identity_key;
 pub use engine_export::{EngineLibrarySummary, rebuild_engine_library};
 pub use repair::{pdb_shape_problems, pdb_write_problems};
 #[cfg(test)]
@@ -276,12 +277,12 @@ impl BackendService {
             db: Db::new(data_dir)?,
             analysis_coordinator: Arc::default(),
             transcode_cancelled: Arc::new(AtomicBool::new(false)),
-            usb_playlists_cache: Arc::new(std::sync::Mutex::new(None)),
-            usb_histories_cache: Arc::new(std::sync::Mutex::new(None)),
-            usb_track_sizes_cache: Arc::new(std::sync::Mutex::new(None)),
-            beat_grid_cache: Arc::new(std::sync::Mutex::new(None)),
-            edb_library_cache: Arc::new(std::sync::Mutex::new(None)),
-            parsed_pdb_cache: Arc::new(std::sync::Mutex::new(None)),
+            usb_playlists_cache: Arc::default(),
+            usb_histories_cache: Arc::default(),
+            usb_track_sizes_cache: Arc::default(),
+            beat_grid_cache: Arc::default(),
+            edb_library_cache: Arc::default(),
+            parsed_pdb_cache: Arc::default(),
             selected_usb_root: Arc::new(std::sync::Mutex::new(None)),
             usb_write_lock: Arc::new(std::sync::Mutex::new(())),
             usb_order_edit: Arc::new(std::sync::Mutex::new(None)),

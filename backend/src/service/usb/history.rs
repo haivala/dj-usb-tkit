@@ -469,7 +469,7 @@ impl BackendService {
         push_usb_stage_timing("resolve usb root", &mut stage_started);
 
         let cache_key = self.usb_parse_cache_key(&usb_root);
-        if let Some(hit) = self.usb_histories_cache_hit(&cache_key) {
+        if let Some(hit) = self.usb_histories_cache.get(&cache_key) {
             return Ok(with_usb_history_texts(&hit));
         }
 
@@ -640,9 +640,7 @@ impl BackendService {
             warning_text: String::new(),
             warnings,
         });
-        if let Ok(mut guard) = self.usb_histories_cache.lock() {
-            *guard = Some((cache_key, Arc::clone(&data)));
-        }
+        self.usb_histories_cache.put(cache_key, &data);
         Ok(with_usb_history_texts(&data))
     }
 

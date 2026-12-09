@@ -5,7 +5,7 @@ use super::*;
 /// `track_identity_key` of a track with no path, title, artist or id.
 pub(crate) const UNKNOWN_TRACK_KEY: &str = "unknown";
 
-pub(crate) fn track_identity_key(
+pub fn track_identity_key(
     file_path: &str,
     title: &str,
     artist: &str,

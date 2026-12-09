@@ -2990,7 +2990,7 @@ fn export_preserves_t17_t18_seed_shape_and_allows_t19_runtime_rows() {
     assert_eq!(&bytes[row1 + 10..row1 + 40], &bytes[row0 + 10..row0 + 40]);
     // The row players read keeps the init's purple.
     assert_eq!(
-        crate::pdb::t19::t19_background_color(&bytes, ps),
+        crate::pdb::t19::t19_background_color(&bytes),
         Some(crate::pdb::t19::INIT_BACKGROUND_COLOR)
     );
     let row4 = row0 + 4 * 40;

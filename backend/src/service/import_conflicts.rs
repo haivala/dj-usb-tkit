@@ -272,10 +272,7 @@ pub(crate) fn import_conflicts(
         .iter()
         .map(|track| ImportConflictRow {
             track_id: track.track_id.clone(),
-            name_text: match track.artist.trim() {
-                "" => track.title.clone(),
-                artist => format!("{artist} – {}", track.title),
-            },
+            name_text: super::playback::track_name_line(&track.artist, &track.title),
             differs_text: differs_text(track.fields),
         })
         .collect();

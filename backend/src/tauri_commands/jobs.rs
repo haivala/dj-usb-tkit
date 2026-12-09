@@ -330,8 +330,7 @@ where
     let stage_for_task = stage.to_string();
     let response = match tauri::async_runtime::spawn_blocking(move || {
         let progress = Box::new(move |current: usize, total: usize, message: &str| {
-            let denom = total.max(1);
-            let percent = ((current * 100) / denom).min(100);
+            let percent = crate::progress::percent(current, total);
             let identity = JobIdentity {
                 job_id: &job_id_for_task,
                 job_type,
@@ -349,7 +348,7 @@ where
                 "job.progress",
                 identity,
                 current,
-                denom,
+                total.max(1),
                 percent,
                 message.to_string(),
             );
@@ -411,4 +410,57 @@ pub(super) fn wait_until_jobs_idle(own_job_id: &str) {
     let _idle = JOB_ENDED
         .wait_while(jobs, |jobs| jobs.keys().any(|id| id != own_job_id))
         .unwrap_or_else(PoisonError::into_inner);
+}
+
+/// The job lines of a library scan (the source folders', or an external
+/// library's).
+pub(super) struct LibraryScanJob {
+    pub(super) stage: &'static str,
+    pub(super) starting: String,
+    pub(super) progress: String,
+    /// The completed line without counts, when the response has no data.
+    pub(super) completed: String,
+    pub(super) completed_counts: fn(&crate::models::ScanLibraryData) -> String,
+}
+
+/// Runs a library scan as a job: started, progress, then
+/// completed or failed.
+pub(super) async fn run_library_scan_job(
+    app: &AppHandle,
+    commands: BackendCommands,
+    job: LibraryScanJob,
+    scan: impl FnOnce(&BackendCommands) -> ApiResponse<crate::models::ScanLibraryData> + Send + 'static,
+) -> Result<ApiResponse<crate::models::ScanLibraryData>, String> {
+    let job_id = Uuid::now_v7().to_string();
+    let identity = JobIdentity {
+        job_id: &job_id,
+        job_type: JobType::Scan,
+        stage: job.stage,
+    };
+    emit_job_event(app, "job.started", identity, 0, 1, 0, job.starting);
+    emit_job_event(app, "job.progress", identity, 0, 1, 30, job.progress);
+
+    let response = match tauri::async_runtime::spawn_blocking(move || scan(&commands)).await {
+        Ok(resp) => resp,
+        Err(err) => ApiResponse::failure(
+            crate::error::BackendError::Internal(format!("{} task failed: {err}", job.stage))
+                .into(),
+        ),
+    };
+    if response.ok {
+        let summary = response
+            .data
+            .as_ref()
+            .map(job.completed_counts)
+            .unwrap_or(job.completed);
+        emit_job_event(app, "job.completed", identity, 1, 1, 100, summary);
+    } else {
+        emit_job_failed(
+            app,
+            identity,
+            response.error.as_ref().map(|e| e.message.clone()),
+        );
+    }
+
+    Ok(response)
 }

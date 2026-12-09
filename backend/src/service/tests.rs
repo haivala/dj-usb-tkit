@@ -887,10 +887,10 @@ fn playback_source_label_states_only_where_playback_comes_from() {
 
 #[test]
 fn playback_names_the_track_as_artist_and_title() {
-    use super::playback::playback_track_name;
-    assert_eq!(playback_track_name(" Artist ", "Title"), "Artist - Title");
-    assert_eq!(playback_track_name("", "Title"), "Title");
-    assert_eq!(playback_track_name("Artist", " "), "Artist - Unknown Title");
+    use super::playback::track_name_line;
+    assert_eq!(track_name_line(" Artist ", "Title"), "Artist - Title");
+    assert_eq!(track_name_line("", "Title"), "Title");
+    assert_eq!(track_name_line("Artist", " "), "Artist - Unknown Title");
 }
 
 #[test]

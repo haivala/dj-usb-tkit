@@ -1,7 +1,10 @@
 //! Library commands: source folders and scanning them, a track's details
 //! and edits, and the asset scope the webview may read files from.
 
-use super::jobs::{JobIdentity, emit_job_event, emit_job_failed, run_blocking_command};
+use super::jobs::{
+    JobIdentity, LibraryScanJob, emit_job_event, emit_job_failed, run_blocking_command,
+    run_library_scan_job,
+};
 use crate::commands::BackendCommands;
 use crate::i18n::tr;
 use crate::job_conflicts::JobType;
@@ -28,58 +31,21 @@ pub async fn scan_library(
     state: State<'_, BackendCommands>,
     request: ScanLibraryRequest,
 ) -> Result<ApiResponse<ScanLibraryData>, String> {
-    let job_id = Uuid::now_v7().to_string();
-    let identity = JobIdentity {
-        job_id: &job_id,
-        job_type: JobType::Scan,
-        stage: "scan_library",
-    };
-    emit_job_event(
+    run_library_scan_job(
         &app,
-        "job.started",
-        identity,
-        0,
-        1,
-        0,
-        tr::job_scan_library_started().render(),
-    );
-    emit_job_event(
-        &app,
-        "job.progress",
-        identity,
-        0,
-        1,
-        30,
-        tr::job_scan_library_progress().render(),
-    );
-
-    let commands = state.inner().clone();
-    let response =
-        match tauri::async_runtime::spawn_blocking(move || commands.scan_library(request)).await {
-            Ok(resp) => resp,
-            Err(err) => ApiResponse::failure(
-                crate::error::BackendError::Internal(format!("scan_library task failed: {err}"))
-                    .into(),
-            ),
-        };
-    if response.ok {
-        let summary = response
-            .data
-            .as_ref()
-            .map(|d| {
+        state.inner().clone(),
+        LibraryScanJob {
+            stage: "scan_library",
+            starting: tr::job_scan_library_started().render(),
+            progress: tr::job_scan_library_progress().render(),
+            completed: tr::job_scan_library_completed().render(),
+            completed_counts: |d| {
                 tr::job_scan_library_completed_counts(d.indexed, d.updated, d.removed).render()
-            })
-            .unwrap_or_else(|| tr::job_scan_library_completed().render());
-        emit_job_event(&app, "job.completed", identity, 1, 1, 100, summary);
-    } else {
-        emit_job_failed(
-            &app,
-            identity,
-            response.error.as_ref().map(|e| e.message.clone()),
-        );
-    }
-
-    Ok(response)
+            },
+        },
+        move |commands| commands.scan_library(request),
+    )
+    .await
 }
 
 // Off the main thread: it rebuilds, filters and sorts the whole library per
@@ -132,14 +98,14 @@ pub fn report_listing_progress(app: AppHandle, commands: &BackendCommands) {
                 "job.progress",
                 done,
                 total,
-                done * 100 / total.max(1),
+                crate::progress::percent(done, total),
                 crate::progress::count(tr::job_listing_tags().render(), done, total),
             ),
             ListingStep::Comparing { done, total } => (
                 "job.progress",
                 done,
                 total,
-                done * 100 / total.max(1),
+                crate::progress::percent(done, total),
                 crate::progress::count(tr::job_listing_comparing().render(), done, total),
             ),
             ListingStep::Finished => (

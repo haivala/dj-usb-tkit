@@ -123,7 +123,10 @@ fn is_known_anlz_metadata_file(path: &Path) -> bool {
         .components()
         .filter_map(|c| c.as_os_str().to_str())
         .collect::<Vec<_>>();
-    let Some(p_idx) = parts.iter().position(|p| p.eq_ignore_ascii_case("USBANLZ")) else {
+    let Some(p_idx) = parts
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case(USB_ANALYSIS_DIR))
+    else {
         return false;
     };
     let tail = &parts[p_idx + 1..];
@@ -143,7 +146,10 @@ fn is_malformed_anlz_entry_name(path: &Path) -> bool {
         .components()
         .filter_map(|c| c.as_os_str().to_str())
         .collect::<Vec<_>>();
-    let Some(p_idx) = parts.iter().position(|p| p.eq_ignore_ascii_case("USBANLZ")) else {
+    let Some(p_idx) = parts
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case(USB_ANALYSIS_DIR))
+    else {
         return false;
     };
     if parts.len() <= p_idx + 1 {

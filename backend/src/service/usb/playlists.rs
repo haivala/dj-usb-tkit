@@ -94,7 +94,7 @@ impl BackendService {
         push_usb_stage_timing("resolve usb root", &mut stage_started);
 
         let cache_key = self.usb_parse_cache_key(&usb_root);
-        if let Some(resolved) = self.usb_playlists_cache_hit(&cache_key) {
+        if let Some(resolved) = self.usb_playlists_cache.get(&cache_key) {
             return self.finish_usb_playlists(&usb_root, &resolved);
         }
 
@@ -364,9 +364,7 @@ impl BackendService {
             tree,
             warnings,
         });
-        if let Ok(mut guard) = self.usb_playlists_cache.lock() {
-            *guard = Some((cache_key, Arc::clone(&resolved)));
-        }
+        self.usb_playlists_cache.put(cache_key, &resolved);
         self.finish_usb_playlists(&usb_root, &resolved)
     }
 

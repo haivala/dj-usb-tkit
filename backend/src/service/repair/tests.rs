@@ -336,7 +336,7 @@ fn background_color_sets_both_databases_on_the_usb() {
 
     // On the USB itself, not just the staged copies.
     let pdb = std::fs::read(vendor_pdb_path(&usb_root)).expect("read pdb");
-    assert_eq!(crate::pdb::t19::t19_background_color(&pdb, 4096), Some(5));
+    assert_eq!(crate::pdb::t19::t19_background_color(&pdb), Some(5));
     let conn = crate::service::usb::staging::open_edb(
         &super::super::usb::vendor_compat::vendor_edb_path(&usb_root),
         &mut Vec::new(),

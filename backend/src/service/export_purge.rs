@@ -19,7 +19,7 @@ use super::track_matching::{ContentFingerprint, content_fingerprint_key};
 use super::usb::root::{canonicalize_or_self, resolve_usb_side_path};
 use super::usb::staging::{self, DbKind, UsbDatabases, UsbDatabasesExt};
 use super::usb::track_facts::UsbTrackFacts;
-use super::usb::vendor_compat::{USB_CONTENTS_DIR, VendorDir};
+use super::usb::vendor_compat::{USB_CONTENTS_DIR, USB_CONTENTS_PREFIX, VendorDir};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging;
@@ -206,11 +206,7 @@ fn read_stick_identity(session: &mut staging::UsbWriteSession<'_>) -> BackendRes
     // Read through its own connection, before the session opens one.
     let menu_kinds = super::repair::shown_player_menu_kinds(session.usb_root());
     let pdb_color = match session.pdb_path()? {
-        Some(path) => {
-            let bytes = std::fs::read(path)?;
-            let page_size = crate::pdb::file::pdb_page_size(&bytes).unwrap_or(0);
-            crate::pdb::t19::t19_background_color(&bytes, page_size)
-        }
+        Some(path) => crate::pdb::t19::t19_background_color(&std::fs::read(path)?),
         None => None,
     };
     let crate::edb::EdbProperty {
@@ -259,8 +255,7 @@ pub(crate) fn start_from_empty_databases(
         && let Some(path) = session.pdb_path()?
     {
         let mut bytes = std::fs::read(&path)?;
-        let page_size = crate::pdb::file::pdb_page_size(&bytes).unwrap_or(0);
-        if crate::pdb::t19::set_t19_background_color(&mut bytes, page_size, color)? {
+        if crate::pdb::t19::set_t19_background_color(&mut bytes, color)? {
             session.write_pdb(&bytes)?;
         }
     }
@@ -344,7 +339,7 @@ pub(crate) fn delete_unused_files(
     }
     let mut purged = PurgedFiles::default();
     for (folder, keep_top_level) in [
-        (format!("/{USB_CONTENTS_DIR}/"), false),
+        (USB_CONTENTS_PREFIX.to_string(), false),
         (VendorDir::of(usb_root).analysis_prefix(), true),
         (VendorDir::of(usb_root).artwork_prefix(), true),
     ] {

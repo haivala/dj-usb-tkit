@@ -3162,11 +3162,11 @@ fn background_color_rewrites_an_app_ring_that_exports_then_keep() {
     next.t19_property = Some(unnamed.clone());
     let (ring, _) = try_write_pdb_additive_in_place(&before, &next, vec![], PAGE_SIZE)
         .expect("export accepted");
-    assert_eq!(t19_background_color(&ring, PAGE_SIZE), Some(0));
+    assert_eq!(t19_background_color(&ring), Some(0));
 
     let mut colored = ring.clone();
-    assert!(set_t19_background_color(&mut colored, PAGE_SIZE, 6).expect("set"));
-    assert_eq!(t19_background_color(&colored, PAGE_SIZE), Some(6));
+    assert!(set_t19_background_color(&mut colored, 6).expect("set"));
+    assert_eq!(t19_background_color(&colored), Some(6));
     let aqua = T19Property {
         background_color: 6,
         ..unnamed.clone()
@@ -3177,13 +3177,13 @@ fn background_color_rewrites_an_app_ring_that_exports_then_keep() {
         "still a ring at 3 tracks, keeping its color"
     );
     let mut again = colored.clone();
-    assert!(!set_t19_background_color(&mut again, PAGE_SIZE, 6).expect("set"));
+    assert!(!set_t19_background_color(&mut again, 6).expect("set"));
     assert_eq!(again, colored);
 
     next.tracks.push(t19_test_track(4));
     let (out, _) = try_write_pdb_additive_in_place(&colored, &next, vec![], PAGE_SIZE)
         .expect("export accepted");
-    assert_eq!(t19_background_color(&out, PAGE_SIZE), Some(6));
+    assert_eq!(t19_background_color(&out), Some(6));
     assert_eq!(t19_newest_and_active_slot(&out).0, 4);
     assert_eq!(t19_sync_target(&out, PAGE_SIZE, 4, Some(&unnamed)), None);
 }
@@ -3195,8 +3195,8 @@ fn background_color_patches_the_template_row_in_place() {
     // export activates it with the eDB's color as before.
     let (_, before) = template_state_seed_with_row(&T19_TEMPLATE_ROW);
     let mut out = before.clone();
-    assert!(set_t19_background_color(&mut out, PAGE_SIZE, 3).expect("set"));
-    assert_eq!(t19_background_color(&out, PAGE_SIZE), Some(3));
+    assert!(set_t19_background_color(&mut out, 3).expect("set"));
+    assert_eq!(t19_background_color(&out), Some(3));
     assert!(t19_is_template_state(&out, PAGE_SIZE));
     assert_eq!(
         changed_offsets(&before, &out),
@@ -3230,12 +3230,12 @@ fn background_color_patches_a_rekordbox_colored_page_in_place() {
     };
     page[slot1 + 4..slot1 + 8].copy_from_slice(&3u32.to_le_bytes());
     page[slot1 + 9] = 6;
-    assert_eq!(t19_background_color(&page, PAGE_SIZE), Some(6));
+    assert_eq!(t19_background_color(&page), Some(6));
     assert_eq!(t19_sync_target(&page, PAGE_SIZE, 4, Some(&unnamed)), None);
 
     let mut out = page.clone();
-    assert!(set_t19_background_color(&mut out, PAGE_SIZE, 2).expect("set"));
-    assert_eq!(t19_background_color(&out, PAGE_SIZE), Some(2));
+    assert!(set_t19_background_color(&mut out, 2).expect("set"));
+    assert_eq!(t19_background_color(&out), Some(2));
     let colors = t19_color_offsets(&out, t19_page_index(&out));
     assert!(colors.iter().all(|&at| out[at] == 2));
     let mut expected = colors.clone();
@@ -3263,8 +3263,8 @@ fn background_color_patches_only_the_live_page_of_a_two_page_t19() {
     );
 
     let mut out = before.clone();
-    assert!(set_t19_background_color(&mut out, PAGE_SIZE, 8).expect("set"));
-    assert_eq!(t19_background_color(&out, PAGE_SIZE), Some(8));
+    assert!(set_t19_background_color(&mut out, 8).expect("set"));
+    assert_eq!(t19_background_color(&out), Some(8));
     assert_eq!(
         changed_offsets(&before, &out),
         t19_color_offsets(&out, last)

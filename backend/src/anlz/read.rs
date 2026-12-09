@@ -1,6 +1,7 @@
 //! Reading ANLZ analysis files: chunk payloads and the waveform the track
 //! tables draw, from the library's or the stick's files.
 
+use super::waveform::resample_window;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -61,23 +62,19 @@ pub fn waveform_preview_candidates(path: &Path) -> Vec<PathBuf> {
 /// ANLZ `.EXT` file (no conversion). 2 bytes/entry, BE u16:
 /// `R(3) | G(3) | B(3) | Height(5) | _(2)`. Entry count is duration-derived
 /// (`ceil(duration_s * 150) + 4`), so this can be tens of thousands of entries.
+/// Read from the `.EXT` sibling of `dat_path` (or `dat_path` itself when it
+/// already is the `.EXT`).
 pub fn read_pwv5_from_anlz(dat_path: &Path) -> Option<Vec<u8>> {
-    read_ext_chunk(dat_path, b"PWV5").filter(|p| p.len() >= 4)
-}
-
-/// The raw `tag` chunk payload from the `.EXT` sibling of `dat_path` (or
-/// `dat_path` itself when it already is the `.EXT`).
-fn read_ext_chunk(dat_path: &Path, tag: &[u8; 4]) -> Option<Vec<u8>> {
-    let ext_path = if dat_path
+    let is_ext = dat_path
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("ext"))
-    {
+        .is_some_and(|e| e.eq_ignore_ascii_case("ext"));
+    let ext_path = if is_ext {
         dat_path.to_path_buf()
     } else {
         dat_path.with_extension("EXT")
     };
-    anlz_chunk_payload(&std::fs::read(&ext_path).ok()?, tag).map(<[u8]>::to_vec)
+    pwv5_from_ext_bytes(&std::fs::read(ext_path).ok()?)
 }
 
 /// [`read_pwv5_from_anlz`] from `.EXT` bytes already read.
@@ -122,8 +119,7 @@ pub fn row_waveform_from_pwv4(payload: &[u8]) -> Vec<u8> {
     let count = ROW_WAVEFORM_ENTRIES.min(n);
     let mut out = Vec::with_capacity(count * 4);
     for i in 0..count {
-        let start = i * n / count;
-        let end = ((i + 1) * n / count).max(start + 1).min(n);
+        let (start, end) = resample_window(i, n, count);
         let loudest = entries[start..end]
             .iter()
             .max_by_key(|entry| entry[0])
@@ -300,11 +296,7 @@ pub fn downsample_waveform_payload(payload: &[u8], bins: usize) -> Vec<u8> {
     let mut peaks = Vec::with_capacity(bins);
     let n = payload.len();
     for i in 0..bins {
-        let start = i * n / bins;
-        let mut end = ((i + 1) * n / bins).max(start + 1);
-        if end > n {
-            end = n;
-        }
+        let (start, end) = resample_window(i, n, bins);
         let mut peak = 0u8;
         let mut sum = 0u32;
         let mut count = 0u32;

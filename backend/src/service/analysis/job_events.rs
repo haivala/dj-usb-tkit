@@ -100,7 +100,7 @@ fn track_payload(job_id: &str, progress: &AnalyzeTrackProgress) -> JobEventPaylo
         ..job_payload(
             "job.progress",
             job_id,
-            (progress.current * 100 / total).min(100),
+            crate::progress::percent(progress.current, total),
             crate::progress::count(
                 crate::i18n::tr::analysis_progress(file_name).render(),
                 progress.current,

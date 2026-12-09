@@ -15,9 +15,6 @@ const COLOR_BG: Rgb<u8> = Rgb([12, 12, 16]);
 const COLOR_B0_AMP: Rgb<u8> = Rgb([200, 200, 200]); // amplitude — white
 const COLOR_B1_LUM: Rgb<u8> = Rgb([160, 160, 80]); // luminance — yellow-grey
 const COLOR_B2_BLEND: Rgb<u8> = Rgb([80, 160, 160]); // low+mid blend — teal
-const COLOR_B3_LOW: Rgb<u8> = Rgb([40, 100, 220]); // low — blue
-const COLOR_B4_MID: Rgb<u8> = Rgb([230, 170, 30]); // mid — amber
-const COLOR_B5_HIGH: Rgb<u8> = Rgb([230, 230, 230]); // high/front — white
 
 const RENDER_WIDTH: u32 = 1200;
 const WAVEFORM_HEIGHT: u32 = 120;
@@ -26,7 +23,7 @@ const SEPARATOR_HEIGHT: u32 = 4;
 const LANE_GAP: u32 = 2;
 
 use backend::waveform_tools::{
-    find_chunk_payload, load_path_to_anlz_map, resolve_ext, slugify, split_six, split_three,
+    load_path_to_anlz_map, resolve_ext, slugify, split_six, split_three,
 };
 
 fn main() {
@@ -140,9 +137,9 @@ fn run_pwv4(usb_a: &Path, usb_b: Option<&Path>, out_dir: &Path) {
         COLOR_B0_AMP,
         COLOR_B1_LUM,
         COLOR_B2_BLEND,
-        COLOR_B3_LOW,
-        COLOR_B4_MID,
-        COLOR_B5_HIGH,
+        COLOR_LOW,
+        COLOR_MID,
+        COLOR_HIGH,
     ];
 
     if let Some(ub) = usb_b {
@@ -379,7 +376,8 @@ fn load_pwv7_waveforms(usb_root: &Path) -> BTreeMap<String, Pwv7Waveform> {
         let Ok(bytes) = fs::read(&twoex) else {
             continue;
         };
-        let Some(payload) = find_chunk_payload(&bytes, b"PWV7").map(<[u8]>::to_vec) else {
+        let Some(payload) = backend::anlz::anlz_chunk_payload(&bytes, b"PWV7").map(<[u8]>::to_vec)
+        else {
             continue;
         };
         if payload.len() < 3 {
@@ -411,7 +409,8 @@ fn load_pwv4_waveforms(usb_root: &Path) -> BTreeMap<String, [Vec<u8>; 6]> {
         let Ok(bytes) = fs::read(&ext_path) else {
             continue;
         };
-        let Some(payload) = find_chunk_payload(&bytes, b"PWV4").map(<[u8]>::to_vec) else {
+        let Some(payload) = backend::anlz::anlz_chunk_payload(&bytes, b"PWV4").map(<[u8]>::to_vec)
+        else {
             continue;
         };
         if payload.len() < 6 {

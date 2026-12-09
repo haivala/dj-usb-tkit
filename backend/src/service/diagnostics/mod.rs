@@ -44,6 +44,7 @@ use drive_layout::*;
 pub(crate) use edb_checks::*;
 use overview::*;
 pub(crate) use parity::*;
+pub use paths::track_identity_key;
 pub(crate) use paths::*;
 pub(crate) use pdb_integrity::*;
 use player_counters::*;

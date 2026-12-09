@@ -385,6 +385,8 @@ fn nearest(src: &[u8], i: usize, count: usize) -> u8 {
     src[(i * src.len() / count).min(src.len() - 1)]
 }
 
+/// The source entries `[start, end)` that entry `i` of `count` covers when
+/// `src_len` entries (at least one) are resampled: never empty.
 pub(super) fn resample_window(i: usize, src_len: usize, count: usize) -> (usize, usize) {
     let start = i * src_len / count;
     let mut end = ((i + 1) * src_len) / count;

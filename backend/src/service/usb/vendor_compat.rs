@@ -6,7 +6,6 @@ pub const USB_VENDOR_ROOT_DIR: &str = "PIONEER";
 /// The vendor folder on a stick rekordbox made with it hidden; see [`VendorDir`].
 pub(crate) const USB_HIDDEN_VENDOR_ROOT_DIR: &str = ".PIONEER";
 pub const USB_VENDOR_DB_DIR: &str = "rekordbox";
-pub const USB_VENDOR_DB_DIR_LOWER: &str = "rekordbox";
 pub(crate) const DESKTOP_VENDOR_DIR: &str = "Pioneer";
 pub const USB_CONTENTS_DIR: &str = "Contents";
 pub const USB_ANALYSIS_DIR: &str = "USBANLZ";

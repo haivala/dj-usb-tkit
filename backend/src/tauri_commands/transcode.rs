@@ -53,7 +53,7 @@ pub async fn transcode_tracks(
                 identity,
                 progress.current,
                 total,
-                progress.current * 100 / total,
+                crate::progress::percent(progress.current, total),
                 crate::progress::count(
                     tr::job_transcode_tracks_progress(file_name).render(),
                     progress.current,

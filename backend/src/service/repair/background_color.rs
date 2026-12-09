@@ -85,14 +85,7 @@ fn background_color_refusal(has_a_place: bool, writable: bool) -> Option<Text> {
 /// set: either database having a place for it is enough, and the app writes to
 /// whichever have one.
 fn read_background_colors(usb_root: &Path, pdb: &[u8]) -> UsbBackgroundColorData {
-    let pdb_color = (!pdb.is_empty())
-        .then(|| {
-            crate::pdb::t19::t19_background_color(
-                pdb,
-                crate::pdb::file::pdb_page_size(pdb).unwrap_or(0),
-            )
-        })
-        .flatten();
+    let pdb_color = crate::pdb::t19::t19_background_color(pdb);
     let edb_color = staging::UsbDatabases::present(usb_root)
         .ok()
         .flatten()
@@ -184,12 +177,7 @@ impl BackendService {
         // The PDB change stays in memory until the eDB one has succeeded.
         if before.pdb_color.is_some() {
             session.will_write(staging::DbKind::Pdb)?;
-            let page_size = crate::pdb::file::pdb_page_size(&pdb.bytes).unwrap_or(0);
-            pdb.patch(|bytes| {
-                Ok(crate::pdb::t19::set_t19_background_color(
-                    bytes, page_size, req.color,
-                )?)
-            })?;
+            pdb.patch(|bytes| Ok(crate::pdb::t19::set_t19_background_color(bytes, req.color)?))?;
         }
         if before.edb_color.is_some() {
             let conn = session
