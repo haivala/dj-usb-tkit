@@ -327,12 +327,7 @@ impl BackendService {
                     .map(|t| t.track_file_path.as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
-                let dat = bundle
-                    .dat
-                    .strip_prefix(&usb_root)
-                    .unwrap_or(&bundle.dat)
-                    .to_string_lossy()
-                    .replace('\\', "/");
+                let dat = crate::service::usb::display_files::stick_path(&usb_root, &bundle.dat);
                 raw_warnings.push(logging::log_text(
                     Level::Warn,
                     "usb-diagnostics",

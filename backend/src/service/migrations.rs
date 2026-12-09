@@ -264,7 +264,7 @@ fn upgrade_cached_beat_grids(
     svc: &BackendService,
     progress: &mut dyn crate::progress::ProgressFn,
 ) -> BackendResult<Outcome> {
-    let dir = svc.db.data_dir().join("analysis").join("waveforms");
+    let dir = crate::db::waveform_cache_dir(&svc.db.data_dir());
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Ok(Outcome::Done);
     };
@@ -333,7 +333,7 @@ fn cached_bundles(
     svc: &BackendService,
     conn: &rusqlite::Connection,
 ) -> BackendResult<Vec<CachedBundle>> {
-    let waveform_dir = svc.db.data_dir().join("analysis").join("waveforms");
+    let waveform_dir = crate::db::waveform_cache_dir(&svc.db.data_dir());
     let mut stmt = conn.prepare(
         "SELECT id, file_path, waveform_peaks_path, IFNULL(duration_ms, 0), sample_rate_hz,
                 bpm_analyzer
@@ -756,7 +756,7 @@ mod tests {
     #[test]
     fn long_track_waveforms_are_dropped_and_their_tracks_need_analysis() {
         let (dir, svc) = service();
-        let cache = dir.path().join("analysis").join("waveforms");
+        let cache = crate::db::waveform_cache_dir(dir.path());
         std::fs::create_dir_all(&cache).unwrap();
         let foreign = dir.path().join("rekordbox");
         std::fs::create_dir_all(&foreign).unwrap();
@@ -878,7 +878,7 @@ mod tests {
     #[test]
     fn stratum_v1_analysis_is_dropped_and_its_tracks_need_analysis() {
         let (dir, svc) = service();
-        let cache = dir.path().join("analysis").join("waveforms");
+        let cache = crate::db::waveform_cache_dir(dir.path());
         std::fs::create_dir_all(&cache).unwrap();
         let foreign = dir.path().join("usb");
         std::fs::create_dir_all(&foreign).unwrap();

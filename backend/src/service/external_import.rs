@@ -140,6 +140,16 @@ pub(super) trait ExternalSource {
     fn done_status(indexed: usize, updated: usize, not_found: usize) -> Text;
     /// The source's own summary entries, after the shared ones.
     fn summary(&self, artwork_ok: usize, warnings: &mut Vec<WarningEntry>);
+
+    /// An Event Log entry of this import: `code` under [`Self::CODE_PREFIX`].
+    fn log(level: Level, code: &str, text: &Text) -> WarningEntry {
+        logging::log_text(
+            level,
+            Self::LOG_SOURCE,
+            &format!("{}.{code}", Self::CODE_PREFIX),
+            text,
+        )
+    }
 }
 
 /// Upserts a library's tracks into the local `tracks` table (plus their
@@ -181,7 +191,7 @@ impl<S: ExternalSource> TrackImporter<S> {
             .filter_map(|r| r.ok())
             .collect()
         };
-        let artwork_dir = data_dir.join("analysis").join("artwork");
+        let artwork_dir = crate::db::artwork_cache_dir(data_dir);
         let _ = std::fs::create_dir_all(&artwork_dir);
         Ok(Self {
             source,
@@ -457,10 +467,9 @@ impl<S: ExternalSource> TrackImporter<S> {
             }
             Err(e) => {
                 self.artwork_miss += 1;
-                self.warnings.push(logging::log_text(
+                self.warnings.push(S::log(
                     Level::Error,
-                    S::LOG_SOURCE,
-                    &format!("{}.artwork-copy-failed", S::CODE_PREFIX),
+                    "artwork-copy-failed",
                     &tr::scan_warning_artwork_copy_failed(src.display(), e),
                 ));
                 None
@@ -468,50 +477,40 @@ impl<S: ExternalSource> TrackImporter<S> {
         }
     }
 
-    /// An Event Log entry of this import.
-    fn log(level: Level, code: &str, text: &Text) -> WarningEntry {
-        logging::log_text(
-            level,
-            S::LOG_SOURCE,
-            &format!("{}.{code}", S::CODE_PREFIX),
-            text,
-        )
-    }
-
     /// The summary log entries, appended after the per-track warnings.
     pub(super) fn finish_warnings(&mut self) -> Vec<WarningEntry> {
         let mut notes = Vec::new();
         // Each skipped track's file, so the status line's "(see event log)" finds them.
         for path in &self.not_found {
-            notes.push(Self::log(
+            notes.push(S::log(
                 Level::Warn,
                 "file-not-found",
                 &tr::scan_warning_track_file_not_found(path),
             ));
         }
         if self.unsupported > 0 {
-            notes.push(Self::log(
+            notes.push(S::log(
                 Level::Info,
                 "unsupported-skipped",
                 &tr::scan_note_unsupported_skipped(self.unsupported),
             ));
         }
         if self.cue_tracks > 0 {
-            notes.push(Self::log(
+            notes.push(S::log(
                 Level::Info,
                 "cues-imported",
                 &S::cues_imported_note(self.cue_tracks),
             ));
         }
         if !self.conflicts.is_empty() {
-            notes.push(Self::log(
+            notes.push(S::log(
                 Level::Info,
                 "cues-kept-local",
                 &tr::scan_note_cues_kept_local(self.conflicts.len(), S::NAME),
             ));
         }
         if self.artwork_miss > 0 {
-            notes.push(Self::log(
+            notes.push(S::log(
                 Level::Warn,
                 "artwork-miss-summary",
                 &S::artwork_missing_note(self.artwork_miss),
@@ -631,7 +630,7 @@ impl BackendService {
         tx.commit()?;
 
         let mut warnings = importer.finish_warnings();
-        let log = TrackImporter::<S>::log;
+        let log = S::log;
         if duplicates > 0 {
             warnings.push(log(
                 Level::Info,

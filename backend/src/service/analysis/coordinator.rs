@@ -386,9 +386,9 @@ impl Coordinator {
         conn: Connection,
         tx: mpsc::Sender<Message>,
     ) -> BackendResult<Self> {
-        let analysis_dir = service.db.data_dir().join("analysis");
-        let waveform_dir = analysis_dir.join("waveforms");
-        let artwork_dir = analysis_dir.join("artwork");
+        let data_dir = service.db.data_dir();
+        let waveform_dir = crate::db::waveform_cache_dir(&data_dir);
+        let artwork_dir = crate::db::artwork_cache_dir(&data_dir);
         std::fs::create_dir_all(&waveform_dir)?;
         std::fs::create_dir_all(&artwork_dir)?;
         Ok(Self {

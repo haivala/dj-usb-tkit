@@ -187,7 +187,7 @@ impl UsbDisplaySource {
         };
         // Nothing to stat -> nothing to read either.
         let sig = sig?;
-        let usb_path = self.stick_relative_path(path);
+        let usb_path = stick_path(&self.usb_root, path);
         match cached_read(cache, kind, &usb_path, &sig) {
             Ok(Some(data)) => {
                 counts.cache += 1;
@@ -210,12 +210,6 @@ impl UsbDisplaySource {
             );
         }
         data
-    }
-
-    /// Path on the stick, independent of where it is mounted.
-    fn stick_relative_path(&self, path: &Path) -> String {
-        let relative = path.strip_prefix(&self.usb_root).unwrap_or(path);
-        relative.to_string_lossy().replace('\\', "/")
     }
 }
 
@@ -330,7 +324,7 @@ impl SeekSkipMemory {
         let sig = file_signature(audio)?;
         conn.query_row(
             "SELECT reason FROM seek_data_skips WHERE usb_path = ?1 AND sig = ?2",
-            params![self.stick_path(audio), sig],
+            params![stick_path(&self.usb_root, audio), sig],
             |row| row.get::<_, String>(0),
         )
         .optional()
@@ -343,7 +337,7 @@ impl SeekSkipMemory {
         let (Some(conn), Some(sig)) = (self.conn.as_ref(), file_signature(audio)) else {
             return;
         };
-        let usb_path = self.stick_path(audio);
+        let usb_path = stick_path(&self.usb_root, audio);
         if let Err(err) = conn.execute(
             "INSERT OR REPLACE INTO seek_data_skips (usb_path, sig, reason) VALUES (?1, ?2, ?3)",
             params![usb_path, sig, skip.code()],
@@ -354,11 +348,13 @@ impl SeekSkipMemory {
             );
         }
     }
+}
 
-    fn stick_path(&self, path: &Path) -> String {
-        let relative = path.strip_prefix(&self.usb_root).unwrap_or(path);
-        relative.to_string_lossy().replace('\\', "/")
-    }
+/// `path` on the stick at `usb_root`, independent of where it is mounted
+/// (`PIONEER/USBANLZ/…`, `/` separators); a path outside it as it is.
+pub(crate) fn stick_path(usb_root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(usb_root).unwrap_or(path);
+    relative.to_string_lossy().replace('\\', "/")
 }
 
 fn file_signature(path: &Path) -> Option<String> {

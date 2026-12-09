@@ -589,10 +589,9 @@ impl ExternalSource for MixxxSource<'_> {
             Some(location) => match resolve_mixxx_cover_file(&t.file_path, location) {
                 Some(src) => SourceArtwork::File(src),
                 None => {
-                    warnings.push(logging::log_text(
+                    warnings.push(Self::log(
                         Level::Warn,
-                        Self::LOG_SOURCE,
-                        "scan.mixxx-db.artwork-not-found",
+                        "artwork-not-found",
                         &tr::scan_warning_cover_not_found(location, &t.file_path),
                     ));
                     SourceArtwork::Missing

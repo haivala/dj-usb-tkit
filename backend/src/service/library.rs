@@ -376,8 +376,7 @@ pub(super) fn forget_removed_tracks(
     if removed.is_empty() {
         return Ok(());
     }
-    let analysis_dir = data_dir.join("analysis");
-    let waveform_dir = analysis_dir.join("waveforms");
+    let waveform_dir = crate::db::waveform_cache_dir(data_dir);
     for dat in removed.iter().filter_map(|(_, waveform)| {
         waveform
             .as_deref()
@@ -388,7 +387,7 @@ pub(super) fn forget_removed_tracks(
     // A cover copy is `<id>.<ext>`: the scan writes .jpg, an import keeps the
     // image's own extension.
     let ids: HashSet<&str> = removed.iter().map(|(id, _)| id.as_str()).collect();
-    if let Ok(entries) = std::fs::read_dir(analysis_dir.join("artwork")) {
+    if let Ok(entries) = std::fs::read_dir(crate::db::artwork_cache_dir(data_dir)) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path

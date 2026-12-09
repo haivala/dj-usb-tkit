@@ -608,10 +608,9 @@ impl<'a> RekordboxSource<'a> {
             Some(anlz_abs)
         } else {
             self.anlz_miss += 1;
-            warnings.push(logging::log_text(
+            warnings.push(Self::log(
                 Level::Warn,
-                Self::LOG_SOURCE,
-                "scan.rekordbox-db.anlz-not-found",
+                "anlz-not-found",
                 &tr::scan_warning_analysis_not_found(anlz_rel),
             ));
             None
@@ -630,10 +629,9 @@ impl<'a> RekordboxSource<'a> {
         match resolve_rekordbox_db_resource_path(&self.master_path, img_rel, |p| p.is_file()) {
             Some(src) => SourceArtwork::File(src),
             None => {
-                warnings.push(logging::log_text(
+                warnings.push(Self::log(
                     Level::Warn,
-                    Self::LOG_SOURCE,
-                    "scan.rekordbox-db.artwork-not-found",
+                    "artwork-not-found",
                     &tr::scan_warning_artwork_not_found(img_rel),
                 ));
                 SourceArtwork::Missing
@@ -712,10 +710,9 @@ impl ExternalSource for RekordboxSource<'_> {
 
     fn summary(&self, artwork_ok: usize, warnings: &mut Vec<WarningEntry>) {
         if self.anlz_miss > 0 {
-            warnings.push(logging::log_text(
+            warnings.push(Self::log(
                 Level::Warn,
-                Self::LOG_SOURCE,
-                "scan.rekordbox-db.anlz-miss-summary",
+                "anlz-miss-summary",
                 &tr::scan_warning_analysis_missing(self.anlz_miss),
             ));
         }

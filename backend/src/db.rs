@@ -19,6 +19,16 @@ pub struct Db {
     pool: Pool<SqliteConnectionManager>,
 }
 
+/// The app's waveform/analysis bundle cache under `data_dir`.
+pub(crate) fn waveform_cache_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("analysis").join("waveforms")
+}
+
+/// The app's cover copies under `data_dir`, one `<track id>.<ext>` each.
+pub(crate) fn artwork_cache_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("analysis").join("artwork")
+}
+
 impl Db {
     pub fn new(data_dir: impl AsRef<Path>) -> BackendResult<Self> {
         let data_dir = data_dir.as_ref();

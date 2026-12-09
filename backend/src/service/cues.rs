@@ -1566,7 +1566,7 @@ impl BackendService {
         let Some((Some(dat_path), bpm, duration_ms, first_beat_ms)) = row else {
             return Ok(false);
         };
-        let waveform_dir = self.db.data_dir().join("analysis").join("waveforms");
+        let waveform_dir = crate::db::waveform_cache_dir(&self.db.data_dir());
         let Some(dat_path) = local_cache_bundle_dat(&waveform_dir, Path::new(dat_path.trim()))
         else {
             return Ok(false);
