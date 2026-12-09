@@ -146,12 +146,8 @@ impl PendingTree {
         id: &str,
         placement: Placement<'_>,
     ) -> Result<PendingTree, MoveRefusal> {
-        let node = |id: &str| {
-            nodes
-                .iter()
-                .find(|node| node.id == id)
-                .ok_or_else(|| MoveRefusal::NotFound(id.to_string()))
-        };
+        let node =
+            |id: &str| find_node(nodes, id).ok_or_else(|| MoveRefusal::NotFound(id.to_string()));
         let item = node(id)?;
         let from = self.parent_of_node(item).to_string();
         let to = match placement {
@@ -226,10 +222,7 @@ impl PendingTree {
             .parents
             .iter()
             .flat_map(|(id, to)| {
-                let from = nodes
-                    .iter()
-                    .find(|node| node.id == *id)
-                    .map(|node| node.parent.as_str());
+                let from = find_node(nodes, id).map(|node| node.parent.as_str());
                 [Some(to.as_str()), from].into_iter().flatten()
             })
             .collect();
@@ -374,10 +367,12 @@ pub(crate) fn parent_of<'a>(
     id: &str,
     pending: &'a PendingTree,
 ) -> Option<&'a str> {
-    nodes
-        .iter()
-        .find(|node| node.id == id)
-        .map(|node| pending.parent_of_node(node))
+    find_node(nodes, id).map(|node| pending.parent_of_node(node))
+}
+
+/// The item `id` of the tree.
+fn find_node<'a>(nodes: &'a [UsbTreeNode], id: &str) -> Option<&'a UsbTreeNode> {
+    nodes.iter().find(|node| node.id == id)
 }
 
 #[cfg(test)]

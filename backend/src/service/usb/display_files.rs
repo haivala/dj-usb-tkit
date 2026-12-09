@@ -351,7 +351,8 @@ impl SeekSkipMemory {
 }
 
 /// `path` on the stick at `usb_root`, independent of where it is mounted
-/// (`PIONEER/USBANLZ/…`, `/` separators); a path outside it as it is.
+/// (`PIONEER/USBANLZ/…` or `.PIONEER/USBANLZ/…`, whichever the stick has;
+/// `/` separators); a path outside it as it is.
 pub(crate) fn stick_path(usb_root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(usb_root).unwrap_or(path);
     relative.to_string_lossy().replace('\\', "/")

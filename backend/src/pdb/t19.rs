@@ -2,7 +2,7 @@
 //! ring, their footer profile, and syncing and reading them in place.
 
 use crate::pdb;
-use crate::pdb::bytes::{read_u16_le_at, read_u32_le_at, write_u16_le_at};
+use crate::pdb::bytes::{read_u32_le_at, write_u16_le_at};
 use crate::pdb::convention::{
     PAGE_SIZE, apply_page_footer_convention, max_seqpage_in_file, page_flags_for_table,
 };
@@ -53,8 +53,15 @@ pub(crate) const T19_TEMPLATE_ROW: [u8; T19_ROW_LEN] = [
 #[cfg(test)]
 pub(crate) const T19_RING_SLOTS: usize = 96;
 
+/// Offset of a tt=19 row's id (a u32).
+const T19_ID_AT: usize = 4;
+
+/// Offset of a tt=19 row's background color byte, in the flags word after
+/// the id.
+const T19_COLOR_AT: usize = 9;
+
 /// Offset of the date string in a tt=19 row, after the slot/id words and
-/// a flags word whose byte 9 is the background color.
+/// the flags word holding the background color.
 pub(crate) const T19_DATE_OFFSET: usize = 12;
 
 /// What a tt=19 row carries: a date, a version string, the device name and
@@ -78,12 +85,7 @@ pub struct T19Property {
 impl T19Property {
     /// The property a tt=19 row carries (`None` if it isn't one).
     pub(crate) fn from_row(row: &[u8]) -> Option<Self> {
-        // Bytes a PDB string takes: short ones carry it in their kind byte,
-        // long ones in the u16 after it.
-        let string_len = |at: usize| match *row.get(at)? {
-            kind if kind & 1 == 1 => Some(usize::from(kind >> 1)),
-            _ => read_u16_le_at(row, at + 1).map(usize::from),
-        };
+        let string_len = |at: usize| pdb::row::pdb_string_len(row, at);
         let created_date = pdb::row::get_string_from_pdb(row, T19_DATE_OFFSET)?;
         // The two bytes after the date are the row offsets of the version
         // and name strings (see `t19_slot_row`).
@@ -104,7 +106,7 @@ impl T19Property {
             created_date,
             db_version,
             device_name: (!device_name.is_empty()).then_some(device_name),
-            background_color: *row.get(9)?,
+            background_color: *row.get(T19_COLOR_AT)?,
         })
     }
 
@@ -136,11 +138,11 @@ fn t19_slot_row(prop: &T19Property, slot: usize, id: u32) -> Vec<u8> {
     let mut row = vec![0u8; T19_DATE_OFFSET];
     let val = 0x0000_0280u32 + (slot as u32) * 0x0020_0000;
     row[0..4].copy_from_slice(&val.to_le_bytes());
-    row[4..8].copy_from_slice(&id.to_le_bytes());
+    row[T19_ID_AT..T19_ID_AT + 4].copy_from_slice(&id.to_le_bytes());
     let name = if slot == 0 {
         ""
     } else {
-        row[9] = prop.background_color;
+        row[T19_COLOR_AT] = prop.background_color;
         prop.device_name.as_deref().unwrap_or("")
     };
     row.extend_from_slice(&encode_pdb_string(&prop.created_date));
@@ -175,7 +177,7 @@ pub(crate) fn t19_template_row(created_date: &str) -> Vec<u8> {
         background_color: 0,
     };
     let mut row = t19_slot_row(&prop, 0, 0);
-    row[9] = INIT_BACKGROUND_COLOR;
+    row[T19_COLOR_AT] = INIT_BACKGROUND_COLOR;
     row
 }
 
@@ -252,10 +254,7 @@ pub(crate) fn t19_is_template_state(bytes: &[u8], page_size: usize) -> bool {
     let Some(page_idx) = t19_only_data_page(bytes, page_size) else {
         return false;
     };
-    let Some(off) = page_offset(page_idx, page_size) else {
-        return false;
-    };
-    let Some(page) = bytes.get(off..off + page_size) else {
+    let Some(page) = pdb::file::page(bytes, page_size, page_idx) else {
         return false;
     };
     if pdb::page::read_slot_counts(page).map(|(nro, _)| nro) != Some(1)
@@ -273,8 +272,7 @@ pub(crate) fn t19_is_template_state(bytes: &[u8], page_size: usize) -> bool {
 /// row's offset (the last one to the heap's used size).
 fn t19_page_rows(bytes: &[u8], page_size: usize) -> Option<(u32, Vec<Vec<u8>>)> {
     let page_idx = t19_only_data_page(bytes, page_size)?;
-    let off = page_offset(page_idx, page_size)?;
-    let page = bytes.get(off..off + page_size)?;
+    let page = pdb::file::page(bytes, page_size, page_idx)?;
     let (nrs, _) = pdb::page::read_slot_counts(page)?;
     if !pdb::page::footer_fits(page_size, nrs) {
         return None;
@@ -306,7 +304,10 @@ fn t19_page_rows(bytes: &[u8], page_size: usize) -> Option<(u32, Vec<Vec<u8>>)> 
 /// the ring.
 fn t19_ring_state(bytes: &[u8], page_size: usize) -> Option<(u32, T19Property)> {
     let (_, rows) = t19_page_rows(bytes, page_size)?;
-    let newest = rows.iter().map(|row| read_u32_le_at(row, 4)).max()??;
+    let newest = rows
+        .iter()
+        .map(|row| read_u32_le_at(row, T19_ID_AT))
+        .max()??;
     let prop = T19Property::from_row(rows.get(1).or(rows.first())?)?;
     (rows == t19_ring_rows(&prop, newest)).then_some((newest, prop))
 }
@@ -387,8 +388,11 @@ pub(crate) fn sync_t19_ring_page(
     let newest = u32::try_from(track_count)
         .map_err(|_| PdbError::Invalid("t19 sync: track count overflows u32".into()))?;
     let rows = t19_ring_rows(property, newest);
-    let off = page_offset(page_idx, page_size)
-        .ok_or_else(|| PdbError::Invalid(format!("t19 sync: page {page_idx} out of bounds")))?;
+    if pdb::file::page(bytes, page_size, page_idx).is_none() {
+        return Err(PdbError::Invalid(format!(
+            "t19 sync: page {page_idx} out of bounds"
+        )));
+    }
 
     if !rewrite_variable_page_rows_in_place(bytes, page_idx, &rows, page_size) {
         return Err(PdbError::Invalid(format!(
@@ -399,7 +403,7 @@ pub(crate) fn sync_t19_ring_page(
     let seq = max_seqpage_in_file(bytes, page_size)
         .saturating_add(1)
         .max(2);
-    if let Some(page) = bytes.get_mut(off..off + page_size) {
+    if let Some(page) = pdb::file::page_mut(bytes, page_size, page_idx) {
         pdb::page::set_seqpage(page, seq);
         write_t19_slot_counts(page, rows.len());
         pdb::page::set_page_flags(page, page_flags_for_table(pdb::table::HISTORY));
@@ -433,7 +437,7 @@ fn t19_live_rows(bytes: &[u8], page_size: usize) -> Option<Vec<T19LiveRow>> {
     let chain = collect_chain_pages(bytes, page_size, first, last)?;
     let &page_idx = chain.get(1..)?.last()?;
     let off = page_offset(page_idx, page_size)?;
-    let page = bytes.get(off..off + page_size)?;
+    let page = pdb::file::page(bytes, page_size, page_idx)?;
     let (nrs, _) = pdb::page::read_slot_counts(page)?;
     if nrs == 0 || !pdb::page::footer_fits(page_size, nrs) {
         return None;
@@ -441,13 +445,13 @@ fn t19_live_rows(bytes: &[u8], page_size: usize) -> Option<Vec<T19LiveRow>> {
     pdb::page::row_slots(page)
         .into_iter()
         .map(|slot| {
-            // The id (bytes 4..8) and the color (byte 9) lie in the row.
+            // The id and the color lie in the row.
             let row = &page[slot.range()];
-            (row.len() >= 10).then_some(())?;
+            (row.len() > T19_COLOR_AT).then_some(())?;
             Some(T19LiveRow {
                 at: off + slot.range().start,
                 present: slot.present,
-                id: read_u32_le_at(row, 4)?,
+                id: read_u32_le_at(row, T19_ID_AT)?,
             })
         })
         .collect()
@@ -467,7 +471,7 @@ pub(crate) fn t19_background_color(bytes: &[u8], page_size: usize) -> Option<u8>
             .max_by_key(|row| row.id)
     };
     let row = newest(true).or_else(|| newest(false))?;
-    bytes.get(row.at + 9).copied()
+    bytes.get(row.at + T19_COLOR_AT).copied()
 }
 
 /// Write `color` as the PDB's player background color, in place on tt=19's
@@ -509,8 +513,8 @@ pub(crate) fn set_t19_background_color(
     })?;
     let mut changed = false;
     for row in rows {
-        if bytes[row.at + 9] != color {
-            bytes[row.at + 9] = color;
+        if bytes[row.at + T19_COLOR_AT] != color {
+            bytes[row.at + T19_COLOR_AT] = color;
             changed = true;
         }
     }

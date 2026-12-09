@@ -230,7 +230,7 @@ suggestion before saving; an arbitrary local directory that isn't backed by a re
 gets no suggestion.
 
 Implementation: `backend/src/service/usb/identity.rs`, `check_drive_identity` and
-`set_usb_device_name` in `backend/src/service/usb.rs`.
+`set_usb_device_name` in `backend/src/service/usb/identity.rs`.
 
 ## Deep technical details
 

@@ -377,7 +377,7 @@ tables whose footer the writer owns (`t00`–`t05`, `t07`, `t08`, `t13`, `t19`),
 additively-patched page's **footer convention must match what the from-scratch
 writer would emit for the same row set**: `u5` (`0x20`), `num_rl` (`0x22`), and the
 per-16-row-group `rowpf`/`tranrf` bitmasks. `apply_page_footer_convention` in
-`pdb/writer/fresh.rs` is the single writer-side source of truth for this — both the
+`pdb/convention.rs` is the single writer-side source of truth for this — both the
 from-scratch writer (`build_data_page`) and every in-place page rewrite that
 changes a page's row count call it, so the shape can't drift between the two paths.
 
@@ -423,14 +423,14 @@ For freshly written pages:
   group falsely marked active once history accumulated past one group —
   this produced a PDB that crashed rekordbox desktop on load and caused a
   CDJ-2000NXS2 mount/eject loop; see `write_t19_runtime_footer_groups` in
-  `pdb/writer/fresh.rs`.
+  `pdb/t19.rs`.
 
 For reused pages, the additive writer preserves existing footer groups and ORs
 in only the bits for appended rows — **except `tt=19`**, whose additive and
 in-place activation paths rewrite every footer group from scratch to preserve the
 single-active-row invariant above; the generic OR-in-bits append path declines to
 handle `tt=19` at all (`append_rows_to_existing_page_preserving_footer_state`
-asserts against it). `apply_page_footer_convention` in `pdb/writer/fresh.rs` is the
+asserts against it). `apply_page_footer_convention` in `pdb/convention.rs` is the
 single writer-side source of truth for `u5`/`num_rl` and the per-group `tranrf`
 shape; every in-place page rewrite that changes a page's row count funnels
 through it.
@@ -562,10 +562,10 @@ the hardware test).
 In every one, `rowpf` marks the newest id's slot, `tranrf` that slot plus the
 slot of the id before it, and `num_rl` is the lower of those two slots. The
 writer derives the footer from the row ids the same way
-(`write_t19_runtime_footer_groups` in `pdb/writer/fresh.rs`).
+(`write_t19_runtime_footer_groups` in `pdb/t19.rs`).
 
 The writer builds this ring (`t19_ring_rows`) with the newest id at the
-track count. `sync_t19_ring_page` in `pdb/writer/additive.rs` rewrites the
+track count. `sync_t19_ring_page` in `pdb/t19.rs` rewrites the
 page on any export with tracks when `t19_sync_target` asks for it: the page
 is still in template state (`t19_is_template_state`), or it is a ring
 (`t19_ring_state`: exactly the rows `t19_ring_rows` builds for the property
@@ -573,7 +573,11 @@ they carry) whose newest id is not the track count or whose name, color or
 version differs. This includes an export onto a PDB that already has tracks, so a
 USB an older build left at 0 songs, or at the fixed 2-row page (players then
 show 1 track and can hang on a communication error), recovers on its next
-export. A page a player has added rows to is not a ring (a CDJ copies the
+export. To tell, the app reads the page's rows in slot order, each running
+from its heap offset to the next higher row offset (the last to the heap's
+used size); a row with no span, or whose strings don't read as PDB strings
+(an unknown string kind, or a length past the row's end), means the page is
+not a ring. A page a player has added rows to is not a ring (a CDJ copies the
 newest id into its rows) and is left untouched: the writer never rewrites or
 drops a player's rows. Nor is a `tt=19` with more than one data page: only
 rekordbox adds pages (a rename whose longer row doesn't fit retires the full

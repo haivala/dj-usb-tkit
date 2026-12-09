@@ -7,6 +7,7 @@
 //! `MediaSource` that reports the file's real byte length: several demuxers (FLAC's in
 //! particular) can only seek with it.
 
+use super::error::{AudioError, AudioResult};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -205,19 +206,8 @@ fn crc_protected_header_frame_samples(path: &Path) -> Option<usize> {
     (tag == b"Xing" || tag == b"Info").then_some(if mpeg1 { 1152 } else { 576 })
 }
 
-#[derive(Debug)]
-pub struct DecoderError(pub String);
-
-impl std::fmt::Display for DecoderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl std::error::Error for DecoderError {}
-
-fn to_decoder_error(err: SymphoniaError) -> DecoderError {
-    DecoderError(err.to_string())
+fn to_decoder_error(err: SymphoniaError) -> AudioError {
+    AudioError::Invalid(err.to_string())
 }
 
 /// A streaming, seekable audio source backed directly by symphonia. Produces `f32` samples,
@@ -236,10 +226,10 @@ pub struct SeekableSymphoniaSource {
 }
 
 impl SeekableSymphoniaSource {
-    pub fn open(path: &Path) -> Result<Self, DecoderError> {
+    pub fn open(path: &Path) -> AudioResult<Self> {
         let format = probe_format(path, None).map_err(to_decoder_error)?;
         let (track, params) = audio_track(format.as_ref())
-            .ok_or_else(|| DecoderError("no track with a supported codec".to_string()))?;
+            .ok_or_else(|| AudioError::Invalid("no track with a supported codec".to_string()))?;
         let decoder = make_decoder(params, true).map_err(to_decoder_error)?;
         let track_id = track.id;
         let total_duration = track
@@ -262,12 +252,16 @@ impl SeekableSymphoniaSource {
             let packet = match source.format.next_packet() {
                 Ok(Some(packet)) => packet,
                 Ok(None) => {
-                    return Err(DecoderError("audio file produced no samples".to_string()));
+                    return Err(AudioError::Invalid(
+                        "audio file produced no samples".to_string(),
+                    ));
                 }
                 Err(SymphoniaError::IoError(err))
                     if err.kind() == std::io::ErrorKind::UnexpectedEof =>
                 {
-                    return Err(DecoderError("audio file produced no samples".to_string()));
+                    return Err(AudioError::Invalid(
+                        "audio file produced no samples".to_string(),
+                    ));
                 }
                 Err(err) => return Err(to_decoder_error(err)),
             };
@@ -279,7 +273,7 @@ impl SeekableSymphoniaSource {
                 Err(SymphoniaError::DecodeError(_)) => {
                     decode_errors += 1;
                     if decode_errors > MAX_DECODE_RETRIES {
-                        return Err(DecoderError(
+                        return Err(AudioError::Invalid(
                             "too many consecutive decode errors".to_string(),
                         ));
                     }
@@ -328,7 +322,7 @@ impl SeekableSymphoniaSource {
         Some(())
     }
 
-    fn refine_position(&mut self, seek_res: SeekedTo) -> Result<(), DecoderError> {
+    fn refine_position(&mut self, seek_res: SeekedTo) -> AudioResult<()> {
         let mut samples_to_pass = u64::try_from(
             seek_res
                 .required_ts
@@ -339,7 +333,7 @@ impl SeekableSymphoniaSource {
         let packet = loop {
             let candidate = self
                 .next_track_packet()
-                .ok_or_else(|| DecoderError("end of stream while seeking".to_string()))?;
+                .ok_or_else(|| AudioError::Invalid("end of stream while seeking".to_string()))?;
             if candidate.dur.get() > samples_to_pass {
                 break candidate;
             }
@@ -349,9 +343,9 @@ impl SeekableSymphoniaSource {
         let mut decoded = self.decoder.decode(&packet).map(|_| ());
         for _ in 0..MAX_DECODE_RETRIES {
             if decoded.is_err() {
-                let packet = self
-                    .next_track_packet()
-                    .ok_or_else(|| DecoderError("end of stream while seeking".to_string()))?;
+                let packet = self.next_track_packet().ok_or_else(|| {
+                    AudioError::Invalid("end of stream while seeking".to_string())
+                })?;
                 decoded = self.decoder.decode(&packet).map(|_| ());
             } else {
                 break;
@@ -550,12 +544,6 @@ mod tests {
     }
 
     #[test]
-    fn decoder_error_display_shows_message() {
-        let err = DecoderError("boom".to_string());
-        assert_eq!(err.to_string(), "boom");
-    }
-
-    #[test]
     fn skip_back_a_tiny_bit_subtracts_a_tenth_of_a_millisecond() {
         let result = skip_back_a_tiny_bit(Time::from_millis(10_500));
         assert_eq!(result.parts(), (10, 499_900_000));
@@ -598,6 +586,6 @@ mod tests {
         let Err(err) = SeekableSymphoniaSource::open(&path) else {
             panic!("expected an error for a non-audio file");
         };
-        assert!(!err.0.is_empty());
+        assert!(!err.to_string().is_empty());
     }
 }

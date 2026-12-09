@@ -176,7 +176,7 @@ the empty `PVBR` and no `PVB2`, shows the beat grid and allows Beat Sync on the 
 Whatever the player needs, the app writes what rekordbox writes where that is known exactly:
 
 - **`PVBR` for MP3s**, at analysis and when "Fix Empty Analysis Files" regenerates a bundle
-  (`fill_mp3_pvbr` in `anlz.rs`). CBR files get zero offsets and the counted sample total,
+  (`fill_seek_index` in `anlz/seek.rs`). CBR files get zero offsets and the counted sample total,
   byte for byte what rekordbox wrote for the CBR files checked; VBR files also get the
   offsets. Bundles analysed before 0.3.7 get it once through the `0.3.7-cache-mp3-seek-index`
   data migration (`docs/APP_DATA_MODEL.md`, "Data migrations"), which needs each source file;

@@ -140,7 +140,7 @@ struct PlayStart {
     paused: bool,
 }
 
-type DecoderResult = Result<crate::audio::SeekableSymphoniaSource, crate::audio::DecoderError>;
+type DecoderResult = Result<crate::audio::SeekableSymphoniaSource, crate::audio::AudioError>;
 
 enum PlaybackCommand {
     Play {
@@ -1140,7 +1140,7 @@ mod tests {
                 ratio: None,
                 paused: false,
             },
-            Err(crate::audio::DecoderError(
+            Err(crate::audio::AudioError::Invalid(
                 "should never be applied".to_string(),
             )),
         );
@@ -1173,7 +1173,7 @@ mod tests {
                 ratio: None,
                 paused: false,
             },
-            Err(crate::audio::DecoderError("boom".to_string())),
+            Err(crate::audio::AudioError::Invalid("boom".to_string())),
         );
 
         assert!(
