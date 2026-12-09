@@ -76,7 +76,7 @@ fn hydrate_usb_page_stops_reading_files_once_superseded() {
 #[test]
 fn hydrated_usb_rows_follow_the_sticks_usb_audio_formats() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let items: Vec<(String, bool)> = crate::audio_format::UsbAudioFormat::DEFAULT_ORDER
+    let items: Vec<(String, bool)> = crate::track_formats::UsbAudioFormat::DEFAULT_ORDER
         .into_iter()
         .map(|format| (format.id().to_string(), format.id() != "flac"))
         .collect();
@@ -119,7 +119,7 @@ fn make_track(id: &str, file_path: &str) -> UsbTrack {
         key_display: None,
         key_color: None,
         file_path: file_path.to_string(),
-        format_ext: crate::audio_format::format_ext_from_path(file_path),
+        format_ext: crate::audio::format_ext_from_path(file_path),
         needs_hydration: false,
         format_compat: Default::default(),
         usb_media_path: None,

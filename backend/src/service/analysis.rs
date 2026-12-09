@@ -1,10 +1,5 @@
 //! Track analysis: BPM detection, key detection, waveform generation, cover art.
 
-use super::bpm_key::{
-    AnalysisEngine, AnalysisEngines, BEAT_PIECE_SECS, BpmKeyResult, DetectRequest, DetectionAudio,
-    KEY_WINDOW_SECS, OnsetAccumulator, beat_pieces, detect_bpm_key_stratum, key_window,
-    onset_envelope,
-};
 use super::export_helpers::{
     KeptAnalysis, LocalAnalysisResult, LocalTrackForAnalysis, stable_u32_hash,
 };
@@ -12,13 +7,18 @@ use super::{
     BackendService, LibrarySources, SETTING_UI_BPM_ENGINE, SETTING_UI_KEY_ENGINE,
     has_core_analysis, has_core_analysis_fields,
 };
+use crate::analysis::{
+    AnalysisEngine, AnalysisEngines, BEAT_PIECE_SECS, BpmKeyResult, DetectRequest, DetectionAudio,
+    KEY_WINDOW_SECS, OnsetAccumulator, beat_pieces, detect_bpm_key_stratum, key_window,
+    onset_envelope,
+};
+use crate::analysis::{Loudness, LoudnessMeter};
 use crate::anlz::row_waveform_from_pwv4;
 use crate::anlz::{AnlzBundlePaths, WaveformData, pwv4_payload, write_generated_anlz_bundle};
 use crate::atomic_write::atomic_write_bytes;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
-use crate::loudness::{Loudness, LoudnessMeter};
 use crate::models::WarningEntry;
 use crate::service::anlz_bundles::fill_seek_index;
 use image::imageops::FilterType;
@@ -160,7 +160,7 @@ fn detect_bpm_key_with(
     request: &DetectRequest,
 ) -> BackendResult<BpmKeyResult> {
     match engine {
-        AnalysisEngine::Stratum => detect_bpm_key_stratum(audio, request),
+        AnalysisEngine::Stratum => Ok(detect_bpm_key_stratum(audio, request)?),
         AnalysisEngine::Essentia => {
             let result =
                 detect_bpm_key_with_essentia_js(&audio.window, audio.sample_rate, request)?;
@@ -1401,10 +1401,10 @@ pub(crate) fn detect_track_duration_ms(path: &Path) -> Option<u64> {
     // Deterministic single-source duration resolution: Symphonia metadata only, on
     // rekordbox's timeline: an MP3's frame count includes the encoder delay and padding
     // (see `anlz::detail_entry_count`).
-    let format = crate::symphonia_decoder::probe_format(path, None).ok()?;
-    let (track, params) = crate::symphonia_decoder::audio_track(format.as_ref())?;
+    let format = crate::audio::probe_format(path, None).ok()?;
+    let (track, params) = crate::audio::audio_track(format.as_ref())?;
     let sr = u64::from(params.sample_rate?);
-    let frames = crate::symphonia_decoder::timeline_frames(path, track, params)?;
+    let frames = crate::audio::timeline_frames(path, track, params)?;
     if sr == 0 || frames == 0 {
         return None;
     }
@@ -1690,16 +1690,14 @@ fn decode_audio_mono_chunks_symphonia(
     mut meter: Option<&mut LoudnessMeter>,
     on_chunk: &mut dyn FnMut(&[f32], u32) -> bool,
 ) -> Result<u32, String> {
-    let mut format =
-        crate::symphonia_decoder::probe_format(path, None).map_err(|err| err.to_string())?;
-    let (track, params) = crate::symphonia_decoder::audio_track(format.as_ref())
-        .ok_or_else(|| "no audio track".to_string())?;
+    let mut format = crate::audio::probe_format(path, None).map_err(|err| err.to_string())?;
+    let (track, params) =
+        crate::audio::audio_track(format.as_ref()).ok_or_else(|| "no audio track".to_string())?;
     let track_id = track.id;
     let mut sample_rate = params.sample_rate.unwrap_or(44_100).max(1);
-    let clamp = crate::symphonia_decoder::clamps_float_samples(params);
-    let mut decoder =
-        crate::symphonia_decoder::make_timeline_decoder(params).map_err(|err| err.to_string())?;
-    let mut lead_in = crate::symphonia_decoder::timeline_lead_in_frames(path, params);
+    let clamp = crate::audio::clamps_float_samples(params);
+    let mut decoder = crate::audio::make_timeline_decoder(params).map_err(|err| err.to_string())?;
+    let mut lead_in = crate::audio::timeline_lead_in_frames(path, params);
 
     let mut chunk = Vec::<f32>::new();
     let mut produced = false;
@@ -2720,7 +2718,7 @@ mod tests {
             let start = (0.2 * f64::from(sample_rate) + f64::from(beat) * period_samples) as usize;
             samples[start..start + 100].fill(1.0);
         }
-        use crate::service::bpm_key::DetectionAudio;
+        use crate::analysis::DetectionAudio;
         let audio = DetectionAudio::from_samples(&samples, sample_rate, &[], &[]);
         let silence = DetectionAudio::from_samples(&[0.0; 512], sample_rate, &[], &[]);
         let (first, placed) =
@@ -3637,8 +3635,8 @@ mod tests {
     /// more when it finishes. The onset envelope still covers all of it.
     #[test]
     fn decode_for_detection_keeps_only_the_key_window() {
+        use crate::analysis::{KEY_WINDOW_SECS, onset_envelope};
         use crate::service::analysis::decode_for_detection;
-        use crate::service::bpm_key::{KEY_WINDOW_SECS, onset_envelope};
         let dir = tempdir().expect("tempdir");
         let rate = 8_000u32;
         let secs = |s: usize| s * rate as usize;

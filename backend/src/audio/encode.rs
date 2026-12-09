@@ -65,15 +65,6 @@ impl TranscodeFormat {
             Self::Mp3 => "MP3 320",
         }
     }
-
-    /// Its choice in the Convert… dialog.
-    pub fn choice_label(self) -> crate::i18n::Text {
-        use crate::i18n::tr;
-        match self {
-            Self::Aiff | Self::Wav => tr::transcode_choice_lossless(self.label()),
-            Self::Mp3 => tr::transcode_choice_mp3(),
-        }
-    }
 }
 
 /// Tag values written into the transcode.
@@ -197,18 +188,18 @@ struct PcmSource {
     /// containers, like ALAC in MP4, only state it in the decoded audio).
     primed: bool,
     /// Frames of silence still to put before the first decoded packet
-    /// (`symphonia_decoder::timeline_lead_in_frames`).
+    /// (`timeline_lead_in_frames`).
     lead_in: usize,
 }
 
 impl PcmSource {
     fn open(path: &Path) -> Result<Self, TranscodeError> {
-        let format = crate::symphonia_decoder::probe_format(path, None).map_err(failed)?;
-        let (track, params) = crate::symphonia_decoder::audio_track(format.as_ref())
-            .ok_or_else(|| failed("no audio track"))?;
+        let format = super::probe_format(path, None).map_err(failed)?;
+        let (track, params) =
+            super::audio_track(format.as_ref()).ok_or_else(|| failed("no audio track"))?;
         let track_id = track.id;
-        let decoder = crate::symphonia_decoder::make_timeline_decoder(params).map_err(failed)?;
-        let lead_in = crate::symphonia_decoder::timeline_lead_in_frames(path, params);
+        let decoder = super::make_timeline_decoder(params).map_err(failed)?;
+        let lead_in = super::timeline_lead_in_frames(path, params);
         let bits_per_sample = params
             .bits_per_sample
             .or(decoder.codec_params().bits_per_sample)

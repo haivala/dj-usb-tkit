@@ -2,8 +2,8 @@
 
 use super::import_conflicts::merge_import_conflicts;
 use super::*;
-use crate::audio_format::never_goes_on_usb;
 use crate::i18n::{Text, tr};
+use crate::track_formats::never_goes_on_usb;
 use crate::utils::LeftOut;
 use std::collections::{HashMap, HashSet};
 

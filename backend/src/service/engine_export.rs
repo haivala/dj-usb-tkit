@@ -3,7 +3,7 @@
 //! beat grid, cues and waveform from each
 //! track's ANLZ bundle, artwork from `PIONEER/Artwork`. Rebuilds `m.db`
 //! every time; keeps the player's history (`hm.db`) and the track ids it
-//! refers to. Format layer: [`crate::engine_db`].
+//! refers to. Format layer: [`crate::engine`].
 
 use super::BackendService;
 use super::cues::{DEFAULT_HOTCUE_COLOR_ID, collapse_anlz_cues, palette_entry};

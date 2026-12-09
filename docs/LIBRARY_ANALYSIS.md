@@ -124,7 +124,7 @@ coordinator schedules tracks, and the memory and worker limits, are under
 ### Stratum BPM and first beat
 
 stratum searches whole-BPM steps and is typically off by up to ±2 BPM, so its
-raw estimate isn't stored as is. `refine_bpm` (`service/bpm_key.rs`) scores
+raw estimate isn't stored as is. `refine_bpm` (`analysis/bpm_key.rs`) scores
 tempos by how consistently the onset envelope stays in phase with one beat
 grid laid through both beat pieces, each at its place in the track. A tempo
 0.01 BPM off moves the grid only 0.03 beats over three minutes, but the
@@ -403,7 +403,7 @@ Implementation anchors:
 - batched analysis path: `backend/src/service/analysis.rs:497`
 - worker cap resolution: `backend/src/service/analysis.rs` (`resolve_worker_cap_for_engine`)
 - pause/cancel flags and checks: `backend/src/service/analysis.rs` (`set_analysis_paused`, `cancel_analysis`)
-- WAV `fmt ` chunk parsing/classification: `backend/src/wav_format.rs`
+- WAV `fmt ` chunk parsing/classification: `backend/src/audio/wav.rs`
 - scan-time WAV_EXTENSIBLE detection call site: `backend/src/scanner.rs` (`read_wav_extensible_kind`)
 
 ## Verification links

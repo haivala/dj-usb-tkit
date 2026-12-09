@@ -25,6 +25,7 @@ use super::{
     collect_tracks_for_analysis, elapsed_ms_since, has_memory_headroom_for_engine,
     incomplete_analysis_reason, resolve_analysis_engines,
 };
+use crate::analysis::AnalysisEngines;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
@@ -32,7 +33,6 @@ use crate::models::{
     AnalysisSubmittedData, AnalyzeNewTracksData, AnalyzeNewTracksRequest, SetAnalysisPausedData,
     WarningEntry,
 };
-use crate::service::bpm_key::AnalysisEngines;
 use crate::service::export_helpers::{LocalAnalysisResult, LocalTrackForAnalysis};
 use crate::service::key_notation::{self, KeyNotation};
 use crate::service::{BackendService, has_core_analysis_fields, now};

@@ -148,5 +148,5 @@ converted keep their files; a half-written file is deleted.
 - MP3s are written without the Info/LAME header frame. rekordbox plays the
   header frame LAME writes as one more frame of audio, which would move the
   file's timeline by 1152 samples; a CBR file needs no header frame.
-- Encoding: `backend/src/audio_encode.rs` (symphonia decoding, a PCM
+- Encoding: `backend/src/audio/encode.rs` (symphonia decoding, a PCM
   AIFF/WAV writer, LAME through `mp3lame-encoder`, tags through lofty).

@@ -111,7 +111,7 @@ pub(crate) fn tracks_purged(
             &track.artist,
             track.album.as_deref(),
             &track.title,
-            &crate::audio_format::export_extension(source),
+            &crate::track_formats::export_extension(source),
         );
         for path in [target.as_path(), source] {
             if let Some(relative) = usb_relative_path(usb_root, path) {

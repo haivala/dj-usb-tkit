@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// `bytes` as lowercase hex, as the device dumps below are written. Not

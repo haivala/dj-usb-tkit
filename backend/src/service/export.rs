@@ -27,9 +27,7 @@ use super::usb::vendor_compat::{USB_CONTENTS_DIR, USB_CONTENTS_PREFIX, VendorDir
 use super::{
     BackendService, SETTING_EXPORT_MASTER_DB_ID, export_prune_stale_setting, has_core_analysis, now,
 };
-use crate::audio_format::{
-    AudioFormat, export_extension, is_player_extension, same_format_extension,
-};
+use crate::audio::{AudioFormat, same_format_extension};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
@@ -47,6 +45,7 @@ use crate::service::usb::stick_files::{
     load_existing_analysis_paths_by_content_path_with_conn,
     load_existing_analysis_paths_by_pdb_track_path,
 };
+use crate::track_formats::{export_extension, is_player_extension};
 use crate::utils::{byte_size, byte_size_precise, counted, warning_text};
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
@@ -493,7 +492,7 @@ fn track_on_usb(
     let fingerprint = content_fingerprint_key(Some(size as i64), &track.title, &track.artist);
     on_usb.holds(fingerprint.as_ref(), size, || {
         let source = Path::new(&track.file_path);
-        let extension = crate::audio_format::export_extension(source);
+        let extension = crate::track_formats::export_extension(source);
         let target = exported_media_target_path(
             media_root,
             source,
@@ -898,7 +897,7 @@ impl TrackPlanner<'_> {
             return Ok(None);
         }
 
-        let extension = crate::audio_format::export_extension(&source);
+        let extension = crate::track_formats::export_extension(&source);
         let this_fingerprint =
             content_fingerprint_key(track.file_size_bytes, &track.title, &track.artist);
         let target = resolve_collision_free_media_target(
@@ -3216,7 +3215,7 @@ impl BackendService {
                 file_type: row
                     .get::<_, Option<String>>(36)?
                     .as_deref()
-                    .map(|ext| crate::audio_format::track_rekordbox_file_type(ext, bit_depth)),
+                    .map(|ext| crate::track_formats::track_rekordbox_file_type(ext, bit_depth)),
                 first_beat_ms: row.get::<_, Option<i64>>(37)?.map(|v| v as u32),
                 beatgrid_from_rekordbox: row.get(38)?,
                 cues: Vec::new(),

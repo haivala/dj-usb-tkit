@@ -21,7 +21,7 @@ use crate::models::RunDataMigrationsData;
 
 use super::BackendService;
 use crate::anlz::{GridUpgrade, SeekFill, upgrade_bundle_beat_grid};
-use crate::audio_format::AudioFormat;
+use crate::audio::AudioFormat;
 use crate::service::anlz_bundles::fill_seek_index;
 use std::path::{Path, PathBuf};
 

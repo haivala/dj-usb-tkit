@@ -204,7 +204,7 @@ pub fn copy_if_different(
 /// Copies a WAV file to `target`, normalizing a WAVE_FORMAT_EXTENSIBLE header
 /// to standard PCM/IEEE-float first if needed - some Pioneer CDJs reject
 /// WAVE_FORMAT_EXTENSIBLE WAVs outright. The rewrite only touches the `fmt `
-/// chunk (see `wav_format::rewrite_extensible_to_pcm`), so sample data is
+/// chunk (see `audio::rewrite_extensible_to_pcm`), so sample data is
 /// never re-encoded. Falls back to a plain `copy_if_different` for anything
 /// that isn't a safely-convertible extensible WAV (unreadable header, or an
 /// extensible subformat other than PCM/float, which stays a hard warning).
@@ -215,12 +215,12 @@ pub fn copy_wav_normalized_if_needed(
     closer: &FileCloser,
     on_bytes: &mut dyn FnMut(u64),
 ) -> BackendResult<()> {
-    let info = match crate::wav_format::parse_wav_fmt(source)? {
+    let info = match crate::audio::parse_wav_fmt(source)? {
         Some(info) => info,
         None => return copy_if_different(source, target, closer, on_bytes),
     };
-    if !crate::wav_format::classify(&info)
-        .is_some_and(crate::wav_format::WavFormatIssue::is_export_autofixable)
+    if !crate::audio::classify(&info)
+        .is_some_and(crate::audio::WavFormatIssue::is_export_autofixable)
     {
         return copy_if_different(source, target, closer, on_bytes);
     }
@@ -241,9 +241,7 @@ pub fn copy_wav_normalized_if_needed(
         Err(_) => true,
     };
     if should_write {
-        closer.close(crate::wav_format::rewrite_extensible_to_pcm(
-            source, target,
-        )?);
+        closer.close(crate::audio::rewrite_extensible_to_pcm(source, target)?);
         on_bytes(expected_len);
     }
     Ok(())
@@ -723,7 +721,7 @@ pub fn exported_media_target_path_with_ordinal(
     let raw_source_file_name = source
         .file_name()
         .and_then(|s| s.to_str())
-        .map(|name| sanitize_contents_file_name(&crate::audio_format::export_file_name(name)))
+        .map(|name| sanitize_contents_file_name(&crate::track_formats::export_file_name(name)))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| format!("{}.{}", sanitize_filename_component(title), extension));
     fn named(value: &str) -> Option<&str> {

@@ -267,7 +267,7 @@ impl<S: ExternalSource> TrackImporter<S> {
         }
         let artwork_path = self.copy_artwork(extras.artwork, &track_id);
         let album = Some(t.album).filter(|a| !a.is_empty());
-        let format_ext = crate::audio_format::format_ext_of(t.file_path);
+        let format_ext = crate::audio::format_ext_of(t.file_path);
         let external = ExternalTrackData {
             bpm: t.bpm,
             key: t.key,

@@ -72,25 +72,25 @@ impl Seek for FileMediaSource {
 
 /// Opens `path` as a symphonia `MediaSource`. Every symphonia reader in the backend goes
 /// through here, so they all handle the same files.
-pub(crate) fn open_media_source(path: &Path) -> std::io::Result<Box<dyn MediaSource>> {
+pub fn open_media_source(path: &Path) -> std::io::Result<Box<dyn MediaSource>> {
     Ok(Box::new(FileMediaSource::new(File::open(path)?)))
 }
 
 /// The codecs every symphonia decoder in the backend is made from: symphonia's own, plus
-/// the libopus-backed Opus decoder (`opus_decoder`), which symphonia lacks.
+/// the libopus-backed Opus decoder (`opus`), which symphonia lacks.
 fn codecs() -> &'static CodecRegistry {
     static CODECS: std::sync::OnceLock<CodecRegistry> = std::sync::OnceLock::new();
     CODECS.get_or_init(|| {
         let mut registry = CodecRegistry::new();
         symphonia::default::register_enabled_codecs(&mut registry);
-        registry.register_audio_decoder::<crate::opus_decoder::OpusDecoder>();
+        registry.register_audio_decoder::<super::OpusDecoder>();
         registry
     })
 }
 
 /// Opens and probes `path` for every symphonia reader in the backend. The format hint is
 /// `extension`, or the file's own extension when `None`.
-pub(crate) fn probe_format(
+pub fn probe_format(
     path: &Path,
     extension: Option<&str>,
 ) -> Result<Box<dyn FormatReader>, SymphoniaError> {
@@ -109,7 +109,7 @@ pub(crate) fn probe_format(
 
 /// The first track symphonia can decode, with its audio parameters: the audio in a video
 /// file, where the container's default track is often the (undecodable) video.
-pub(crate) fn audio_track(format: &dyn FormatReader) -> Option<(&Track, &AudioCodecParameters)> {
+pub fn audio_track(format: &dyn FormatReader) -> Option<(&Track, &AudioCodecParameters)> {
     format
         .tracks()
         .iter()
@@ -139,7 +139,7 @@ fn rekordbox_keeps_encoder_delay(params: &AudioCodecParameters) -> bool {
 /// A decoder on rekordbox's timeline, for analysis and transcodes, so beat grids, cues and
 /// transcode offsets line up with what rekordbox and the players show. Readers put
 /// `timeline_lead_in_frames` of silence before its first decoded frame.
-pub(crate) fn make_timeline_decoder(
+pub fn make_timeline_decoder(
     params: &AudioCodecParameters,
 ) -> Result<Box<dyn AudioDecoder>, SymphoniaError> {
     make_decoder(params, !rekordbox_keeps_encoder_delay(params))
@@ -148,18 +148,14 @@ pub(crate) fn make_timeline_decoder(
 /// Whether symphonia 0.5's decoder for `params` clamped float samples to [-1, 1]: its MPEG
 /// audio and Vorbis decoders did, 0.6's don't. Float readers clamp these themselves to keep
 /// their results.
-pub(crate) fn clamps_float_samples(params: &AudioCodecParameters) -> bool {
+pub fn clamps_float_samples(params: &AudioCodecParameters) -> bool {
     [CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_VORBIS].contains(&params.codec)
 }
 
 /// The track's length in frames on rekordbox's timeline (`make_timeline_decoder`): with the
 /// encoder delay and padding, which symphonia's frame count leaves out, for the codecs
 /// rekordbox plays untrimmed, and the `timeline_lead_in_frames`.
-pub(crate) fn timeline_frames(
-    path: &Path,
-    track: &Track,
-    params: &AudioCodecParameters,
-) -> Option<u64> {
+pub fn timeline_frames(path: &Path, track: &Track, params: &AudioCodecParameters) -> Option<u64> {
     let extra = if rekordbox_keeps_encoder_delay(params) {
         u64::from(track.delay.unwrap_or(0)) + u64::from(track.padding.unwrap_or(0))
     } else {
@@ -175,7 +171,7 @@ pub(crate) fn timeline_frames(
 /// symphonia skips as a header. Checked against rekordbox's first beats (2026-12-04);
 /// symphonia 0.5 didn't recognize these headers and decoded them the same way. Readers on
 /// the timeline put this much silence before the first decoded frame. 0 for anything else.
-pub(crate) fn timeline_lead_in_frames(path: &Path, params: &AudioCodecParameters) -> usize {
+pub fn timeline_lead_in_frames(path: &Path, params: &AudioCodecParameters) -> usize {
     if ![CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3].contains(&params.codec) {
         return 0;
     }
@@ -210,7 +206,7 @@ fn crc_protected_header_frame_samples(path: &Path) -> Option<usize> {
 }
 
 #[derive(Debug)]
-pub(crate) struct DecoderError(pub String);
+pub struct DecoderError(pub String);
 
 impl std::fmt::Display for DecoderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -227,7 +223,7 @@ fn to_decoder_error(err: SymphoniaError) -> DecoderError {
 /// A streaming, seekable audio source backed directly by symphonia. Produces `f32` samples,
 /// rodio's sample type, so it's a drop-in for `sink.append(...)`.
 /// Gapless: the encoder delay and padding are trimmed.
-pub(crate) struct SeekableSymphoniaSource {
+pub struct SeekableSymphoniaSource {
     decoder: Box<dyn AudioDecoder>,
     format: Box<dyn FormatReader>,
     track_id: u32,
@@ -240,7 +236,7 @@ pub(crate) struct SeekableSymphoniaSource {
 }
 
 impl SeekableSymphoniaSource {
-    pub(crate) fn open(path: &Path) -> Result<Self, DecoderError> {
+    pub fn open(path: &Path) -> Result<Self, DecoderError> {
         let format = probe_format(path, None).map_err(to_decoder_error)?;
         let (track, params) = audio_track(format.as_ref())
             .ok_or_else(|| DecoderError("no track with a supported codec".to_string()))?;

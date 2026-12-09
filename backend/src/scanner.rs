@@ -17,14 +17,12 @@ use lofty::probe::read_from_path;
 use lofty::tag::{ItemKey, Tag};
 use walkdir::WalkDir;
 
-use crate::audio_format::{
-    AudioFormat, format_ext_of, is_apple_double, is_format_folder_name, is_library_extension,
-    recorded_format_ext,
-};
+use crate::audio::{AudioFormat, format_ext_of, recorded_format_ext};
+use crate::audio::{WavFormatIssue, detect_wav_format_issue};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging::{self, Level};
-use crate::wav_format::{WavFormatIssue, detect_wav_format_issue};
+use crate::track_formats::{is_apple_double, is_format_folder_name, is_library_extension};
 
 /// What one read of a file's tags and audio properties gives.
 #[derive(Default)]

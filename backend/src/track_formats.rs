@@ -1,12 +1,12 @@
-//! Audio file formats: which files the app picks up, and the per-format facts
-//! the scan, export, analysis and repair code branch on.
+//! The app's rules for audio formats: which files the library takes, which
+//! extensions players read and a USB stick gets, the formats the user ticks
+//! per stick, and the PDB/eDB `file_type` codes. What a file is comes from
+//! `audio` ([`AudioFormat`]).
 //!
-//! Format is decided by file extension. Spelling variants of one format
-//! (`.wav`/`.wave`, `.aif`/`.aiff`, `.flac`/`.fla`) hold the same audio and
-//! classify the same. Players, though, recognise a file by its extension, so
-//! which spellings they read is a separate list: `.wave` is not on it and is
-//! exported as `.wav`.
+//! Players recognise a file by its extension, so which spellings they read
+//! is a list of its own: `.wave` is not on it and is exported as `.wav`.
 
+use crate::audio::{AudioFormat, format_ext_of, m4a_is_alac_by_bit_depth};
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -29,89 +29,25 @@ const FORMAT_FOLDER_NAMES: &[&str] = &[
     "flac", "mp3", "wav", "aiff", "aif", "m4a", "aac", "ogg", "opus",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AudioFormat {
-    Mp3,
-    Flac,
-    Wav,
-    Aiff,
-    Aac,
-    M4a,
-    Mp4,
-    M4p,
-    Ogg,
-    Opus,
-    /// Not a file extension, but a format name some sources store in place of
-    /// one.
-    Alac,
+/// The PDB/edb track `file_type` code: MP3=1, MP4=3, M4A=4, FLAC=5,
+/// ALAC=6, WAV=11, AIFF=12; 0 for a format rekordbox has no code for.
+pub fn format_rekordbox_file_type(format: AudioFormat) -> i64 {
+    match format {
+        AudioFormat::Mp3 => 1,
+        AudioFormat::Mp4 => 3,
+        AudioFormat::M4a | AudioFormat::Aac | AudioFormat::M4p => 4,
+        AudioFormat::Flac => 5,
+        AudioFormat::Alac => 6,
+        AudioFormat::Wav => 11,
+        AudioFormat::Aiff => 12,
+        AudioFormat::Ogg | AudioFormat::Opus => 0,
+    }
 }
 
-impl AudioFormat {
-    /// Case-insensitive, surrounding whitespace ignored. `None` for anything
-    /// that isn't a known audio format.
-    pub fn from_extension(ext: &str) -> Option<Self> {
-        Some(match ext.trim().to_ascii_lowercase().as_str() {
-            "mp3" => Self::Mp3,
-            "flac" | "fla" => Self::Flac,
-            "wav" | "wave" => Self::Wav,
-            "aif" | "aiff" => Self::Aiff,
-            "aac" => Self::Aac,
-            "m4a" => Self::M4a,
-            "mp4" => Self::Mp4,
-            "m4p" => Self::M4p,
-            "ogg" => Self::Ogg,
-            "opus" => Self::Opus,
-            "alac" => Self::Alac,
-            _ => return None,
-        })
-    }
-
-    pub fn of_path(path: &Path) -> Option<Self> {
-        Self::from_extension(path.extension()?.to_str()?)
-    }
-
-    /// [`Self::of_path`] for a stored path string (local or USB-relative).
-    pub fn of_path_str(path: &str) -> Option<Self> {
-        Self::of_path(Path::new(path.trim()))
-    }
-
-    /// One spelling per format, for comparing two files' formats.
-    pub fn canonical_extension(self) -> &'static str {
-        match self {
-            Self::Mp3 => "mp3",
-            Self::Flac => "flac",
-            Self::Wav => "wav",
-            Self::Aiff => "aif",
-            Self::Aac => "aac",
-            Self::M4a => "m4a",
-            Self::Mp4 => "mp4",
-            Self::M4p => "m4p",
-            Self::Ogg => "ogg",
-            Self::Opus => "opus",
-            Self::Alac => "alac",
-        }
-    }
-
-    /// The PDB/edb track `file_type` code: MP3=1, MP4=3, M4A=4, FLAC=5,
-    /// ALAC=6, WAV=11, AIFF=12; 0 for a format rekordbox has no code for.
-    pub fn rekordbox_file_type(self) -> i64 {
-        match self {
-            Self::Mp3 => 1,
-            Self::Mp4 => 3,
-            Self::M4a | Self::Aac | Self::M4p => 4,
-            Self::Flac => 5,
-            Self::Alac => 6,
-            Self::Wav => 11,
-            Self::Aiff => 12,
-            Self::Ogg | Self::Opus => 0,
-        }
-    }
-
-    /// Whether players don't play this format but the app converts it, so it
-    /// only ever goes on a USB as a transcode: OGG (Vorbis) and Opus.
-    pub fn goes_as_transcode_only(self) -> bool {
-        matches!(self, Self::Ogg | Self::Opus)
-    }
+/// Whether players don't play this format but the app converts it, so it
+/// only ever goes on a USB as a transcode: OGG (Vorbis) and Opus.
+pub fn goes_as_transcode_only(format: AudioFormat) -> bool {
+    matches!(format, AudioFormat::Ogg | AudioFormat::Opus)
 }
 
 /// A format the user ticks per USB stick (USB audio formats): which files export
@@ -200,55 +136,6 @@ impl UsbAudioFormat {
     }
 }
 
-/// Whether an MP4 container (`.m4a`) holds ALAC rather than AAC. Probes the
-/// file's header; an unreadable file counts as AAC.
-pub fn is_alac_file(path: &Path) -> bool {
-    file_holds_codec(
-        path,
-        "m4a",
-        symphonia::core::codecs::audio::well_known::CODEC_ID_ALAC,
-    )
-}
-
-/// Whether an Ogg container (`.ogg`) holds Opus audio rather than Vorbis.
-/// Probes the file's header; an unreadable file counts as not Opus.
-pub fn is_opus_in_ogg(path: &Path) -> bool {
-    file_holds_codec(
-        path,
-        "ogg",
-        symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS,
-    )
-}
-
-/// Whether the container at `path`, probed as an `extension` file, has a
-/// track in `codec`. False when the file can't be read.
-fn file_holds_codec(
-    path: &Path,
-    extension: &str,
-    codec: symphonia::core::codecs::audio::AudioCodecId,
-) -> bool {
-    crate::symphonia_decoder::probe_format(path, Some(extension)).is_ok_and(|format| {
-        format.tracks().iter().any(|track| {
-            matches!(
-                &track.codec_params,
-                Some(symphonia::core::codecs::CodecParameters::Audio(params))
-                    if params.codec == codec
-            )
-        })
-    })
-}
-
-/// The format the scan records for a file: its extension, except an `.ogg`
-/// holding Opus audio, which is recorded as `opus`, so the library shows
-/// the codec the file really holds.
-pub fn recorded_format_ext(path: &Path) -> Option<String> {
-    let ext = format_ext_of(path)?;
-    if AudioFormat::from_extension(&ext) == Some(AudioFormat::Ogg) && is_opus_in_ogg(path) {
-        return Some(AudioFormat::Opus.canonical_extension().to_string());
-    }
-    Some(ext)
-}
-
 /// Whether a track with this recorded format can never go on a USB: players
 /// don't play it and the app can't convert it.
 pub fn never_goes_on_usb(format_ext: &str) -> bool {
@@ -258,15 +145,9 @@ pub fn never_goes_on_usb(format_ext: &str) -> bool {
     )
 }
 
-/// [`AudioFormat::rekordbox_file_type`] for a stored extension; 0 when unknown.
+/// [`format_rekordbox_file_type`] for a stored extension; 0 when unknown.
 pub fn rekordbox_file_type(ext: &str) -> i64 {
-    AudioFormat::from_extension(ext).map_or(0, AudioFormat::rekordbox_file_type)
-}
-
-/// Whether a scanned `.m4a` holds ALAC rather than AAC: the scan records a
-/// bit depth only for lossless audio.
-pub fn m4a_is_alac_by_bit_depth(bit_depth: Option<u8>) -> bool {
-    bit_depth.is_some_and(|bits| bits > 0)
+    AudioFormat::from_extension(ext).map_or(0, format_rekordbox_file_type)
 }
 
 /// [`rekordbox_file_type`] for a scanned track: an `.m4a` holding ALAC is
@@ -274,24 +155,10 @@ pub fn m4a_is_alac_by_bit_depth(bit_depth: Option<u8>) -> bool {
 pub fn track_rekordbox_file_type(ext: &str, bit_depth: Option<u8>) -> i64 {
     match AudioFormat::from_extension(ext) {
         Some(AudioFormat::M4a) if m4a_is_alac_by_bit_depth(bit_depth) => {
-            AudioFormat::Alac.rekordbox_file_type()
+            format_rekordbox_file_type(AudioFormat::Alac)
         }
         _ => rekordbox_file_type(ext),
     }
-}
-
-/// Whether two paths are the same audio format, spelling variants included.
-/// Two unknown extensions match when they are equal. This rules out an
-/// MP3/FLAC match; it does not prove equal encoding or file identity.
-pub fn same_format_extension(a: &str, b: &str) -> bool {
-    fn format(path: &str) -> Option<String> {
-        let extension = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
-        Some(
-            AudioFormat::from_extension(&extension)
-                .map_or(extension, |format| format.canonical_extension().to_string()),
-        )
-    }
-    matches!((format(a), format(b)), (Some(a), Some(b)) if a == b)
 }
 
 /// `ext` must already be lowercase.
@@ -344,73 +211,16 @@ pub fn is_format_folder_name(name: &str) -> bool {
     FORMAT_FOLDER_NAMES.contains(&lowered.as_str())
 }
 
-/// The lowercase file extension of `path`'s last segment, or `None` when it has
-/// none. Shared by the scanner, `row_to_track`, and USB track building so a
-/// track's format is always known on the wire even when the DB column or PDB
-/// row omits it.
-pub fn format_ext_from_path(path: &str) -> Option<String> {
-    format_ext_of(Path::new(path.trim()))
-}
-
-/// [`format_ext_from_path`] for a path on this machine.
-pub fn format_ext_of(path: &Path) -> Option<String> {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ext.trim().to_ascii_lowercase())
-        .filter(|ext| !ext.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn an_ogg_holding_opus_is_recorded_as_opus() {
-        let fixture = |name: &str| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/audio/formats")
-                .join(name)
-        };
-        let vorbis = fixture("track_format_ogg.ogg");
-        let opus = fixture("track_format_ogg_opus.ogg");
-        assert!(!is_opus_in_ogg(&vorbis));
-        assert!(is_opus_in_ogg(&opus));
-        assert_eq!(recorded_format_ext(&vorbis).as_deref(), Some("ogg"));
-        assert_eq!(recorded_format_ext(&opus).as_deref(), Some("opus"));
-        // Not there to probe: by its extension.
-        assert_eq!(
-            recorded_format_ext(Path::new("/nowhere/a.OGG")).as_deref(),
-            Some("ogg")
-        );
-
+    fn m4p_never_goes_on_usb() {
         assert!(never_goes_on_usb("M4P"));
         for ext in ["ogg", "opus", "mp3", "flac", "m4a", "wav", "xyz"] {
             assert!(!never_goes_on_usb(ext), "{ext}");
         }
-    }
-
-    #[test]
-    fn format_ext_from_path_lowercases_and_handles_missing() {
-        assert_eq!(
-            format_ext_from_path("/Contents/Artist/Song.MP3").as_deref(),
-            Some("mp3")
-        );
-        assert_eq!(
-            format_ext_from_path("relative/Track.FlAc").as_deref(),
-            Some("flac")
-        );
-        assert_eq!(format_ext_from_path("/no/extension/here"), None);
-        assert_eq!(format_ext_from_path(""), None);
-        assert_eq!(format_ext_from_path("  /x/y.wav  ").as_deref(), Some("wav"));
-    }
-
-    #[test]
-    fn spelling_variants_classify_the_same() {
-        assert_eq!(AudioFormat::of_path_str("a.WAVE"), Some(AudioFormat::Wav));
-        assert_eq!(AudioFormat::of_path_str("a.aiff"), Some(AudioFormat::Aiff));
-        assert_eq!(AudioFormat::of_path_str("a.aif"), Some(AudioFormat::Aiff));
-        assert_eq!(AudioFormat::of_path_str("a.txt"), None);
-        assert_eq!(AudioFormat::of_path_str("noext"), None);
     }
 
     #[test]
@@ -435,16 +245,6 @@ mod tests {
         assert_eq!(rekordbox_file_type("aiff"), 12);
         assert_eq!(rekordbox_file_type("ogg"), 0);
         assert_eq!(rekordbox_file_type("txt"), 0);
-    }
-
-    #[test]
-    fn same_format_extension_folds_spellings_but_not_formats() {
-        assert!(same_format_extension("/a/x.WAV", "/b/y.wave"));
-        assert!(same_format_extension("x.aiff", "y.aif"));
-        assert!(same_format_extension("x.xyz", "y.XYZ"));
-        assert!(!same_format_extension("x.mp3", "y.flac"));
-        assert!(!same_format_extension("x.m4a", "y.aac"));
-        assert!(!same_format_extension("x", "y"));
     }
 
     #[test]

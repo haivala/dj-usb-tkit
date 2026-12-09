@@ -4,7 +4,7 @@
 use crate::anlz::{
     AnlzBundlePaths, SeekAudio, SeekFill, SeekIndex, SeekIndexSkip, bundle_folder, bundle_ppth,
 };
-use crate::audio_format::AudioFormat;
+use crate::audio::AudioFormat;
 use crate::error::BackendResult;
 use crate::service::diagnostics::usb_path_key;
 use crate::service::usb::vendor_compat::{USB_ANALYSIS_DIR, vendor_root_dir};

@@ -33,7 +33,7 @@ use crate::anlz::{
     upgrade_bundle_beat_grid, with_seek_index,
 };
 use crate::atomic_write::atomic_write_bytes;
-use crate::audio_format::same_format_extension;
+use crate::audio::same_format_extension;
 use crate::edb::delete_edb_tracks;
 use crate::edb::find_key_id_by_name;
 use crate::error::{BackendError, BackendResult};

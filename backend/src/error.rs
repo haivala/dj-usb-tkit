@@ -34,6 +34,21 @@ impl From<crate::pdb::error::PdbError> for BackendError {
     }
 }
 
+impl From<crate::audio::AudioError> for BackendError {
+    fn from(err: crate::audio::AudioError) -> Self {
+        match err {
+            crate::audio::AudioError::Io(err) => Self::Io(err),
+            crate::audio::AudioError::Invalid(message) => Self::Internal(message),
+        }
+    }
+}
+
+impl From<crate::analysis::AnalysisError> for BackendError {
+    fn from(err: crate::analysis::AnalysisError) -> Self {
+        Self::Internal(err.to_string())
+    }
+}
+
 impl From<crate::anlz::AnlzError> for BackendError {
     fn from(err: crate::anlz::AnlzError) -> Self {
         match err {

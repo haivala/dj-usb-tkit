@@ -277,9 +277,9 @@ pub(super) enum SeekFormat {
 
 impl SeekFormat {
     pub(super) fn of(path: &str) -> Option<Self> {
-        match crate::audio_format::AudioFormat::of_path_str(path)? {
-            crate::audio_format::AudioFormat::Mp3 => Some(Self::Mp3),
-            crate::audio_format::AudioFormat::Flac => Some(Self::Flac),
+        match crate::audio::AudioFormat::of_path_str(path)? {
+            crate::audio::AudioFormat::Mp3 => Some(Self::Mp3),
+            crate::audio::AudioFormat::Flac => Some(Self::Flac),
             _ => None,
         }
     }
@@ -999,7 +999,7 @@ impl BackendService {
                 release_date: scanned.release_date,
                 recorded_date: scanned.recorded_date,
                 file_type: scanned.format_ext.as_deref().map(|ext| {
-                    crate::audio_format::track_rekordbox_file_type(ext, scanned.bit_depth)
+                    crate::track_formats::track_rekordbox_file_type(ext, scanned.bit_depth)
                 }),
                 owns_exported_media: false,
                 owns_artwork: false,

@@ -17,14 +17,14 @@
 
 use std::path::Path;
 
-use crate::audio_format::{
-    AudioFormat, UsbAudioFormat, UsbAudioFormatOfExtension, is_alac_file, is_player_extension,
-    never_goes_on_usb,
-};
+use crate::audio::WavFormatIssue;
+use crate::audio::{AudioFormat, is_alac_file};
 use crate::i18n::{Num, tr};
 use crate::models::{FormatCompat, FormatCompatSeverity};
 use crate::service::usb::identity::UsbAudioFormats;
-use crate::wav_format::WavFormatIssue;
+use crate::track_formats::{
+    UsbAudioFormat, UsbAudioFormatOfExtension, is_player_extension, never_goes_on_usb,
+};
 
 const RATES_WAV: [u32; 3] = [44_100, 48_000, 96_000];
 const RATES_HIRES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];

@@ -8,7 +8,7 @@ The track tables' small waveform is read from each track's bundle, never drawn s
 
 ## Resolution Rules
 
-- The track tables' waveform (`waveformPreview`) is the bundle's `PWV4` read back, rekordbox's or this app's alike (`row_waveform_from_pwv4` in `anlz_read.rs`): its 1,200 entries shrunk to 600, each the loudest of the two it covers, as four values (height, low, mid, high, 0–127). The file is never changed. A bundle without `PWV4` gives the heights of its `PWV3`, `PWAV` or `PWV2` with no bands. During analysis, the row gets the same values from the `PWV4` the writer builds for the file (`pwv4_payload`). The UI draws every track the same way, in the theme's colours: each column's height from the heights, its shade from the bands of its loudest entry, from the theme hue for bass up to 60° round and lighter for treble (`waveformBarColors` in `waveform.mjs`); without bands, the theme's colours as they are. rekordbox's own `PWV4` colours are not shown.
+- The track tables' waveform (`waveformPreview`) is the bundle's `PWV4` read back, rekordbox's or this app's alike (`row_waveform_from_pwv4` in `anlz/read.rs`): its 1,200 entries shrunk to 600, each the loudest of the two it covers, as four values (height, low, mid, high, 0–127). The file is never changed. A bundle without `PWV4` gives the heights of its `PWV3`, `PWAV` or `PWV2` with no bands. During analysis, the row gets the same values from the `PWV4` the writer builds for the file (`pwv4_payload`). The UI draws every track the same way, in the theme's colours: each column's height from the heights, its shade from the bands of its loudest entry, from the theme hue for bass up to 60° round and lighter for treble (`waveformBarColors` in `waveform.mjs`); without bands, the theme's colours as they are. rekordbox's own `PWV4` colours are not shown.
 - Local ANLZ cache generation uses detail-resolution waveform data: `max(2400, ceil(duration_seconds * 150) + 4)` bins (`MIN_WAVEFORM_BINS` keeps a short track enough bins for the preview chunks).
 - USB export does not generate ANLZ; it copies previously generated `DAT/EXT/2EX` bundles.
 - Normal USB export requires waveform path, BPM, duration, and existing `DAT` + `EXT` files before media copy starts. A `2EX` is copied when present; it is optional, though every bundle seen so far has one.
@@ -115,7 +115,7 @@ read the stale beat-grid tempo for its live/master display — a normal
 re-export now corrects it.
 
 The track-detail modal renders the **PWV5 colour-detail** waveform from the
-`.EXT`, read raw by `read_pwv5_from_anlz` (`anlz_read.rs`), **base64-encoded**
+`.EXT`, read raw by `read_pwv5_from_anlz` (`anlz/read.rs`), **base64-encoded**
 onto `get_track_detail`'s `detailWaveform` (the raw payload is tens of KB — a
 JSON number array would be ~3× that on the wire). The modal decodes it and
 renders only the visible `[startMs, endMs]` slice, so **scroll-to-zoom /
@@ -196,7 +196,7 @@ Whatever the player needs, the app writes what rekordbox writes where that is kn
   stays for sticks written that way or by other software.
   A file the rules don't cover gets no `PVB2` and is named in the Event Log, as for MP3s.
 
-The seek data is computed from the audio file (`backend/src/service/anlz_seek.rs`) with
+The seek data is computed from the audio file (`backend/src/anlz/seek.rs`) with
 the rules below, which were worked out from rekordbox exports.
 
 ### `PVBR` (`.DAT`, MP3 seek index)
@@ -313,8 +313,8 @@ copies of the signal. BPM and key detection take about 95% of a track's analysis
 
 - Local analysis path: `backend/src/service/analysis.rs`
 - USB export ANLZ path: `backend/src/service/export_helpers/export_paths.rs`
-- ANLZ chunk writer: `backend/src/service/anlz.rs`
-- MP3/FLAC seek-index parser: `backend/src/service/anlz_seek.rs`
+- ANLZ chunk writer: `backend/src/anlz/`
+- MP3/FLAC seek-index parser: `backend/src/anlz/seek.rs`
 
 ## Verification
 

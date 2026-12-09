@@ -4,7 +4,7 @@
 //! identical bytes establish an identical file. Database record identity and
 //! playback's best-effort ranking remain with their respective callers.
 
-use crate::audio_format::same_format_extension;
+use crate::audio::same_format_extension;
 use crate::service::usb::text::canonicalize_playlist_name;
 use sha2::{Digest, Sha256};
 use std::hash::{Hash, Hasher};

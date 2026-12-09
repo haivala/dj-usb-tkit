@@ -18,8 +18,8 @@ use super::{
     BackendService, LibrarySources, browse_path_matches_root, now, stored_file_path, track_rows,
 };
 use crate::anlz::AnlzBundlePaths;
-use crate::audio_encode::{TranscodeError, TranscodeFormat, TranscodeTags, transcode_file};
-use crate::audio_format::AudioFormat;
+use crate::audio::AudioFormat;
+use crate::audio::{TranscodeError, TranscodeFormat, TranscodeTags, transcode_file};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::Level;
@@ -62,7 +62,7 @@ struct Job {
     bundle_dir: Option<PathBuf>,
 }
 
-type JobResult = Result<crate::audio_encode::TranscodeOutput, TranscodeError>;
+type JobResult = Result<crate::audio::TranscodeOutput, TranscodeError>;
 
 /// Where a transcode's analysis bundle lives: in the app data, named after
 /// the transcode file's path, so it follows the file whichever track owns it.
@@ -140,10 +140,10 @@ pub(crate) fn file_facts(path: &Path) -> (Option<i64>, Option<i64>) {
 /// Whether `path` holds audio a transcode can be made from: lossless, OGG or Opus.
 fn is_transcode_source(path: &Path) -> bool {
     match AudioFormat::of_path(path) {
-        Some(format) if format.goes_as_transcode_only() => true,
+        Some(format) if crate::track_formats::goes_as_transcode_only(format) => true,
         Some(AudioFormat::Flac | AudioFormat::Wav | AudioFormat::Aiff | AudioFormat::Alac) => true,
         // `.m4a` holds AAC or ALAC; only the codec tells.
-        Some(AudioFormat::M4a) => crate::audio_format::is_alac_file(path),
+        Some(AudioFormat::M4a) => crate::audio::is_alac_file(path),
         _ => false,
     }
 }
@@ -182,7 +182,7 @@ impl BackendService {
                 .into_iter()
                 .map(|format| TranscodeFormatChoice {
                     format: format.as_str().to_string(),
-                    label: format.choice_label().render(),
+                    label: choice_label(format).render(),
                     is_default: format == TranscodeFormat::Mp3,
                 })
                 .collect(),
@@ -681,7 +681,7 @@ fn tags_for(track: &Track, source: &Path) -> TranscodeTags {
 fn record_transcode(
     conn: &rusqlite::Connection,
     job: &Job,
-    output: &crate::audio_encode::TranscodeOutput,
+    output: &crate::audio::TranscodeOutput,
 ) -> BackendResult<()> {
     let format = job.format;
     let previous = existing_transcode_path(conn, &job.track.id, format)?;
@@ -840,6 +840,17 @@ pub(crate) fn fill_track_transcodes(
             .collect();
     }
     Ok(())
+}
+
+/// `format`'s choice in the Convert… dialog.
+fn choice_label(format: crate::audio::TranscodeFormat) -> crate::i18n::Text {
+    use crate::audio::TranscodeFormat;
+    match format {
+        TranscodeFormat::Aiff | TranscodeFormat::Wav => {
+            tr::transcode_choice_lossless(format.label())
+        }
+        TranscodeFormat::Mp3 => tr::transcode_choice_mp3(),
+    }
 }
 
 #[cfg(test)]

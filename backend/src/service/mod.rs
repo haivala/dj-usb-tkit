@@ -5,7 +5,6 @@
 pub(crate) mod analysis;
 pub use analysis::{AnalysisEvent, AnalysisJobSummary, AnalysisObserver, analysis_event_payload};
 pub mod anlz_bundles;
-pub(crate) mod bpm_key;
 pub mod cues;
 mod diagnostics;
 mod dropbox_paths;
@@ -46,7 +45,7 @@ mod track_metadata;
 pub(crate) mod transcode;
 pub(crate) mod transcode_export;
 
-use crate::audio_format::same_format_extension;
+use crate::audio::same_format_extension;
 pub(crate) use library::*;
 #[cfg(test)]
 use playback::*;
@@ -70,6 +69,7 @@ pub use repair::{pdb_shape_problems, pdb_write_problems};
 #[cfg(test)]
 pub(crate) use usb::initialize::initialize_usb;
 
+use crate::audio::WavFormatIssue;
 use crate::db::Db;
 use crate::error::{BackendError, BackendResult};
 use crate::logging::{self, Level};
@@ -98,7 +98,6 @@ use crate::models::{
 };
 use crate::player::PlaybackController;
 use crate::scanner::{ScanCache, scan_audio_files};
-use crate::wav_format::WavFormatIssue;
 use base64::Engine;
 use chrono::Utc;
 use rusqlite::{OptionalExtension, params, params_from_iter};

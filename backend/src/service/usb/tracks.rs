@@ -75,10 +75,10 @@ fn usb_track_from_pdb_row(
         needs_hydration: false,
         // Judged when the row is hydrated for a page.
         format_compat: Default::default(),
-        format_ext: crate::audio_format::format_ext_from_path(&t.track_file_path).or_else(|| {
+        format_ext: crate::audio::format_ext_from_path(&t.track_file_path).or_else(|| {
             t.file_name
                 .as_deref()
-                .and_then(crate::audio_format::format_ext_from_path)
+                .and_then(crate::audio::format_ext_from_path)
         }),
         usb_media_path: Some(t.track_file_path.clone()),
         artwork_data_url: None,
@@ -747,7 +747,7 @@ impl BackendService {
                     track.duration_ms,
                     fingerprint,
                     now_ts,
-                    crate::audio_format::format_ext_from_path(file_path),
+                    crate::audio::format_ext_from_path(file_path),
                     track.year,
                     track.genre,
                 ],

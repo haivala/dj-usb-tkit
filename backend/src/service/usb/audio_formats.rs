@@ -9,9 +9,7 @@
 
 use super::identity::{UsbAudioFormats, read_usb_audio_formats, write_usb_audio_formats};
 use super::root::{can_write_file_at, has_write_access, resolve_usb_root};
-use crate::audio_format::{
-    UsbAudioFormat, UsbAudioFormatOfExtension, format_ext_from_path, m4a_is_alac_by_bit_depth,
-};
+use crate::audio::{format_ext_from_path, m4a_is_alac_by_bit_depth};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::models::{
@@ -19,6 +17,7 @@ use crate::models::{
     UsbAudioFormatsData,
 };
 use crate::service::BackendService;
+use crate::track_formats::{UsbAudioFormat, UsbAudioFormatOfExtension};
 
 fn formats_data(formats: &UsbAudioFormats, writable: bool) -> UsbAudioFormatsData {
     let ticked = formats.ticked().count();

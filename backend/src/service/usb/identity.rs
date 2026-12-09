@@ -17,10 +17,10 @@
 //! audio formats export puts on it, so they travel with the stick too.
 
 use super::root::resolve_usb_root;
-use crate::audio_format::UsbAudioFormat;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::service::{BackendService, now};
+use crate::track_formats::UsbAudioFormat;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

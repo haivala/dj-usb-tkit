@@ -140,10 +140,7 @@ struct PlayStart {
     paused: bool,
 }
 
-type DecoderResult = Result<
-    crate::symphonia_decoder::SeekableSymphoniaSource,
-    crate::symphonia_decoder::DecoderError,
->;
+type DecoderResult = Result<crate::audio::SeekableSymphoniaSource, crate::audio::DecoderError>;
 
 enum PlaybackCommand {
     Play {
@@ -349,7 +346,7 @@ fn begin_play_in_worker(
 
     let decode_tx = tx.clone();
     thread::spawn(move || {
-        let result = crate::symphonia_decoder::SeekableSymphoniaSource::open(&normalized);
+        let result = crate::audio::SeekableSymphoniaSource::open(&normalized);
         let _ = decode_tx.send(PlaybackCommand::DecoderReady {
             generation,
             normalized_path: normalized,
@@ -689,9 +686,8 @@ mod tests {
         // byte length to seek at all (regardless of SeekMode) — so through rodio's own
         // decoder, FLAC seeking always fails with SeekError::Unseekable. Our own
         // FileMediaSource reports a real length, so this now genuinely works.
-        let mut decoder =
-            crate::symphonia_decoder::SeekableSymphoniaSource::open(&flac_fixture_path())
-                .expect("should decode flac fixture");
+        let mut decoder = crate::audio::SeekableSymphoniaSource::open(&flac_fixture_path())
+            .expect("should decode flac fixture");
         let duration = decoder
             .total_duration()
             .expect("flac fixture should report a duration");
@@ -704,9 +700,8 @@ mod tests {
 
     #[test]
     fn seekable_symphonia_source_decodes_mp3_fixture_and_supports_real_seek() {
-        let mut decoder =
-            crate::symphonia_decoder::SeekableSymphoniaSource::open(&mp3_fixture_path())
-                .expect("should decode mp3 fixture");
+        let mut decoder = crate::audio::SeekableSymphoniaSource::open(&mp3_fixture_path())
+            .expect("should decode mp3 fixture");
         let duration = decoder
             .total_duration()
             .expect("mp3 fixture should report a duration");
@@ -1145,7 +1140,7 @@ mod tests {
                 ratio: None,
                 paused: false,
             },
-            Err(crate::symphonia_decoder::DecoderError(
+            Err(crate::audio::DecoderError(
                 "should never be applied".to_string(),
             )),
         );
@@ -1178,7 +1173,7 @@ mod tests {
                 ratio: None,
                 paused: false,
             },
-            Err(crate::symphonia_decoder::DecoderError("boom".to_string())),
+            Err(crate::audio::DecoderError("boom".to_string())),
         );
 
         assert!(

@@ -318,7 +318,7 @@ impl LibraryIndex {
         row: &crate::pdb::reader::PdbTrackRow,
         app_master_db_id: Option<u32>,
         audio: Option<&Path>,
-    ) -> Option<(&LibraryTrack, Option<crate::audio_encode::TranscodeFormat>)> {
+    ) -> Option<(&LibraryTrack, Option<crate::audio::TranscodeFormat>)> {
         if app_master_db_id.is_some()
             && row.master_db_id == app_master_db_id
             && let Some(key) = row
@@ -326,10 +326,7 @@ impl LibraryIndex {
                 .and_then(|id| self.by_export_identity.get(&id))
         {
             let (id, format) = match key.split_once(':') {
-                Some((id, format)) => (
-                    id,
-                    Some(crate::audio_encode::TranscodeFormat::parse(format)?),
-                ),
+                Some((id, format)) => (id, Some(crate::audio::TranscodeFormat::parse(format)?)),
                 None => (key.as_str(), None),
             };
             return self.by_id.get(id).map(|&at| (&self.tracks[at], format));
@@ -361,7 +358,7 @@ fn library_waveform_source(
     conn: &rusqlite::Connection,
     data_dir: &Path,
     track: &LibraryTrack,
-    transcode: Option<crate::audio_encode::TranscodeFormat>,
+    transcode: Option<crate::audio::TranscodeFormat>,
 ) -> Option<WaveformSource> {
     use crate::service::transcode::{transcode_bundle_dir, transcode_waveform_bundle};
     if let Some(format) = transcode {
@@ -467,7 +464,7 @@ impl<'a> WaveformCheck<'a> {
     fn library_track(
         &mut self,
         row: &crate::pdb::reader::PdbTrackRow,
-    ) -> BackendResult<Option<(LibraryTrack, Option<crate::audio_encode::TranscodeFormat>)>> {
+    ) -> BackendResult<Option<(LibraryTrack, Option<crate::audio::TranscodeFormat>)>> {
         if self.library.is_none() {
             self.library = Some(LibraryIndex::load(&self.library_conn)?);
         }

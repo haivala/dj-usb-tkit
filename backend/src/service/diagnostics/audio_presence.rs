@@ -87,7 +87,7 @@ pub(crate) fn scan_audio_presence(
             // Found whatever its format: the databases point at it.
             out.indexed_on_usb.push(file);
             on_usb_keys.insert(key);
-        } else if crate::audio_format::is_player_audio(Path::new(&file)) {
+        } else if crate::track_formats::is_player_audio(Path::new(&file)) {
             // Only what players would play is offered for indexing -- not an
             // `.ogg`, an AppleDouble `._` sidecar, or a stray `.DS_Store`.
             out.unindexed.push(file);

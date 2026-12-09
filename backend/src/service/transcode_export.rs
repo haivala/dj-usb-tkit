@@ -18,12 +18,13 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
-use crate::audio_encode::TranscodeFormat;
-use crate::audio_format::{AudioFormat, UsbAudioFormat, format_ext_of, track_rekordbox_file_type};
+use crate::audio::TranscodeFormat;
+use crate::audio::{AudioFormat, format_ext_of};
 use crate::error::BackendResult;
 use crate::i18n::tr;
 use crate::models::{Track, TrackExportFile};
 use crate::service::export_helpers::ExportTrackData;
+use crate::track_formats::{UsbAudioFormat, track_rekordbox_file_type};
 
 use super::format_compat;
 use super::transcode::{
@@ -112,7 +113,7 @@ fn first_convertible_format(formats: &UsbAudioFormats) -> Option<TranscodeFormat
 /// USB with `formats`, as a transcode: an OGG or Opus file, when the app
 /// converts to one of the ticked formats.
 pub(crate) fn goes_as_transcode_only(path: &Path, formats: &UsbAudioFormats) -> bool {
-    AudioFormat::of_path(path).is_some_and(AudioFormat::goes_as_transcode_only)
+    AudioFormat::of_path(path).is_some_and(crate::track_formats::goes_as_transcode_only)
         && first_convertible_format(formats).is_some()
 }
 

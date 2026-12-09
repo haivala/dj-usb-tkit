@@ -39,12 +39,12 @@ use std::time::Instant;
 use stratum_dsp::{AnalysisConfig, Key};
 
 use super::{default_csv_path, on_workers};
+use crate::analysis::{
+    AnalysisEngines, KEY_WINDOW_SECS, key_window, refine_bpm_samples, stratum_config,
+};
 use crate::service::analysis::{
     BPM_KEY_MAX_SAMPLES, CoreRequest, analyze_audio_core, first_pass,
     waveform_detail_bins_for_duration,
-};
-use crate::service::bpm_key::{
-    AnalysisEngines, KEY_WINDOW_SECS, key_window, refine_bpm_samples, stratum_config,
 };
 use crate::service::export_helpers::parse_key_pitch_mode;
 

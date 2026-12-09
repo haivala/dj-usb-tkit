@@ -1843,7 +1843,7 @@ pub(crate) fn find_confident_fingerprint_match(
     };
     // Tracks with a transcode of the incoming file's format and exact size:
     // the incoming file is that transcode (exported in its place).
-    let transcode_ids = match crate::audio_format::format_ext_from_path(incoming_path) {
+    let transcode_ids = match crate::audio::format_ext_from_path(incoming_path) {
         Some(ext) => super::transcode_export::track_ids_with_transcode(
             conn,
             &ext,
@@ -1903,7 +1903,7 @@ pub(crate) fn row_to_track(
 
     let format_ext: Option<String> = row
         .get::<_, Option<String>>(9)?
-        .or_else(|| crate::audio_format::format_ext_from_path(&file_path));
+        .or_else(|| crate::audio::format_ext_from_path(&file_path));
     let sample_rate_hz: Option<u32> = row.get(10)?;
     let bit_depth: Option<u8> = row.get(11)?;
     let bitrate_kbps: Option<u32> = row.get(12)?;

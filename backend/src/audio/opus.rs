@@ -3,7 +3,7 @@
 //! symphonia reads Ogg Opus files (its Ogg demuxer maps the stream and fills the codec
 //! parameters from the `OpusHead` packet) but has no Opus decoder. `OpusDecoder` fills that
 //! gap and is registered next to symphonia's own decoders in
-//! `symphonia_decoder::codecs`, so playback, analysis and transcodes all decode Opus the same
+//! `decode::codecs`, so playback, analysis and transcodes all decode Opus the same
 //! way they decode every other format.
 //!
 //! What the decoder does on top of libopus, from the Ogg Opus spec (RFC 7845):
@@ -39,7 +39,7 @@ const SAMPLE_RATE: u32 = 48_000;
 const MAX_PACKET_FRAMES: usize = 5_760;
 
 /// The Opus decoder symphonia's codec registry hands out for `CODEC_ID_OPUS`.
-pub(crate) struct OpusDecoder {
+pub struct OpusDecoder {
     params: AudioCodecParameters,
     /// libopus's decoder is `Send` but not `Sync`; symphonia's `AudioDecoder` must be both. Only
     /// ever used through `&mut self` (`Mutex::get_mut`), so the lock is never taken.
@@ -204,11 +204,11 @@ mod tests {
     fn decoded_packet_frames() -> Vec<usize> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/audio/formats/track_format_ogg_opus.ogg");
-        let mut format = crate::symphonia_decoder::probe_format(&path, Some("ogg")).expect("probe");
-        let (_, params) = crate::symphonia_decoder::audio_track(format.as_ref()).expect("track");
+        let mut format = crate::audio::probe_format(&path, Some("ogg")).expect("probe");
+        let (_, params) = crate::audio::audio_track(format.as_ref()).expect("track");
         assert_eq!(params.codec, CODEC_ID_OPUS);
-        let mut decoder = crate::symphonia_decoder::make_timeline_decoder(params)
-            .expect("an Opus decoder is registered");
+        let mut decoder =
+            crate::audio::make_timeline_decoder(params).expect("an Opus decoder is registered");
         let mut frames = Vec::new();
         while let Ok(Some(packet)) = format.next_packet() {
             let decoded = decoder.decode(&packet).expect("decode");

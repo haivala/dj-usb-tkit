@@ -12,11 +12,11 @@
 
 /// A finished measurement.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Loudness {
+pub struct Loudness {
     /// Integrated loudness, LUFS.
-    pub(crate) lufs: f64,
+    pub lufs: f64,
     /// Sample peak, dBFS.
-    pub(crate) peak_dbfs: f64,
+    pub peak_dbfs: f64,
 }
 
 /// Loudness of a block whose channel-summed mean square is `z`.
@@ -87,7 +87,7 @@ fn k_weighting(rate: f64) -> [Biquad; 2] {
 /// the result. A change of sample rate or channel count mid-stream starts the
 /// measurement over.
 #[derive(Debug, Default)]
-pub(crate) struct LoudnessMeter {
+pub struct LoudnessMeter {
     rate: u32,
     filters: Vec<[Biquad; 2]>,
     sub_block_len: usize,
@@ -111,7 +111,7 @@ impl LoudnessMeter {
     }
 
     /// One frame: a sample per channel, -1.0..1.0.
-    pub(crate) fn push_frame(&mut self, frame: &[f32], rate: u32) {
+    pub fn push_frame(&mut self, frame: &[f32], rate: u32) {
         if frame.is_empty() || rate == 0 {
             return;
         }
@@ -134,7 +134,7 @@ impl LoudnessMeter {
 
     /// The integrated loudness and peak; `None` for audio shorter than one
     /// gating block, or with no block above the absolute gate (silence).
-    pub(crate) fn finish(&self) -> Option<Loudness> {
+    pub fn finish(&self) -> Option<Loudness> {
         let blocks: Vec<f64> = self
             .sub_blocks
             .windows(SUB_BLOCKS_PER_BLOCK)

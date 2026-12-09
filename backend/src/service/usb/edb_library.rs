@@ -184,7 +184,7 @@ fn content_track(row: EdbContentRow) -> UsbTrack {
     let format_ext = row
         .path
         .as_deref()
-        .and_then(crate::audio_format::format_ext_from_path);
+        .and_then(crate::audio::format_ext_from_path);
     UsbTrack {
         id: row.content_id.to_string(),
         local_track_id: None,

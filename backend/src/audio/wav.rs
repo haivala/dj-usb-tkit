@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use crate::error::{BackendError, BackendResult};
+use super::{AudioError, AudioResult};
 
 const WAVE_FORMAT_PCM: u16 = 0x0001;
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
@@ -150,9 +150,9 @@ pub fn detect_wav_format_issue(path: &Path) -> Option<WavFormatIssue> {
 /// lossless, header-only fix. Returns an error if `source` doesn't classify
 /// as `WavFormatIssue::ExtensiblePcm`. Returns the still-open target so the
 /// caller decides when it is closed.
-pub fn rewrite_extensible_to_pcm(source: &Path, target: &Path) -> BackendResult<File> {
+pub fn rewrite_extensible_to_pcm(source: &Path, target: &Path) -> AudioResult<File> {
     let info = parse_wav_fmt(source)?.ok_or_else(|| {
-        BackendError::Internal(format!(
+        AudioError::Invalid(format!(
             "rewrite_extensible_to_pcm: no fmt chunk found in {}",
             source.display()
         ))
@@ -161,7 +161,7 @@ pub fn rewrite_extensible_to_pcm(source: &Path, target: &Path) -> BackendResult<
     let sub_format_tag = match classify(&info) {
         Some(WavFormatIssue::ExtensiblePcm) => info.sub_format_tag.unwrap_or(WAVE_FORMAT_PCM),
         _ => {
-            return Err(BackendError::Internal(format!(
+            return Err(AudioError::Invalid(format!(
                 "rewrite_extensible_to_pcm: {} is not a safely-convertible extensible WAV",
                 source.display()
             )));
@@ -393,7 +393,7 @@ mod tests {
         .unwrap();
         let target = dir.path().join("target.wav");
         let err = rewrite_extensible_to_pcm(&source, &target).expect_err("should reject");
-        assert!(err.english().contains("not a safely-convertible"));
+        assert!(err.to_string().contains("not a safely-convertible"));
     }
 
     #[test]

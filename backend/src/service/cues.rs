@@ -13,7 +13,7 @@
 //! `save_track_analysis_edits` read and replace them; on save the cached ANLZ
 //! bundle is rewritten so the local `.DAT`/`.EXT` carry the new cue list + beat
 //! grid, and export/import plumb the same data onto the USB Rekordbox database
-//! (see `service::anlz`, `service::export`).
+//! (see `anlz`, `service::export`).
 
 use super::export_helpers::key_names_match;
 use super::key_notation::{self, KeyNotation, key_notation_setting};
@@ -256,9 +256,9 @@ fn local_track_id_by_usb_fingerprint(
     let fingerprint = pdb_track_fingerprint(&parsed, row)?;
     let size = row.file_size_bytes.map(i64::from);
     // The track's own file, or one of its transcodes (same format and size).
-    let transcode_format = crate::audio_format::format_ext_from_path(req.usb_media_path_raw)
+    let transcode_format = crate::audio::format_ext_from_path(req.usb_media_path_raw)
         .as_deref()
-        .and_then(crate::audio_encode::TranscodeFormat::parse)
+        .and_then(crate::audio::TranscodeFormat::parse)
         .map(|format| format.as_str());
     let mut stmt = conn
         .prepare(
