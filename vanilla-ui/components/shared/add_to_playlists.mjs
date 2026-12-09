@@ -108,7 +108,7 @@ export function createAddToDialogController(el, document) {
         folder.querySelector(".add-to-name").textContent = entry.name;
         const toggle = folder.querySelector("input");
         toggle.dataset.folder = entry.id;
-        toggle.dataset.playlistIds = JSON.stringify(entry.playlistIds || []);
+        toggle.dataset.playlistIds = JSON.stringify(entry.playlistIds);
         toggle.setAttribute("aria-label", t("ui-playlist-import-group-select-all", { group: entry.name }));
         rows.push(folder);
         continue;

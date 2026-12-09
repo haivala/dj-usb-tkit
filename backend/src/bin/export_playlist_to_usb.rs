@@ -1,29 +1,9 @@
-use backend::cli_support::{default_data_dir, fail};
+use backend::cli_support::{data_dir_arg, default_data_dir, fail};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use backend::commands::BackendCommands;
 use backend::models::{ExportToUsbRequest, InitializeUsbRequest};
-
-fn resolve_data_dir(arg: Option<PathBuf>) -> PathBuf {
-    let Some(path) = arg else {
-        return default_data_dir();
-    };
-
-    if path
-        .extension()
-        .and_then(|v| v.to_str())
-        .map(|v| v.eq_ignore_ascii_case("db"))
-        .unwrap_or(false)
-    {
-        return path
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| fail("database path must have a parent directory"));
-    }
-
-    path
-}
 
 fn main() {
     let args = env::args().collect::<Vec<_>>();
@@ -36,7 +16,9 @@ fn main() {
     let playlist_name = args[1].trim().to_string();
     let usb_root = PathBuf::from(&args[2]);
 
-    let data_dir = resolve_data_dir(args.get(3).map(PathBuf::from));
+    let data_dir = args
+        .get(3)
+        .map_or_else(default_data_dir, |arg| data_dir_arg(Path::new(arg)));
 
     if playlist_name.is_empty() {
         fail("playlist_name must not be empty");

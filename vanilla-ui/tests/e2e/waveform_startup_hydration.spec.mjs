@@ -38,12 +38,11 @@ function installWaveformStartupMock(page) {
           const entry = (7 << 13) | (5 << 10) | (3 << 7) | ((4 + ((i * 7) % 28)) << 2);
           bytes += String.fromCharCode(entry >> 8, entry & 0xff);
         }
-        return backend.ok({
+        return backend.ok(backend.trackDetail({
           track: { ...tracks[0], durationMs: 120_000, bpm: 120 },
           detailWaveform: btoa(bytes),
-          firstBeatMs: 100,
-          keyOptions: []
-        });
+          firstBeatMs: 100
+        }));
       }
     });
   });

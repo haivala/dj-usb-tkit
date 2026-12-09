@@ -18,14 +18,11 @@ use std::path::{Path, PathBuf};
 /// far as they exist) names `track_path` in its `PPTH`.
 fn bundle_fully_named(dat: &Path, track_path: &str) -> bool {
     let key = usb_path_key(track_path);
-    [
-        dat.to_path_buf(),
-        dat.with_extension("EXT"),
-        dat.with_extension("2EX"),
-    ]
-    .iter()
-    .filter(|file| file.is_file())
-    .all(|file| file_ppth(file).is_some_and(|ppth| usb_path_key(&ppth) == key))
+    crate::anlz::AnlzBundlePaths::from_dat(dat.to_path_buf())
+        .files()
+        .into_iter()
+        .filter(|file| file.is_file())
+        .all(|file| file_ppth(file).is_some_and(|ppth| usb_path_key(&ppth) == key))
 }
 
 /// A bundle more than one track uses, or one whose `PPTH` names another track.

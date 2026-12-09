@@ -177,11 +177,7 @@ pub async fn download_essentia(
                     error: None,
                 },
             );
-            Ok(ApiResponse {
-                ok: true,
-                data: Some(()),
-                error: None,
-            })
+            Ok(ApiResponse::success(()))
         }
         Err(msg) => {
             let _ = app.emit(
@@ -194,14 +190,10 @@ pub async fn download_essentia(
                     error: Some(msg.clone()),
                 },
             );
-            Ok(ApiResponse {
-                ok: false,
-                data: None,
-                error: Some(crate::error::ErrorPayload::new(
-                    crate::error::ErrorCode::InternalError,
-                    msg,
-                )),
-            })
+            Ok(ApiResponse::failure(crate::error::ErrorPayload::new(
+                crate::error::ErrorCode::InternalError,
+                msg,
+            )))
         }
     }
 }
@@ -210,11 +202,7 @@ pub async fn download_essentia(
 pub fn cancel_essentia_download(cancel: State<'_, EssentiaDownloadCancel>) -> ApiResponse<()> {
     use std::sync::atomic::Ordering;
     cancel.0.store(true, Ordering::SeqCst);
-    ApiResponse {
-        ok: true,
-        data: Some(()),
-        error: None,
-    }
+    ApiResponse::success(())
 }
 
 #[tauri::command]

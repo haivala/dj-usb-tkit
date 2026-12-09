@@ -1830,7 +1830,7 @@ test("a job's footer", async ({ page }) => {
   await page.goto("/");
   await connectUsb(page);
 
-  // The footer follows the running job only, its percent kept within 0–100,
+  // The footer follows the running job only (the backend caps its percent at 100),
   // with the job's detail (counts, speed) next to the elapsed time and its
   // message on the right; a failed job's reason is on the status line (the
   // backend logs it itself).
@@ -1851,7 +1851,7 @@ test("a job's footer", async ({ page }) => {
   await expect(fill).toHaveAttribute("style", /width: 40%/);
   await expect(page.locator("#progressText")).not.toContainText("Wrong job");
   await expect(detail).toHaveText("3/40 · 2.6 MB/s");
-  await job("export-9", "job.progress", 150, "Copying files");
+  await job("export-9", "job.progress", 100, "Copying files");
   await expect(fill).toHaveAttribute("style", /width: 100%/);
   await expect(detail).toBeHidden();
   await job("export-9", "job.failed", 100, "Export failed: disk gone");

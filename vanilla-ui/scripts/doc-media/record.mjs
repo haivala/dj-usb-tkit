@@ -26,6 +26,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EDITOR_TITLE, FOLDERS, SHOWN_ROOT, run, writeDemoLibrary } from "./demo_library.mjs";
@@ -47,7 +48,6 @@ const READY = "#libraryTableBody .track-grid-row";
 // Margin around a cropped animation, in window pixels.
 const CROP_PAD = 20;
 const J = JSON.stringify;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- 1.-2. The demo ---
 

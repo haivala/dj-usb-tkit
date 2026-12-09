@@ -692,6 +692,10 @@
       label: i ? "Minor" : "Major", keys: keys.map((k) => ({ value: k, label: keyLabel(k) }))
     })),
     maxHotCues: 8,
+    genre: null,
+    rating: 0,
+    releaseDate: null,
+    genreOptions: [],
     ...data
   });
 

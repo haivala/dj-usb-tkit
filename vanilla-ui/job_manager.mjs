@@ -2,6 +2,7 @@
 
 import { t } from "./ui_texts.mjs";
 
+// `percent`: 0-100, the backend's (already capped) or a caller's fixed step.
 // `opts.detail`: the job's counts, sizes and speed, shown next to the elapsed
 // time; the text (the step and the file it's on) sits on the right.
 export function setProgress(ctx, active, percent = 0, text = "", opts = {}) {
@@ -9,13 +10,11 @@ export function setProgress(ctx, active, percent = 0, text = "", opts = {}) {
   el.progressFooter.classList.toggle("active", active);
   el.progressFooter.classList.toggle("error", !!opts.error);
   el.progressFooter.classList.toggle("dismissable", !!opts.dismissable);
-  const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
-  state.progressPercent = clamped;
   state.progressBaseText = text || t(active ? "ui-job-working" : "ui-common-idle");
-  el.progressFill.style.width = `${clamped}%`;
+  el.progressFill.style.width = `${percent}%`;
   el.progressFooter
     .querySelector(".progress-track")
-    ?.setAttribute("aria-valuenow", String(clamped));
+    ?.setAttribute("aria-valuenow", String(percent));
   // The elapsed time lives in its own span, so per-track text updates never
   // blank it between heartbeat ticks.
   el.progressText.textContent = state.progressBaseText;

@@ -154,20 +154,20 @@ export function createGroupEditDialogController(el, document) {
     open(summary) {
       close();
       touched = new Set();
-      const count = Number(summary?.count || 0);
+      const { count } = summary;
       el.groupEditTitle.textContent = tCount("ui-group-edit-title-count", count);
       const list = el.groupEditGenreOptions;
       const { Option } = list.ownerDocument.defaultView;
-      list.replaceChildren(...(summary?.genreOptions || []).map((name) => new Option(name)));
+      list.replaceChildren(...summary.genreOptions.map((name) => new Option(name)));
       const field = (input, shared, emptyHint = "") => {
-        input.value = shared?.mixed ? "" : String(shared?.value ?? "");
-        input.placeholder = shared?.mixed ? t("ui-group-edit-mixed") : emptyHint;
+        input.value = shared.mixed ? "" : shared.value ?? "";
+        input.placeholder = shared.mixed ? t("ui-group-edit-mixed") : emptyHint;
         input.removeAttribute("aria-invalid");
       };
-      field(el.groupEditGenre, summary?.genre);
-      field(el.groupEditReleaseDate, summary?.releaseDate, t("ui-group-edit-release-date-placeholder"));
-      rating = summary?.rating?.mixed ? 0 : Number(summary?.rating?.value || 0);
-      el.groupEditRatingMixed.hidden = !summary?.rating?.mixed;
+      field(el.groupEditGenre, summary.genre);
+      field(el.groupEditReleaseDate, summary.releaseDate, t("ui-group-edit-release-date-placeholder"));
+      rating = summary.rating.mixed ? 0 : summary.rating.value ?? 0;
+      el.groupEditRatingMixed.hidden = !summary.rating.mixed;
       renderRating();
       return dialog.open(el.groupEditGenre);
     },

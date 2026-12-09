@@ -82,7 +82,7 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
     if (copy && ids.has(copy.id)) replace(copy);
   }
   for (const playlist of state.playlists) {
-    for (const copy of playlist.tracks || []) {
+    for (const copy of playlist.tracks) {
       if (!copy || !ids.has(copy.localTrackId || copy.id)) continue;
       // Read for the selected USB with the playlist; a track update elsewhere
       // doesn't carry it.
@@ -127,7 +127,7 @@ export async function applyRealtimeAnalyzedTrackUpdate(ctx, payload) {
   }
 
   for (const playlist of state.playlists) {
-    for (const track of playlist.tracks || []) {
+    for (const track of playlist.tracks) {
       if ((track?.localTrackId || track?.id) !== trackId) continue;
       patchTrackAnalysisFields(ctx, track, payload);
     }
@@ -440,9 +440,8 @@ export async function analyzeLibrary(ctx) {
 // analyzed afresh, replacing what they had (cues are kept). Filling in only
 // what's missing is the header's job (Analyze Library / Analyze Missing Tracks).
 export async function reanalyzeTracks(ctx, trackIds) {
-  const ids = (trackIds || []).filter(Boolean);
-  if (!ids.length) return;
-  await analyzeTrackIds(ctx, ids, { reanalyze: true });
+  if (!trackIds.length) return;
+  await analyzeTrackIds(ctx, trackIds, { reanalyze: true });
 }
 
 // An imported library's tracks join the library (its chip switched on).
@@ -515,15 +514,14 @@ export async function analyzeTrackIds(ctx, trackIds, options = {}) {
   // The backend analyzes with the saved settings: let a change being saved
   // land first. A failed save leaves the previous setting in use.
   await state.analysisSettingsPersistPromise;
-  const ids = Array.isArray(trackIds) ? trackIds.filter(Boolean) : [];
   // With `playlistIds` / `scopeToLibraryFilter` the backend picks the tracks that
   // still need analysis (over the whole playlists / library filter, not just the
-  // page the frontend has loaded), so an empty `ids` list is a valid request.
-  const playlistIds = Array.isArray(options.playlistIds) ? options.playlistIds.filter(Boolean) : [];
-  if (!ids.length && !playlistIds.length && !options.scopeToLibraryFilter) return;
+  // page the frontend has loaded), so an empty `trackIds` list is a valid request.
+  const playlistIds = options.playlistIds || [];
+  if (!trackIds.length && !playlistIds.length && !options.scopeToLibraryFilter) return;
 
   const submitted = await ctx.command("analyze_new_tracks", {
-    trackIds: ids,
+    trackIds,
     playlistIds,
     scopeToLibraryFilter: !!options.scopeToLibraryFilter,
     query: state.libraryQuery,
@@ -782,7 +780,7 @@ export function appendUrlRevision(url, revision) {
 // rows) or its file (`artworkPath`, an absolute path), and `normalizeTrack`
 // makes that the row's one `artworkUrl`. Empty when the row has none.
 export function coverUrl(track) {
-  return String(track?.artworkUrl || "");
+  return track.artworkUrl;
 }
 
 // --- cover_fallback.mjs ---

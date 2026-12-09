@@ -114,7 +114,7 @@ function renderExportPlaylistsPage(ctx) {
       if (folder) heading.dataset.status = folder.status;
       heading.querySelector(".export-playlists-status").textContent = folder?.statusText || "";
       const toggle = heading.querySelector(".export-playlists-folder-check");
-      toggle.dataset.playlistIds = JSON.stringify(entry.playlistIds || []);
+      toggle.dataset.playlistIds = JSON.stringify(entry.playlistIds);
       toggle.setAttribute("aria-label", t("ui-playlist-import-group-select-all", { group: entry.name }));
       items.push(heading);
       continue;

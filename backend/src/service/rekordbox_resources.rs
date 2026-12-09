@@ -11,6 +11,7 @@ pub(super) fn non_empty_db_value(value: &str) -> Option<&str> {
     }
 }
 
+/// A Windows absolute path (`C:/…` or `C:\…`).
 pub(super) fn looks_like_windows_absolute_path(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() >= 3

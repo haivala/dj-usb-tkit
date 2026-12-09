@@ -180,7 +180,7 @@ export function createImportConflictDialogController(el, document) {
       el.importConflictTitle.textContent = conflicts.titleText || "";
       el.importConflictMessage.textContent = conflicts.messageText || "";
       el.importConflictUseBtn.textContent = conflicts.useLabel || "";
-      el.importConflictList.replaceChildren(...(conflicts.rows || []).map((row) => {
+      el.importConflictList.replaceChildren(...conflicts.rows.map((row) => {
         const item = cloneTemplate(document, "tplImportConflictRow");
         item.querySelector(".add-to-name").textContent = row.nameText;
         item.querySelector(".add-to-note").textContent = row.differsText;
@@ -238,7 +238,7 @@ export function createPlaylistImportDialogController(el, document) {
             folder.querySelector(".add-to-name").textContent = entry.name;
             const box = folder.querySelector("input");
             box.dataset.folderGroup = group;
-            box.dataset.playlistIds = JSON.stringify(entry.playlistIds || []);
+            box.dataset.playlistIds = JSON.stringify(entry.playlistIds);
             box.setAttribute("aria-label", t("ui-playlist-import-group-select-all", { group: entry.name }));
             rows.push(folder);
             continue;

@@ -207,7 +207,7 @@ export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions })
       const selection = trackSelection(ctx, view);
       selection.ids = new Set();
       selection.rows = new Map();
-      for (const item of all || []) {
+      for (const item of all) {
         // An id (library) or a whole row (playlists).
         const id = typeof item === "object" ? item.id : item;
         if (!id) continue;

@@ -123,10 +123,7 @@ fn resolve_usb_side_path_with(
         return Some(PathBuf::from(normalized));
     }
 
-    let is_windows_abs = normalized.len() > 2
-        && normalized.as_bytes().get(1) == Some(&b':')
-        && normalized.as_bytes().get(2) == Some(&b'/');
-    if is_windows_abs {
+    if crate::service::looks_like_windows_absolute_path(&normalized) {
         return Some(PathBuf::from(normalized));
     }
 

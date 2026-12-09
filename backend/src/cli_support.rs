@@ -1,7 +1,7 @@
 //! Helpers the command-line tools in `src/bin/` share: exiting with an
 //! error, the app's default data folder, and reading SQLite tables for dumps.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rusqlite::types::ValueRef;
 
@@ -26,6 +26,20 @@ pub fn default_data_dir() -> PathBuf {
         .join(".local")
         .join("share")
         .join(APP_IDENTIFIER)
+}
+
+/// The app data folder an argument names: the folder itself, or the folder
+/// of the app's database file (`backend.db`) given instead.
+pub fn data_dir_arg(path: &Path) -> PathBuf {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("db"))
+    {
+        return path.to_path_buf();
+    }
+    path.parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| fail("the database path must have a parent folder"))
 }
 
 /// A SQLite value as dump text: NULL is empty, a blob shows its size.

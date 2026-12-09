@@ -296,7 +296,7 @@ export function createTrackListController(config = {}) {
 
   function storePage(offset, rawItems) {
     const items = readItems();
-    const page = (rawItems || []).map((item) => normalize(item));
+    const page = rawItems.map((item) => normalize(item));
     page.forEach((track, i) => { items[offset + i] = track; });
     return page;
   }
@@ -527,7 +527,7 @@ export function createAppTrackListController(ctx, { selectionView, onPage = () =
     getTableSortState: () => ctx.tableSortState,
     ...config,
     onPage: (page, info) => {
-      if (info.first) narrowTrackSelectionToLoaded(ctx, selectionView, ctl.items || []);
+      if (info.first) narrowTrackSelectionToLoaded(ctx, selectionView, ctl.items);
       onPage(page, info);
     },
   });

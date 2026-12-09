@@ -1,4 +1,4 @@
-use backend::cli_support::fail;
+use backend::cli_support::{data_dir_arg, fail};
 use std::env;
 use std::path::{Path, PathBuf};
 
@@ -10,21 +10,6 @@ fn usage() -> ! {
         "usage: cargo run --bin list_playlist_from_db -- <app|edb|pdb> <data_dir|backend.db|usb_root|exportLibrary.db|export.pdb>"
     );
     std::process::exit(2);
-}
-
-fn resolve_app_data_dir(input: &Path) -> PathBuf {
-    if input
-        .file_name()
-        .and_then(|v| v.to_str())
-        .map(|v| v.eq_ignore_ascii_case("backend.db"))
-        .unwrap_or(false)
-    {
-        return input
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| fail("backend.db path must have a parent directory"));
-    }
-    input.to_path_buf()
 }
 
 fn resolve_edb_path(input: &Path) -> PathBuf {
@@ -40,7 +25,7 @@ fn resolve_edb_path(input: &Path) -> PathBuf {
 }
 
 fn list_app_playlists(input: &Path) {
-    let data_dir = resolve_app_data_dir(input);
+    let data_dir = data_dir_arg(input);
     let backend = BackendCommands::new(&data_dir)
         .unwrap_or_else(|err| fail(format!("failed to initialize backend: {}", err.message)));
     let list = backend.list_playlists();

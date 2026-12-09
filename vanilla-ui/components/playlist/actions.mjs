@@ -47,8 +47,8 @@ export function renderPlaylistList(ctx) {
 
   // The backend's rows: the tree top first, a collapsed folder's children left out.
   const playlists = new Map(state.playlists.map((playlist) => [playlist.id, playlist]));
-  const folders = new Map((state.playlistFolders || []).map((folder) => [folder.id, folder]));
-  for (const row of state.playlistSidebar || []) {
+  const folders = new Map(state.playlistFolders.map((folder) => [folder.id, folder]));
+  for (const row of state.playlistSidebar) {
     const isFolder = row.kind === "folder";
     const entry = isFolder ? folders.get(row.id) : playlists.get(row.id);
     if (!entry) continue;
@@ -159,7 +159,7 @@ function promptNewSidebarItem(ctx, { template, folderId, create }) {
 // The selected sidebar folder, while it still exists; else null.
 function selectedPlaylistFolderId(ctx) {
   const { state } = ctx;
-  return (state.playlistFolders || []).some((f) => f.id === state.selectedPlaylistFolderId)
+  return state.playlistFolders.some((f) => f.id === state.selectedPlaylistFolderId)
     ? state.selectedPlaylistFolderId
     : null;
 }
@@ -264,7 +264,7 @@ export function startPlaylistRename(ctx, playlistId) {
 
 export function startPlaylistFolderRename(ctx, folderId) {
   const { state, el, command } = ctx;
-  const folder = (state.playlistFolders || []).find((entry) => entry.id === folderId);
+  const folder = state.playlistFolders.find((entry) => entry.id === folderId);
   const item = el.navPlaylistList.querySelector(`.nav-folder-item[data-folder-id="${cssEscape(folderId)}"]`);
   if (!folder || !item) return;
   startSidebarRename(ctx, item, folder.name, async (name) =>
@@ -275,7 +275,7 @@ export function startPlaylistFolderRename(ctx, folderId) {
 // Deletes the folder only: what it holds moves up one level (the backend's).
 export async function deletePlaylistFolder(ctx, folderId) {
   const { state, openConfirmDialog, command, emitStatus } = ctx;
-  const folder = (state.playlistFolders || []).find((entry) => entry.id === folderId);
+  const folder = state.playlistFolders.find((entry) => entry.id === folderId);
   if (!folder) return;
   const confirmed = await openConfirmDialog({
     title: t("ui-sidebar-folder-delete-title"),
@@ -290,7 +290,7 @@ export async function deletePlaylistFolder(ctx, folderId) {
 
 // A folder click: selects it (New folder goes inside it) and opens or closes it.
 export async function togglePlaylistFolder(ctx, folderId) {
-  const folder = (ctx.state.playlistFolders || []).find((entry) => entry.id === folderId);
+  const folder = ctx.state.playlistFolders.find((entry) => entry.id === folderId);
   if (!folder) return;
   ctx.state.selectedPlaylistFolderId = folderId;
   applyPlaylistsState(ctx, await ctx.command("set_playlist_folder_collapsed", {
@@ -345,13 +345,13 @@ export async function loadPlaylists(ctx) {
 // playlists answers with them too.
 export function applyPlaylistsState(ctx, data) {
   const loaded = new Map(ctx.state.playlists.map((playlist) => [playlist.id, playlist]));
-  ctx.state.playlists = (data.playlists || []).map((playlist) => ({
+  ctx.state.playlists = data.playlists.map((playlist) => ({
     tracks: [],
     ...loaded.get(playlist.id),
     ...playlist,
   }));
-  ctx.state.playlistFolders = data.folders || [];
-  ctx.state.playlistSidebar = data.sidebar || [];
+  ctx.state.playlistFolders = data.folders;
+  ctx.state.playlistSidebar = data.sidebar;
   // Draws the sidebar, the export button and the open playlist's status line.
   ctx.applyPlaylistUsbExportStatus(data.playlistUsbExportStatus);
   // The active playlist's name is known now (or changed): the header and the
@@ -370,7 +370,7 @@ export async function commitActivePlaylistSort(ctx, playlistId) {
   // the same state.
   const sort = ctx.tableSortState.playlistTracksBody || null;
   clearPlaylistTrackSort(ctx);
-  const playlist = (state.playlists || []).find((p) => p.id === playlistId);
+  const playlist = state.playlists.find((p) => p.id === playlistId);
   if (!playlistId || !playlist || !sort?.key) return;
   // Sort-commit mode: the backend reorders the whole playlist by these keys
   // (same comparator get_playlist_tracks uses) and persists it as the new
@@ -523,7 +523,7 @@ export async function importExternalPlaylist(ctx) {
             id: item.id
           }))
         });
-        for (const [index, outcome] of (data.results || []).entries()) {
+        for (const [index, outcome] of data.results.entries()) {
           if (outcome.playlist) done.push({ item: chosen[index], result: outcome.playlist });
         }
         // None imported: the status line says why.
@@ -610,8 +610,7 @@ export async function addTracksToCurrentPlaylist(ctx, tracks) {
 
   const playlist = requireCurrentPlaylist(ctx);
   if (!playlist) return;
-  const candidates = Array.isArray(tracks) ? tracks : [];
-  if (!candidates.length) {
+  if (!tracks.length) {
     emitStatus(t("ui-playlist-add-none-resolved"));
     return;
   }
@@ -620,7 +619,7 @@ export async function addTracksToCurrentPlaylist(ctx, tracks) {
     progress(25, t("ui-playlist-add-resolving"));
     const add = await command("add_track_candidates_to_playlists", {
       playlistIds: [playlist.id],
-      tracks: candidates.map(toAddTrackCandidatePayload),
+      tracks: tracks.map(toAddTrackCandidatePayload),
       usbRoot: state.usbRoot || null,
       usbRootValid: !!state.usbRootValid
     });
@@ -887,7 +886,7 @@ export function createPlaylistTracksController(ctx) {
       // shown, leaving every waveform blank. renderPlaylistPanelChrome() in
       // onPage still owns the authoritative empty/non-empty state afterwards.
       const hasTracks = data.listTrackCount > 0 || data.total > 0
-        || (data.items || []).length > 0;
+        || data.items.length > 0;
       ctx.el.playlistTableWrap.classList.toggle("hidden", !hasTracks);
       ctx.el.playlistTotalDuration.classList.toggle("hidden", !hasTracks);
     },

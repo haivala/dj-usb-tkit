@@ -154,7 +154,6 @@ export function createInitialState() {
     playheadAnimationHandle: null,
     // The running playhead interpolation (see startPlayheadInterpolation).
     playheadRun: null,
-    progressPercent: 0,
     progressBaseText: "",
     progressHeartbeatTimer: null,
     progressStartedAtMs: 0,

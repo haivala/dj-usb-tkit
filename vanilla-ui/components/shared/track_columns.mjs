@@ -101,7 +101,7 @@ export function createTrackColumnsDialogController(ctx) {
   let saveSeq = 0;
 
   function render(layout) {
-    const hidden = new Set(layout.hidden || []);
+    const hidden = new Set(layout.hidden);
     el.trackColumnsList.replaceChildren(...layout.order.map((id) => {
       const row = cloneTemplate(document, "tplTrackColumnItem");
       row.dataset.trackColumn = id;

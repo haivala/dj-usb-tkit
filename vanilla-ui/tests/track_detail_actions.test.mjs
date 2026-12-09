@@ -43,7 +43,15 @@ test("addCue adds a coloured, auto-named cue at the playhead and stops at 8", ()
     cues: [],
     durationMs: 100000,
     bpm: 120,
+    key: null,
+    keyOptions: [],
     maxHotCues: 8,
+    genre: null,
+    rating: 0,
+    releaseDate: null,
+    genreOptions: [],
+    coverSrc: "",
+    rowKey: null,
   });
 
   for (let i = 0; i < 8; i += 1) assert.ok(c.addCue(), `cue ${i} added`);

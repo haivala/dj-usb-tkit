@@ -11,6 +11,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,8 +28,6 @@ export const USB_ROOT = "/run/media/dj/Chiphead";
 const USB_SIZE = 32_000_000_000;
 const USB_SOURCE = "/home/.demo-usb";
 const FAKETIME_LIB = "/usr/lib/faketime/libfaketime.so.1";
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /// What the app and the demo-data tools run with: English, Finnish time, and
 /// no network for the update check (a dead proxy: it fails quietly, so no

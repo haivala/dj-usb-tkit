@@ -54,8 +54,7 @@ export function showTracks(ctx, tracks, replaced = []) {
 
 // The selection bars' Convert…: ask for the format, then run the job
 // (progress and cancel come through `job:event`), or remove the transcodes.
-export async function convertTrackSelection(ctx, ids) {
-  const trackIds = (ids || []).filter(Boolean);
+export async function convertTrackSelection(ctx, trackIds) {
   if (!trackIds.length) return;
   const [folder, offered] = await Promise.all([
     ctx.command("get_transcode_folder"),
@@ -63,8 +62,8 @@ export async function convertTrackSelection(ctx, ids) {
   ]);
   const choice = await ctx.convertDialog.open({
     count: trackIds.length,
-    folder: folder?.path || "",
-    formats: offered?.formats || [],
+    folder: folder.path,
+    formats: offered.formats,
   });
   if (!choice) return;
 

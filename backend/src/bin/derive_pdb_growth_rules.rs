@@ -13,13 +13,6 @@ struct HeaderFields {
     seqdb: u32,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct TablePtrs {
-    ec: u32,
-    first: u32,
-    last: u32,
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TableGrowth {
@@ -67,15 +60,6 @@ fn header_fields(bytes: &[u8], page_size: usize) -> Option<HeaderFields> {
         total_pages,
         next_unused_page,
         seqdb,
-    })
-}
-
-fn table_ptrs(bytes: &[u8], table_type: u32) -> Option<TablePtrs> {
-    let pointer = pdb::file::table_pointer(bytes, table_type as usize)?;
-    Some(TablePtrs {
-        ec: pointer.empty_candidate,
-        first: pointer.first_page,
-        last: pointer.last_page,
     })
 }
 
@@ -137,10 +121,10 @@ fn main() {
     let mut old_used_pages = BTreeSet::<u32>::new();
 
     for tt in 0..pdb::table::COUNT {
-        let Some(op) = table_ptrs(&old_bytes, tt) else {
+        let Some(op) = pdb::file::table_pointer(&old_bytes, tt as usize) else {
             continue;
         };
-        if let Some(chain) = collect_chain(&old_bytes, old_page_size, op.first, op.last) {
+        if let Some(chain) = collect_chain(&old_bytes, old_page_size, op.first_page, op.last_page) {
             for page in chain {
                 old_used_pages.insert(page);
             }
@@ -155,18 +139,18 @@ fn main() {
     let mut appended_pages_from_virtual_ids = 0usize;
 
     for tt in 0..pdb::table::COUNT {
-        let Some(op) = table_ptrs(&old_bytes, tt) else {
+        let Some(op) = pdb::file::table_pointer(&old_bytes, tt as usize) else {
             continue;
         };
-        let Some(np) = table_ptrs(&new_bytes, tt) else {
+        let Some(np) = pdb::file::table_pointer(&new_bytes, tt as usize) else {
             continue;
         };
-        let old_chain =
-            collect_chain(&old_bytes, old_page_size, op.first, op.last).unwrap_or_default();
-        let new_chain =
-            collect_chain(&new_bytes, new_page_size, np.first, np.last).unwrap_or_default();
+        let old_chain = collect_chain(&old_bytes, old_page_size, op.first_page, op.last_page)
+            .unwrap_or_default();
+        let new_chain = collect_chain(&new_bytes, new_page_size, np.first_page, np.last_page)
+            .unwrap_or_default();
 
-        let first_preserved = op.first == np.first;
+        let first_preserved = op.first_page == np.first_page;
         let prefix = starts_with_chain(&new_chain, &old_chain);
         let appended_pages = if prefix {
             new_chain
@@ -199,12 +183,12 @@ fn main() {
 
         table_rows.push(TableGrowth {
             table_type: tt,
-            old_first: op.first,
-            old_last: op.last,
-            old_ec: op.ec,
-            new_first: np.first,
-            new_last: np.last,
-            new_ec: np.ec,
+            old_first: op.first_page,
+            old_last: op.last_page,
+            old_ec: op.empty_candidate,
+            new_first: np.first_page,
+            new_last: np.last_page,
+            new_ec: np.empty_candidate,
             old_chain_len: old_chain.len(),
             new_chain_len: new_chain.len(),
             first_preserved,

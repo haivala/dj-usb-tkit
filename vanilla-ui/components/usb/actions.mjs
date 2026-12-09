@@ -617,7 +617,7 @@ async function readUsbPlaylists(ctx, isCurrent) {
   const tracksCtl = ctx.usbPlaylistTracksCtl;
   const openSummary = findByScopeId(state.usbPlaylists, tracksCtl.scopeId)?.listSummaryText;
   state.usbPlaylists = data.items;
-  state.usbPlaylistTree = data.tree || [];
+  state.usbPlaylistTree = data.tree;
   const stillOpen = findByScopeId(state.usbPlaylists, tracksCtl.scopeId);
   if (stillOpen) stillOpen.listSummaryText = openSummary;
   ctx.applyPlaylistsState(data);
@@ -1037,7 +1037,7 @@ export function renderUsbPlaylists(ctx) {
   const openId = ctx.usbPlaylistTracksCtl.scopeId;
   const byId = new Map(state.usbPlaylists.map((playlist) => [playlist.id, playlist]));
   const rows = [];
-  for (const entry of state.usbPlaylistTree || []) {
+  for (const entry of state.usbPlaylistTree) {
     const playlist = entry.kind === "playlist" ? byId.get(entry.id) : null;
     if (entry.kind === "playlist" && !playlist) continue;
     const li = cloneTemplate(document, entry.kind === "folder" ? "tplUsbFolderItem" : "tplUsbPlaylistItem");
@@ -1235,7 +1235,7 @@ export async function loadUsbDevices(ctx) {
 // The known drives, for the recent list.
 function applyUsbDevices(ctx, devices) {
   const { state } = ctx;
-  state.usbDevices = devices || [];
+  state.usbDevices = devices;
   renderUsbRecentRoots(ctx);
 }
 

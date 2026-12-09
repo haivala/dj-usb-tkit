@@ -11,16 +11,15 @@ import { catchErr } from "../../ui_utils.mjs";
 // `view` in exact order, so the index is the primary key; identity is the
 // fallback for a row that was patched in place out of order.
 export function resolveRowActionTrack(view, el) {
-  const list = Array.isArray(view) ? view : [];
   const row = el?.closest?.(".track-grid-row") || null;
   const attrEl = el?.closest?.("[data-index],[data-id]") || null;
 
-  const idx = Number(attrEl?.dataset?.index ?? row?.dataset?.trackIndex);
-  if (Number.isInteger(idx) && idx >= 0 && idx < list.length) return list[idx];
+  const idx = Number(attrEl?.dataset.index ?? row?.dataset.trackIndex);
+  if (Number.isInteger(idx) && idx >= 0 && idx < view.length) return view[idx];
 
-  const id = attrEl?.dataset?.id ?? row?.dataset?.trackId;
+  const id = attrEl?.dataset.id ?? row?.dataset.trackId;
   if (id) {
-    return list.find((t) => t?.id === id || t?.localTrackId === id) ?? null;
+    return view.find((t) => t?.id === id || t?.localTrackId === id) ?? null;
   }
   return null;
 }

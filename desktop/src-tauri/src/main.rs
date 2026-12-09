@@ -5,6 +5,7 @@ use std::{fs, io::Write, path::Path, path::PathBuf, process::Command};
 
 use backend::commands::BackendCommands;
 use backend::i18n::tr;
+use backend::logging::Level;
 use serde::Serialize;
 use tauri::Emitter;
 use tauri::Manager;
@@ -86,12 +87,41 @@ fn write_buffered_backend_log() {
     }
 }
 
-/// A backend line whose Event Log and log-file texts are the same (desktop startup lines).
-fn emit_backend_log(app: &tauri::AppHandle, level: &str, source: &str, message: impl Into<String>) {
-    let message = message.into();
-    let english = message.clone();
-    let payload = push_backend_log_entry(level, source, "", message, &english);
-    let _ = app.emit(BACKEND_LOG_EVENT_CHANNEL, payload);
+/// A desktop line (startup, panics) through the backend log sink, so it is filed like every
+/// backend line: a debug line goes to the log file only.
+fn emit_backend_log(level: Level, source: &str, message: impl AsRef<str>) {
+    backend::logging::emit(level, source, message.as_ref());
+}
+
+/// Waits for a file dialog's answer, sent on `rx` by its callback; `None`
+/// when the user cancelled.
+async fn dialog_answer<T: Send + 'static>(
+    rx: mpsc::Receiver<Option<T>>,
+) -> Result<Option<T>, String> {
+    tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|err| format!("dialog task failed: {err}"))?
+        .map_err(|err| format!("dialog response failed: {err}"))
+}
+
+/// A picked path as the frontend gets it.
+fn picked_path_text(path: FilePath) -> String {
+    match path {
+        FilePath::Path(path_buf) => path_buf.to_string_lossy().to_string(),
+        FilePath::Url(url) => url.to_string(),
+    }
+}
+
+/// A folder dialog titled `title`: the picked folder, or `None`.
+async fn pick_one_folder(app: tauri::AppHandle, title: String) -> Result<Option<String>, String> {
+    let (tx, rx) = mpsc::channel::<Option<FilePath>>();
+    app.dialog()
+        .file()
+        .set_title(title)
+        .pick_folder(move |folder| {
+            let _ = tx.send(folder);
+        });
+    Ok(dialog_answer(rx).await?.map(picked_path_text))
 }
 
 #[tauri::command]
@@ -105,64 +135,19 @@ async fn pick_source_folders(app: tauri::AppHandle) -> Result<Vec<String>, Strin
             let _ = tx.send(folders);
         });
 
-    let selected = tauri::async_runtime::spawn_blocking(move || rx.recv())
-        .await
-        .map_err(|err| format!("dialog task failed: {err}"))?
-        .map_err(|err| format!("dialog response failed: {err}"))?
-        .unwrap_or_default();
-
-    Ok(selected
-        .into_iter()
-        .map(|path| match path {
-            FilePath::Path(path_buf) => path_buf.to_string_lossy().to_string(),
-            FilePath::Url(url) => url.to_string(),
-        })
-        .collect())
+    let selected = dialog_answer(rx).await?.unwrap_or_default();
+    Ok(selected.into_iter().map(picked_path_text).collect())
 }
 
 /// The Settings drawer's "Change" for the transcode folder.
 #[tauri::command]
 async fn pick_transcode_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let (tx, rx) = mpsc::channel::<Option<FilePath>>();
-
-    app.dialog()
-        .file()
-        .set_title(tr::settings_transcode_folder_dialog_title().render())
-        .pick_folder(move |folder| {
-            let _ = tx.send(folder);
-        });
-
-    let selected = tauri::async_runtime::spawn_blocking(move || rx.recv())
-        .await
-        .map_err(|err| format!("dialog task failed: {err}"))?
-        .map_err(|err| format!("dialog response failed: {err}"))?;
-
-    Ok(selected.map(|path| match path {
-        FilePath::Path(path_buf) => path_buf.to_string_lossy().to_string(),
-        FilePath::Url(url) => url.to_string(),
-    }))
+    pick_one_folder(app, tr::settings_transcode_folder_dialog_title().render()).await
 }
 
 #[tauri::command]
 async fn pick_usb_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let (tx, rx) = mpsc::channel::<Option<FilePath>>();
-
-    app.dialog()
-        .file()
-        .set_title(tr::usb_root_dialog_title().render())
-        .pick_folder(move |folder| {
-            let _ = tx.send(folder);
-        });
-
-    let selected = tauri::async_runtime::spawn_blocking(move || rx.recv())
-        .await
-        .map_err(|err| format!("dialog task failed: {err}"))?
-        .map_err(|err| format!("dialog response failed: {err}"))?;
-
-    Ok(selected.map(|path| match path {
-        FilePath::Path(path_buf) => path_buf.to_string_lossy().to_string(),
-        FilePath::Url(url) => url.to_string(),
-    }))
+    pick_one_folder(app, tr::usb_root_dialog_title().render()).await
 }
 
 #[tauri::command]
@@ -182,12 +167,7 @@ async fn save_text_file(
             let _ = tx.send(path);
         });
 
-    let selected = tauri::async_runtime::spawn_blocking(move || rx.recv())
-        .await
-        .map_err(|err| format!("dialog task failed: {err}"))?
-        .map_err(|err| format!("dialog response failed: {err}"))?;
-
-    let Some(path) = selected else {
+    let Some(path) = dialog_answer(rx).await? else {
         return Ok(false);
     };
 
@@ -215,18 +195,20 @@ fn frontend_log_path() -> PathBuf {
     log_dir().join("dj-usb-tkit-event-log.txt")
 }
 
-fn quarantine_backend_db_files(data_dir: &Path) -> Result<Vec<PathBuf>, String> {
+/// Renames each of `names` in `data_dir` that exists to `<name>.quarantine-<secs>`;
+/// the new paths.
+fn quarantine_files(data_dir: &Path, names: &[&str]) -> Result<Vec<PathBuf>, String> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let mut moved = Vec::<PathBuf>::new();
-    for suffix in ["", "-wal", "-shm"] {
-        let src = data_dir.join(format!("backend.db{suffix}"));
+    for name in names {
+        let src = data_dir.join(name);
         if !src.exists() {
             continue;
         }
-        let dst = data_dir.join(format!("backend.db{suffix}.quarantine-{stamp}"));
+        let dst = data_dir.join(format!("{name}.quarantine-{stamp}"));
         fs::rename(&src, &dst)
             .map_err(|err| format!("failed to quarantine {}: {err}", src.display()))?;
         moved.push(dst);
@@ -234,37 +216,28 @@ fn quarantine_backend_db_files(data_dir: &Path) -> Result<Vec<PathBuf>, String> 
     Ok(moved)
 }
 
+fn quarantine_backend_db_files(data_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    quarantine_files(
+        data_dir,
+        &["backend.db", "backend.db-wal", "backend.db-shm"],
+    )
+}
+
 fn quarantine_frontend_state_files(data_dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let mut moved = Vec::<PathBuf>::new();
-
-    let candidates = [
-        "local.db",
-        "local.db-wal",
-        "local.db-shm",
-        "Local Storage",
-        "Session Storage",
-        "WebKit",
-        "WebKitNetworkProcess",
-        "Cache",
-        "GPUCache",
-    ];
-
-    for name in candidates {
-        let src = data_dir.join(name);
-        if !src.exists() {
-            continue;
-        }
-        let dst = data_dir.join(format!("{}.quarantine-{stamp}", name.replace('/', "_")));
-        fs::rename(&src, &dst)
-            .map_err(|err| format!("failed to quarantine {}: {err}", src.display()))?;
-        moved.push(dst);
-    }
-
-    Ok(moved)
+    quarantine_files(
+        data_dir,
+        &[
+            "local.db",
+            "local.db-wal",
+            "local.db-shm",
+            "Local Storage",
+            "Session Storage",
+            "WebKit",
+            "WebKitNetworkProcess",
+            "Cache",
+            "GPUCache",
+        ],
+    )
 }
 
 fn safe_reset_requested() -> bool {
@@ -309,8 +282,7 @@ fn configure_desktop_analysis_runtime(_app: &tauri::AppHandle) -> Result<(), Str
         .unwrap_or(true);
     if !essentia_enabled {
         emit_backend_log(
-            _app,
-            "debug",
+            backend::logging::Level::Debug,
             "startup",
             "analysis runtime setup skipped: DJTKIT_ENABLE_ESSENTIA_JS=0",
         );
@@ -422,8 +394,7 @@ fn configure_desktop_analysis_runtime(_app: &tauri::AppHandle) -> Result<(), Str
     }
 
     emit_backend_log(
-        _app,
-        "debug",
+        backend::logging::Level::Debug,
         "startup",
         format!(
             "analysis runtime resolved: node={} runner={} modules={}",
@@ -447,8 +418,7 @@ fn configure_desktop_analysis_runtime(_app: &tauri::AppHandle) -> Result<(), Str
         .unwrap_or_else(|| PathBuf::from("../desktop/scripts/essentia_runner.cjs"));
     if !runner_path.is_file() {
         emit_backend_log(
-            _app,
-            "warn",
+            backend::logging::Level::Warn,
             "startup",
             format!(
                 "analysis runtime unavailable: runner missing at {}; essentia disabled",
@@ -466,8 +436,7 @@ fn configure_desktop_analysis_runtime(_app: &tauri::AppHandle) -> Result<(), Str
         Ok(output) => output,
         Err(err) => {
             emit_backend_log(
-                _app,
-                "warn",
+                backend::logging::Level::Warn,
                 "startup",
                 format!(
                     "analysis runtime unavailable: failed to start node '{}' with runner '{}': {err}; essentia disabled",
@@ -481,8 +450,7 @@ fn configure_desktop_analysis_runtime(_app: &tauri::AppHandle) -> Result<(), Str
 
     if !probe.status.success() {
         emit_backend_log(
-            _app,
-            "warn",
+            backend::logging::Level::Warn,
             "startup",
             format!(
                 "analysis runtime unavailable: node '{}' failed to execute runner '{}' (status: {}); essentia disabled",
@@ -497,8 +465,7 @@ fn configure_desktop_analysis_runtime(_app: &tauri::AppHandle) -> Result<(), Str
     let probe_stdout = String::from_utf8_lossy(&probe.stdout);
     if !(probe_stdout.contains("\"ok\":false") && probe_stdout.contains("missing pcm payload")) {
         emit_backend_log(
-            _app,
-            "warn",
+            backend::logging::Level::Warn,
             "startup",
             format!(
                 "analysis runtime unavailable: unexpected runner probe output from '{}': {}; essentia disabled",
@@ -663,7 +630,7 @@ fn install_backend_log_sink(app: tauri::AppHandle) {
 /// re-running the default panic handler (so the process still aborts/logs
 /// to stderr as usual). Without this, panics in worker threads vanish from
 /// the UI.
-fn install_backend_panic_hook(app: tauri::AppHandle) {
+fn install_backend_panic_hook() {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let location = info
@@ -678,8 +645,7 @@ fn install_backend_panic_hook(app: tauri::AppHandle) {
             "non-string panic payload".to_string()
         };
         emit_backend_log(
-            &app,
-            "error",
+            backend::logging::Level::Error,
             "panic",
             format!("panic at {location}: {payload_str}"),
         );
@@ -765,7 +731,7 @@ fn main() {
             // Route every backend log line and every panic into the UI Event
             // Log via the existing `backend:log` event channel.
             install_backend_log_sink(app_handle.clone());
-            install_backend_panic_hook(app_handle.clone());
+            install_backend_panic_hook();
 
             configure_desktop_analysis_runtime(&app_handle)?;
             let fallback = std::env::current_dir()
@@ -779,15 +745,13 @@ fn main() {
                 quarantined.append(&mut frontend_quarantined);
                 if quarantined.is_empty() {
                     emit_backend_log(
-                        &app_handle,
-                        "warn",
+                        Level::Warn,
                         "startup",
                         "safe reset requested, but no state files were found to quarantine",
                     );
                 } else {
                     emit_backend_log(
-                        &app_handle,
-                        "warn",
+                        Level::Warn,
                         "startup",
                         format!(
                             "safe reset quarantined: {}",
@@ -804,7 +768,7 @@ fn main() {
             // Store data dir for frontend log path resolution
             let _ = LOG_DIR.set(data_dir.clone());
             if let Err(err) = clear_frontend_log() {
-                emit_backend_log(&app_handle, "warn", "startup", format!("startup: {err}"));
+                emit_backend_log(Level::Warn, "startup", format!("startup: {err}"));
             }
             write_buffered_backend_log();
 
@@ -831,8 +795,7 @@ fn main() {
                 backend::tauri_commands::library::allow_asset_scope(app.handle(), &folders);
             }
             emit_backend_log(
-                &app_handle,
-                "debug",
+                Level::Debug,
                 "startup",
                 "startup: backend initialized",
             );
@@ -842,15 +805,13 @@ fn main() {
                     transitions,
                 );
                 emit_backend_log(
-                    &app_handle,
-                    "debug",
+                    Level::Debug,
                     "startup",
                     "startup: playback transition relay started",
                 );
             } else {
                 emit_backend_log(
-                    &app_handle,
-                    "warn",
+                    Level::Warn,
                     "startup",
                     "playback transition receiver already taken; natural end-of-track detection disabled",
                 );
@@ -864,8 +825,7 @@ fn main() {
                 std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             ));
             emit_backend_log(
-                &app_handle,
-                "debug",
+                Level::Debug,
                 "startup",
                 "startup: backend state managed",
             );
@@ -877,8 +837,7 @@ fn main() {
                 // Must match CSS --bg (#0c0a12) in styles.css
                 let _ = window.set_background_color(Some(Color(12, 10, 18, 255)));
                 emit_backend_log(
-                    &app_handle,
-                    "debug",
+                    Level::Debug,
                     "startup",
                     "startup: window background set",
                 );
@@ -889,29 +848,26 @@ fn main() {
                     Ok(icon) => {
                         if let Err(e) = window.set_icon(icon) {
                             emit_backend_log(
-                                &app_handle,
-                                "warn",
+                                Level::Warn,
                                 "startup",
                                 format!("set_icon failed: {e}"),
                             );
                         } else {
                             emit_backend_log(
-                                &app_handle,
-                                "debug",
+                                Level::Debug,
                                 "startup",
                                 "startup: window icon set",
                             );
                         }
                     }
                     Err(e) => emit_backend_log(
-                        &app_handle,
-                        "warn",
+                        Level::Warn,
                         "startup",
                         format!("icon decode failed: {e}"),
                     ),
                 }
             }
-            emit_backend_log(&app_handle, "debug", "startup", "startup: setup completed");
+            emit_backend_log(Level::Debug, "startup", "startup: setup completed");
 
             Ok(())
         })

@@ -288,7 +288,7 @@ export function createTrackDetailController(el, prefs = {}) {
     },
 
     setKey(key) {
-      const trimmed = typeof key === "string" ? key.trim() : "";
+      const trimmed = key.trim();
       mutate(null, () => {
         working.key = trimmed ? trimmed.slice(0, 16) : null;
       });
@@ -296,7 +296,7 @@ export function createTrackDetailController(el, prefs = {}) {
     },
 
     setGenre(genre) {
-      const trimmed = typeof genre === "string" ? genre.trim() : "";
+      const trimmed = genre.trim();
       mutate(null, () => {
         working.genre = trimmed ? trimmed.slice(0, 64) : null;
       });
@@ -308,7 +308,7 @@ export function createTrackDetailController(el, prefs = {}) {
     /// the current date (the backend checks it is a real date in range on
     /// save).
     setReleaseDate(text) {
-      const trimmed = typeof text === "string" ? text.trim() : "";
+      const trimmed = text.trim();
       if (trimmed && !RELEASE_DATE_PATTERN.test(trimmed)) {
         el.trackDetailReleaseDate.value = working.releaseDate || "";
         return;
@@ -627,29 +627,30 @@ export function createTrackDetailController(el, prefs = {}) {
       key,
       keyOptions: keyGroups,
       maxHotCues,
-      genre = null,
-      rating = 0,
-      releaseDate = null,
-      genreOptions = [],
-      coverSrc = "",
-      rowKey = null,
+      genre,
+      rating,
+      releaseDate,
+      genreOptions,
+      coverSrc,
+      rowKey,
     }) {
       if (open) api.close(null);
       open = true;
       openedRowKey = rowKey;
-      working.track = track || {};
+      // The backend's `TrackDetail`, read as typed: `None` fields arrive as null.
+      working.track = track;
       working.bytes = null;
       working.waveNorm = null;
-      working.durationMs = durationMs || track?.durationMs || 0;
-      working.bpm = bpm != null ? bpm : track?.bpm ?? null;
-      working.key = key != null ? key : track?.key ?? null;
-      working.keyGroups = keyGroups || [];
-      working.maxHotCues = Number(maxHotCues) || 0;
-      working.genre = genre || null;
-      working.rating = Number(rating) || 0;
-      working.releaseDate = releaseDate || null;
-      working.genreOptions = genreOptions || [];
-      working.firstBeatMs = firstBeatMs ?? null;
+      working.durationMs = durationMs ?? 0;
+      working.bpm = bpm;
+      working.key = key;
+      working.keyGroups = keyGroups;
+      working.maxHotCues = maxHotCues;
+      working.genre = genre;
+      working.rating = rating;
+      working.releaseDate = releaseDate;
+      working.genreOptions = genreOptions;
+      working.firstBeatMs = firstBeatMs;
       working.draggingTempId = null;
       working.selectedTempId = null;
       history.reset();
@@ -657,7 +658,7 @@ export function createTrackDetailController(el, prefs = {}) {
       // The backend sends the cues already valid (capped, coloured, the
       // start cue first and never after a hot cue); only the editor's own
       // fields are added here.
-      working.cues = (cues || []).map((c) => ({
+      working.cues = cues.map((c) => ({
         tempId: newTempId(),
         positionMs: c.positionMs,
         colorId: c.colorId ?? null,
