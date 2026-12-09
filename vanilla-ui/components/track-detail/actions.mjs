@@ -174,7 +174,7 @@ async function openUsbTrackDetail(ctx, track, { rowKey = null } = {}) {
       durationMs: track.durationMs,
       firstBeatMs: payload.gridEdited ? payload.firstBeatMs : null,
       cues: payload.cuesEdited ? payload.cues : null,
-      localTrackId: track.localTrackId || null,
+      localTrackId: track.localTrackId,
     },
     saveMetadata: (edits) => saveUsbMetadataEdits(ctx, [track], edits),
   });

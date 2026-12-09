@@ -177,9 +177,9 @@ export function createImportConflictDialogController(el, document) {
     isOpen: dialog.isOpen,
     close: (useLibrary) => dialog.close(!!useLibrary),
     open(conflicts) {
-      el.importConflictTitle.textContent = conflicts.titleText || "";
-      el.importConflictMessage.textContent = conflicts.messageText || "";
-      el.importConflictUseBtn.textContent = conflicts.useLabel || "";
+      el.importConflictTitle.textContent = conflicts.titleText;
+      el.importConflictMessage.textContent = conflicts.messageText;
+      el.importConflictUseBtn.textContent = conflicts.useLabel;
       el.importConflictList.replaceChildren(...conflicts.rows.map((row) => {
         const item = cloneTemplate(document, "tplImportConflictRow");
         item.querySelector(".add-to-name").textContent = row.nameText;

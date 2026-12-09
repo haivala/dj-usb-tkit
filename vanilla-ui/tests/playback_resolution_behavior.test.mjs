@@ -12,10 +12,14 @@ const localTrack = {
   fileSizeBytes: 1000,
   filePath: "/music/Track.mp3",
 };
+// A `UsbTrack` as the backend sends it: no album, BPM or size read yet.
 const usbTrack = {
   id: "t-usb",
   title: "Track",
   artist: "Artist",
+  album: null,
+  bpm: null,
+  fileSizeBytes: null,
   filePath: "/usb/Contents/Track.mp3",
 };
 

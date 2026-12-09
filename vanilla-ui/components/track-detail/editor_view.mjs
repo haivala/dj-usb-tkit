@@ -234,7 +234,7 @@ export function createEditorView({ el, working, model, isOpen, getBeatgridLevelP
 
   /// The overview's box around the part of the track the waveform shows.
   function positionOverviewWindow() {
-    const dur = working.durationMs || 0;
+    const dur = working.durationMs;
     const box = el.trackDetailOverviewWindow;
     if (!dur) return;
     const from = Math.max(0, working.view.startMs);
@@ -245,7 +245,7 @@ export function createEditorView({ el, working, model, isOpen, getBeatgridLevelP
 
   /// The visible-window box and cue ticks on the overview strip.
   function renderOverview() {
-    const dur = working.durationMs || 0;
+    const dur = working.durationMs;
     positionOverviewWindow();
     const cuesHost = el.trackDetailOverviewCues;
     cuesHost.textContent = "";
@@ -267,8 +267,8 @@ export function createEditorView({ el, working, model, isOpen, getBeatgridLevelP
     for (const cue of orderedCues()) {
       const pct = msToPct(cue.positionMs);
       const marker = cloneTemplate(host.ownerDocument, "tplCueMarker");
-      marker.classList.toggle("is-playback-start", !!cue.playbackStart);
-      marker.classList.toggle("is-memory", !!cue.memory);
+      marker.classList.toggle("is-playback-start", cue.playbackStart);
+      marker.classList.toggle("is-memory", cue.memory);
       marker.classList.toggle("off-view", pct < -2 || pct > 102);
       marker.classList.toggle("is-dragging", cue.tempId === working.draggingTempId);
       marker.classList.toggle("is-selected", cue.tempId === working.selectedTempId);
@@ -328,11 +328,11 @@ export function createEditorView({ el, working, model, isOpen, getBeatgridLevelP
   // Both flags are the shared playback module's projection of backend state
   // onto this waveform (`setWaveformPlayhead`); the editor keeps no copy.
   function isPlaying() {
-    return !!el.trackDetailWaveform.classList.contains("is-playing");
+    return el.trackDetailWaveform.classList.contains("is-playing");
   }
 
   function isPaused() {
-    return !!el.trackDetailWaveform.classList.contains("is-paused");
+    return el.trackDetailWaveform.classList.contains("is-paused");
   }
 
   /// A track is loaded here (playing, paused or being scrubbed): the playhead
@@ -388,7 +388,7 @@ export function createEditorView({ el, working, model, isOpen, getBeatgridLevelP
   // track length ("0:00–2:00 of 5:34"), accented while zoomed, and point at Fit.
   function renderZoomHint() {
     const out = el.trackDetailZoomRange;
-    const dur = working.durationMs || 0;
+    const dur = working.durationMs;
     const zoomed = dur > 0 && viewSpanMs() < dur - 1;
     out.classList.toggle("is-zoomed", zoomed);
     const total = el.trackDetailTotalTime;
@@ -454,7 +454,7 @@ export function createEditorView({ el, working, model, isOpen, getBeatgridLevelP
     /// Move the view (same zoom) so it is centred on a whole-track ratio.
     centerViewAtRatio(ratio) {
       const span = viewSpanMs();
-      const at = Math.max(0, Math.min(1, ratio)) * (working.durationMs || 0);
+      const at = Math.max(0, Math.min(1, ratio)) * (working.durationMs);
       view.setView(at - span / 2, span);
     },
 

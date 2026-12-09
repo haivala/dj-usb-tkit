@@ -58,7 +58,7 @@ export function bindUsbEvents(ctx) {
         const data = await ctx.command(fetchCommand, {
           usbRoot: state.usbRoot || null,
           id: ctl.scopeId,
-          query: ctl.query || "",
+          query: ctl.query,
           limit: 0,
         });
         return data.items.map((track) => ctx.normalizeTrack(track));

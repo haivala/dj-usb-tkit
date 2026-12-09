@@ -696,7 +696,11 @@
     rating: 0,
     releaseDate: null,
     genreOptions: [],
-    ...data
+    ...data,
+    // Each cue a whole `TrackCue`: a spec lists only the fields it cares about.
+    cues: (data.cues || []).map((cue, i) => ({
+      id: `cue-${i + 1}`, colorId: null, name: null, playbackStart: false, memory: false, ...cue
+    }))
   });
 
   // The builders that fill out a spec's own answer to each command.

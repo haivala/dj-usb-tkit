@@ -58,7 +58,7 @@ export function createEditorPanel({ el, working, model, metronome, prefs }) {
     const swatch = slot.querySelector(".cue-row-color");
     swatch.classList.toggle("is-uncoloured", !hasOwnColor(cue));
     if (hasOwnColor(cue)) swatch.style.background = colorCssForId(cue.colorId);
-    slot.querySelector(".cue-row-name").value = cue.name || "";
+    slot.querySelector(".cue-row-name").value = cue.name;
     slot.querySelector(".memory-slot-count").textContent = `${index + 1}/${memory.length}`;
     host.appendChild(slot);
   }
@@ -80,7 +80,7 @@ export function createEditorPanel({ el, working, model, metronome, prefs }) {
     swatch.style.background = colorCssForId(cue.colorId);
     swatch.textContent = letter;
     swatch.setAttribute("aria-label", t("ui-track-detail-cue-colour-aria-label", { cue: letter }));
-    row.querySelector(".cue-row-name").value = cue.name || "";
+    row.querySelector(".cue-row-name").value = cue.name;
     return row;
   }
 

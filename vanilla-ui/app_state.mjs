@@ -12,7 +12,7 @@ export function createInitialState() {
     // ({ path, label, parent, enabled, missing, fullyAnalyzed }, in tree
     // order: a folder after the one it lies inside) and the imported
     // libraries' switches.
-    librarySources: { folders: [], rekordboxDbEnabled: false, mixxxDbEnabled: false, everConfigured: false, analyzeButtonLabel: "", analyzeScanningStatus: "", trackNotInLibraryStatus: "", filtering: false },
+    librarySources: { folders: [], rekordboxDbEnabled: false, mixxxDbEnabled: false, rekordboxDbFullyAnalyzed: false, mixxxDbFullyAnalyzed: false, everConfigured: false, analyzeButtonLabel: "", analyzeScanningStatus: "", trackNotInLibraryStatus: "", filtering: false },
     usbRoot: null,
     // Known drives (`list_usb_devices`) and their root paths, for the recent list.
     usbDevices: [],

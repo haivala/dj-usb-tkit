@@ -38,7 +38,7 @@ export function formatMs(ms) {
 
 /// Position order; the playback-start cue wins a tie with a hot cue.
 export function byPosition(a, b) {
-  return a.positionMs - b.positionMs || Number(!!b.playbackStart) - Number(!!a.playbackStart);
+  return a.positionMs - b.positionMs || Number(b.playbackStart) - Number(a.playbackStart);
 }
 
 let tempIdSeq = 0;
@@ -114,6 +114,7 @@ export function createCueModel(working, { getFollowGridPref }) {
       colorId: null,
       name: "",
       playbackStart: true,
+      memory: false,
       followsFirstBeat: true,
     };
     if (!positionFree(start, start.positionMs)) return;
@@ -136,7 +137,7 @@ export function createCueModel(working, { getFollowGridPref }) {
   // --- Beat grid ---------------------------------------------------------
 
   function beatIntervalMs() {
-    const bpm = Number(working.bpm) || 0;
+    const bpm = working.bpm ?? 0;
     return bpm > 0 ? 60000 / bpm : 0;
   }
 
@@ -170,7 +171,7 @@ export function createCueModel(working, { getFollowGridPref }) {
     } else {
       ms = cue.positionMs + direction * interval;
     }
-    const dur = working.durationMs || 0;
+    const dur = working.durationMs;
     return Math.max(0, Math.min(dur, Math.round(ms)));
   }
 

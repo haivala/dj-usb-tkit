@@ -177,7 +177,7 @@ export function createTrackDetailController(el, prefs = {}) {
   function placementMs(positionMs, free) {
     let ms = Number.isFinite(positionMs) ? positionMs : view.currentPositionMs();
     if (snaps(free)) ms = snapToBeat(ms);
-    return Math.max(0, Math.min(working.durationMs || 0, Math.round(ms)));
+    return Math.max(0, Math.min(working.durationMs, Math.round(ms)));
   }
 
   // --- Metronome -----------------------------------------------------------
@@ -189,7 +189,7 @@ export function createTrackDetailController(el, prefs = {}) {
     const request = {
       enabled: open && metronome.on && hasGrid(),
       firstBeatMs: working.firstBeatMs ?? 0,
-      bpm: Number(working.bpm) || 0,
+      bpm: working.bpm ?? 0,
       mix: getMetronomeMixPref() / 100,
     };
     const key = JSON.stringify(request);
@@ -360,6 +360,8 @@ export function createTrackDetailController(el, prefs = {}) {
         positionMs: placementMs(positionMs, free),
         colorId: HOTCUE_PALETTE[ordinal % HOTCUE_PALETTE.length].id,
         name: `Cue ${ordinal + 1}`,
+        playbackStart: false,
+        memory: false,
       };
       const memory = working.cues.find((c) => c.memory && c.positionMs === cue.positionMs);
       if (memory) {
@@ -534,7 +536,7 @@ export function createTrackDetailController(el, prefs = {}) {
     },
 
     addCueAtRatio(ratio, opts) {
-      return api.addCue(Math.max(0, Math.min(1, ratio)) * (working.durationMs || 0), opts);
+      return api.addCue(Math.max(0, Math.min(1, ratio)) * working.durationMs, opts);
     },
 
     /// Rename-only: mutates data without re-rendering the cue list DOM, so the
@@ -564,7 +566,7 @@ export function createTrackDetailController(el, prefs = {}) {
     moveCueToViewRatio(tempId, ratio, { free = false } = {}) {
       const cue = working.cues.find((c) => c.tempId === tempId);
       if (!cue) return;
-      const dur = working.durationMs || 0;
+      const dur = working.durationMs;
       let ms = working.view.startMs + Math.max(0, Math.min(1, ratio)) * view.viewSpanMs();
       if (snaps(free)) ms = snapToBeat(ms);
       const target = Math.max(0, Math.min(dur, Math.round(ms)));
@@ -661,20 +663,20 @@ export function createTrackDetailController(el, prefs = {}) {
       working.cues = cues.map((c) => ({
         tempId: newTempId(),
         positionMs: c.positionMs,
-        colorId: c.colorId ?? null,
+        colorId: c.colorId,
         name: c.name || "",
-        playbackStart: !!c.playbackStart,
-        memory: !!c.memory,
+        playbackStart: c.playbackStart,
+        memory: c.memory,
       }));
       const start = startCue();
       if (start) start.followsFirstBeat = start.positionMs === working.firstBeatMs;
       view.start();
 
       const shown = working.track;
-      el.trackDetailTitle.textContent = shown.title || "";
+      el.trackDetailTitle.textContent = shown.title;
       el.trackDetailSubtitle.textContent = [shown.artist, shown.album].filter(Boolean).join(" · ");
       el.trackDetailRevealBtn.hidden = !shown.filePath;
-      el.trackDetailRevealBtn.dataset.tooltip = t("ui-track-detail-reveal-tooltip", { path: shown.filePath || "" });
+      el.trackDetailRevealBtn.dataset.tooltip = t("ui-track-detail-reveal-tooltip", { path: shown.filePath });
       el.trackDetailCover.replaceChildren(coverElement(el.trackDetailCover.ownerDocument, coverSrc));
       attachCoverFallbackHandlers(el.trackDetailCover);
       el.trackDetailView.hidden = false;
@@ -753,16 +755,16 @@ export function createTrackDetailController(el, prefs = {}) {
         genre: working.genre,
         rating: working.rating,
         releaseDate: working.releaseDate,
-        firstBeatMs: working.firstBeatMs == null ? null : working.firstBeatMs,
-        bpm: working.bpm == null ? null : working.bpm,
-        key: working.key == null ? null : working.key,
+        firstBeatMs: working.firstBeatMs,
+        bpm: working.bpm,
+        key: working.key,
         // The backend trims names and validates the list on save.
         cues: orderedCues().map((c) => ({
           positionMs: c.positionMs,
           colorId: c.colorId,
           name: c.name || null,
-          playbackStart: !!c.playbackStart,
-          memory: !!c.memory,
+          playbackStart: c.playbackStart,
+          memory: c.memory,
         })),
       };
     },

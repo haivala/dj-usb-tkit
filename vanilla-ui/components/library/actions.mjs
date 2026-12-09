@@ -19,7 +19,7 @@ function trackArtworkChecked(track) {
 // frontend owns: the cover's asset URL (Tauri's convertFileSrc) and the
 // UI-side flags.
 export function normalizeTrack(ctx, track) {
-  const rawArtwork = track.artworkDataUrl || track.artworkUrl || track.artworkPath || "";
+  const rawArtwork = track.artworkDataUrl || track.artworkPath || "";
   return {
     ...track,
     // Revision-tagged so an updated cover isn't served from cache.
@@ -231,10 +231,10 @@ function renderLibraryChips(ctx) {
   el.libraryChipsContainer.replaceChildren();
   for (const library of libraries) {
     const chip = cloneTemplate(document, library.template);
-    chip.classList.toggle("source-chip-analyzed", !!library.imported && !!library.fullyAnalyzed);
+    chip.classList.toggle("source-chip-analyzed", library.imported && library.fullyAnalyzed);
     const toggle = chip.querySelector(".source-chip-toggle");
     toggle.disabled = !library.imported;
-    toggle.checked = !!library.imported && !!library.enabled;
+    toggle.checked = library.imported && library.enabled;
     chip.querySelector(".source-chip-path").dataset.tooltip = library.imported
       ? library.path
       : library.notImportedTooltip;
@@ -344,7 +344,7 @@ export function createLibraryTracksController(ctx) {
     }),
     // The backend lists the library as its sources are set.
     fetchPage: ({ query, sortBy, sortDir, offset, limit }) => {
-      ctx.state.libraryQuery = String(query || "").trim();
+      ctx.state.libraryQuery = query.trim();
       return ctx.command("browse_source_files", {
         query: ctx.state.libraryQuery,
         sortBy,
@@ -394,7 +394,7 @@ export function scheduleLibrarySearch(ctx) {
   clearTimeout(state.librarySearchDebounceTimer);
   state.librarySearchDebounceTimer = setTimeout(() => {
     state.librarySearchDebounceTimer = null;
-    Promise.resolve(ctx.libraryTracksCtl.setSearch(ctx.el.librarySearch.value || ""))
+    Promise.resolve(ctx.libraryTracksCtl.setSearch(ctx.el.librarySearch.value))
       .then(() => renderLibraryChrome(ctx))
       .catch(catchErr(ctx.emitStatus));
   }, LIBRARY_SEARCH_DEBOUNCE_MS);
@@ -402,9 +402,9 @@ export function scheduleLibrarySearch(ctx) {
 
 // Fetch the library from page 1 (source-filter / search / post-scan reload).
 // `state.libraryQuery` is the persisted search text.
-export async function resetAndLoadLibraryTracks(ctx, query = "") {
+export async function resetAndLoadLibraryTracks(ctx, query) {
   const { state, libraryTracksCtl } = ctx;
-  state.libraryQuery = String(query || "").trim();
+  state.libraryQuery = query.trim();
   libraryTracksCtl.query = state.libraryQuery;
   await libraryTracksCtl.load();
 }
@@ -503,7 +503,7 @@ export async function resolveImportConflicts(ctx, conflictsList) {
     }
   }
   if (!applied) return;
-  await resetAndLoadLibraryTracks(ctx, ctx.state.libraryQuery || "");
+  await resetAndLoadLibraryTracks(ctx, ctx.state.libraryQuery);
   await ctx.refreshCurrentPlaylistTracks();
 }
 

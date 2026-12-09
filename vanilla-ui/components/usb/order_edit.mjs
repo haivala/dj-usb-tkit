@@ -34,7 +34,7 @@ export function renderUsbOrderEditControls(ctx) {
   const { state, el } = ctx;
   const editing = isUsbOrderEditing(state);
   el.usbOrderEditBar.classList.toggle("hidden", !state.usbRootValid && !editing);
-  el.usbOrderEditText.textContent = editing ? state.usbOrderEdit.editingText || "" : "";
+  el.usbOrderEditText.textContent = editing ? state.usbOrderEdit.editingText : "";
   el.usbOrderEditText.classList.toggle("hidden", !editing);
   el.usbEditOrderBtn.classList.toggle("hidden", editing);
   el.usbCancelOrderBtn.classList.toggle("hidden", !editing);

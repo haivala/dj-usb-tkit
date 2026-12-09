@@ -461,10 +461,9 @@ export function createTrackListController(config = {}) {
     renderDurationSummary(getElements().durationTarget, t("ui-track-table-total-time"));
   };
 
-  ctl.setSearch = (value) => {
-    const next = String(value || "");
-    if (next === ctl.query) return Promise.resolve();
-    ctl.query = next;
+  ctl.setSearch = (query) => {
+    if (query === ctl.query) return Promise.resolve();
+    ctl.query = query;
     return ctl.reload();
   };
 

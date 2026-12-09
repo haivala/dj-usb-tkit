@@ -134,7 +134,7 @@ export function bindPlaylistEvents(ctx) {
 
   let playlistSearchTimer = null;
   el.playlistSearchInput.addEventListener("input", () => {
-    state.playlistTrackSearch = String(el.playlistSearchInput.value || "");
+    state.playlistTrackSearch = el.playlistSearchInput.value;
     // Debounced backend re-query of the playlist (get_playlist_tracks query
     // param) -- same as the library search.
     if (playlistSearchTimer) clearTimeout(playlistSearchTimer);
@@ -176,7 +176,7 @@ export function bindPlaylistEvents(ctx) {
       if (!playlist) return [];
       const data = await command("get_playlist_tracks", {
         playlistId: playlist.id,
-        query: playlistTracksCtl.query || "",
+        query: playlistTracksCtl.query,
         limit: 0,
       });
       return data.items;

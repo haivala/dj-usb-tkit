@@ -16,7 +16,7 @@ export async function addSelectionToPlaylists(ctx, view, ids, rows) {
   const count = usb ? rows.length : ids.length;
   // One entry per selected track: its local id. A USB row carries the one
   // the backend matched it to, or none before it was ever added.
-  const membershipIds = usb ? rows.map((row) => row.localTrackId || null) : ids;
+  const membershipIds = usb ? rows.map((row) => row.localTrackId) : ids;
   const playlistIds = await ctx.addToDialog.open({
     count,
     load: () => command("get_playlist_membership", { trackIds: membershipIds }),
@@ -126,7 +126,7 @@ export function createAddToDialogController(el, document) {
       box.disabled = all;
       box.indeterminate = item.state === "some" && !checked.has(item.playlistId);
       row.querySelector(".add-to-name").textContent = item.name;
-      row.querySelector(".add-to-note").textContent = item.noteText || "";
+      row.querySelector(".add-to-note").textContent = item.noteText;
       rows.push(row);
     }
     if (!rows.length) {

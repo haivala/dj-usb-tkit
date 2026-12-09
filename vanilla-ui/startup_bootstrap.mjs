@@ -30,10 +30,7 @@ async function hydrateAppVersionLabel(ctx) {
   let version = t("ui-settings-version-not-set");
   if (tauriIsTauri()) {
     try {
-      const resolved = await tauriGetVersion();
-      if (resolved && String(resolved).trim()) {
-        version = String(resolved).trim();
-      }
+      version = await tauriGetVersion();
     } catch (_) {
       // Keep fallback in browser/test mode.
     }

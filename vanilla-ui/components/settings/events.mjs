@@ -115,7 +115,7 @@ export function bindSettingsEvents(ctx) {
     (async () => {
       const picked = await ctx.invoke("pick_transcode_folder");
       if (!picked) return;
-      renderTranscodeFolder(el, await ctx.command("set_transcode_folder", { path: String(picked) }));
+      renderTranscodeFolder(el, await ctx.command("set_transcode_folder", { path: picked }));
     })().catch(catchTranscodeFolderError);
   });
   el.transcodeFolderResetBtn.addEventListener("click", () => {
@@ -376,7 +376,7 @@ async function loadTranscodeFolder(ctx) {
 }
 
 function renderTranscodeFolder(el, folder) {
-  el.transcodeFolderText.textContent = String(folder?.path || "");
-  el.transcodeFolderDefaultTag.hidden = !folder?.isDefault;
-  el.transcodeFolderResetBtn.hidden = !!folder?.isDefault;
+  el.transcodeFolderText.textContent = folder.path;
+  el.transcodeFolderDefaultTag.hidden = !folder.isDefault;
+  el.transcodeFolderResetBtn.hidden = folder.isDefault;
 }

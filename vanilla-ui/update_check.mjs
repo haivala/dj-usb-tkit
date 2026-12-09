@@ -61,7 +61,7 @@ function updateStatusText(state) {
   }
   // "Up to date." only answers a manual check.
   if (!info.updateAvailable && !info.checkFailed && !state.updateCheckManual) return "";
-  return info.statusText || "";
+  return info.statusText;
 }
 
 // The settings header's re-check button, the update line, and the

@@ -164,7 +164,7 @@ function resetPlaybackState(ctx) {
 function applyPauseStatus(ctx, status) {
   const { state, emitStatus } = ctx;
   if (!(status.playing || status.paused)) return;
-  state.playbackPaused = !!status.paused;
+  state.playbackPaused = status.paused;
   const duration = status.durationMs || 0;
   const position = status.positionMs;
   const waveformEl = state.activeWaveform;
@@ -296,13 +296,14 @@ export async function resolveLocalTrackIdAsync(ctx, track) {
 
   try {
     const data = await ctx.command("resolve_track_identity", {
-      trackId: track.id || null,
-      title: track.title || "",
-      artist: track.artist || "",
-      album: track.album || null,
-      bpm: toNumberOrNull(track.bpm),
-      filePath: track.filePath || null,
-      fileSizeBytes: toNumberOrNull(track.fileSizeBytes),
+      // The row's typed fields, as the request takes them.
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      bpm: track.bpm,
+      filePath: track.filePath,
+      fileSizeBytes: track.fileSizeBytes,
       usbRoot: state.usbRoot || null,
       usbRootValid: !!state.usbRootValid,
       usbAnalysisPath: track.usbAnalysisPath || null
@@ -329,7 +330,6 @@ export function isTrackCurrentlyPlaying(ctx, track, rowKey = "") {
 
 async function playResolvedTrack(ctx, track, origin, options, generation) {
   const { state, emitStatus } = ctx;
-  const trackPath = track?.filePath || "";
   const originLower = String(origin || "").toLowerCase();
   const startRatio = Math.max(0, Math.min(1, Number(options.startRatio) || 0));
   const rawStartOffsetMs = toNumberOrNull(options.startOffsetMs);
@@ -340,13 +340,13 @@ async function playResolvedTrack(ctx, track, origin, options, generation) {
     if (!isGenerationCurrent(state, generation)) return;
     try {
       const playback = await ctx.command("play_resolved_track", {
-        title: track?.title || "",
-        artist: track?.artist || "",
-        album: track?.album || null,
-        bpm: toNumberOrNull(track?.bpm),
-        filePath: trackPath || null,
-        fileSizeBytes: toNumberOrNull(track?.fileSizeBytes),
-        trackId: track?.id || null,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        bpm: track.bpm,
+        filePath: track.filePath,
+        fileSizeBytes: track.fileSizeBytes,
+        trackId: track.id,
         origin: originLower,
         usbRoot: state.usbRoot || null,
         usbRootValid: !!state.usbRootValid,

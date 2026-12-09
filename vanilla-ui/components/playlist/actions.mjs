@@ -534,7 +534,7 @@ export async function importExternalPlaylist(ctx) {
         for (const source of imported) await ctx.showExternalLibrary(source.library);
         // Re-detect: each library now counts as imported, unlocking its chip.
         for (const source of imported) await ctx.detectExternalLibrary(source.library);
-        await ctx.resetAndLoadLibraryTracks(state.libraryQuery || "");
+        await ctx.resetAndLoadLibraryTracks(state.libraryQuery);
         state.currentPlaylistId = done[0].result.playlistId;
         updateModeText();
         await switchView(done[0].result.playlistId);
@@ -783,7 +783,7 @@ export function populatePlaylistPanel(ctx, playlist) {
   updatePlaylistPanelTitle(ctx, playlist);
   renderPlaylistExportStatus(ctx, playlist);
   updatePlaylistExportButtons(ctx);
-  el.playlistSearchInput.value = state.playlistTrackSearch || "";
+  el.playlistSearchInput.value = state.playlistTrackSearch;
 }
 
 export function getCurrentPlaylist(ctx) {
@@ -938,8 +938,8 @@ function renderPlaylistPanelChrome(ctx) {
   const playlist = getCurrentPlaylist(ctx);
   if (!playlist) return;
   renderPlaylistEmptyState(ctx, playlist);
-  if (el.playlistSearchInput.value !== (state.playlistTrackSearch || "")) {
-    el.playlistSearchInput.value = state.playlistTrackSearch || "";
+  if (el.playlistSearchInput.value !== state.playlistTrackSearch) {
+    el.playlistSearchInput.value = state.playlistTrackSearch;
   }
   for (const id of state.analyzingTrackIds) {
     const row = el.playlistTracksBody.querySelector(
@@ -967,7 +967,7 @@ export async function refreshCurrentPlaylistTracks(ctx) {
   const { state, playlistTracksCtl } = ctx;
   const playlist = getCurrentPlaylist(ctx);
   if (!playlist) return;
-  playlistTracksCtl.query = String(state.playlistTrackSearch || "");
+  playlistTracksCtl.query = state.playlistTrackSearch;
   // Keep the controller's sort in lockstep with the header UI state -- a drag
   // clears the sort (deletes tableSortState) but leaves ctl.sortBy stale.
   const st = ctx.tableSortState.playlistTracksBody || null;

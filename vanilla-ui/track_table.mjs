@@ -85,7 +85,7 @@ function fillTrackSource(row, track) {
   const cell = row.querySelector(".td-select");
   if (!source || !cell) return;
   const icon = cloneTemplate(row.ownerDocument, source.kind === "usb" ? "tplTrackSourceUsb" : "tplTrackSourceLocal");
-  icon.classList.toggle("is-missing", !!source.missing);
+  icon.classList.toggle("is-missing", source.missing);
   icon.dataset.tooltip = source.tooltip;
   icon.setAttribute("aria-label", source.tooltip);
   cell.append(icon);
@@ -159,7 +159,7 @@ export function createTrackRow(ctx, track, options) {
   const cueButton = row.querySelector(".waveform-detail-btn");
   // Cue editing readiness is per-origin: local rows carry `analysisReady`;
   // USB rows (playlist/history) carry the serialized on-USB ANLZ path instead.
-  const cueReady = options.origin === "usb" ? !!track.usbAnalysisPath : !!track.analysisReady;
+  const cueReady = options.origin === "usb" ? !!track.usbAnalysisPath : track.analysisReady;
   cueButton.dataset.index = String(options.index);
   cueButton.dataset.id = renderTrackId;
   setCueButtonState(cueButton, { ready: cueReady, hasWaveform });
@@ -308,7 +308,7 @@ export function fillFormatCell(cell, track) {
   if (!badge) return;
   badge.classList.remove("autofix", "warn", "export-convert");
   cell.querySelectorAll(".format-transcode").forEach((line) => line.remove());
-  const exportFile = track?.exportFile || null;
+  const { exportFile } = track;
   if (exportFile) {
     badge.textContent = exportFile.badge;
     badge.dataset.tooltip = exportFile.tooltip;
@@ -318,7 +318,7 @@ export function fillFormatCell(cell, track) {
       badge.textContent += " ⚠";
     }
   } else {
-    const compat = track?.formatCompat || {};
+    const compat = track.formatCompat || {};
     if (compat.tooltip) badge.dataset.tooltip = compat.tooltip;
     else delete badge.dataset.tooltip;
     badge.textContent = compat.badge || "";
@@ -342,7 +342,7 @@ function appendTranscodeLines(badge, track) {
     const line = cloneTemplate(doc, "tplFormatTranscode");
     line.textContent = transcode.badge;
     line.dataset.tooltip = transcode.tooltip;
-    line.classList.toggle("outdated", !!transcode.outdated);
+    line.classList.toggle("outdated", transcode.outdated);
     badge.after(line);
     badge = line;
   }
