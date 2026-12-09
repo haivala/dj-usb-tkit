@@ -669,7 +669,7 @@ pub fn find_tempo_peak(onsets: &Onsets, raw: f32, bpm_min: u32, bpm_max: u32) ->
 
 /// How well `onsets` keep in phase at `bpm` (`subdivided_coherence`); a
 /// beat is clear at `MIN_BEAT_COHERENCE` or more.
-pub fn has_clear_beat(onsets: &Onsets, bpm: f64) -> bool {
+fn has_clear_beat(onsets: &Onsets, bpm: f64) -> bool {
     subdivided_coherence(onsets, bpm) >= MIN_BEAT_COHERENCE
 }
 

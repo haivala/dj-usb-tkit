@@ -9,17 +9,17 @@ use super::*;
 use crate::mp3_frame::{Mp3Frame, parse_mpeg1_layer3_frame};
 
 pub(super) const PVBR_ENTRIES: usize = 400;
-pub const PVBR_PAYLOAD_LEN: usize = PVBR_ENTRIES * 4 + 4;
-pub(super) const PVB2_ENTRIES: usize = 400;
-pub(super) const MP3_SAMPLES_PER_FRAME: u32 = 1152;
+pub(super) const PVBR_PAYLOAD_LEN: usize = PVBR_ENTRIES * 4 + 4;
+const PVB2_ENTRIES: usize = 400;
+const MP3_SAMPLES_PER_FRAME: u32 = 1152;
 /// Some otherwise-valid MP3s put a short legacy tag or encoder preamble
 /// between ID3v2 and the first MPEG frame. It is outside the audio stream, so
 /// it does not affect the PVBR offsets, which are relative to that frame.
-pub(super) const MAX_LEADING_MP3_PREAMBLE: usize = 4 * 1024;
+const MAX_LEADING_MP3_PREAMBLE: usize = 4 * 1024;
 
 /// A zero-filled run this long inside the audio is damage, not an encoder
 /// layout: far more than any frame (at most 1441 bytes) or padding.
-pub(super) const CORRUPT_ZERO_RUN: usize = 64 * 1024;
+const CORRUPT_ZERO_RUN: usize = 64 * 1024;
 
 /// The seek index a source audio file gets.
 #[derive(Debug)]
@@ -127,7 +127,7 @@ pub enum SeekAudio {
 }
 
 /// The seek index for the `audio` file at `path`.
-pub fn seek_index_for_audio(path: &Path, audio: SeekAudio) -> Result<SeekIndex, SeekIndexSkip> {
+fn seek_index_for_audio(path: &Path, audio: SeekAudio) -> Result<SeekIndex, SeekIndexSkip> {
     seek_index_for_audio_reporting(path, audio, &mut |_| {})
 }
 
@@ -147,10 +147,7 @@ pub fn seek_index_for_audio_reporting(
 }
 
 /// `std::fs::read`, in 1 MiB chunks reported to `on_read`.
-pub(super) fn read_reporting(
-    path: &Path,
-    on_read: &mut dyn FnMut(usize),
-) -> std::io::Result<Vec<u8>> {
+fn read_reporting(path: &Path, on_read: &mut dyn FnMut(usize)) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
     const CHUNK: usize = 1 << 20;
     let mut file = std::fs::File::open(path)?;
@@ -315,7 +312,7 @@ pub(super) fn parse_mp3_pvbr(bytes: &[u8]) -> Result<Vec<u8>, SeekIndexSkip> {
 
 /// Where the ID3v2 tag ends (0 without one); a malformed tag, or one
 /// longer than the file, is `BadId3v2`.
-pub(super) fn id3v2_end(bytes: &[u8]) -> Result<usize, SeekIndexSkip> {
+fn id3v2_end(bytes: &[u8]) -> Result<usize, SeekIndexSkip> {
     crate::mp3_frame::id3v2_tag_len(bytes)
         .filter(|end| *end <= bytes.len())
         .ok_or(SeekIndexSkip::BadId3v2)
@@ -333,10 +330,7 @@ pub(super) fn id3v1_start(bytes: &[u8]) -> usize {
 /// Where the audio ends once any APEv2 and Lyrics3v2 tags before `end` (the
 /// ID3v1 tag, or the end of the file) are taken off, by their own sizes. A
 /// tag whose size doesn't fit is `ApeOrLyrics3Tag`.
-pub(super) fn strip_ape_and_lyrics3_tags(
-    bytes: &[u8],
-    mut end: usize,
-) -> Result<usize, SeekIndexSkip> {
+fn strip_ape_and_lyrics3_tags(bytes: &[u8], mut end: usize) -> Result<usize, SeekIndexSkip> {
     let malformed = SeekIndexSkip::ApeOrLyrics3Tag;
     loop {
         if end >= 32 && &bytes[end - 32..end - 24] == b"APETAGEX" {
@@ -373,14 +367,14 @@ pub(super) fn strip_ape_and_lyrics3_tags(
 }
 
 /// An MPEG audio frame sync that isn't MPEG-1 Layer III.
-pub(super) fn is_other_mpeg_frame(bytes: &[u8], offset: usize) -> bool {
+fn is_other_mpeg_frame(bytes: &[u8], offset: usize) -> bool {
     bytes
         .get(offset..offset + 2)
         .is_some_and(|sync| sync[0] == 0xff && sync[1] & 0xe0 == 0xe0)
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct XingHeader {
+struct XingHeader {
     /// rekordbox leaves this header frame out of the counted frames.
     skip: bool,
     declared_frames: Option<u32>,
@@ -388,7 +382,7 @@ pub(super) struct XingHeader {
 
 /// The first frame's Xing/Info header, if it has one. Unknown encoder
 /// strings and VBRI headers are rejected.
-pub(super) fn mp3_header_frame(frame: &[u8]) -> Result<Option<XingHeader>, SeekIndexSkip> {
+fn mp3_header_frame(frame: &[u8]) -> Result<Option<XingHeader>, SeekIndexSkip> {
     let truncated = SeekIndexSkip::TruncatedFrame;
     let read_u32 = |at: usize| -> Result<u32, SeekIndexSkip> {
         frame
@@ -442,7 +436,7 @@ pub(super) fn mp3_header_frame(frame: &[u8]) -> Result<Option<XingHeader>, SeekI
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct FlacFrame {
+struct FlacFrame {
     first_sample: u64,
     offset: usize,
     block_size: u32,
@@ -750,12 +744,19 @@ pub(super) fn anlz_chunk_ranges(data: &[u8]) -> Option<Vec<([u8; 4], std::ops::R
     chunks.complete().then_some(ranges)
 }
 
+/// The byte range of a `.DAT`'s well-formed `PVBR` (its 16-byte header and
+/// full payload), among `chunks`.
+fn pvbr_range(chunks: Vec<([u8; 4], std::ops::Range<usize>)>) -> Option<std::ops::Range<usize>> {
+    chunks
+        .into_iter()
+        .find(|(tag, range)| tag == b"PVBR" && range.len() == 16 + PVBR_PAYLOAD_LEN)
+        .map(|(_, range)| range)
+}
+
 /// The total sample count in a `.DAT`'s `PVBR`; `None` without a
 /// well-formed one. Zero means the seek index is empty.
 pub fn pvbr_total_samples(dat: &[u8]) -> Option<u32> {
-    let (_, range) = anlz_chunk_ranges(dat)?
-        .into_iter()
-        .find(|(tag, range)| tag == b"PVBR" && range.len() == 16 + PVBR_PAYLOAD_LEN)?;
+    let range = pvbr_range(anlz_chunk_ranges(dat)?)?;
     read_u32_be_at(dat, range.end - 4)
 }
 
@@ -772,9 +773,7 @@ pub fn with_seek_index(data: &[u8], index: &SeekIndex) -> Option<Vec<u8>> {
     let chunks = anlz_chunk_ranges(data)?;
     match index {
         SeekIndex::Pvbr(payload) => {
-            let (_, range) = chunks
-                .into_iter()
-                .find(|(tag, range)| tag == b"PVBR" && range.len() == 16 + PVBR_PAYLOAD_LEN)?;
+            let range = pvbr_range(chunks)?;
             if payload.len() != PVBR_PAYLOAD_LEN {
                 return None;
             }

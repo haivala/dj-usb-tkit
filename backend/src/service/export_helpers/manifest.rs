@@ -1,7 +1,8 @@
 //! What an export writes: the playlist and track data it starts from, the
 //! manifest of what it wrote, and the dates it derives for a track.
 
-use crate::edb::{EdbTrack, normalize_export_date, resolve_release_date, timestamp_date};
+use crate::edb::{EdbTrack, normalize_export_date};
+use crate::service::track_metadata::{resolve_release_date, timestamp_date};
 use serde::Serialize;
 
 #[derive(Debug, Clone)]

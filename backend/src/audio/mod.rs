@@ -28,5 +28,4 @@ pub use decode::*;
 pub use encode::*;
 pub use error::{AudioError, AudioResult};
 pub use format::*;
-pub use opus::*;
 pub use wav::*;

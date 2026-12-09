@@ -1072,10 +1072,7 @@ fn collect_merge_write(
     let edb_rows = read_edb_content_fields(conn)?;
     let edb_tree = crate::edb::read_edb_playlist_tree(conn)?;
     // Without a parent column the eDB has no folders to have flattened.
-    let flattened = if load_table_columns(conn, "playlist")?
-        .iter()
-        .any(|c| c == "playlist_id_parent")
-    {
+    let flattened = if crate::edb::has_playlist_folders(conn)? {
         flattened_edb_copies(&parsed, edb_playlists.as_ref())
     } else {
         HashMap::new()

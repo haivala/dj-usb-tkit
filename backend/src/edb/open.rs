@@ -9,7 +9,7 @@ const DEFAULT_MASTER_DB_KEY: &str =
 
 /// Whether `conn` sees a schema: at least one table or view of its own. A
 /// wrong key reads the file as garbage and sees none.
-pub(super) fn has_schema(conn: &rusqlite::Connection) -> bool {
+fn has_schema(conn: &rusqlite::Connection) -> bool {
     conn.query_row(
         "SELECT COUNT(1) FROM sqlite_master
          WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'",
@@ -23,9 +23,9 @@ pub(super) fn has_schema(conn: &rusqlite::Connection) -> bool {
 
 /// SQLCipher 4's defaults, which the eDB uses: PBKDF2-HMAC-SHA512 over
 /// 256 000 iterations, a 32-byte key and the file's first 16 bytes as salt.
-pub(super) const SQLCIPHER_KDF_ITERATIONS: i32 = 256_000;
-pub(super) const SQLCIPHER_SALT_LEN: usize = 16;
-pub(super) const SQLITE_PLAIN_HEADER: &[u8; SQLCIPHER_SALT_LEN] = b"SQLite format 3\0";
+const SQLCIPHER_KDF_ITERATIONS: i32 = 256_000;
+const SQLCIPHER_SALT_LEN: usize = 16;
+const SQLITE_PLAIN_HEADER: &[u8; SQLCIPHER_SALT_LEN] = b"SQLite format 3\0";
 
 /// eDB keys derived from `DEFAULT_USB_EDB_KEY`, by the file's salt. Deriving
 /// one is what makes opening the eDB slow (tens of ms), and commands that run

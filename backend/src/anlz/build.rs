@@ -68,7 +68,7 @@ pub(super) fn set_file_len(file: &mut [u8]) {
 }
 
 /// Appends a whole chunk to `file` and updates the file length.
-pub(super) fn append_chunk_bytes(file: &mut Vec<u8>, chunk: &[u8]) {
+fn append_chunk_bytes(file: &mut Vec<u8>, chunk: &[u8]) {
     file.extend_from_slice(chunk);
     set_file_len(file);
 }
@@ -87,7 +87,7 @@ pub(super) fn append_anlz_chunk(file: &mut Vec<u8>, tag: &[u8; 4], header: &[u8]
 
 /// The `PPTH` chunk naming `path`; `None` for an empty path (the library's
 /// own bundles have none).
-pub(super) fn ppth_chunk(path: &str) -> Option<Vec<u8>> {
+fn ppth_chunk(path: &str) -> Option<Vec<u8>> {
     if path.is_empty() {
         return None;
     }

@@ -37,14 +37,14 @@ impl ContentColumns {
 
 /// `c.<column>` when the eDB's `content` table has `column`, else `NULL`, so
 /// a read works across eDB schema versions.
-pub(crate) fn content_column_or_null(conn: &rusqlite::Connection, column: &str) -> String {
+pub(super) fn content_column_or_null(conn: &rusqlite::Connection, column: &str) -> String {
     ContentColumns::of(conn).or_null(column)
 }
 
 /// `c.<column>` of the `content` table's artwork reference
 /// (`imageFilePath_id`, else older eDBs' `image_id`), or `NULL` when the eDB
 /// has no such column or no `image` table.
-pub(crate) fn content_image_column(conn: &rusqlite::Connection) -> String {
+pub(super) fn content_image_column(conn: &rusqlite::Connection) -> String {
     if table_exists(conn, "image") {
         ContentColumns::of(conn).image()
     } else {
@@ -55,7 +55,7 @@ pub(crate) fn content_image_column(conn: &rusqlite::Connection) -> String {
 /// The select expression for a `content c` row's artwork path and the join
 /// it needs ([`content_image_column`]): `img.path` with a join on `image`,
 /// or `NULL` and no join.
-pub(crate) fn content_image_select(conn: &rusqlite::Connection) -> (String, String) {
+pub(super) fn content_image_select(conn: &rusqlite::Connection) -> (String, String) {
     match content_image_column(conn).as_str() {
         "NULL" => ("NULL".to_string(), String::new()),
         image_fk => (
@@ -68,7 +68,7 @@ pub(crate) fn content_image_select(conn: &rusqlite::Connection) -> (String, Stri
 /// `<alias>.<column>` when `columns` (a table's, from [`load_table_columns`])
 /// has `column`, else `NULL`: the one way a read selects a column some
 /// schema versions lack (eDB, Mixxx).
-pub(crate) fn column_or_null(columns: &[String], alias: &str, column: &str) -> String {
+pub fn column_or_null(columns: &[String], alias: &str, column: &str) -> String {
     if columns.iter().any(|c| c == column) {
         format!("{alias}.{column}")
     } else {
@@ -95,6 +95,14 @@ pub fn table_names(conn: &rusqlite::Connection) -> EdbResult<Vec<String>> {
     )?;
     let names = stmt.query_map([], |row| row.get::<_, String>(0))?;
     Ok(names.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Whether the eDB's `playlist` table has folders (a `playlist_id_parent`
+/// column); without it every playlist is at the top level.
+pub fn has_playlist_folders(conn: &rusqlite::Connection) -> EdbResult<bool> {
+    Ok(load_table_columns(conn, "playlist")?
+        .iter()
+        .any(|c| c == "playlist_id_parent"))
 }
 
 /// [`load_table_columns`] as a set, for column checks.

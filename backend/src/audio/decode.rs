@@ -72,7 +72,7 @@ impl Seek for FileMediaSource {
 
 /// Opens `path` as a symphonia `MediaSource`. Every symphonia reader in the backend goes
 /// through here, so they all handle the same files.
-pub fn open_media_source(path: &Path) -> std::io::Result<Box<dyn MediaSource>> {
+fn open_media_source(path: &Path) -> std::io::Result<Box<dyn MediaSource>> {
     Ok(Box::new(FileMediaSource::new(File::open(path)?)))
 }
 
@@ -83,7 +83,7 @@ fn codecs() -> &'static CodecRegistry {
     CODECS.get_or_init(|| {
         let mut registry = CodecRegistry::new();
         symphonia::default::register_enabled_codecs(&mut registry);
-        registry.register_audio_decoder::<super::OpusDecoder>();
+        registry.register_audio_decoder::<super::opus::OpusDecoder>();
         registry
     })
 }

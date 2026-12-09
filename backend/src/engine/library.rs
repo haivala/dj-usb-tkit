@@ -4,15 +4,15 @@
 use super::*;
 
 pub(super) const M_DB_SCHEMA: &str = include_str!("schema/m.sql");
-pub(super) const HM_DB_SCHEMA: &str = include_str!("schema/hm.sql");
-pub(super) const STM_DB_SCHEMA: &str = include_str!("schema/stm.sql");
+const HM_DB_SCHEMA: &str = include_str!("schema/hm.sql");
+const STM_DB_SCHEMA: &str = include_str!("schema/stm.sql");
 
 pub(super) const SCHEMA_VERSION: (i64, i64, i64) = (3, 0, 2);
 /// `PRAGMA user_version` of a device-written 3.0.2 library.
 pub(super) const USER_VERSION: i64 = 4_194_305;
 
 /// The library database, in [`engine_db_dir`].
-pub(super) const M_DB: &str = "m.db";
+const M_DB: &str = "m.db";
 
 pub fn engine_db_dir(usb_root: &Path) -> PathBuf {
     usb_root.join(ENGINE_LIBRARY_DIR).join(ENGINE_DB_DIR)
@@ -25,7 +25,7 @@ pub fn engine_m_db_path(usb_root: &Path) -> PathBuf {
 
 /// An existing database file, opened read-only; `None` when there is none
 /// or it can't be opened.
-pub(super) fn open_existing(path: &Path) -> Option<Connection> {
+fn open_existing(path: &Path) -> Option<Connection> {
     if !path.is_file() {
         return None;
     }

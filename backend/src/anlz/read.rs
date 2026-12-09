@@ -67,7 +67,7 @@ pub fn read_pwv5_from_anlz(dat_path: &Path) -> Option<Vec<u8>> {
 
 /// The raw `tag` chunk payload from the `.EXT` sibling of `dat_path` (or
 /// `dat_path` itself when it already is the `.EXT`).
-pub(super) fn read_ext_chunk(dat_path: &Path, tag: &[u8; 4]) -> Option<Vec<u8>> {
+fn read_ext_chunk(dat_path: &Path, tag: &[u8; 4]) -> Option<Vec<u8>> {
     let ext_path = if dat_path
         .extension()
         .and_then(|e| e.to_str())
@@ -218,7 +218,7 @@ pub fn anlz_chunks(file: &[u8]) -> AnlzChunks<'_> {
 
 /// The entries inside a chunk's payload (the `PCPT`/`PCP2` cues of a
 /// `PCOB`/`PCO2`), which are laid out like chunks.
-pub fn chunk_entries(body: &[u8]) -> AnlzChunks<'_> {
+pub(super) fn chunk_entries(body: &[u8]) -> AnlzChunks<'_> {
     AnlzChunks {
         data: body,
         pos: 0,
@@ -238,7 +238,7 @@ pub fn anlz_chunk_payload<'a>(file: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]>
 /// length. Returns the file's 28-byte header followed by the kept chunks, and
 /// whether the walk reached the end of the file (`false` for a file that
 /// isn't ANLZ). `None` when the file can't be read.
-pub fn stream_anlz_chunks(
+fn stream_anlz_chunks(
     path: &Path,
     keep: impl Fn(&[u8; 4]) -> bool,
     buffer_size: usize,

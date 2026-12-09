@@ -5,9 +5,7 @@ use super::*;
 /// (its `content_id` as the track id) with the fields both share, the
 /// names (keys, artists, albums, genres, labels) and artwork, the playlists
 /// with their entries, and the histories as t11/t12 rows.
-pub(crate) fn edb_as_parsed_pdb(
-    conn: &rusqlite::Connection,
-) -> EdbResult<crate::pdb::reader::ParsedPdb> {
+pub fn edb_as_parsed_pdb(conn: &rusqlite::Connection) -> EdbResult<crate::pdb::reader::ParsedPdb> {
     use crate::pdb::reader::{ParsedPdb, PdbPlaylistEntryRow, PdbTrackRow};
     let id = row_id;
     let mut parsed = ParsedPdb::default();
@@ -126,7 +124,7 @@ pub(crate) fn edb_as_parsed_pdb(
 
 /// The eDB's `history` / `history_content` rows in the PDB's history shape
 /// (t11/t12). Entry track IDs are eDB `content_id`s.
-pub(crate) fn read_edb_history(
+pub fn read_edb_history(
     conn: &rusqlite::Connection,
 ) -> EdbResult<(
     Vec<crate::pdb::reader::PdbHistoryPlaylistRow>,
@@ -177,7 +175,7 @@ pub(super) fn row_id(value: Option<i64>) -> u32 {
 }
 
 /// A `releaseYear` value as a track's year: none for 0 (no year).
-pub(super) fn edb_release_year(value: Option<i64>) -> Option<u32> {
+fn edb_release_year(value: Option<i64>) -> Option<u32> {
     value
         .and_then(|year| u32::try_from(year).ok())
         .filter(|year| *year > 0)
@@ -193,10 +191,7 @@ pub(super) fn edb_release_year(value: Option<i64>) -> Option<u32> {
 pub fn read_edb_playlist_tree(
     conn: &rusqlite::Connection,
 ) -> EdbResult<Vec<crate::pdb::reader::PdbPlaylistTreeRow>> {
-    let parent = if load_table_columns(conn, "playlist")?
-        .iter()
-        .any(|c| c == "playlist_id_parent")
-    {
+    let parent = if has_playlist_folders(conn)? {
         "COALESCE(playlist_id_parent, 0)"
     } else {
         "0"
@@ -221,7 +216,7 @@ pub fn read_edb_playlist_tree(
 }
 
 /// The eDB content ids in a play history; none without `history_content`.
-pub(crate) fn edb_history_content_ids(conn: &rusqlite::Connection) -> EdbResult<HashSet<i64>> {
+pub fn edb_history_content_ids(conn: &rusqlite::Connection) -> EdbResult<HashSet<i64>> {
     if !crate::edb::table_exists(conn, "history_content") {
         return Ok(HashSet::new());
     }
@@ -232,9 +227,7 @@ pub(crate) fn edb_history_content_ids(conn: &rusqlite::Connection) -> EdbResult<
 
 /// The eDB's played tracks as (content id, path), in history order; none
 /// without `history_content` or `content`.
-pub(crate) fn edb_history_content_paths(
-    conn: &rusqlite::Connection,
-) -> EdbResult<Vec<(i64, String)>> {
+pub fn edb_history_content_paths(conn: &rusqlite::Connection) -> EdbResult<Vec<(i64, String)>> {
     use crate::edb::table_exists;
     if !table_exists(conn, "history_content") || !table_exists(conn, "content") {
         return Ok(Vec::new());
@@ -796,4 +789,26 @@ pub fn max_playlist_entry_sequence(conn: &rusqlite::Connection, playlist_id: i64
         |row| row.get(0),
     )
     .unwrap_or(0)
+}
+
+/// The name of the `playlist` row `playlist_id`; `None` without one, or a
+/// row without a name.
+pub fn playlist_name(conn: &rusqlite::Connection, playlist_id: i64) -> EdbResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT name FROM playlist WHERE playlist_id = ?1",
+            params![playlist_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// How many entries the playlist `playlist_id` has.
+pub fn playlist_entry_count(conn: &rusqlite::Connection, playlist_id: i64) -> EdbResult<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM playlist_content WHERE playlist_id = ?1",
+        params![playlist_id],
+        |row| row.get(0),
+    )?)
 }

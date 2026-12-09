@@ -93,7 +93,7 @@ pub(super) const WAVEFORM_TAGS: [&[u8; 4]; 8] = [
     b"PWAV", b"PWV2", b"PWV3", b"PWV4", b"PWV5", b"PWV6", b"PWV7", b"PWVC",
 ];
 /// Seek index chunks: they describe one file's bytes.
-pub(super) const SEEK_TAGS: [&[u8; 4]; 2] = [b"PVBR", b"PVB2"];
+const SEEK_TAGS: [&[u8; 4]; 2] = [b"PVBR", b"PVB2"];
 
 /// One file of a transcode's analysis bundle (`.DAT`, `.EXT` or `.2EX`): the
 /// track's own `track_file` with the waveforms and seek index of the
@@ -147,7 +147,7 @@ pub fn transcode_bundle_file(
 /// tag; every other chunk (beat grid, cues, `PPTH`, seek index, and whatever
 /// a player wrote) is kept byte for byte, and a waveform `source` lacks stays
 /// as it was. `None` when either file doesn't walk cleanly.
-pub fn with_waveform_chunks(file: &[u8], source: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn with_waveform_chunks(file: &[u8], source: &[u8]) -> Option<Vec<u8>> {
     let chunks = anlz_chunk_ranges(file)?;
     let source_chunks = anlz_chunk_ranges(source)?;
     let mut out = file[..28].to_vec();
@@ -228,7 +228,7 @@ impl BundleWaveforms {
 
 /// The waveform chunks of ANLZ bytes, in file order.
 #[cfg(test)]
-pub fn waveform_chunks(data: &[u8]) -> Vec<&[u8]> {
+pub(super) fn waveform_chunks(data: &[u8]) -> Vec<&[u8]> {
     super::anlz_chunks(data)
         .filter(|chunk| WAVEFORM_TAGS.contains(&&chunk.tag))
         .map(|chunk| &data[chunk.range])
@@ -239,7 +239,7 @@ pub fn waveform_chunks(data: &[u8]) -> Vec<&[u8]> {
 /// [`pwv3_stretched_from_bins`] can tell: each is a bucket holding two
 /// entries, and a waveform drawn per entry has about even odds of two equal
 /// neighbours, so this many all equal never happens by chance.
-pub(super) const STRETCHED_PWV3_MIN_REPEATS: usize = 256;
+const STRETCHED_PWV3_MIN_REPEATS: usize = 256;
 
 /// Whether an `.EXT`'s `PWV3` is a waveform of `bins` bins stretched to its
 /// detail length: each entry the same as the first one of its bin
@@ -278,7 +278,7 @@ pub fn pwv3_stretched_from_bins(ext: &[u8], bins: usize) -> Option<bool> {
 
 /// Bin-to-bin changes a `PWV3` needs before [`pwv3_stretched_from_bins`]
 /// counts it as drawn from bins: a near-constant one says nothing.
-pub(super) const STRETCHED_PWV3_MIN_CHANGES: usize = 64;
+const STRETCHED_PWV3_MIN_CHANGES: usize = 64;
 
 // ===========================================================================
 // PWVC — waveform color settings

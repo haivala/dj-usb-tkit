@@ -4,7 +4,7 @@ use super::*;
 /// playlist entries and the `image` rows only they used; the `property`
 /// row's track count follows. Returns the playlist entries and the rows
 /// deleted.
-pub(crate) fn delete_edb_tracks(
+pub fn delete_edb_tracks(
     conn: &rusqlite::Connection,
     content_ids: &[i64],
 ) -> EdbResult<(usize, usize)> {
@@ -54,7 +54,7 @@ pub(crate) fn delete_edb_tracks(
 
 /// Sets the `property` row's `numberOfContents` to the eDB's `content` row
 /// count, after any write that adds or removes tracks.
-pub(crate) fn sync_property_content_count(conn: &rusqlite::Connection) -> EdbResult<()> {
+pub fn sync_property_content_count(conn: &rusqlite::Connection) -> EdbResult<()> {
     if table_exists(conn, "property")
         && load_table_column_set(conn, "property")?.contains("numberOfContents")
     {
@@ -68,7 +68,7 @@ pub(crate) fn sync_property_content_count(conn: &rusqlite::Connection) -> EdbRes
 
 /// Two SQL values equal for a content column: integers, reals and numeric
 /// text compare by value (rekordbox stores some numbers as text).
-pub(super) fn content_values_equal(a: &rusqlite::types::Value, b: &rusqlite::types::Value) -> bool {
+fn content_values_equal(a: &rusqlite::types::Value, b: &rusqlite::types::Value) -> bool {
     use rusqlite::types::Value;
     let text = |v: &Value| match v {
         Value::Null => None,
@@ -578,7 +578,7 @@ pub fn delete_edb_content(
 /// tracks it had no date for (and later merges copied into the PDB).
 /// rekordbox never writes it, so it means "no date" on either side: the
 /// other database's or the export's date replaces it.
-pub(crate) fn is_placeholder_date(date: &str) -> bool {
+pub fn is_placeholder_date(date: &str) -> bool {
     date.trim().starts_with("1970-01-01")
 }
 

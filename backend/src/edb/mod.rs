@@ -21,7 +21,6 @@
 //! own crate (`module_boundaries` checks).
 
 use crate::pdb::text::sanitize_metadata;
-use chrono::TimeZone;
 use rusqlite::{OptionalExtension, params, types::Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

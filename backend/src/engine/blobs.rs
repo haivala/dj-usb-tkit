@@ -4,7 +4,7 @@
 use super::*;
 
 /// Qt's `qCompress`: u32 BE uncompressed length, then a zlib stream.
-pub fn q_compress(data: &[u8]) -> Vec<u8> {
+fn q_compress(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() / 2 + 16);
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     let mut encoder = ZlibEncoder::new(out, Compression::default());
@@ -15,7 +15,7 @@ pub fn q_compress(data: &[u8]) -> Vec<u8> {
 }
 
 /// `PerformanceData.trackData`.
-pub fn encode_track_data(sample_rate: f64, sample_count: i64, key: Option<u8>) -> Vec<u8> {
+pub(super) fn encode_track_data(sample_rate: f64, sample_count: i64, key: Option<u8>) -> Vec<u8> {
     let mut raw = Vec::with_capacity(28);
     raw.extend_from_slice(&sample_rate.to_be_bytes());
     raw.extend_from_slice(&sample_count.to_be_bytes());
@@ -27,7 +27,11 @@ pub fn encode_track_data(sample_rate: f64, sample_count: i64, key: Option<u8>) -
 
 /// `PerformanceData.beatData`: the same grid as default and adjusted grid.
 /// Header fields are big-endian, the markers little-endian.
-pub fn encode_beat_data(sample_rate: f64, sample_count: i64, grid: &[GridMarker]) -> Vec<u8> {
+pub(super) fn encode_beat_data(
+    sample_rate: f64,
+    sample_count: i64,
+    grid: &[GridMarker],
+) -> Vec<u8> {
     let mut raw = Vec::with_capacity(17 + 2 * (8 + grid.len() * 24));
     raw.extend_from_slice(&sample_rate.to_be_bytes());
     raw.extend_from_slice(&(sample_count as f64).to_be_bytes());
@@ -46,7 +50,7 @@ pub fn encode_beat_data(sample_rate: f64, sample_count: i64, grid: &[GridMarker]
 
 /// `PerformanceData.overviewWaveFormData`: [`OVERVIEW_ENTRIES`] (low, mid,
 /// high) entries, then the per-band maximum.
-pub fn encode_overview(sample_count: i64, entries: &[[u8; 3]]) -> Vec<u8> {
+pub(super) fn encode_overview(sample_count: i64, entries: &[[u8; 3]]) -> Vec<u8> {
     let mut raw = Vec::with_capacity(16 + (entries.len() + 1) * 3);
     raw.extend_from_slice(&(entries.len() as i64).to_be_bytes());
     let per_entry = if entries.is_empty() {
@@ -68,7 +72,7 @@ pub fn encode_overview(sample_count: i64, entries: &[[u8; 3]]) -> Vec<u8> {
 
 /// `PerformanceData.quickCues`: [`HOT_CUE_SLOTS`] pads (unset = offset -1),
 /// then the main cue.
-pub fn encode_quick_cues(cues: &[Option<EngineCue>], main_cue: Option<f64>) -> Vec<u8> {
+pub(super) fn encode_quick_cues(cues: &[Option<EngineCue>], main_cue: Option<f64>) -> Vec<u8> {
     let mut raw = Vec::with_capacity(160);
     raw.extend_from_slice(&(HOT_CUE_SLOTS as i64).to_be_bytes());
     for slot in 0..HOT_CUE_SLOTS {
@@ -94,7 +98,7 @@ pub fn encode_quick_cues(cues: &[Option<EngineCue>], main_cue: Option<f64>) -> V
 
 /// `PerformanceData.loops`: not compressed, little-endian. Always the empty
 /// [`LOOP_SLOTS`] slots (the ANLZ we write carries no loops).
-pub fn encode_empty_loops() -> Vec<u8> {
+pub(super) fn encode_empty_loops() -> Vec<u8> {
     let mut raw = Vec::with_capacity(8 + LOOP_SLOTS * 23);
     raw.extend_from_slice(&(LOOP_SLOTS as i64).to_le_bytes());
     for _ in 0..LOOP_SLOTS {

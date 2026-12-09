@@ -39,7 +39,7 @@ const SAMPLE_RATE: u32 = 48_000;
 const MAX_PACKET_FRAMES: usize = 5_760;
 
 /// The Opus decoder symphonia's codec registry hands out for `CODEC_ID_OPUS`.
-pub struct OpusDecoder {
+pub(super) struct OpusDecoder {
     params: AudioCodecParameters,
     /// libopus's decoder is `Send` but not `Sync`; symphonia's `AudioDecoder` must be both. Only
     /// ever used through `&mut self` (`Mutex::get_mut`), so the lock is never taken.

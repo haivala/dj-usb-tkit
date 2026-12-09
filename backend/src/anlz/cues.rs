@@ -75,7 +75,7 @@ impl AnlzCue {
 
 /// Cues of one list type (hot when `hot` is true, memory otherwise), ordered the
 /// way Rekordbox writes them: hot cues by pad slot, memory points by time.
-pub(super) fn cues_for_type(cues: &[AnlzCue], hot: bool) -> Vec<&AnlzCue> {
+fn cues_for_type(cues: &[AnlzCue], hot: bool) -> Vec<&AnlzCue> {
     let mut out: Vec<&AnlzCue> = cues.iter().filter(|c| c.is_hot() == hot).collect();
     if hot {
         out.sort_by_key(|c| c.hot_cue);

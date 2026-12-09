@@ -80,7 +80,7 @@ pub fn is_alac_file(path: &Path) -> bool {
 
 /// Whether an Ogg container (`.ogg`) holds Opus audio rather than Vorbis.
 /// Probes the file's header; an unreadable file counts as not Opus.
-pub fn is_opus_in_ogg(path: &Path) -> bool {
+fn is_opus_in_ogg(path: &Path) -> bool {
     file_holds_codec(
         path,
         "ogg",

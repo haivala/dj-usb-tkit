@@ -82,7 +82,7 @@ pub fn upsert_export_playlist_row_placed(
 }
 
 /// One `playlist` row to insert: a playlist or a folder.
-pub(super) struct PlaylistRow<'a> {
+struct PlaylistRow<'a> {
     id: i64,
     name: &'a str,
     is_folder: bool,
@@ -92,7 +92,7 @@ pub(super) struct PlaylistRow<'a> {
 
 /// Inserts `row` into the eDB's `playlist` table (`columns`), on the shape of
 /// a row already there when it has one.
-pub(super) fn insert_playlist_row(
+fn insert_playlist_row(
     conn: &rusqlite::Connection,
     columns: &[String],
     row: PlaylistRow<'_>,
@@ -125,7 +125,7 @@ pub(super) fn insert_playlist_row(
 }
 
 /// Whether a `playlist` row (a playlist or a folder: they share ids) has `id`.
-pub(super) fn playlist_id_taken(conn: &rusqlite::Connection, id: i64) -> EdbResult<bool> {
+fn playlist_id_taken(conn: &rusqlite::Connection, id: i64) -> EdbResult<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM playlist WHERE playlist_id = ?1)",
         params![id],
@@ -135,7 +135,7 @@ pub(super) fn playlist_id_taken(conn: &rusqlite::Connection, id: i64) -> EdbResu
 
 /// The folder named `name` (compared as playlist names are) in `parent` (0:
 /// the top level), the first in its order.
-pub(super) fn find_edb_child_folder(
+fn find_edb_child_folder(
     conn: &rusqlite::Connection,
     parent: i64,
     name: &str,
@@ -216,38 +216,27 @@ pub fn ensure_edb_folder_path(
 /// Removes the eDB playlist `playlist_id` and its entries (when there is a
 /// `playlist_content` table); the playlist rows removed (0 or 1).
 pub fn delete_edb_playlist(conn: &rusqlite::Connection, playlist_id: i64) -> EdbResult<usize> {
+    delete_playlists_where(conn, "playlist_id = ?1", params![playlist_id])
+}
+
+/// Removes the `playlist` rows matching `filter` (an SQL condition on
+/// `playlist`, over `args`) and their entries (when there is a
+/// `playlist_content` table). Returns the playlist rows removed.
+fn delete_playlists_where(
+    conn: &rusqlite::Connection,
+    filter: &str,
+    args: &[&dyn rusqlite::ToSql],
+) -> EdbResult<usize> {
     if table_exists(conn, "playlist_content") {
         conn.execute(
-            "DELETE FROM playlist_content WHERE playlist_id = ?1",
-            params![playlist_id],
+            &format!(
+                "DELETE FROM playlist_content WHERE playlist_id IN \
+                 (SELECT playlist_id FROM playlist WHERE {filter})"
+            ),
+            args,
         )?;
     }
-    Ok(conn.execute(
-        "DELETE FROM playlist WHERE playlist_id = ?1",
-        params![playlist_id],
-    )?)
-}
-
-/// The name of the `playlist` row `playlist_id`; `None` without one, or a
-/// row without a name.
-pub fn playlist_name(conn: &rusqlite::Connection, playlist_id: i64) -> EdbResult<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT name FROM playlist WHERE playlist_id = ?1",
-            params![playlist_id],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten())
-}
-
-/// How many entries the playlist `playlist_id` has.
-pub fn playlist_entry_count(conn: &rusqlite::Connection, playlist_id: i64) -> EdbResult<i64> {
-    Ok(conn.query_row(
-        "SELECT COUNT(*) FROM playlist_content WHERE playlist_id = ?1",
-        params![playlist_id],
-        |row| row.get(0),
-    )?)
+    Ok(conn.execute(&format!("DELETE FROM playlist WHERE {filter}"), args)?)
 }
 
 /// Puts the `playlist` row `playlist_id` at `sequence_no` and, when given,
@@ -318,17 +307,7 @@ pub fn replace_export_playlist_row_with_identity(
     } else {
         "name = ?1 AND attribute = 0 AND ?2 = 0"
     };
-    conn.execute(
-        &format!(
-            "DELETE FROM playlist_content WHERE playlist_id IN \
-             (SELECT playlist_id FROM playlist WHERE {same_playlist})"
-        ),
-        params![playlist_name.as_str(), parent],
-    )?;
-    conn.execute(
-        &format!("DELETE FROM playlist WHERE {same_playlist}"),
-        params![playlist_name.as_str(), parent],
-    )?;
+    delete_playlists_where(conn, same_playlist, params![playlist_name.as_str(), parent])?;
     // A row still on the target id is another playlist or a folder (folders
     // share the id space): it moves to a free id, with its entries and, for
     // a folder, its children.
@@ -367,7 +346,7 @@ pub fn replace_export_playlist_row_with_identity(
 }
 
 /// A reference id the track really has: 0 means none, as in the PDB.
-pub(crate) fn nonzero_id(id: Option<u32>) -> Option<i64> {
+pub(super) fn nonzero_id(id: Option<u32>) -> Option<i64> {
     id.filter(|&id| id != 0).map(i64::from)
 }
 
@@ -411,62 +390,6 @@ pub fn normalize_export_date(value: Option<&str>) -> Option<String> {
     if out.len() == 10 { Some(out) } else { None }
 }
 
-pub fn timestamp_date(secs: Option<i64>) -> Option<String> {
-    let dt = chrono::Utc.timestamp_opt(secs?, 0).single()?;
-    Some(dt.format("%Y-%m-%d").to_string())
-}
-
-/// The part of the release date the tags do pin down when there's no full
-/// date: `YYYY-MM` or `YYYY` from a partial date, else `YYYY` from the year.
-pub(super) fn partial_release_date(
-    release_date: Option<&str>,
-    release_year: Option<u32>,
-) -> Option<String> {
-    let tag = release_date.map(str::trim).unwrap_or("");
-    fn digits(s: Option<&str>) -> Option<&str> {
-        s.filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
-    }
-    if let (Some(year), Some("-"), Some(month)) =
-        (digits(tag.get(..4)), tag.get(4..5), digits(tag.get(5..7)))
-    {
-        return Some(format!("{year}-{month}"));
-    }
-    if let Some(year) = digits(tag.get(..4)) {
-        return Some(year.to_string());
-    }
-    release_year
-        .filter(|year| (1..=9999).contains(year))
-        .map(|year| format!("{year:04}"))
-}
-
-/// A partial date (`YYYY` or `YYYY-MM`) made a full one: `candidate` when it
-/// falls inside it, else the start of that year or month.
-pub fn complete_partial_date(partial: &str, candidate: Option<&str>) -> String {
-    match candidate {
-        Some(date) if date.len() == 10 && date.starts_with(partial) => date.to_string(),
-        _ if partial.len() == 4 => format!("{partial}-01-01"),
-        _ => format!("{partial}-01"),
-    }
-}
-
-/// Release date written to both the PDB and the eDB: the full date, else the
-/// file timestamp (Unix seconds). A file timestamp that contradicts a year
-/// (or month) the date or the year do carry is replaced by the start of that
-/// year (or month).
-pub fn resolve_release_date(
-    release_date: Option<&str>,
-    release_year: Option<u32>,
-    file_timestamp_at: Option<i64>,
-) -> Option<String> {
-    normalize_export_date(release_date).or_else(|| {
-        let file_date = timestamp_date(file_timestamp_at);
-        match partial_release_date(release_date, release_year) {
-            Some(partial) => Some(complete_partial_date(&partial, file_date.as_deref())),
-            None => file_date,
-        }
-    })
-}
-
 pub fn find_key_id_by_name(
     conn: &rusqlite::Connection,
     key_name: Option<&str>,
@@ -477,28 +400,43 @@ pub fn find_key_id_by_name(
     let Some(key_name) = key_name.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
-    if let Some(existing) = id_by_name(conn, "key", key_name)? {
-        return Ok(Some(existing));
+    find_or_insert_name_row(conn, "key", key_name, Some(&[])).map(Some)
+}
+
+/// The id of the `table` row named `name` (already cleaned), inserted with
+/// the next id when missing. With `template` the new row copies an existing
+/// one's shape, `template`'s columns cleared (values rekordbox leaves NULL
+/// and the template row's aren't ours); without it, or with no row to copy,
+/// it is a bare (`<table>_id`, `name`) row.
+fn find_or_insert_name_row(
+    conn: &rusqlite::Connection,
+    table: &str,
+    name: &str,
+    template: Option<&[&str]>,
+) -> EdbResult<i64> {
+    if let Some(existing) = id_by_name(conn, table, name)? {
+        return Ok(existing);
     }
-    let next_id = next_numeric_id(conn, "key", "key_id")?;
-    let columns = load_table_columns(conn, "key")?;
-    let set = [
-        ("key_id", Value::Integer(next_id)),
-        ("name", Value::Text(key_name.to_string())),
-    ];
-    if !insert_from_template(conn, "key", &columns, &set)? {
-        insert_name_row(conn, "key", next_id, key_name)?;
+    let id_column = format!("{table}_id");
+    let next_id = next_numeric_id(conn, table, &id_column)?;
+    if let Some(cleared) = template {
+        let columns = load_table_columns(conn, table)?;
+        let mut set = vec![
+            (id_column.as_str(), Value::Integer(next_id)),
+            ("name", Value::Text(name.to_string())),
+        ];
+        set.extend(cleared.iter().map(|&column| (column, Value::Null)));
+        if insert_from_template(conn, table, &columns, &set)? {
+            return Ok(next_id);
+        }
     }
-    Ok(Some(next_id))
+    insert_name_row(conn, table, next_id, name)?;
+    Ok(next_id)
 }
 
 /// The id of the `table` row named `name`, compared without case: the
 /// lookup of the eDB's name tables (keys, genres, labels, artists, albums).
-pub(super) fn id_by_name(
-    conn: &rusqlite::Connection,
-    table: &str,
-    name: &str,
-) -> EdbResult<Option<i64>> {
+fn id_by_name(conn: &rusqlite::Connection, table: &str, name: &str) -> EdbResult<Option<i64>> {
     Ok(conn
         .query_row(
             &format!(r#"SELECT {table}_id FROM "{table}" WHERE lower(name) = lower(?1) LIMIT 1"#),
@@ -509,12 +447,7 @@ pub(super) fn id_by_name(
 }
 
 /// Inserts a bare (`<table>_id`, `name`) row.
-pub(super) fn insert_name_row(
-    conn: &rusqlite::Connection,
-    table: &str,
-    id: i64,
-    name: &str,
-) -> EdbResult<()> {
+fn insert_name_row(conn: &rusqlite::Connection, table: &str, id: i64, name: &str) -> EdbResult<()> {
     conn.execute(
         &format!(r#"INSERT INTO "{table}" ({table}_id, name) VALUES (?1, ?2)"#),
         params![id, name],
@@ -524,14 +457,12 @@ pub(super) fn insert_name_row(
 
 /// A genre, label or artist name as written: sanitized and trimmed; `None`
 /// when nothing is left.
-pub(super) fn dictionary_name(name: &str) -> Option<String> {
-    let name = sanitize_metadata(name.trim());
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_string())
+fn dictionary_name(name: &str) -> Option<String> {
+    sanitized_optional_nonempty_metadata_text(Some(name.trim()))
 }
 
 /// The genre or label (`table`) named `name`, inserted when missing.
-pub(super) fn find_or_insert_plain_name(
+fn find_or_insert_plain_name(
     conn: &rusqlite::Connection,
     table: &str,
     name: &str,
@@ -542,12 +473,7 @@ pub(super) fn find_or_insert_plain_name(
     let Some(name) = dictionary_name(name) else {
         return Ok(None);
     };
-    if let Some(existing) = id_by_name(conn, table, &name)? {
-        return Ok(Some(existing));
-    }
-    let next_id = next_numeric_id(conn, table, &format!("{table}_id"))?;
-    insert_name_row(conn, table, next_id, &name)?;
-    Ok(Some(next_id))
+    find_or_insert_name_row(conn, table, &name, None).map(Some)
 }
 
 pub fn find_or_insert_genre(
@@ -574,21 +500,7 @@ pub fn find_or_insert_artist(
     let Some(artist_name) = dictionary_name(artist_name) else {
         return Ok(None);
     };
-    if let Some(existing) = id_by_name(conn, "artist", &artist_name)? {
-        return Ok(Some(existing));
-    }
-    let next_id = next_numeric_id(conn, "artist", "artist_id")?;
-    let columns = load_table_columns(conn, "artist")?;
-    let set = [
-        ("artist_id", Value::Integer(next_id)),
-        ("name", Value::Text(artist_name.clone())),
-        // rekordbox leaves it NULL; the template row's value is not ours.
-        ("nameForSearch", Value::Null),
-    ];
-    if !insert_from_template(conn, "artist", &columns, &set)? {
-        insert_name_row(conn, "artist", next_id, &artist_name)?;
-    }
-    Ok(Some(next_id))
+    find_or_insert_name_row(conn, "artist", &artist_name, Some(&["nameForSearch"])).map(Some)
 }
 
 pub fn find_or_insert_album(
@@ -599,11 +511,7 @@ pub fn find_or_insert_album(
     if !table_exists(conn, "album") {
         return Ok(None);
     }
-    let Some(album_name) = album_name
-        .map(sanitize_metadata)
-        .map(|name| name.trim().to_string())
-        .filter(|v| !v.is_empty())
-    else {
+    let Some(album_name) = sanitized_optional_nonempty_metadata_text(album_name) else {
         return Ok(None);
     };
     let columns = load_table_columns(conn, "album")?;
@@ -750,16 +658,11 @@ pub fn delete_top_level_playlists_named(
     conn: &rusqlite::Connection,
     name: &str,
 ) -> EdbResult<usize> {
-    conn.execute(
-        "DELETE FROM playlist_content WHERE playlist_id IN (SELECT playlist_id FROM playlist \
-         WHERE attribute = 0 AND COALESCE(playlist_id_parent, 0) = 0 AND name = ?1)",
+    delete_playlists_where(
+        conn,
+        "attribute = 0 AND COALESCE(playlist_id_parent, 0) = 0 AND name = ?1",
         params![name],
-    )?;
-    Ok(conn.execute(
-        "DELETE FROM playlist WHERE attribute = 0 AND COALESCE(playlist_id_parent, 0) = 0 \
-         AND name = ?1",
-        params![name],
-    )?)
+    )
 }
 
 /// Points the playlist and history entries of the track `gone` at `kept`:

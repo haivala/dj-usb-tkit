@@ -55,7 +55,7 @@ pub struct BeatGrid {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct GridBeat {
+struct GridBeat {
     number: u16,
     tempo_x100: u16,
     time_ms: u32,
@@ -113,7 +113,7 @@ impl BeatGrid {
 }
 
 /// `PQT2`'s checksum: the sum of every beat's number, tempo and time.
-pub(super) fn beat_grid_checksum(beats: impl IntoIterator<Item = (u16, u16, u32)>) -> u32 {
+fn beat_grid_checksum(beats: impl IntoIterator<Item = (u16, u16, u32)>) -> u32 {
     beats.into_iter().fold(0u32, |sum, (number, tempo, time)| {
         sum.wrapping_add(u32::from(number))
             .wrapping_add(u32::from(tempo))
@@ -146,7 +146,7 @@ pub fn pqtz_beats(dat: &[u8]) -> Option<Vec<(u16, u16, u32)>> {
 /// Whether an `.EXT`'s `PQT2` checksum matches its `.DAT`'s `PQTZ` beats;
 /// `None` when either chunk is missing or a file doesn't walk cleanly.
 /// rekordbox's own bundles always match.
-pub fn pqt2_checksum_ok(dat: &[u8], ext: &[u8]) -> Option<bool> {
+pub(super) fn pqt2_checksum_ok(dat: &[u8], ext: &[u8]) -> Option<bool> {
     let beats = pqtz_beats(dat)?;
     let (_, range) = anlz_chunk_ranges(ext)?
         .into_iter()
@@ -158,7 +158,7 @@ pub fn pqt2_checksum_ok(dat: &[u8], ext: &[u8]) -> Option<bool> {
 /// `PQT2`) in rekordbox's format. `None` unless every beat has the same
 /// tempo, the beat numbers cycle through the bar, and every beat lies within
 /// 1 ms of the regenerated one -- a grid this app could have written.
-pub fn beat_grid_from_pqtz(dat: &[u8]) -> Option<BeatGrid> {
+pub(super) fn beat_grid_from_pqtz(dat: &[u8]) -> Option<BeatGrid> {
     let beats = pqtz_beats(dat)?;
     let &(first_number, tempo_x100, first_ms) = beats.first()?;
     let &(_, _, last_ms) = beats.last()?;
@@ -235,7 +235,7 @@ pub fn upgrade_bundle_beat_grid(dat_path: &Path) -> AnlzResult<GridUpgrade> {
 /// `data` with its `PQTZ` and `PQT2` (whichever it has) rebuilt from `grid`;
 /// every other chunk is kept byte for byte. `None` when the file doesn't walk
 /// cleanly or has neither chunk.
-pub fn with_beat_grid(data: &[u8], grid: &BeatGrid) -> Option<Vec<u8>> {
+pub(super) fn with_beat_grid(data: &[u8], grid: &BeatGrid) -> Option<Vec<u8>> {
     let chunks = anlz_chunk_ranges(data)?;
     if !chunks
         .iter()
@@ -494,7 +494,7 @@ pub fn read_first_beat_from_anlz(data: &[u8]) -> Option<u32> {
 /// The first beat's (tempo × 100, time ms) in the file's first `PQTZ` (its
 /// first entry) or `PQT2` (the first beat in its header, chunk offsets
 /// 24..32), whichever has one first.
-pub(super) fn first_grid_beat(data: &[u8]) -> Option<(u16, u32)> {
+fn first_grid_beat(data: &[u8]) -> Option<(u16, u32)> {
     anlz_chunks(data).find_map(|chunk| {
         let entry = match &chunk.tag {
             b"PQTZ" => data[chunk.body].get(..8)?,

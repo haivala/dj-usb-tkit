@@ -9,7 +9,7 @@ use super::cues::{
 use super::usb::staging::{SessionBackup, UsbDatabases};
 use super::{BackendService, now};
 use crate::edb::load_table_column_set;
-use crate::edb::{complete_partial_date, find_or_insert_genre, resolve_release_date};
+use crate::edb::{find_or_insert_genre, normalize_export_date};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging;
@@ -21,6 +21,7 @@ use crate::models::{
 };
 use crate::pdb::file::pdb_page_size;
 use crate::service::usb::root::resolve_usb_root;
+use chrono::TimeZone;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
@@ -839,6 +840,59 @@ impl BackendService {
             status_text,
         })
     }
+}
+
+pub(crate) fn timestamp_date(secs: Option<i64>) -> Option<String> {
+    let dt = chrono::Utc.timestamp_opt(secs?, 0).single()?;
+    Some(dt.format("%Y-%m-%d").to_string())
+}
+
+/// The part of the release date the tags do pin down when there's no full
+/// date: `YYYY-MM` or `YYYY` from a partial date, else `YYYY` from the year.
+fn partial_release_date(release_date: Option<&str>, release_year: Option<u32>) -> Option<String> {
+    let tag = release_date.map(str::trim).unwrap_or("");
+    fn digits(s: Option<&str>) -> Option<&str> {
+        s.filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+    }
+    if let (Some(year), Some("-"), Some(month)) =
+        (digits(tag.get(..4)), tag.get(4..5), digits(tag.get(5..7)))
+    {
+        return Some(format!("{year}-{month}"));
+    }
+    if let Some(year) = digits(tag.get(..4)) {
+        return Some(year.to_string());
+    }
+    release_year
+        .filter(|year| (1..=9999).contains(year))
+        .map(|year| format!("{year:04}"))
+}
+
+/// A partial date (`YYYY` or `YYYY-MM`) made a full one: `candidate` when it
+/// falls inside it, else the start of that year or month.
+pub(crate) fn complete_partial_date(partial: &str, candidate: Option<&str>) -> String {
+    match candidate {
+        Some(date) if date.len() == 10 && date.starts_with(partial) => date.to_string(),
+        _ if partial.len() == 4 => format!("{partial}-01-01"),
+        _ => format!("{partial}-01"),
+    }
+}
+
+/// Release date written to both the PDB and the eDB: the full date, else the
+/// file timestamp (Unix seconds). A file timestamp that contradicts a year
+/// (or month) the date or the year do carry is replaced by the start of that
+/// year (or month).
+pub(crate) fn resolve_release_date(
+    release_date: Option<&str>,
+    release_year: Option<u32>,
+    file_timestamp_at: Option<i64>,
+) -> Option<String> {
+    normalize_export_date(release_date).or_else(|| {
+        let file_date = timestamp_date(file_timestamp_at);
+        match partial_release_date(release_date, release_year) {
+            Some(partial) => Some(complete_partial_date(&partial, file_date.as_deref())),
+            None => file_date,
+        }
+    })
 }
 
 #[cfg(test)]
