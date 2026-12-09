@@ -1852,6 +1852,15 @@ library-folders-added-index-failed = { $count ->
    *[other] Added { $count } source folders
 }, but indexing failed: { $error }
 
+# The Analyze button's label: more than one source folder.
+library-analyze-button-many = Analyze Libraries
+
+# The status line while Analyze looks through the source folders.
+library-analyze-scanning = Scanning library files...
+
+# The status line when analyzing one track that isn't in the library yet.
+library-track-not-indexed = Track is not in the local library yet. Run Analyze Library first.
+
 # The status line when every folder picked was already a source folder.
 # $folders: how many source folders the library has.
 library-folders-unchanged = Source folders unchanged: { $folders }

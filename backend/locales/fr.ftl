@@ -1390,6 +1390,12 @@ library-folders-added-index-failed = { $count ->
    *[other] { $count } dossiers sources ajoutés
 }, mais l'indexation a échoué : { $error }
 
+library-analyze-button-many = Analyser les bibliothèques
+
+library-analyze-scanning = Analyse des fichiers de la bibliothèque...
+
+library-track-not-indexed = Ce morceau n'est pas encore dans la bibliothèque locale. Lancez d'abord « Analyser la bibliothèque ».
+
 library-folders-unchanged = Dossiers sources inchangés : { $folders }
 
 library-folder-removed = Dossiers sources : { $folders } | { $count ->

@@ -178,6 +178,8 @@ fn nested_source_label(root: &str, parent: &str) -> String {
     }
 }
 
+/// A source folder's key: how a folder is matched with another, and with
+/// the paths inside it (`path_key_under_root`).
 pub(crate) fn normalize_source_root_for_matching(value: &str) -> String {
     value
         .trim()
@@ -186,27 +188,20 @@ pub(crate) fn normalize_source_root_for_matching(value: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// `file_path` inside `source_root`, `/`-separated and spelled as the path
+/// has it (empty for the root itself); `None` outside it. Matched as
+/// [`browse_path_matches_root`] matches.
 pub(super) fn relative_path_under_source_root(
     file_path: &str,
     source_root: &str,
 ) -> Option<String> {
-    let normalized_path = file_path.trim().replace('\\', "/");
-    let normalized_root = source_root.trim().replace('\\', "/");
-    let root = normalized_root.trim_end_matches('/');
-    if root.is_empty() {
+    let root_key = normalize_source_root_for_matching(source_root);
+    if !path_key_under_root(&browse_path_key(file_path), &root_key) {
         return None;
     }
-
-    let path_key = normalized_path.to_ascii_lowercase();
-    let root_key = root.to_ascii_lowercase();
-    if path_key == root_key {
-        return Some(String::new());
-    }
-    let prefix = format!("{root_key}/");
-    if path_key.starts_with(&prefix) {
-        return Some(normalized_path[root.len() + 1..].to_string());
-    }
-    None
+    // The key has the path's bytes: ASCII lowercase, `\\` as `/`.
+    let path = file_path.trim().replace('\\', "/");
+    Some(path[root_key.len()..].trim_start_matches('/').to_string())
 }
 
 /// Configured source folders that are currently missing (unplugged drive,
@@ -430,8 +425,7 @@ impl BackendService {
                     fully_analyzed: !missing && analyzed[index],
                 }
             })
-            .collect();
-        let folders: Vec<SourceFolder> = folders;
+            .collect::<Vec<SourceFolder>>();
         // The imported libraries whose chip can be switched: still found, and
         // imported. Each is (switchable, switched on).
         let rekordbox_switchable =
@@ -460,16 +454,15 @@ impl BackendService {
             + libraries.clone().filter(|(_, on)| *on).count();
         let total = folders.len() + libraries.count();
         let analyze_button_label = if folders.len() > 1 {
-            "Analyze Libraries"
+            tr::library_analyze_button_many()
         } else {
-            "Analyze Library"
+            tr::ui_library_analyze_library()
         };
         Ok(LibrarySourcesData {
             folders,
-            analyze_button_label: analyze_button_label.to_string(),
-            analyze_scanning_status: "Scanning library files...".to_string(),
-            track_not_in_library_status:
-                "Track is not in the local library yet. Run Analyze Library first.".to_string(),
+            analyze_button_label: analyze_button_label.render(),
+            analyze_scanning_status: tr::library_analyze_scanning().render(),
+            track_not_in_library_status: tr::library_track_not_indexed().render(),
             filter_status_text: tr::library_sources_filter_status(enabled, total).render(),
             filtering: enabled < total,
             rekordbox_db_enabled: sources.rekordbox_db,
@@ -624,7 +617,7 @@ impl BackendService {
             return Err(BackendError::Validation(tr::library_error_relocate_same()));
         }
         let new_root_path = PathBuf::from(&new_root);
-        if !new_root_path.exists() || !new_root_path.is_dir() {
+        if !new_root_path.is_dir() {
             return Err(BackendError::Validation(
                 tr::library_error_relocate_missing(&new_root),
             ));
@@ -840,9 +833,6 @@ pub(crate) fn delete_unreferenced_tracks(
     Ok(removed)
 }
 
-/// Whether every one of `tracks` under `root` has its core analysis, and
-/// there is at least one. Callers pass the full, unfiltered track set so a
-/// folder's status never depends on a search query.
 /// Whether each of `roots` is fully analyzed: it shows tracks and every one
 /// has its core analysis. One pass over the tracks, each path's key made
 /// once, as a library holds tens of thousands of tracks and many folders.
@@ -852,7 +842,7 @@ pub(super) fn folders_fully_analyzed<'a>(
 ) -> Vec<bool> {
     let root_keys = roots
         .iter()
-        .map(|root| browse_root_key(root))
+        .map(|root| normalize_source_root_for_matching(root))
         .collect::<Vec<_>>();
     // Per root: (shows a track, every track shown is analyzed).
     let mut status = vec![(false, true); roots.len()];

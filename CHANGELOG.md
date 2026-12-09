@@ -39,6 +39,7 @@
 
 ## Unreleased
 
+- **Fix:** The Analyze button's label with several source folders, its scanning status and the hint for a track not yet in the library now follow the app's language instead of always being English.
 - **Fix:** Importing from a rekordbox library that uses Cloud Library Sync no longer skips tracks as not found when rekordbox stores their path relative to the Dropbox folder; the import looks for them in the Dropbox folder the Dropbox app has set up on this computer.
 - **Fix:** A file in a source folder added to the library by adding it to a playlist, analyzing it or converting it before a folder scan now keeps all its tags (genre, disc number, comment, release and recording dates), as a folder scan stores them.
 - **Fix:** A playlist sorted by title or artist now keeps the order you saw once you leave it or export it: a track with no title or artist used to move to the top instead of staying where its "Unknown" row was.

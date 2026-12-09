@@ -436,15 +436,14 @@ pub(crate) fn merge_track_into(
 }
 
 pub(crate) fn browse_path_matches_root(file_path: &str, root: &str) -> bool {
-    path_key_under_root(&browse_path_key(file_path), &browse_root_key(root))
+    path_key_under_root(
+        &browse_path_key(file_path),
+        &normalize_source_root_for_matching(root),
+    )
 }
 
-/// A source folder's key for `path_key_under_root`.
-pub(super) fn browse_root_key(root: &str) -> String {
-    browse_path_key(root).trim_end_matches('/').to_string()
-}
-
-/// Whether a path's key (`browse_path_key`) is the root's or lies under it.
+/// Whether a path's key (`browse_path_key`) is the root's
+/// (`normalize_source_root_for_matching`) or lies under it.
 pub(super) fn path_key_under_root(file_key: &str, root_key: &str) -> bool {
     !root_key.is_empty()
         && file_key
