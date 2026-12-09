@@ -17,13 +17,11 @@
 //! to skip (`SeekSkipMemory`).
 
 use super::identity::{UsbAudioFormats, read_usb_audio_formats};
+use crate::anlz::SeekIndexSkip;
+use crate::anlz::{load_waveform_preview_from_analysis_path, waveform_preview_candidates};
 use crate::error::BackendResult;
 use crate::logging;
 use crate::models::UsbTrack;
-use crate::service::anlz_read::{
-    load_waveform_preview_from_analysis_path, waveform_preview_candidates,
-};
-use crate::service::anlz_seek::SeekIndexSkip;
 use crate::service::{BackendService, browse_path_matches_root};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use rusqlite::{Connection, OptionalExtension, params};

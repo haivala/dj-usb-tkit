@@ -1314,7 +1314,7 @@ fn upsert_export_playlist_row_prefers_same_name_playlist_with_most_entries() {
 #[test]
 fn analysis_paths_structure() {
     let usb = Path::new("/mnt/usb");
-    let crate::service::anlz::AnlzBundlePaths {
+    let crate::anlz::AnlzBundlePaths {
         dat_path: dat,
         ext_path: ext,
         twoex_path: twoex,
@@ -1329,12 +1329,12 @@ fn analysis_paths_structure() {
 #[test]
 fn analysis_paths_deterministic() {
     let usb = Path::new("/mnt/usb");
-    let crate::service::anlz::AnlzBundlePaths {
+    let crate::anlz::AnlzBundlePaths {
         dat_path: d1,
         ext_path: e1,
         twoex_path: t1,
     } = canonical_analysis_bundle_paths(usb, "/Contents/Artist/Album/id-x.mp3");
-    let crate::service::anlz::AnlzBundlePaths {
+    let crate::anlz::AnlzBundlePaths {
         dat_path: d2,
         ext_path: e2,
         twoex_path: t2,
@@ -1423,7 +1423,7 @@ fn export_analysis_copies_internal_cache_anlz_even_when_invalid() {
     .expect("export analysis bundle");
     assert!(exported.is_some(), "expected waveform path");
 
-    let crate::service::anlz::AnlzBundlePaths {
+    let crate::anlz::AnlzBundlePaths {
         dat_path: dat,
         ext_path: ext,
         twoex_path: twoex,
@@ -1435,7 +1435,7 @@ fn export_analysis_copies_internal_cache_anlz_even_when_invalid() {
 
 #[test]
 fn export_analysis_copies_local_anlz_and_rewrites_ppth_path() {
-    use crate::service::anlz::{
+    use crate::anlz::{
         build_anlz_2ex_file, build_anlz_dat_file, build_anlz_ext_file, ppth_path_from_anlz,
     };
 
@@ -1521,7 +1521,7 @@ fn export_analysis_copies_local_anlz_and_rewrites_ppth_path() {
     assert!(result.is_some(), "expected a path returned");
     assert!(warnings.is_empty(), "no warnings expected");
 
-    let crate::service::anlz::AnlzBundlePaths {
+    let crate::anlz::AnlzBundlePaths {
         dat_path: dat,
         ext_path: ext,
         twoex_path: twoex,
@@ -1548,7 +1548,7 @@ fn export_analysis_copies_local_anlz_and_rewrites_ppth_path() {
 
 #[test]
 fn ensure_analysis_bundle_ppth_rebuilds_beatgrid_from_bpm_alone_on_retain_path() {
-    use crate::service::anlz::{
+    use crate::anlz::{
         build_anlz_2ex_file, build_anlz_dat_file, build_anlz_ext_file,
         read_beatgrid_tempo_from_anlz,
     };
@@ -1564,7 +1564,7 @@ fn ensure_analysis_bundle_ppth_rebuilds_beatgrid_from_bpm_alone_on_retain_path()
     // the real-world bug: PDB/eDB and the app's own `tracks.bpm` are
     // already correct, but nothing has re-derived the beat grid since.
     let waveform = WaveformData::from_peaks(vec![128; 400]);
-    let crate::service::anlz::AnlzBundlePaths {
+    let crate::anlz::AnlzBundlePaths {
         dat_path,
         ext_path,
         twoex_path,
@@ -1622,7 +1622,7 @@ fn ensure_analysis_bundle_ppth_rebuilds_beatgrid_from_bpm_alone_on_retain_path()
 /// points at the `.EXT`, the `.DAT` carries a filled `PVBR` and a 128 BPM
 /// grid, and there is no `.2EX`. Returns (path to `.EXT`, source `PVBR` chunk).
 fn write_rekordbox_style_bundle(dir: &Path) -> (PathBuf, Vec<u8>) {
-    use crate::service::anlz::{build_anlz_dat_file, build_anlz_ext_file};
+    use crate::anlz::{build_anlz_dat_file, build_anlz_ext_file};
 
     let waveform = WaveformData::from_peaks(vec![128; 400]);
     let mut dat = build_anlz_dat_file(&waveform, "", Some(128.0), 200_000, Some(437), &[]);
@@ -1651,7 +1651,7 @@ fn write_rekordbox_style_bundle(dir: &Path) -> (PathBuf, Vec<u8>) {
 
 #[test]
 fn export_analysis_copies_rekordbox_dat_when_track_points_at_ext() {
-    use crate::service::anlz::read_beatgrid_tempo_from_anlz;
+    use crate::anlz::read_beatgrid_tempo_from_anlz;
 
     let dir = tempdir().unwrap();
     let usb_root = dir.path().join("usb");
@@ -1659,7 +1659,7 @@ fn export_analysis_copies_rekordbox_dat_when_track_points_at_ext() {
     let (rb_ext, pvbr_chunk) = write_rekordbox_style_bundle(dir.path());
 
     let exported_path = "/Contents/Artist/Album/track.mp3";
-    let crate::service::anlz::AnlzBundlePaths {
+    let crate::anlz::AnlzBundlePaths {
         dat_path: dat,
         ext_path: ext,
         twoex_path: twoex,
@@ -1713,7 +1713,7 @@ fn export_analysis_copies_rekordbox_dat_when_track_points_at_ext() {
 
 #[test]
 fn export_analysis_rebuilds_rekordbox_grid_once_edited_here() {
-    use crate::service::anlz::read_beatgrid_tempo_from_anlz;
+    use crate::anlz::read_beatgrid_tempo_from_anlz;
 
     let dir = tempdir().unwrap();
     let usb_root = dir.path().join("usb");
@@ -1741,7 +1741,7 @@ fn export_analysis_rebuilds_rekordbox_grid_once_edited_here() {
     .expect("export rekordbox bundle")
     .expect("bundle exported");
 
-    let crate::service::anlz::AnlzBundlePaths { dat_path: dat, .. } =
+    let crate::anlz::AnlzBundlePaths { dat_path: dat, .. } =
         canonical_analysis_bundle_paths(&usb_root, exported_path);
     assert_eq!(
         read_beatgrid_tempo_from_anlz(&fs::read(&dat).unwrap()),
@@ -1829,7 +1829,7 @@ fn export_analysis_does_not_regenerate_when_local_dat_missing() {
         "expected missing bundle warning, got {warnings:?}"
     );
 
-    let crate::service::anlz::AnlzBundlePaths { dat_path: dat, .. } =
+    let crate::anlz::AnlzBundlePaths { dat_path: dat, .. } =
         canonical_analysis_bundle_paths(&usb_root, "/Contents/t.mp3");
     assert!(
         !dat.exists(),

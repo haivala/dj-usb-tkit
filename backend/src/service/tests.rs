@@ -28,26 +28,6 @@ pub(crate) fn write_sine_wav(path: &std::path::Path, duration_ms: u32) {
     std::fs::write(path, out).expect("write wav");
 }
 
-/// A waveform of `bins` bins that changes from bin to bin.
-pub(crate) fn varied_waveform(bins: usize, seed: usize) -> crate::service::anlz::WaveformData {
-    let energy = (0..bins)
-        .map(|i| ((i + seed) * 13 % 127) as u8)
-        .collect::<Vec<_>>();
-    crate::service::anlz::WaveformData {
-        peaks: (0..bins)
-            .map(|i| ((i + seed) * 37 % 90) as u8 + 5)
-            .collect(),
-        bands: (0..bins).map(|i| ((i + seed) % 6) as u8).collect(),
-        low_energy: energy.clone(),
-        mid_energy: energy.clone(),
-        high_energy: energy.clone(),
-        low_energy_full: energy.clone(),
-        mid_energy_full: energy.clone(),
-        high_energy_full: energy,
-        peak_level: 1.0,
-    }
-}
-
 // --- build_track_match_fingerprint ---
 
 #[test]
@@ -779,7 +759,7 @@ fn add_tracks_to_playlist_rejects_unknown_track() {
 fn playlist_tracks_with_their_analysis_files_gone_or_damaged_need_analysis() {
     let (_dir, service) = test_service();
     let anlz = tempfile::tempdir().expect("anlz dir");
-    let empty_anlz = crate::service::anlz::build_anlz_file_header();
+    let empty_anlz = crate::anlz::build_anlz_file_header();
     let present = anlz.path().join("ANLZ0000.DAT");
     for ext in ["DAT", "EXT"] {
         std::fs::write(present.with_extension(ext), &empty_anlz).expect("bundle");

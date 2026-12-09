@@ -4,8 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use backend::anlz::{WaveformData, build_anlz_dat_file, build_anlz_ext_file};
 use backend::commands::BackendCommands;
-use backend::service::anlz::{WaveformData, build_anlz_dat_file, build_anlz_ext_file};
 use tempfile::tempdir;
 
 const BEAT_GRIDS: &str = "0.3.7-cache-beat-grids";

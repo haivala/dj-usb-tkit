@@ -971,7 +971,7 @@ fn export_to_usb_fingerprint_fallback_reuses_foreign_scheme_track_instead_of_dup
     for ext in ["DAT", "EXT", "2EX"] {
         fs::write(
             waveform_dat.with_extension(ext),
-            crate::service::anlz::build_anlz_file_header(),
+            crate::anlz::build_anlz_file_header(),
         )
         .expect("write analysis file");
     }

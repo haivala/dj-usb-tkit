@@ -8,6 +8,7 @@ mod library_sources;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use backend::anlz::{WaveformData, build_anlz_dat_file, build_anlz_ext_file};
 use backend::commands::BackendCommands;
 use backend::models::{
     ApplyExternalTrackDataRequest, BrowseSourceFilesRequest, ExternalLibrary, ExternalPlaylistKind,
@@ -17,7 +18,6 @@ use backend::models::{
     SaveTrackAnalysisEditsRequest, ScanMixxxDbRequest, ScanRekordboxDbRequest, TrackCueInput,
     WarningEntry,
 };
-use backend::service::anlz::{WaveformData, build_anlz_dat_file, build_anlz_ext_file};
 use backend::service::cues::DEFAULT_HOTCUE_COLOR_ID;
 use rusqlite::{Connection, params};
 use tempfile::{TempDir, tempdir};

@@ -20,8 +20,9 @@ use crate::i18n::{Text, tr};
 use crate::models::RunDataMigrationsData;
 
 use super::BackendService;
-use super::anlz::{GridUpgrade, SeekFill, fill_seek_index, upgrade_bundle_beat_grid};
+use crate::anlz::{GridUpgrade, SeekFill, upgrade_bundle_beat_grid};
 use crate::audio_format::AudioFormat;
+use crate::service::anlz_bundles::fill_seek_index;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,11 +299,7 @@ fn upgrade_cached_beat_grids(
                 retry = true;
                 crate::logging::debug(
                     "migrations",
-                    format!(
-                        "cached beat grid not upgraded ({err}): {}",
-                        dat.display(),
-                        err = err.english()
-                    ),
+                    format!("cached beat grid not upgraded ({err}): {}", dat.display()),
                 );
             }
         }
@@ -603,7 +600,7 @@ fn forget_removed_usb_drives(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::service::anlz::AnlzBundlePaths;
+    use crate::anlz::AnlzBundlePaths;
     use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
 

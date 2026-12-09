@@ -15,10 +15,6 @@
 //! grid, and export/import plumb the same data onto the USB Rekordbox database
 //! (see `service::anlz`, `service::export`).
 
-use super::anlz::{
-    AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz, atomic_write_bytes,
-    read_cues_from_anlz, read_first_beat_from_anlz,
-};
 use super::export_helpers::key_names_match;
 use super::key_notation::{self, KeyNotation, key_notation_setting};
 use super::track_matching::{content_fingerprint_key, pdb_track_fingerprint};
@@ -28,6 +24,12 @@ use super::{
     BackendService, TRACK_COLS, apply_frontend_track_fields, local_cache_bundle_dat, now,
     row_to_track,
 };
+use crate::anlz::{
+    AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz, read_cues_from_anlz,
+    read_first_beat_from_anlz,
+};
+use crate::anlz::{pwv5_from_ext_bytes, read_pwv5_from_anlz};
+use crate::atomic_write::atomic_write_bytes;
 use crate::edb::{EdbCue, load_table_column_set, replace_edb_cues, set_hot_cue_auto_load};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -39,7 +41,6 @@ use crate::models::{
     TrackDetail, UsbTrackAnalysisDetail,
 };
 use crate::pdb::file::pdb_page_size;
-use crate::service::anlz_read::{pwv5_from_ext_bytes, read_pwv5_from_anlz};
 use crate::service::usb::root::{
     resolve_usb_root, resolve_usb_side_path, resolve_usb_side_path_text,
 };
@@ -2034,8 +2035,8 @@ mod tests {
 
     /// ANLZ `.EXT` bytes carrying `cues`, as an export writes them.
     fn ext_with_cues(cues: &[AnlzCue]) -> Vec<u8> {
-        let plain = super::super::anlz::build_anlz_ext_file(
-            &super::super::anlz::WaveformData::from_peaks(vec![128; 400]),
+        let plain = crate::anlz::build_anlz_ext_file(
+            &crate::anlz::WaveformData::from_peaks(vec![128; 400]),
             "/Contents/x.mp3",
             Some(120.0),
             120_000,
@@ -2186,8 +2187,8 @@ mod tests {
 
     #[test]
     fn collapse_round_trips_the_playback_start_cue() {
-        let plain = super::super::anlz::build_anlz_ext_file(
-            &super::super::anlz::WaveformData::from_peaks(vec![128; 400]),
+        let plain = crate::anlz::build_anlz_ext_file(
+            &crate::anlz::WaveformData::from_peaks(vec![128; 400]),
             "/Contents/x.mp3",
             Some(120.0),
             120_000,

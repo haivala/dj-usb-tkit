@@ -406,14 +406,14 @@ pub fn plan_artwork_for_player(
 }
 
 // Re-export analysis helpers so they're available via export_helpers::*
-use super::super::anlz::{
+use super::super::cues::anlz_cues_from_track_cues;
+use crate::anlz::{
     AnlzAnalysisEdits, AnlzBundlePaths, AnlzCue, apply_analysis_edits_to_anlz, ensure_ppth_chunk,
 };
-pub use super::super::anlz::{
+pub use crate::service::anlz_bundles::{
     analysis_bundle_claimable, analysis_bundle_paths_for_track, canonical_analysis_bundle_paths,
     planned_analysis_bundle_paths_for_track,
 };
-use super::super::cues::anlz_cues_from_track_cues;
 
 fn write_file(target: &Path, bytes: &[u8], closer: &FileCloser) -> BackendResult<()> {
     let mut file = std::fs::File::create(target)?;
@@ -513,7 +513,7 @@ pub fn ensure_analysis_bundle_ppth(
     let library = track
         .waveform_peaks_path
         .as_deref()
-        .map(|path| crate::service::anlz::BundleWaveforms::read(Path::new(path)));
+        .map(|path| crate::anlz::BundleWaveforms::read(Path::new(path)));
     let with_library = |index: usize, bytes: Vec<u8>| match &library {
         Some(library) => library.apply(index, bytes),
         None => bytes,
@@ -993,11 +993,11 @@ pub fn analysis_bundle_path_variants(path: &str) -> Vec<String> {
     let Some((stem, ext)) = normalized.rsplit_once('.') else {
         return vec![normalized];
     };
-    if crate::service::anlz::ANLZ_BUNDLE_EXTENSIONS
+    if crate::anlz::ANLZ_BUNDLE_EXTENSIONS
         .iter()
         .any(|member| member.eq_ignore_ascii_case(ext))
     {
-        return crate::service::anlz::ANLZ_BUNDLE_EXTENSIONS
+        return crate::anlz::ANLZ_BUNDLE_EXTENSIONS
             .iter()
             .map(|member| format!("{stem}.{member}"))
             .collect();

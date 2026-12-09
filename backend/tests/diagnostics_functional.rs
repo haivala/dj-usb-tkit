@@ -31,9 +31,9 @@ const STRICT_PARITY_FIX_ID: &str = "upgrade_export_data_to_strict_parity";
 const PDB_DAMAGED_PAGE_HEADERS_FIX_ID: &str = "repair_pdb_damaged_page_headers";
 const PDB_INCONSISTENT_FOOTERS_FIX_ID: &str = "repair_pdb_page_footer_transaction";
 /// A flat waveform with the same level on every band.
-fn flat_waveform(len: usize, level: u8) -> backend::service::anlz::WaveformData {
+fn flat_waveform(len: usize, level: u8) -> backend::anlz::WaveformData {
     let band = vec![level.min(127); len];
-    backend::service::anlz::WaveformData {
+    backend::anlz::WaveformData {
         peaks: vec![level; len],
         bands: vec![3; len],
         low_energy: band.clone(),
@@ -4677,9 +4677,7 @@ fn bpm_key_check_status(backend: &BackendCommands, usb: &Path) -> backend::model
 
 #[test]
 fn repair_fix_bpm_key_mismatch_aligns_rows_to_the_newest_version_in_one_pass() {
-    use backend::service::anlz::{
-        build_anlz_dat_file, build_anlz_ext_file, read_beatgrid_tempo_from_anlz,
-    };
+    use backend::anlz::{build_anlz_dat_file, build_anlz_ext_file, read_beatgrid_tempo_from_anlz};
 
     let (_root, backend, usb, _playlist_name) = setup_clean_strict_parity_fixture();
     // A normal export must never look mismatched.
@@ -4795,7 +4793,7 @@ fn repair_fix_bpm_key_mismatch_aligns_rows_to_the_newest_version_in_one_pass() {
 
 #[test]
 fn repair_fix_beat_grid_rewrites_pre_0_3_7_grids_once() {
-    use backend::service::anlz::{build_anlz_dat_file, build_anlz_ext_file};
+    use backend::anlz::{build_anlz_dat_file, build_anlz_ext_file};
 
     let (_root, backend, usb, _playlist_name) = setup_clean_strict_parity_fixture();
     let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse pdb");
@@ -4885,7 +4883,7 @@ fn log_export_as_pre_versioning(usb: &Path) {
 
 #[test]
 fn diagnostics_flag_outdated_beat_grids_only_on_tracks_last_exported_by_older_versions() {
-    use backend::service::anlz::build_anlz_dat_file;
+    use backend::anlz::build_anlz_dat_file;
 
     let (_root, backend, usb, _playlist_name) = setup_clean_strict_parity_fixture();
     let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse pdb");
@@ -5028,7 +5026,7 @@ fn diagnostics_warnings(backend: &BackendCommands, usb: &Path) -> Vec<String> {
 
 #[test]
 fn repair_update_app_analysis_files_fills_an_empty_pvbr_once() {
-    use backend::service::anlz::{build_anlz_dat_file, build_anlz_ext_file};
+    use backend::anlz::{build_anlz_dat_file, build_anlz_ext_file};
 
     let (_root, backend, usb, _playlist_name) = setup_clean_strict_parity_fixture();
     let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse pdb");
@@ -5928,7 +5926,7 @@ fn replace_bytes_in_file(path: &Path, from: &str, to: &str) {
 /// fixture's placeholder files: 120 BPM, 180 s, as `seed_tracks_as_analyzed`
 /// seeds. An empty `track_path` writes no `PPTH`, like the local cache.
 fn write_real_bundle(dat: &Path, track_path: &str) {
-    use backend::service::anlz::{
+    use backend::anlz::{
         WaveformData, build_anlz_2ex_file, build_anlz_dat_file, build_anlz_ext_file,
     };
     let band = vec![40u8; 400];
@@ -6030,7 +6028,7 @@ fn repair_gives_tracks_sharing_an_analysis_file_their_own_in_one_pass() {
     assert!(!separated.is_empty());
     for track in separated {
         let dat = fs::read(usb.join(track.anlz_path.trim_start_matches('/'))).expect("read DAT");
-        let cues = backend::service::anlz::read_cues_from_anlz(&dat);
+        let cues = backend::anlz::read_cues_from_anlz(&dat);
         assert!(
             cues.iter().any(|cue| cue.position_ms == 5000),
             "{}: {cues:?}",
@@ -6516,15 +6514,15 @@ fn repair_unindexed_audio_playlist_reuses_the_files_analysis_bundle() {
     let lost_dir = usb.join("Contents/Lost Artist/Lost Album");
     fs::create_dir_all(&lost_dir).expect("create lost dir");
     copy_audio_fixture(&lost_dir, "noart/track_no_art.mp3", "01 Lost Track.mp3");
-    let backend::service::anlz::AnlzBundlePaths {
+    let backend::anlz::AnlzBundlePaths {
         dat_path: dat,
         ext_path: ext,
         twoex_path: twoex,
-    } = backend::service::anlz::canonical_analysis_bundle_paths(&usb, rel);
+    } = backend::service::anlz_bundles::canonical_analysis_bundle_paths(&usb, rel);
     fs::create_dir_all(dat.parent().unwrap()).expect("create anlz dir");
-    backend::service::anlz::write_generated_anlz_bundle(
-        &backend::service::anlz::WaveformData::empty(),
-        &backend::service::anlz::AnlzBundlePaths {
+    backend::anlz::write_generated_anlz_bundle(
+        &backend::anlz::WaveformData::empty(),
+        &backend::anlz::AnlzBundlePaths {
             dat_path: dat.clone(),
             ext_path: ext,
             twoex_path: twoex,
@@ -7470,11 +7468,11 @@ fn a_damaged_track_row_whose_file_is_gone_is_removed_even_when_missing_audio_is_
 // ── update_app_analysis_files: waveforms ────────────────────────────────────
 
 /// A waveform of `bins` bins that changes from bin to bin.
-fn varied_waveform(bins: usize, seed: usize) -> backend::service::anlz::WaveformData {
+fn varied_waveform(bins: usize, seed: usize) -> backend::anlz::WaveformData {
     let energy = (0..bins)
         .map(|i| ((i + seed) * 13 % 127) as u8)
         .collect::<Vec<_>>();
-    backend::service::anlz::WaveformData {
+    backend::anlz::WaveformData {
         peaks: (0..bins)
             .map(|i| ((i + seed) * 37 % 90) as u8 + 5)
             .collect(),
@@ -7492,7 +7490,7 @@ fn varied_waveform(bins: usize, seed: usize) -> backend::service::anlz::Waveform
 /// The detail waveform (`PWV3`) of the bundle at `dat`.
 fn detail_waveform(dat: &Path) -> Vec<u8> {
     let ext = fs::read(dat.with_extension("EXT")).expect("read EXT");
-    backend::service::anlz::anlz_chunk_payload(&ext, b"PWV3")
+    backend::anlz::anlz_chunk_payload(&ext, b"PWV3")
         .expect("PWV3")
         .to_vec()
 }
@@ -7501,9 +7499,7 @@ fn detail_waveform(dat: &Path) -> Vec<u8> {
 /// 0.6.6 drew (2,400 bins stretched over 180 s) with a hot cue. Returns its
 /// `.DAT`, its bytes and the library bundle's `.DAT`.
 fn setup_repair_drawn_bundle() -> (TempDir, BackendCommands, PathBuf, PathBuf, Vec<u8>, PathBuf) {
-    use backend::service::anlz::{
-        AnlzCue, build_anlz_2ex_file, build_anlz_dat_file, build_anlz_ext_file,
-    };
+    use backend::anlz::{AnlzCue, build_anlz_2ex_file, build_anlz_dat_file, build_anlz_ext_file};
     let (root, backend, usb, _playlist) = setup_clean_strict_parity_fixture();
     let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse pdb");
     let track_path = parsed.tracks[0].track_file_path.clone();
@@ -7580,7 +7576,7 @@ fn apply_app_analysis_fix(backend: &BackendCommands, usb: &Path) -> Vec<String> 
 
 /// The beat grid and cues of a `.DAT`: what the fix keeps.
 fn grid_and_cues(dat: &[u8]) -> (Option<u16>, Option<u32>, usize) {
-    use backend::service::anlz::{
+    use backend::anlz::{
         read_beatgrid_tempo_from_anlz, read_cues_from_anlz, read_first_beat_from_anlz,
     };
     (
@@ -7674,7 +7670,7 @@ fn setup_long_track() -> (TempDir, BackendCommands, PathBuf, PathBuf, PathBuf) {
 
 /// [`setup_long_track`], with the name of the playlist it was exported in.
 fn setup_long_track_in_playlist() -> (TempDir, BackendCommands, PathBuf, PathBuf, PathBuf, String) {
-    use backend::service::anlz::{build_anlz_2ex_file, build_anlz_dat_file, build_anlz_ext_file};
+    use backend::anlz::{build_anlz_2ex_file, build_anlz_dat_file, build_anlz_ext_file};
     let (root, backend, usb, playlist) = setup_clean_strict_parity_fixture_with_length(600_000);
     let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse pdb");
     assert_eq!(parsed.tracks[0].duration_seconds, Some(600));
@@ -8401,7 +8397,7 @@ fn assert_copied_played_track_fixed_in_one_pass(
     ext: &str,
     seek_fix: &str,
 ) -> RunUsbDiagnosticsData {
-    use backend::service::anlz::{build_anlz_dat_file, build_anlz_ext_file};
+    use backend::anlz::{build_anlz_dat_file, build_anlz_ext_file};
 
     let (_root, backend, usb, _target, _control) = setup_two_playlist_fixture([audio, audio]);
     let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");

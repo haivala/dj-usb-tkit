@@ -3,13 +3,6 @@
 //! the other submodules hold the detectors and apply functions it calls.
 
 use super::analysis::detect_track_duration_ms;
-use super::anlz::{
-    AnlzBundlePaths, GridUpgrade, analysis_bundle_paths_for_track, atomic_write_bytes,
-    ensure_ppth_chunk, has_pvb2_chunk, pvbr_total_samples, read_anlz_chunks,
-    read_beatgrid_tempo_from_anlz, read_first_beat_from_anlz, upgrade_bundle_beat_grid,
-    with_seek_index,
-};
-use super::anlz_seek::{SeekIndexSkip, seek_index_for_audio_reporting};
 use super::cues::collapse_anlz_cues;
 use super::diagnostics::{
     AnalysisOwnership, BpmKeyMismatch, Findings, RepairReport, build_meta_key,
@@ -33,6 +26,13 @@ use super::usb::staging::{self, EdbRw};
 #[cfg(test)]
 use super::usb::vendor_compat::vendor_pdb_path;
 use super::{BackendService, SETTING_EXPORT_MASTER_DB_ID};
+use crate::anlz::SeekIndexSkip;
+use crate::anlz::{
+    AnlzBundlePaths, GridUpgrade, ensure_ppth_chunk, has_pvb2_chunk, pvbr_total_samples,
+    read_anlz_chunks, read_beatgrid_tempo_from_anlz, read_first_beat_from_anlz,
+    upgrade_bundle_beat_grid, with_seek_index,
+};
+use crate::atomic_write::atomic_write_bytes;
 use crate::audio_format::same_format_extension;
 use crate::edb::delete_edb_tracks;
 use crate::edb::find_key_id_by_name;
@@ -51,6 +51,8 @@ use crate::pdb::encoding::{encode_album_row, encode_artist_row};
 use crate::pdb::file::pdb_page_size;
 use crate::pdb::reader::{ParsedPdb, parse_pdb, parse_pdb_bytes};
 use crate::scanner::scan_audio_file;
+use crate::service::anlz_bundles::analysis_bundle_paths_for_track;
+use crate::service::anlz_bundles::seek_index_for_audio_reporting;
 use crate::service::usb::edb_library::{EdbRead, ExportDbPlaylist, read_edb};
 use crate::service::usb::root::{resolve_usb_root, resolve_usb_side_path};
 use crate::service::usb::staging::open_edb_from_usb_root;

@@ -1550,10 +1550,10 @@ fn track_identity_key_returns_unknown_when_all_empty() {
 fn write_dat_naming(root: &std::path::Path, anlz_path: &str, track_path: &str) {
     let dat = root.join(anlz_path.trim_start_matches('/'));
     fs::create_dir_all(dat.parent().expect("parent")).expect("create bundle dir");
-    let waveform = crate::service::anlz::WaveformData::empty();
+    let waveform = crate::anlz::WaveformData::empty();
     fs::write(
         &dat,
-        crate::service::anlz::build_anlz_dat_file(&waveform, track_path, None, 1_000, None, &[]),
+        crate::anlz::build_anlz_dat_file(&waveform, track_path, None, 1_000, None, &[]),
     )
     .expect("write DAT");
 }
@@ -1797,8 +1797,8 @@ fn bpm_key_mismatch_aligns_every_row_of_a_file_to_its_newest_version() {
     fs::create_dir_all(dat.parent().expect("parent")).expect("bundle dir");
     fs::write(
         &dat,
-        crate::service::anlz::build_anlz_dat_file(
-            &crate::service::anlz::WaveformData::empty(),
+        crate::anlz::build_anlz_dat_file(
+            &crate::anlz::WaveformData::empty(),
             path,
             Some(120.5),
             200_000,

@@ -6,6 +6,7 @@ use super::display_files::{DisplayReadCounts, UsbDisplaySource};
 use super::identity::{UsbAudioFormats, usb_device_id_for_root};
 use super::root::{resolve_usb_root, resolve_usb_side_path_lexical_text};
 use super::staging::{UsbDatabases, UsbDatabasesExt};
+use crate::anlz::load_waveform_preview_from_analysis_path;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging::{self, Level};
@@ -14,7 +15,6 @@ use crate::models::{
 };
 use crate::pdb::reader::ParsedPdb;
 use crate::service::analysis::normalize_text;
-use crate::service::anlz_read::load_waveform_preview_from_analysis_path;
 use crate::service::key_notation::KeyNotation;
 use crate::service::track_list::{duration_totals, selection_duration};
 use crate::service::{

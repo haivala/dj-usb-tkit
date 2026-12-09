@@ -155,7 +155,7 @@ pub struct LocalAnalysisResult {
 }
 
 // Re-export from anlz module
-pub use super::anlz::WaveformData;
+pub use crate::anlz::WaveformData;
 
 #[derive(Debug, Clone)]
 pub struct WriteExportLibraryDbResult {

@@ -5,7 +5,6 @@
 //! waveforms. A playlist or history session imports as a new local playlist,
 //! importing its tracks the same way.
 
-use super::anlz::read_first_beat_from_anlz;
 use super::cues::{DEFAULT_HOTCUE_COLOR_ID, MAX_HOT_CUES, is_valid_color_id};
 use super::dropbox_paths::{dropbox_roots, resolve_in_dropbox};
 use super::external_import::{
@@ -16,6 +15,7 @@ use super::{
     BackendService, annotate_imported_playlists, non_empty_db_value,
     rekordbox_db_analysis_file_candidates, resolve_rekordbox_db_resource_path,
 };
+use crate::anlz::read_first_beat_from_anlz;
 use crate::edb::table_exists;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};

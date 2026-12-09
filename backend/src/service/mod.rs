@@ -4,9 +4,7 @@
 
 pub(crate) mod analysis;
 pub use analysis::{AnalysisEvent, AnalysisJobSummary, AnalysisObserver, analysis_event_payload};
-pub mod anlz;
-pub(crate) mod anlz_read;
-mod anlz_seek;
+pub mod anlz_bundles;
 pub(crate) mod bpm_key;
 pub mod cues;
 mod diagnostics;
@@ -66,7 +64,7 @@ use track_matching::{
 };
 
 // Re-export functions used by commands.rs via crate::service::*
-use anlz_read::load_waveform_preview_from_analysis_path;
+use crate::anlz::load_waveform_preview_from_analysis_path;
 pub use engine_export::{EngineLibrarySummary, rebuild_engine_library};
 pub use repair::{pdb_shape_problems, pdb_write_problems};
 #[cfg(test)]

@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 use crate::error::{BackendError, BackendResult};
 use crate::models::{UsbHistory, UsbTrack};
 
-use super::anlz::atomic_write_bytes;
 use super::diagnostics::{UNKNOWN_TRACK_KEY, track_identity_key};
 use super::export_helpers::{ExportManifest, ExportPlaylistData};
 use super::usb::backups::move_file;
 use super::usb::identity::app_marker_dir;
 use super::usb::vendor_compat::vendor_db_dir;
+use crate::atomic_write::atomic_write_bytes;
 
 const EXPORT_LOG_FILE_NAME: &str = "dj_usb_tkit_export_log.v1.json";
 const EXPORT_LOG_SCHEMA_VERSION: u32 = 1;
@@ -264,7 +264,7 @@ fn save_export_log(usb_root: &Path, log: &UsbExportLog) -> BackendResult<()> {
     let path = export_log_path(usb_root);
     let encoded = serde_json::to_string_pretty(log)
         .map_err(|err| BackendError::Internal(format!("serialize USB export log: {err}")))?;
-    atomic_write_bytes(&path, encoded.as_bytes())
+    Ok(atomic_write_bytes(&path, encoded.as_bytes())?)
 }
 
 pub(crate) fn build_export_log_record(

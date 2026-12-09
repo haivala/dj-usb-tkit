@@ -117,7 +117,7 @@ pub(super) fn remove_cache_bundle_if_unused(
         |row| row.get(0),
     )?;
     if !still_used {
-        crate::service::anlz::AnlzBundlePaths::from_dat(dat.to_path_buf()).remove();
+        crate::anlz::AnlzBundlePaths::from_dat(dat.to_path_buf()).remove();
     }
     Ok(())
 }

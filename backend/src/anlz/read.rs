@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 /// Entries in the track tables' small waveform. Each is four values, 0-127:
 /// the height, then the low, mid and high band, which the UI turns into
 /// shades of the theme's colour.
-pub(crate) const ROW_WAVEFORM_ENTRIES: usize = 600;
+pub const ROW_WAVEFORM_ENTRIES: usize = 600;
 
 /// The track tables' small waveform of the bundle at `path`, read from what
 /// the bundle holds: its `PWV4` (the `.EXT`'s colour preview, rekordbox's or
 /// this app's), else the heights of its `PWV3`, `PWAV` or `PWV2` with no
 /// bands. Nothing is drawn from audio here, so the row always shows the
 /// file.
-pub(crate) fn load_waveform_preview_from_analysis_path(path: &Path) -> Option<Vec<u8>> {
+pub fn load_waveform_preview_from_analysis_path(path: &Path) -> Option<Vec<u8>> {
     for candidate in waveform_preview_candidates(path) {
         let Ok(bytes) = std::fs::read(&candidate) else {
             continue;
@@ -27,7 +27,7 @@ pub(crate) fn load_waveform_preview_from_analysis_path(path: &Path) -> Option<Ve
 }
 
 /// The ANLZ files `load_waveform_preview_from_analysis_path` tries, in order.
-pub(crate) fn waveform_preview_candidates(path: &Path) -> Vec<PathBuf> {
+pub fn waveform_preview_candidates(path: &Path) -> Vec<PathBuf> {
     let base = path.to_path_buf();
     let mut candidates = Vec::<PathBuf>::new();
     let ext = base
@@ -61,13 +61,13 @@ pub(crate) fn waveform_preview_candidates(path: &Path) -> Vec<PathBuf> {
 /// ANLZ `.EXT` file (no conversion). 2 bytes/entry, BE u16:
 /// `R(3) | G(3) | B(3) | Height(5) | _(2)`. Entry count is duration-derived
 /// (`ceil(duration_s * 150) + 4`), so this can be tens of thousands of entries.
-pub(crate) fn read_pwv5_from_anlz(dat_path: &Path) -> Option<Vec<u8>> {
+pub fn read_pwv5_from_anlz(dat_path: &Path) -> Option<Vec<u8>> {
     read_ext_chunk(dat_path, b"PWV5").filter(|p| p.len() >= 4)
 }
 
 /// The raw `tag` chunk payload from the `.EXT` sibling of `dat_path` (or
 /// `dat_path` itself when it already is the `.EXT`).
-fn read_ext_chunk(dat_path: &Path, tag: &[u8; 4]) -> Option<Vec<u8>> {
+pub(super) fn read_ext_chunk(dat_path: &Path, tag: &[u8; 4]) -> Option<Vec<u8>> {
     let ext_path = if dat_path
         .extension()
         .and_then(|e| e.to_str())
@@ -81,7 +81,7 @@ fn read_ext_chunk(dat_path: &Path, tag: &[u8; 4]) -> Option<Vec<u8>> {
 }
 
 /// [`read_pwv5_from_anlz`] from `.EXT` bytes already read.
-pub(crate) fn pwv5_from_ext_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+pub fn pwv5_from_ext_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     anlz_chunk_payload(bytes, b"PWV5")
         .filter(|p| p.len() >= 4)
         .map(<[u8]>::to_vec)
@@ -90,7 +90,7 @@ pub(crate) fn pwv5_from_ext_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
 /// The track tables' small waveform from one ANLZ file's bytes
 /// ([`load_waveform_preview_from_analysis_path`]); `None` when it holds no
 /// waveform, or only silence.
-pub(crate) fn row_waveform_from_anlz_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+pub fn row_waveform_from_anlz_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     if let Some(payload) = anlz_chunk_payload(bytes, b"PWV4") {
         let preview = row_waveform_from_pwv4(payload);
         if preview.chunks(4).any(|entry| entry[0] > 0) {
@@ -116,7 +116,7 @@ pub(crate) fn row_waveform_from_anlz_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
 /// low, mid and high) as the track tables' small waveform: at most
 /// [`ROW_WAVEFORM_ENTRIES`] entries of height, low, mid, high, each the
 /// loudest of the entries it covers. Read only: the file is never changed.
-pub(crate) fn row_waveform_from_pwv4(payload: &[u8]) -> Vec<u8> {
+pub fn row_waveform_from_pwv4(payload: &[u8]) -> Vec<u8> {
     let entries = payload.as_chunks::<6>().0;
     let n = entries.len();
     let count = ROW_WAVEFORM_ENTRIES.min(n);
@@ -137,7 +137,7 @@ pub(crate) fn row_waveform_from_pwv4(payload: &[u8]) -> Vec<u8> {
 /// header, when they hold together: a header at least those 12 bytes and a
 /// chunk at least its header. Whether the chunk fits in the file is the
 /// caller's check.
-pub(crate) fn chunk_header(head: &[u8]) -> Option<([u8; 4], usize, usize)> {
+pub fn chunk_header(head: &[u8]) -> Option<([u8; 4], usize, usize)> {
     let tag: [u8; 4] = head.get(0..4)?.try_into().ok()?;
     let header_len = u32::from_be_bytes(head.get(4..8)?.try_into().ok()?) as usize;
     let total_len = u32::from_be_bytes(head.get(8..12)?.try_into().ok()?) as usize;
@@ -146,7 +146,7 @@ pub(crate) fn chunk_header(head: &[u8]) -> Option<([u8; 4], usize, usize)> {
 
 /// One chunk of walked ANLZ bytes: its tag, its whole span, and its payload
 /// (the bytes after its header), as ranges into those bytes.
-pub(crate) struct AnlzChunk {
+pub struct AnlzChunk {
     pub(crate) tag: [u8; 4],
     pub(crate) range: Range<usize>,
     pub(crate) body: Range<usize>,
@@ -160,7 +160,7 @@ pub(crate) struct AnlzChunk {
 /// the damage, and nothing after it. A file whose walk doesn't reach its end
 /// is damaged, and its track needs analysis again
 /// ([`anlz_file_walks_cleanly`]).
-pub(crate) struct AnlzChunks<'a> {
+pub struct AnlzChunks<'a> {
     data: &'a [u8],
     pos: usize,
     stopped: bool,
@@ -168,13 +168,13 @@ pub(crate) struct AnlzChunks<'a> {
 
 impl AnlzChunks<'_> {
     /// Where the walk stopped: the end of the last chunk it read.
-    pub(crate) fn end(&self) -> usize {
+    pub fn end(&self) -> usize {
         self.pos
     }
 
     /// Whether the walk got to the end of the bytes. Meaningful once the
     /// iterator is exhausted.
-    pub(crate) fn complete(&self) -> bool {
+    pub fn complete(&self) -> bool {
         self.pos == self.data.len()
     }
 }
@@ -207,7 +207,7 @@ impl Iterator for AnlzChunks<'_> {
 
 /// The chunks of an ANLZ file's bytes, after its 28-byte `PMAI` header. Bytes
 /// that aren't an ANLZ file have none and never walk to the end.
-pub(crate) fn anlz_chunks(file: &[u8]) -> AnlzChunks<'_> {
+pub fn anlz_chunks(file: &[u8]) -> AnlzChunks<'_> {
     let is_anlz = file.len() >= 28 && file.starts_with(b"PMAI");
     AnlzChunks {
         data: file,
@@ -218,7 +218,7 @@ pub(crate) fn anlz_chunks(file: &[u8]) -> AnlzChunks<'_> {
 
 /// The entries inside a chunk's payload (the `PCPT`/`PCP2` cues of a
 /// `PCOB`/`PCO2`), which are laid out like chunks.
-pub(crate) fn chunk_entries(body: &[u8]) -> AnlzChunks<'_> {
+pub fn chunk_entries(body: &[u8]) -> AnlzChunks<'_> {
     AnlzChunks {
         data: body,
         pos: 0,
@@ -238,7 +238,7 @@ pub fn anlz_chunk_payload<'a>(file: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]>
 /// length. Returns the file's 28-byte header followed by the kept chunks, and
 /// whether the walk reached the end of the file (`false` for a file that
 /// isn't ANLZ). `None` when the file can't be read.
-pub(crate) fn stream_anlz_chunks(
+pub fn stream_anlz_chunks(
     path: &Path,
     keep: impl Fn(&[u8; 4]) -> bool,
     buffer_size: usize,
@@ -283,11 +283,11 @@ pub(crate) fn stream_anlz_chunks(
 
 /// Whether the ANLZ file at `path` is there and walks to its end. Reads only
 /// the chunk headers, so it is cheap enough to run per listed track.
-pub(crate) fn anlz_file_walks_cleanly(path: &Path) -> bool {
+pub fn anlz_file_walks_cleanly(path: &Path) -> bool {
     stream_anlz_chunks(path, |_| false, 64).is_some_and(|(_, clean)| clean)
 }
 
-pub(crate) fn downsample_waveform_payload(payload: &[u8], bins: usize) -> Vec<u8> {
+pub fn downsample_waveform_payload(payload: &[u8], bins: usize) -> Vec<u8> {
     if payload.is_empty() || bins == 0 {
         return Vec::new();
     }
@@ -324,6 +324,29 @@ pub(crate) fn downsample_waveform_payload(payload: &[u8], bins: usize) -> Vec<u8
         peaks.push(percent);
     }
     peaks
+}
+
+/// The ANLZ file at `path` with only the `tags` chunks kept: its 28-byte
+/// header followed by those chunks in file order. The other chunks are
+/// skipped by their length, so a check that needs the beat grid doesn't read
+/// the waveforms (most of an `.EXT`). Every reader in this module gives the
+/// same answer on the result as on the whole file: a file that doesn't walk
+/// cleanly ends in a few bytes no chunk header fits in, where its walk failed,
+/// so a whole-file walk ([`anlz_chunk_ranges`]) still fails and a first-match
+/// walk still finds what comes before. `None` when the file can't be read.
+pub fn read_anlz_chunks(path: &Path, tags: &[[u8; 4]]) -> Option<Vec<u8>> {
+    const BROKEN_TAIL: [u8; 4] = [0; 4];
+    // Reads go through one buffer this size, and skips stay inside it: the
+    // header and the chunks before the waveforms (where the beat grid is)
+    // arrive in one read. Small reads at scattered offsets would each go to
+    // the drive and cost more than reading the whole file.
+    const READ_SIZE: usize = 64 * 1024;
+
+    let (mut out, clean) = stream_anlz_chunks(path, |tag| tags.contains(tag), READ_SIZE)?;
+    if !clean && out.starts_with(b"PMAI") {
+        out.extend_from_slice(&BROKEN_TAIL);
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -382,7 +405,7 @@ mod tests {
 
     #[test]
     fn anlz_dat_file_roundtrip_extracts_correct_preview() {
-        use crate::service::anlz::{WaveformData, build_anlz_dat_file};
+        use crate::anlz::{WaveformData, build_anlz_dat_file};
 
         let peaks: Vec<u8> = (0..100).map(|i| (i * 100 / 99).min(100) as u8).collect();
         let dat_bytes = build_anlz_dat_file(
@@ -407,7 +430,7 @@ mod tests {
 
     #[test]
     fn the_row_waveform_is_the_ext_pwv4_with_its_bands() {
-        use crate::service::anlz::{WaveformData, build_anlz_ext_file, pwv4_payload};
+        use crate::anlz::{WaveformData, build_anlz_ext_file, pwv4_payload};
 
         let peaks: Vec<u8> = (0..2400).map(|i| (i * 37 % 90) as u8 + 5).collect();
         let waveform = WaveformData::from_peaks(peaks);

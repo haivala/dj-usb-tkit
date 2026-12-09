@@ -3441,7 +3441,7 @@ mod tests {
         let dat = dir.join(format!("{stem}.DAT"));
         let ext = dir.join(format!("{stem}.EXT"));
         let twoex = dir.join(format!("{stem}.2EX"));
-        let empty = crate::service::anlz::build_anlz_file_header();
+        let empty = crate::anlz::build_anlz_file_header();
         std::fs::write(&dat, &empty).expect("write DAT");
         std::fs::write(&ext, &empty).expect("write EXT");
         std::fs::write(&twoex, &empty).expect("write 2EX");
@@ -3511,7 +3511,7 @@ mod tests {
     fn required_analysis_accepts_rekordbox_bundle_without_2ex() {
         // rekordbox imports store the `.EXT`; the `.2EX` is optional (see `bundle_usable`).
         let dir = tempdir().expect("tempdir");
-        let empty = crate::service::anlz::build_anlz_file_header();
+        let empty = crate::anlz::build_anlz_file_header();
         std::fs::write(dir.path().join("ANLZ0000.DAT"), &empty).expect("write DAT");
         std::fs::write(dir.path().join("ANLZ0000.EXT"), &empty).expect("write EXT");
         let mut track = make_track();
@@ -4001,7 +4001,7 @@ mod tests {
                     track_ids: vec!["failure-track".into()],
                 })
                 .unwrap();
-            let bundle = crate::service::anlz::AnlzBundlePaths {
+            let bundle = crate::anlz::AnlzBundlePaths {
                 dat_path: _data.path().join("failure.DAT"),
                 ext_path: _data.path().join("failure.EXT"),
                 twoex_path: _data.path().join("failure.2EX"),
@@ -4385,7 +4385,7 @@ mod tests {
                 usb_dir
                     .path()
                     .join(format!("PIONEER/USBANLZ/P001/00000001/ANLZ0000.{ext}")),
-                crate::service::anlz::build_anlz_file_header(),
+                crate::anlz::build_anlz_file_header(),
             )
             .expect("write analysis");
         }

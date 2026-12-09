@@ -26,7 +26,7 @@ use backend::models::{
     WarningEntry,
 };
 use backend::pdb::reader::parse_pdb;
-use backend::service::anlz::canonical_analysis_bundle_paths;
+use backend::service::anlz_bundles::canonical_analysis_bundle_paths;
 use backend::service::export_helpers::{analysis_bundle_path_variants, exported_media_target_path};
 use backend::service::usb::vendor_compat::{
     USB_ANALYSIS_DIR, USB_ARTWORK_DIR, USB_VENDOR_DB_DIR, USB_VENDOR_ROOT_DIR,
@@ -1103,7 +1103,7 @@ fn export_to_usb_copies_anlz_bundle_for_fixture_mp3() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("content row with analysis path");
-    let backend::service::anlz::AnlzBundlePaths {
+    let backend::anlz::AnlzBundlePaths {
         dat_path: expected_dat,
         ..
     } = canonical_analysis_bundle_paths(&usb, &content_path);

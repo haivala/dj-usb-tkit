@@ -1,10 +1,5 @@
 //! Track analysis: BPM detection, key detection, waveform generation, cover art.
 
-use super::anlz::{
-    AnlzBundlePaths, WaveformData, atomic_write_bytes, fill_seek_index, pwv4_payload,
-    write_generated_anlz_bundle,
-};
-use super::anlz_read::row_waveform_from_pwv4;
 use super::bpm_key::{
     AnalysisEngine, AnalysisEngines, BEAT_PIECE_SECS, BpmKeyResult, DetectRequest, DetectionAudio,
     KEY_WINDOW_SECS, OnsetAccumulator, beat_pieces, detect_bpm_key_stratum, key_window,
@@ -17,11 +12,15 @@ use super::{
     BackendService, LibrarySources, SETTING_UI_BPM_ENGINE, SETTING_UI_KEY_ENGINE,
     has_core_analysis, has_core_analysis_fields,
 };
+use crate::anlz::row_waveform_from_pwv4;
+use crate::anlz::{AnlzBundlePaths, WaveformData, pwv4_payload, write_generated_anlz_bundle};
+use crate::atomic_write::atomic_write_bytes;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
 use crate::loudness::{Loudness, LoudnessMeter};
 use crate::models::WarningEntry;
+use crate::service::anlz_bundles::fill_seek_index;
 use image::imageops::FilterType;
 use lofty::file::TaggedFileExt;
 use lofty::picture::PictureType;
@@ -1325,7 +1324,7 @@ pub(crate) struct TrackBundle<'a> {
     pub(crate) bpm: Option<f64>,
     pub(crate) duration_ms: u64,
     pub(crate) first_beat_ms: Option<u32>,
-    pub(crate) cues: &'a [crate::service::anlz::AnlzCue],
+    pub(crate) cues: &'a [crate::anlz::AnlzCue],
 }
 
 /// The one writer of a new analysis bundle: waveforms, beat grid and cues,
@@ -2559,8 +2558,8 @@ mod tests {
         waveform_detail_bins_for_duration, waveform_detail_entries_for_duration,
         waveform_preview_if_persisted,
     };
+    use crate::anlz::WaveformData;
     use crate::error::BackendError;
-    use crate::service::anlz::WaveformData;
     use crate::service::export_helpers::{KeptAnalysis, stable_u32_hash};
     use rusqlite::Connection;
     use std::path::Path;
@@ -2654,7 +2653,7 @@ mod tests {
             for ext in ["DAT", "EXT"] {
                 std::fs::write(
                     anlz.path().join(format!("{name}.{ext}")),
-                    crate::service::anlz::build_anlz_file_header(),
+                    crate::anlz::build_anlz_file_header(),
                 )
                 .expect("bundle");
             }
@@ -3211,16 +3210,12 @@ mod tests {
         let preview = waveform_preview_if_persisted(&waveform, &Some("/tmp/ANLZ0000.DAT".into()))
             .expect("preview");
 
-        let ext =
-            crate::service::anlz::build_anlz_ext_file(&waveform, "", None, 180_000, None, &[]);
+        let ext = crate::anlz::build_anlz_ext_file(&waveform, "", None, 180_000, None, &[]);
         assert_eq!(
             Some(preview.clone()),
-            crate::service::anlz_read::row_waveform_from_anlz_bytes(&ext)
+            crate::anlz::row_waveform_from_anlz_bytes(&ext)
         );
-        assert_eq!(
-            preview.len(),
-            crate::service::anlz_read::ROW_WAVEFORM_ENTRIES * 4
-        );
+        assert_eq!(preview.len(), crate::anlz::ROW_WAVEFORM_ENTRIES * 4);
         assert_eq!(waveform_preview_if_persisted(&waveform, &None), None);
     }
 
@@ -3575,7 +3570,7 @@ mod tests {
 
     // --- waveforms of audio longer than the decode cap ---
 
-    fn waveform_fields(w: &crate::service::anlz::WaveformData) -> Vec<Vec<u8>> {
+    fn waveform_fields(w: &crate::anlz::WaveformData) -> Vec<Vec<u8>> {
         vec![
             w.peaks.clone(),
             w.bands.clone(),

@@ -34,6 +34,15 @@ impl From<crate::pdb::error::PdbError> for BackendError {
     }
 }
 
+impl From<crate::anlz::AnlzError> for BackendError {
+    fn from(err: crate::anlz::AnlzError) -> Self {
+        match err {
+            crate::anlz::AnlzError::Io(err) => Self::Io(err),
+            crate::anlz::AnlzError::Invalid(message) => Self::Internal(message),
+        }
+    }
+}
+
 impl From<crate::edb::EdbError> for BackendError {
     fn from(err: crate::edb::EdbError) -> Self {
         match err {

@@ -1367,7 +1367,7 @@ impl<'s> UsbWriteSession<'s> {
         if cache_root().is_some() {
             std::fs::write(&path, bytes)?;
         } else {
-            crate::service::anlz::atomic_write_bytes(&path, bytes)?;
+            crate::atomic_write::atomic_write_bytes(&path, bytes)?;
         }
         Ok(())
     }

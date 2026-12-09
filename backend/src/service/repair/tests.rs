@@ -1,6 +1,7 @@
 use super::*;
+use crate::anlz::tests::varied_waveform;
 use crate::pdb::encoding::PdbTrackRowData;
-use crate::service::tests::{varied_waveform, write_sine_wav};
+use crate::service::tests::write_sine_wav;
 
 fn fp(size: u32, title: &str) -> Option<ContentFingerprint> {
     Some((size, title.to_string(), "artist".to_string()))
@@ -130,9 +131,9 @@ fn match_moved_audio_does_not_relink_across_encodings() {
     let unindexed = vec![("/Contents/Track.flac".to_string(), fp(100, "one"))];
     assert!(match_moved_audio(&missing, &unindexed).is_empty());
 }
+use crate::anlz::read_beatgrid_tempo_from_anlz;
 use crate::models::{DiagStatus, UsbParityPlaylistDetail};
 use crate::pdb::reader::{ParsedPdb, PdbHistoryEntryRow, PdbPlaylistTreeRow, PdbTrackRow};
-use crate::service::anlz::read_beatgrid_tempo_from_anlz;
 use crate::service::export_helpers::inspect_pdb_columns_playlist_order;
 use crate::service::usb::edb_library::ExportDbPlaylist;
 use tempfile::tempdir;
@@ -1796,7 +1797,7 @@ fn apply_fix_empty_analysis_files_bakes_real_pdb_tempo_not_120_default() {
     // the detail waveform one entry per 1/150 s of the whole track.
     assert!(read_first_beat_from_anlz(&dat_bytes).is_some());
     let ext = std::fs::read(dat_path.with_extension("EXT")).expect("regenerated .EXT");
-    let pwv3 = crate::service::anlz::anlz_chunk_payload(&ext, b"PWV3").expect("PWV3");
+    let pwv3 = crate::anlz::anlz_chunk_payload(&ext, b"PWV3").expect("PWV3");
     assert_eq!(
         pwv3.len(),
         crate::service::analysis::waveform_detail_entries_for_duration(20_000)
@@ -2564,11 +2565,11 @@ fn app_db_id(service: &BackendService) -> u32 {
 /// Writes a whole bundle at `dat` drawn from `waveform`.
 fn write_bundle(
     dat: &Path,
-    waveform: &crate::service::anlz::WaveformData,
+    waveform: &crate::anlz::WaveformData,
     track_path: &str,
     duration_ms: u64,
 ) {
-    use crate::service::anlz::{build_anlz_2ex_file, build_anlz_dat_file, build_anlz_ext_file};
+    use crate::anlz::{build_anlz_2ex_file, build_anlz_dat_file, build_anlz_ext_file};
     std::fs::create_dir_all(dat.parent().unwrap()).unwrap();
     let bpm = Some(128.0);
     std::fs::write(
@@ -2596,7 +2597,7 @@ fn stick_track(
     app_db_id: u32,
     n: u32,
     seconds: u32,
-    waveform: &crate::service::anlz::WaveformData,
+    waveform: &crate::anlz::WaveformData,
     master_content_id: Option<u32>,
 ) -> PdbTrackRow {
     let track_path = format!("/Contents/track{n}.wav");
@@ -2631,7 +2632,7 @@ fn library_track(
     id: &str,
     file_path: &Path,
     seconds: u32,
-    waveform: Option<&crate::service::anlz::WaveformData>,
+    waveform: Option<&crate::anlz::WaveformData>,
     master_content_id: Option<u32>,
 ) {
     std::fs::create_dir_all(file_path.parent().unwrap()).unwrap();

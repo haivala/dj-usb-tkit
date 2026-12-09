@@ -3,12 +3,12 @@
 
 use super::root::resolve_usb_side_path;
 use super::vendor_compat::{USB_ANALYSIS_DIR, USB_CONTENTS_DIR, names_vendor_dir, vendor_root_dir};
+use crate::anlz::anlz_file_walks_cleanly;
 use crate::i18n::tr;
 use crate::logging;
 use crate::logging::Level;
 use crate::models::WarningEntry;
 use crate::pdb::reader::parse_pdb;
-use crate::service::anlz_read::anlz_file_walks_cleanly;
 use crate::service::usb::staging::open_edb_from_usb_root;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -433,7 +433,7 @@ mod tests {
             .join("ABCDEF01");
         std::fs::create_dir_all(&rb).unwrap();
         std::fs::create_dir_all(&anlz_dir).unwrap();
-        let empty = crate::service::anlz::build_anlz_file_header();
+        let empty = crate::anlz::build_anlz_file_header();
         std::fs::write(anlz_dir.join("ANLZ0000.DAT"), &empty).unwrap();
         std::fs::write(anlz_dir.join("ANLZ0000.EXT"), &empty).unwrap();
         std::fs::write(anlz_dir.join("ANLZ0000.2EX"), &empty).unwrap();

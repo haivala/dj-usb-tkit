@@ -29,7 +29,7 @@ pub fn resolve_ext(usb_root: &Path, analysis_path: &str, ext: &str) -> PathBuf {
 /// The payload of the first `tag` chunk in an ANLZ file, found by walking
 /// its chunks as the app does.
 pub fn find_chunk_payload<'a>(bytes: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
-    crate::service::anlz::anlz_chunk_payload(bytes, tag)
+    crate::anlz::anlz_chunk_payload(bytes, tag)
 }
 
 pub fn extract_pwav_levels(dat_bytes: &[u8]) -> Option<Vec<u8>> {

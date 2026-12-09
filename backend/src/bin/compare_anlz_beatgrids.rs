@@ -19,7 +19,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use backend::service::anlz::{read_beatgrid_tempo_from_anlz, read_first_beat_from_anlz};
+use backend::anlz::{read_beatgrid_tempo_from_anlz, read_first_beat_from_anlz};
 
 const WORST_N: usize = 15;
 

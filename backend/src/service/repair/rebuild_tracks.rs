@@ -344,7 +344,7 @@ fn analysis_bundles_by_track(usb_root: &Path) -> HashMap<String, String> {
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("DAT"))
         })
         .filter_map(|entry| {
-            let ppth = crate::service::diagnostics::bundle_ppth(entry.path())?;
+            let ppth = crate::anlz::bundle_ppth(entry.path())?;
             Some((
                 usb_path_key(&ppth),
                 usb_relative_path(usb_root, entry.path())?,
@@ -385,8 +385,7 @@ fn other_sources<Id, Other>(
 ) -> Vec<String> {
     let mut paths = Vec::new();
     if let Some(anlz) = row.strings.get("anlz_path").filter(|a| intact(a))
-        && let Some(ppth) =
-            crate::service::diagnostics::bundle_ppth(&usb_root.join(anlz.trim_start_matches('/')))
+        && let Some(ppth) = crate::anlz::bundle_ppth(&usb_root.join(anlz.trim_start_matches('/')))
     {
         paths.push(ppth);
     }

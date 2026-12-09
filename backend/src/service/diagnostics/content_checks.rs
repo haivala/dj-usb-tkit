@@ -221,8 +221,8 @@ fn bundle_grid_tempo(dat: &std::path::Path) -> Option<u32> {
     [dat.to_path_buf(), dat.with_extension("EXT")]
         .iter()
         .find_map(|p| {
-            crate::service::anlz::read_anlz_chunks(p, &[*b"PQTZ", *b"PQT2"])
-                .and_then(|bytes| crate::service::anlz::read_beatgrid_tempo_from_anlz(&bytes))
+            crate::anlz::read_anlz_chunks(p, &[*b"PQTZ", *b"PQT2"])
+                .and_then(|bytes| crate::anlz::read_beatgrid_tempo_from_anlz(&bytes))
         })
         .map(u32::from)
         .filter(|t| *t > 0)
@@ -414,7 +414,7 @@ pub(crate) fn detect_outdated_beat_grids(
     usb_root: &std::path::Path,
     parsed: &crate::pdb::reader::ParsedPdb,
 ) -> Option<Vec<OutdatedBeatGrid>> {
-    use crate::service::anlz::{has_misplaced_pqtz_header, read_anlz_chunks};
+    use crate::anlz::{has_misplaced_pqtz_header, read_anlz_chunks};
 
     // `None`: the log can't be read, so every track is a candidate.
     let candidates = match crate::service::export_log::load_export_log(usb_root) {

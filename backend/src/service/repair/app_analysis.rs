@@ -4,11 +4,11 @@
 //! `write_track_bundle`), never from a drawing of the repairs' own.
 
 use super::*;
+use crate::anlz::{BundleWaveforms, pwv3_stretched_from_bins};
 use crate::i18n::tr;
 use crate::service::analysis::{
     CoreAnalysis, CoreRequest, FileAnalysis, TrackBundle, analysis_settings, write_track_bundle,
 };
-use crate::service::anlz::{BundleWaveforms, pwv3_stretched_from_bins};
 use std::path::PathBuf;
 
 /// The bins the USB repairs drew a waveform with up to 0.6.6, stretched to
@@ -115,7 +115,7 @@ pub(super) fn write_stick_bundle(
     paths: &AnlzBundlePaths,
     track_path: &str,
     audio: &Path,
-    cues: &[crate::service::anlz::AnlzCue],
+    cues: &[crate::anlz::AnlzCue],
 ) -> Result<(), DrawError> {
     write_track_bundle(
         &TrackBundle {
@@ -136,7 +136,7 @@ pub(super) fn write_stick_bundle(
 /// Returns whether a file changed.
 pub(super) fn stamp_bundle_ppth(dat: &Path, track_path: &str) -> BackendResult<bool> {
     let mut changed = false;
-    let bundle = crate::service::anlz::AnlzBundlePaths::from_dat(dat.to_path_buf());
+    let bundle = crate::anlz::AnlzBundlePaths::from_dat(dat.to_path_buf());
     for file in bundle.files() {
         let Ok(data) = std::fs::read(file) else {
             continue;
@@ -966,13 +966,17 @@ impl BackendService {
                             return Err(UpdateFailure::LibraryAnalysis);
                         }
                     };
-                    changed |= files.copy_into(&update.dat).map_err(UpdateFailure::Write)?;
+                    changed |= files
+                        .copy_into(&update.dat)
+                        .map_err(|err| UpdateFailure::Write(err.into()))?;
                 }
                 // Each bundle ends up in the current format, whatever it
                 // was found for; a current one is left as it is.
                 changed |= stamp_bundle_ppth(&update.dat, &update.track_path)
                     .map_err(UpdateFailure::Write)?;
-                match upgrade_bundle_beat_grid(&update.dat).map_err(UpdateFailure::Write)? {
+                match upgrade_bundle_beat_grid(&update.dat)
+                    .map_err(|err| UpdateFailure::Write(err.into()))?
+                {
                     GridUpgrade::Rewritten => changed = true,
                     GridUpgrade::AlreadyCurrent => {}
                     GridUpgrade::NotRebuildable => warnings.push(logging::log_text(

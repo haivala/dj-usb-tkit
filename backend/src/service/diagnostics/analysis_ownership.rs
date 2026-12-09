@@ -10,26 +10,9 @@
 //! ownership here.
 
 use super::*;
+use crate::anlz::{bundle_ppth, file_ppth};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-/// The `PPTH` track path of one ANLZ file. Only the start of the file is
-/// read; `PPTH` is the first chunk.
-fn file_ppth(path: &Path) -> Option<String> {
-    use std::io::Read;
-    let mut head = Vec::with_capacity(4096);
-    std::fs::File::open(path)
-        .ok()?
-        .take(4096)
-        .read_to_end(&mut head)
-        .ok()?;
-    crate::service::anlz::ppth_path_from_anlz(&head)
-}
-
-/// The `PPTH` track path of a bundle: its `.DAT`'s, else its `.EXT`'s.
-pub(crate) fn bundle_ppth(dat: &Path) -> Option<String> {
-    file_ppth(dat).or_else(|| file_ppth(&dat.with_extension("EXT")))
-}
 
 /// Whether every file of the bundle at `dat` (`.DAT`, `.EXT`, `.2EX`, as
 /// far as they exist) names `track_path` in its `PPTH`.

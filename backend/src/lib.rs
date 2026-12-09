@@ -1,6 +1,8 @@
 // Wide visibility must be real: an item `pub` but unreachable from the crate root reads as API.
 #![warn(unreachable_pub)]
 
+pub mod anlz;
+pub mod atomic_write;
 pub mod audio_encode;
 pub mod audio_format;
 pub mod cli_support;

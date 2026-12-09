@@ -5,34 +5,32 @@
 //! [`SeekIndexSkip`] reason instead of a guessed index. The rules are in
 //! docs/WAVEFORMS.md ("Seek-index chunks").
 
-use std::path::Path;
-
-use crate::audio_format::AudioFormat;
+use super::*;
 use crate::mp3_frame::{Mp3Frame, parse_mpeg1_layer3_frame};
 
-const PVBR_ENTRIES: usize = 400;
-pub(super) const PVBR_PAYLOAD_LEN: usize = PVBR_ENTRIES * 4 + 4;
-const PVB2_ENTRIES: usize = 400;
-const MP3_SAMPLES_PER_FRAME: u32 = 1152;
+pub(super) const PVBR_ENTRIES: usize = 400;
+pub const PVBR_PAYLOAD_LEN: usize = PVBR_ENTRIES * 4 + 4;
+pub(super) const PVB2_ENTRIES: usize = 400;
+pub(super) const MP3_SAMPLES_PER_FRAME: u32 = 1152;
 /// Some otherwise-valid MP3s put a short legacy tag or encoder preamble
 /// between ID3v2 and the first MPEG frame. It is outside the audio stream, so
 /// it does not affect the PVBR offsets, which are relative to that frame.
-const MAX_LEADING_MP3_PREAMBLE: usize = 4 * 1024;
+pub(super) const MAX_LEADING_MP3_PREAMBLE: usize = 4 * 1024;
 
 /// A zero-filled run this long inside the audio is damage, not an encoder
 /// layout: far more than any frame (at most 1441 bytes) or padding.
-const CORRUPT_ZERO_RUN: usize = 64 * 1024;
+pub(super) const CORRUPT_ZERO_RUN: usize = 64 * 1024;
 
 /// The seek index a source audio file gets.
 #[derive(Debug)]
-pub(super) enum SeekIndex {
+pub enum SeekIndex {
     /// The 1604-byte `PVBR` payload (400 offsets + total samples).
     Pvbr(Vec<u8>),
     Pvb2(Pvb2Chunk),
 }
 
 #[derive(Debug)]
-pub(super) struct Pvb2Chunk {
+pub struct Pvb2Chunk {
     /// The 20 bytes after the common 12-byte chunk header.
     pub header: Vec<u8>,
     pub payload: Vec<u8>,
@@ -40,7 +38,7 @@ pub(super) struct Pvb2Chunk {
 
 /// Why a file gets no seek index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SeekIndexSkip {
+pub enum SeekIndexSkip {
     Unreadable,
     BadId3v2,
     NoAudioFrames,
@@ -83,15 +81,15 @@ impl SeekIndexSkip {
     ];
 
     /// A stable name to store the reason by (`SeekSkipMemory`).
-    pub(super) fn code(self) -> String {
+    pub fn code(self) -> String {
         format!("{self:?}")
     }
 
-    pub(super) fn from_code(code: &str) -> Option<Self> {
+    pub fn from_code(code: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|skip| skip.code() == code)
     }
 
-    pub(super) fn describe(self) -> &'static str {
+    pub fn describe(self) -> &'static str {
         match self {
             Self::Unreadable => "audio file could not be read",
             Self::BadId3v2 => "malformed ID3v2 tag",
@@ -115,38 +113,44 @@ impl SeekIndexSkip {
 
     /// Whether the log line asks for the file to be reported (a layout not supported yet)
     /// rather than replaced (damaged audio).
-    pub(super) fn asks_for_report(self) -> bool {
+    pub fn asks_for_report(self) -> bool {
         !matches!(self, Self::CorruptedAudio)
     }
 }
 
-/// The seek index for an MP3 or FLAC; `Ok(None)` for any other format,
-/// which keeps the empty `PVBR` and gets no `PVB2`.
-pub(super) fn seek_index_for_audio(path: &Path) -> Result<Option<SeekIndex>, SeekIndexSkip> {
-    seek_index_for_audio_reporting(path, &mut |_| {})
+/// The audio a seek index is built from: an MP3 gets a `PVBR`, a FLAC a
+/// `PVB2`. Which a file is, the caller knows; any other format has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeekAudio {
+    Mp3,
+    Flac,
+}
+
+/// The seek index for the `audio` file at `path`.
+pub fn seek_index_for_audio(path: &Path, audio: SeekAudio) -> Result<SeekIndex, SeekIndexSkip> {
+    seek_index_for_audio_reporting(path, audio, &mut |_| {})
 }
 
 /// [`seek_index_for_audio`], calling `on_read` with the byte count of each
 /// chunk read from the file: a slow USB stick can take minutes on one file,
 /// and the repair preview shows the read speed meanwhile.
-pub(super) fn seek_index_for_audio_reporting(
+pub fn seek_index_for_audio_reporting(
     path: &Path,
+    audio: SeekAudio,
     on_read: &mut dyn FnMut(usize),
-) -> Result<Option<SeekIndex>, SeekIndexSkip> {
-    let mut read = || read_reporting(path, on_read).map_err(|_| SeekIndexSkip::Unreadable);
-    match AudioFormat::of_path(path) {
-        Some(AudioFormat::Mp3) => {
-            parse_mp3_pvbr(&read()?).map(|payload| Some(SeekIndex::Pvbr(payload)))
-        }
-        Some(AudioFormat::Flac) => {
-            parse_flac_pvb2(&read()?).map(|chunk| Some(SeekIndex::Pvb2(chunk)))
-        }
-        _ => Ok(None),
+) -> Result<SeekIndex, SeekIndexSkip> {
+    let bytes = read_reporting(path, on_read).map_err(|_| SeekIndexSkip::Unreadable)?;
+    match audio {
+        SeekAudio::Mp3 => parse_mp3_pvbr(&bytes).map(SeekIndex::Pvbr),
+        SeekAudio::Flac => parse_flac_pvb2(&bytes).map(SeekIndex::Pvb2),
     }
 }
 
 /// `std::fs::read`, in 1 MiB chunks reported to `on_read`.
-fn read_reporting(path: &Path, on_read: &mut dyn FnMut(usize)) -> std::io::Result<Vec<u8>> {
+pub(super) fn read_reporting(
+    path: &Path,
+    on_read: &mut dyn FnMut(usize),
+) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
     const CHUNK: usize = 1 << 20;
     let mut file = std::fs::File::open(path)?;
@@ -171,7 +175,7 @@ fn read_reporting(path: &Path, on_read: &mut dyn FnMut(usize)) -> std::io::Resul
     }
 }
 
-fn parse_mp3_pvbr(bytes: &[u8]) -> Result<Vec<u8>, SeekIndexSkip> {
+pub(super) fn parse_mp3_pvbr(bytes: &[u8]) -> Result<Vec<u8>, SeekIndexSkip> {
     let mut start = id3v2_end(bytes)?;
     // rekordbox ignores APE and Lyrics3 tags: the frames end where they start.
     let end = strip_ape_and_lyrics3_tags(bytes, id3v1_start(bytes))?;
@@ -311,13 +315,13 @@ fn parse_mp3_pvbr(bytes: &[u8]) -> Result<Vec<u8>, SeekIndexSkip> {
 
 /// Where the ID3v2 tag ends (0 without one); a malformed tag, or one
 /// longer than the file, is `BadId3v2`.
-fn id3v2_end(bytes: &[u8]) -> Result<usize, SeekIndexSkip> {
+pub(super) fn id3v2_end(bytes: &[u8]) -> Result<usize, SeekIndexSkip> {
     crate::mp3_frame::id3v2_tag_len(bytes)
         .filter(|end| *end <= bytes.len())
         .ok_or(SeekIndexSkip::BadId3v2)
 }
 
-fn id3v1_start(bytes: &[u8]) -> usize {
+pub(super) fn id3v1_start(bytes: &[u8]) -> usize {
     let candidate = bytes.len().saturating_sub(128);
     if bytes.get(candidate..candidate + 3) == Some(b"TAG") {
         candidate
@@ -329,7 +333,10 @@ fn id3v1_start(bytes: &[u8]) -> usize {
 /// Where the audio ends once any APEv2 and Lyrics3v2 tags before `end` (the
 /// ID3v1 tag, or the end of the file) are taken off, by their own sizes. A
 /// tag whose size doesn't fit is `ApeOrLyrics3Tag`.
-fn strip_ape_and_lyrics3_tags(bytes: &[u8], mut end: usize) -> Result<usize, SeekIndexSkip> {
+pub(super) fn strip_ape_and_lyrics3_tags(
+    bytes: &[u8],
+    mut end: usize,
+) -> Result<usize, SeekIndexSkip> {
     let malformed = SeekIndexSkip::ApeOrLyrics3Tag;
     loop {
         if end >= 32 && &bytes[end - 32..end - 24] == b"APETAGEX" {
@@ -366,14 +373,14 @@ fn strip_ape_and_lyrics3_tags(bytes: &[u8], mut end: usize) -> Result<usize, See
 }
 
 /// An MPEG audio frame sync that isn't MPEG-1 Layer III.
-fn is_other_mpeg_frame(bytes: &[u8], offset: usize) -> bool {
+pub(super) fn is_other_mpeg_frame(bytes: &[u8], offset: usize) -> bool {
     bytes
         .get(offset..offset + 2)
         .is_some_and(|sync| sync[0] == 0xff && sync[1] & 0xe0 == 0xe0)
 }
 
 #[derive(Clone, Copy, Debug)]
-struct XingHeader {
+pub(super) struct XingHeader {
     /// rekordbox leaves this header frame out of the counted frames.
     skip: bool,
     declared_frames: Option<u32>,
@@ -381,7 +388,7 @@ struct XingHeader {
 
 /// The first frame's Xing/Info header, if it has one. Unknown encoder
 /// strings and VBRI headers are rejected.
-fn mp3_header_frame(frame: &[u8]) -> Result<Option<XingHeader>, SeekIndexSkip> {
+pub(super) fn mp3_header_frame(frame: &[u8]) -> Result<Option<XingHeader>, SeekIndexSkip> {
     let truncated = SeekIndexSkip::TruncatedFrame;
     let read_u32 = |at: usize| -> Result<u32, SeekIndexSkip> {
         frame
@@ -435,20 +442,20 @@ fn mp3_header_frame(frame: &[u8]) -> Result<Option<XingHeader>, SeekIndexSkip> {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct FlacFrame {
+pub(super) struct FlacFrame {
     first_sample: u64,
     offset: usize,
     block_size: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct FlacFrameHeader {
+pub(super) struct FlacFrameHeader {
     blocking_strategy: bool,
     number: u64,
     block_size: u32,
 }
 
-fn parse_flac_pvb2(bytes: &[u8]) -> Result<Pvb2Chunk, SeekIndexSkip> {
+pub(super) fn parse_flac_pvb2(bytes: &[u8]) -> Result<Pvb2Chunk, SeekIndexSkip> {
     let marker = id3v2_end(bytes)?;
     if bytes.get(marker..marker + 4) != Some(b"fLaC") {
         return Err(SeekIndexSkip::NotFlac);
@@ -563,7 +570,7 @@ fn parse_flac_pvb2(bytes: &[u8]) -> Result<Pvb2Chunk, SeekIndexSkip> {
     Ok(Pvb2Chunk { header, payload })
 }
 
-fn parse_flac_frame_header(bytes: &[u8], offset: usize) -> Option<FlacFrameHeader> {
+pub(super) fn parse_flac_frame_header(bytes: &[u8], offset: usize) -> Option<FlacFrameHeader> {
     let fixed = bytes.get(offset..offset + 4)?;
     if fixed[0] != 0xff || fixed[1] & 0xfe != 0xf8 || fixed[3] & 0x01 != 0 {
         return None;
@@ -615,7 +622,7 @@ fn parse_flac_frame_header(bytes: &[u8], offset: usize) -> Option<FlacFrameHeade
     })
 }
 
-fn decode_utf8_uint(bytes: &[u8]) -> Option<(u64, usize)> {
+pub(super) fn decode_utf8_uint(bytes: &[u8]) -> Option<(u64, usize)> {
     let first = *bytes.first()?;
     let length: usize = match first {
         0x00..=0x7f => 1,
@@ -637,7 +644,7 @@ fn decode_utf8_uint(bytes: &[u8]) -> Option<(u64, usize)> {
     Some((value, length))
 }
 
-fn flac_crc8(bytes: &[u8]) -> u8 {
+pub(super) fn flac_crc8(bytes: &[u8]) -> u8 {
     let mut crc = 0u8;
     for byte in bytes {
         crc ^= byte;
@@ -650,6 +657,142 @@ fn flac_crc8(bytes: &[u8]) -> u8 {
         }
     }
     crc
+}
+
+// ===========================================================================
+// PVBR — MP3 seek index, deliberately left empty
+// ===========================================================================
+//
+// len_header = 0x10 (16)
+// Offset 12-15: unknown (4 bytes, 0)
+// Offset 16+:   400 u32 byte offsets + u32 total samples (1604 bytes)
+//
+// All zeros is what rekordbox itself writes for non-MP3 files and, apart from the
+// total, for CBR MP3s. A generated bundle gets it filled from the audio right
+// after it is written, an MP3's `PVBR` and a FLAC's `.EXT` `PVB2` alike
+// ([`fill_seek_index`], via [`with_seek_index`]). The rules are in
+// docs/WAVEFORMS.md ("Seek-index chunks").
+
+pub(super) fn append_pvbr_chunk(file: &mut Vec<u8>) {
+    let header = vec![0u8; 4]; // unknown1 = 0
+    let payload = vec![0u8; PVBR_PAYLOAD_LEN]; // empty index and total
+    append_anlz_chunk(file, b"PVBR", &header, &payload);
+}
+
+/// What [`fill_seek_index`] did with a bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeekFill {
+    Filled,
+    /// The seek index is already there: an MP3's `PVBR` with a sample total,
+    /// or a FLAC's `PVB2` (rekordbox's, or filled before).
+    AlreadySet,
+    /// Neither an MP3 nor a FLAC: no seek index, as rekordbox writes it.
+    NoSeekIndex,
+    /// The `.DAT` has no well-formed `PVBR` to fill, or the `.EXT` doesn't
+    /// walk cleanly.
+    NoSeekChunk,
+    /// A file whose seek index can't be reproduced exactly; the bundle stays
+    /// without one rather than a guessed one.
+    Skipped(SeekIndexSkip),
+}
+
+/// Fill a bundle's seek index from its source audio (`audio`, at
+/// `audio_path`), in place, as rekordbox writes it: an MP3's `PVBR` in the
+/// `.DAT` (the 400 offsets, zero for CBR, and the sample total), a FLAC's
+/// `PVB2` at the end of the `.EXT`. The FLAC rule matches rekordbox's long
+/// tracks closely, not exactly. Safe to call again.
+pub fn fill_seek_index(
+    dat_path: &Path,
+    audio_path: &Path,
+    audio: SeekAudio,
+) -> AnlzResult<SeekFill> {
+    let file = match audio {
+        SeekAudio::Mp3 => {
+            let dat = std::fs::read(dat_path)?;
+            match pvbr_total_samples(&dat) {
+                Some(0) => {}
+                Some(_) => return Ok(SeekFill::AlreadySet),
+                None => return Ok(SeekFill::NoSeekChunk),
+            }
+            (dat_path.to_path_buf(), dat)
+        }
+        SeekAudio::Flac => {
+            let ext_path = dat_path.with_extension("EXT");
+            let ext = std::fs::read(&ext_path)?;
+            match has_pvb2_chunk(&ext) {
+                Some(false) => {}
+                Some(true) => return Ok(SeekFill::AlreadySet),
+                None => return Ok(SeekFill::NoSeekChunk),
+            }
+            (ext_path, ext)
+        }
+    };
+    let index = match seek_index_for_audio(audio_path, audio) {
+        Ok(index) => index,
+        Err(skip) => return Ok(SeekFill::Skipped(skip)),
+    };
+    let (path, bytes) = file;
+    let Some(patched) = with_seek_index(&bytes, &index) else {
+        return Ok(SeekFill::NoSeekChunk);
+    };
+    atomic_write_bytes(&path, &patched)?;
+    Ok(SeekFill::Filled)
+}
+
+/// Every chunk of a `PMAI` file as (fourcc, byte range). `None` unless the
+/// whole file walks cleanly, so a patch never lands in a damaged file.
+pub(super) fn anlz_chunk_ranges(data: &[u8]) -> Option<Vec<([u8; 4], std::ops::Range<usize>)>> {
+    let mut chunks = anlz_chunks(data);
+    let ranges = chunks
+        .by_ref()
+        .map(|chunk| (chunk.tag, chunk.range))
+        .collect();
+    chunks.complete().then_some(ranges)
+}
+
+/// The total sample count in a `.DAT`'s `PVBR`; `None` without a
+/// well-formed one. Zero means the seek index is empty.
+pub fn pvbr_total_samples(dat: &[u8]) -> Option<u32> {
+    let (_, range) = anlz_chunk_ranges(dat)?
+        .into_iter()
+        .find(|(tag, range)| tag == b"PVBR" && range.len() == 16 + PVBR_PAYLOAD_LEN)?;
+    read_u32_be_at(dat, range.end - 4)
+}
+
+/// Whether an `.EXT` has a `PVB2`; `None` when the file doesn't walk cleanly.
+pub fn has_pvb2_chunk(ext: &[u8]) -> Option<bool> {
+    anlz_chunk_ranges(ext).map(|chunks| chunks.iter().any(|(tag, _)| tag == b"PVB2"))
+}
+
+/// `data` with its seek index set: a `.DAT`'s `PVBR` payload replaced in
+/// place, or an `.EXT`'s `PVB2` replaced or appended at the end (where
+/// rekordbox writes it). Every other chunk is kept byte for byte. `None` when
+/// the file doesn't walk cleanly or a `.DAT` has no `PVBR` to fill.
+pub fn with_seek_index(data: &[u8], index: &SeekIndex) -> Option<Vec<u8>> {
+    let chunks = anlz_chunk_ranges(data)?;
+    match index {
+        SeekIndex::Pvbr(payload) => {
+            let (_, range) = chunks
+                .into_iter()
+                .find(|(tag, range)| tag == b"PVBR" && range.len() == 16 + PVBR_PAYLOAD_LEN)?;
+            if payload.len() != PVBR_PAYLOAD_LEN {
+                return None;
+            }
+            let mut out = data.to_vec();
+            out[range.start + 16..range.end].copy_from_slice(payload);
+            Some(out)
+        }
+        SeekIndex::Pvb2(chunk) => {
+            let mut out = data[..28].to_vec();
+            for (tag, range) in chunks {
+                if &tag != b"PVB2" {
+                    out.extend_from_slice(&data[range]);
+                }
+            }
+            append_anlz_chunk(&mut out, b"PVB2", &chunk.header, &chunk.payload);
+            Some(out)
+        }
+    }
 }
 
 #[cfg(test)]
