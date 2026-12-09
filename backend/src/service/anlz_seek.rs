@@ -309,19 +309,10 @@ fn parse_mp3_pvbr(bytes: &[u8]) -> Result<Vec<u8>, SeekIndexSkip> {
     Ok(payload)
 }
 
+/// Where the ID3v2 tag ends (0 without one); a malformed tag, or one
+/// longer than the file, is `BadId3v2`.
 fn id3v2_end(bytes: &[u8]) -> Result<usize, SeekIndexSkip> {
-    if bytes.get(0..3) != Some(b"ID3") {
-        return Ok(0);
-    }
-    let header = bytes.get(0..10).ok_or(SeekIndexSkip::BadId3v2)?;
-    if header[6..10].iter().any(|byte| byte & 0x80 != 0) {
-        return Err(SeekIndexSkip::BadId3v2);
-    }
-    let size = header[6..10]
-        .iter()
-        .fold(0usize, |value, byte| (value << 7) | usize::from(*byte));
-    let footer = usize::from(header[5] & 0x10 != 0) * 10;
-    Some(10 + size + footer)
+    crate::mp3_frame::id3v2_tag_len(bytes)
         .filter(|end| *end <= bytes.len())
         .ok_or(SeekIndexSkip::BadId3v2)
 }
@@ -398,10 +389,7 @@ fn mp3_header_frame(frame: &[u8]) -> Result<Option<XingHeader>, SeekIndexSkip> {
             .map(|bytes| u32::from_be_bytes(bytes.try_into().unwrap()))
             .ok_or(truncated)
     };
-    let header = read_u32(0)?;
-    let has_crc = ((header >> 16) & 1) == 0;
-    let mono = ((header >> 6) & 0x3) == 0x3;
-    let xing_offset = 4 + usize::from(has_crc) * 2 + if mono { 17 } else { 32 };
+    let xing_offset = crate::mp3_frame::xing_tag_offset(read_u32(0)?);
 
     // VBRI sits at a fixed 32 bytes after the frame header.
     if frame.get(36..40) == Some(b"VBRI") {
@@ -743,6 +731,15 @@ mod tests {
     #[test]
     fn lavc_header_frame_is_not_counted() {
         let mut frames = vec![xing_frame(b"Info", 4, b"Lavc61.19")];
+        frames.extend(vec![mp3_frame(KBPS_128); 4]);
+        assert_eq!(total(&parse_mp3_pvbr(&file(&frames)).unwrap()), 4 * 1152);
+    }
+
+    #[test]
+    fn a_crc_protected_header_frame_is_found_after_the_side_info() {
+        let mut header = xing_frame(b"Info", 4, b"Lavc61.19");
+        header[1] = 0xfa; // CRC flag set
+        let mut frames = vec![header];
         frames.extend(vec![mp3_frame(KBPS_128); 4]);
         assert_eq!(total(&parse_mp3_pvbr(&file(&frames)).unwrap()), 4 * 1152);
     }

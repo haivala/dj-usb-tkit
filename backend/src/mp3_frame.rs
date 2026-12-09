@@ -1,5 +1,39 @@
 //! MPEG-1 Layer III frame headers: the one reader for the seek index builder
-//! and the MP3 encoder's output.
+//! and the MP3 encoder's output. Also the ID3v2 tag in front of the frames.
+
+/// The bytes of the ID3v2 tag `bytes` starts with (header, body, footer);
+/// 0 when there is none. `None` for a header cut short or a size that isn't
+/// syncsafe (a byte with its top bit set).
+pub(crate) fn id3v2_tag_len(bytes: &[u8]) -> Option<usize> {
+    if bytes.get(0..3) != Some(b"ID3") {
+        return Some(0);
+    }
+    let header = bytes.get(0..10)?;
+    if header[6..10].iter().any(|byte| byte & 0x80 != 0) {
+        return None;
+    }
+    let size = header[6..10]
+        .iter()
+        .fold(0usize, |value, byte| (value << 7) | usize::from(*byte));
+    let footer = usize::from(header[5] & 0x10 != 0) * 10;
+    Some(10 + size + footer)
+}
+
+/// Where a header frame's Xing/Info tag starts, from the start of the frame
+/// whose 4-byte `header` is given: right after the side information.
+/// Encoders put it there whether or not the frame has the CRC flag set (seen
+/// on real CRC-protected files, 2026-12-09).
+pub(crate) fn xing_tag_offset(header: u32) -> usize {
+    let mpeg1 = (header >> 19) & 0x3 == 0x3;
+    let mono = (header >> 6) & 0x3 == 0x3;
+    let side_info = match (mpeg1, mono) {
+        (true, true) => 17,
+        (true, false) => 32,
+        (false, true) => 9,
+        (false, false) => 17,
+    };
+    4 + side_info
+}
 
 /// One MPEG-1 Layer III frame at `offset` in a file.
 #[derive(Clone, Copy, Debug)]

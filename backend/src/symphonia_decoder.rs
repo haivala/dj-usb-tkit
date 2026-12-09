@@ -188,16 +188,8 @@ fn crc_protected_header_frame_samples(path: &Path) -> Option<usize> {
     let mut file = File::open(path).ok()?;
     let mut id3 = [0u8; 10];
     file.read_exact(&mut id3).ok()?;
-    let start = if &id3[..3] == b"ID3" {
-        let size = id3[6..10]
-            .iter()
-            .fold(0u64, |size, byte| (size << 7) | u64::from(byte & 0x7f));
-        let footer = if id3[5] & 0x10 != 0 { 10 } else { 0 };
-        10 + size + footer
-    } else {
-        0
-    };
-    file.seek(SeekFrom::Start(start)).ok()?;
+    let start = crate::mp3_frame::id3v2_tag_len(&id3)?;
+    file.seek(SeekFrom::Start(start as u64)).ok()?;
     let mut buf = Vec::new();
     file.take(4096).read_to_end(&mut buf).ok()?;
     let pos = buf
@@ -211,16 +203,9 @@ fn crc_protected_header_frame_samples(path: &Path) -> Option<usize> {
     if version == 1 || layer != 1 || !crc_present {
         return None;
     }
-    let mono = (header >> 6) & 0x3 == 0x3;
     let mpeg1 = version == 3;
-    // Encoders write the tag right after the side information, CRC flag or not.
-    let side_info = match (mpeg1, mono) {
-        (true, true) => 17,
-        (true, false) => 32,
-        (false, true) => 9,
-        (false, false) => 17,
-    };
-    let tag = buf.get(pos + 4 + side_info..pos + 8 + side_info)?;
+    let tag_at = pos + crate::mp3_frame::xing_tag_offset(header);
+    let tag = buf.get(tag_at..tag_at + 4)?;
     (tag == b"Xing" || tag == b"Info").then_some(if mpeg1 { 1152 } else { 576 })
 }
 
