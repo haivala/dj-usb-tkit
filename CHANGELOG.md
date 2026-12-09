@@ -46,6 +46,7 @@
 
 ## Unreleased
 
+- **Fix:** When Edit order is disabled because the USB check found playlists that players show differently, hovering it now explains that Repair USB in Health & Diagnostics is needed first.
 - **Fix:** The Analyze button's label with several source folders, its scanning status and the hint for a track not yet in the library now follow the app's language instead of always being English.
 - **Fix:** The FMT column's format warnings (an unlisted format, one outside what players support, one not allowed on the USB, a WAV that export converts) now follow the app's language instead of always being English.
 - **Fix:** Dates written to the USB (a track's added date, and the date taken from a file's timestamp) are now the computer's local day, and the log file's times are local time; an export shortly after midnight could give new tracks the previous day's date.

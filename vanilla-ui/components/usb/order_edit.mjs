@@ -38,7 +38,9 @@ export function renderUsbOrderEditControls(ctx) {
   el.usbSaveOrderBtn.classList.toggle("hidden", !editing);
   const blocked = state.usbOrderEditBlockedText;
   el.usbEditOrderBtn.disabled = !!blocked;
-  el.usbEditOrderBtn.dataset.tooltip = blocked || t("ui-usb-playlists-edit-order-tooltip");
+  el.usbEditOrderBtn.dataset.tooltip = t("ui-usb-playlists-edit-order-tooltip");
+  if (blocked) el.usbEditOrderTooltip.dataset.tooltip = blocked;
+  else delete el.usbEditOrderTooltip.dataset.tooltip;
   el.usbSaveOrderBtn.disabled = !state.usbOrderEdit.changed;
   el.usbPlaylists.classList.toggle("is-order-editing", editing);
   // No column changes while editing (track_columns.mjs).

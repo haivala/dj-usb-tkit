@@ -1468,8 +1468,11 @@ test("Edit order stays off while the USB check finds playlists players show diff
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
 
   const editBtn = page.locator("#usbEditOrderBtn");
+  const editTooltip = page.locator("#usbEditOrderTooltip");
   await expect(editBtn).toBeDisabled();
-  await expect(editBtn).toHaveAttribute("data-tooltip", /Run Repair USB in Health & Diagnostics first/);
+  await expect(editTooltip).toHaveAttribute("data-tooltip", /Run Repair USB in Health & Diagnostics first/);
+  await editTooltip.hover();
+  await expect(page.locator("#app-tooltip")).toHaveText(/Run Repair USB in Health & Diagnostics first/);
 
   // The next check finds nothing to repair: Edit order unlocks with it.
   await page.evaluate(() => { window.__usbNeedsRepair = false; });
@@ -1479,7 +1482,7 @@ test("Edit order stays off while the USB check finds playlists players show diff
   await expect(page.locator("#diagOverallStatus")).not.toBeEmpty();
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
   await expect(editBtn).toBeEnabled();
-  await expect(editBtn).not.toHaveAttribute("data-tooltip", /Repair USB/);
+  await expect(editTooltip).not.toHaveAttribute("data-tooltip");
 });
 
 test("failed USB playlist reorder", async ({ page }) => {

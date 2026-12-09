@@ -1965,6 +1965,12 @@ button[disabled] {
   pointer-events: none;
 }
 
+/* A disabled Edit order button cannot receive hover events itself. Its wrapper
+   keeps the reason tooltip reachable without making the button clickable. */
+.usb-order-edit-tooltip {
+  display: inline-flex;
+}
+
 /* A control a running job blocks (action_blocks.mjs): looks disabled, but
    keeps its pointer events so hovering it shows why. */
 [data-blocked-reason] {
