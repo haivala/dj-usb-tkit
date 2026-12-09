@@ -140,7 +140,6 @@ fn setup_multi_track_fixture() -> (
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data

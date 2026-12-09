@@ -349,7 +349,6 @@ fn setup_clean_strict_parity_fixture_with_artwork() -> (TempDir, BackendCommands
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -450,7 +449,6 @@ fn setup_two_playlist_fixture(
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -719,7 +717,6 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3467,7 +3464,6 @@ fn parity_report_overall_status_and_required_summary_use_strict_player_wording()
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3597,7 +3593,6 @@ fn parity_report_fails_when_membership_exists_only_in_pdb() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3754,7 +3749,6 @@ fn playlist_resolution_stays_passable_for_partial_cross_source_match() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3966,7 +3960,6 @@ fn playlist_resolution_warns_for_partially_resolved_playlist() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4112,7 +4105,6 @@ fn parity_report_flags_player_quality_metadata_gaps_and_required_section() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4291,7 +4283,6 @@ fn multi_track_export_produces_structurally_clean_pdb() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data

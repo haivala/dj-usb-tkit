@@ -175,8 +175,6 @@ pub(super) fn hydrate_usb_track_in_place(
 /// un-hydrated (see `hydrate_usb_page`). Shared by `fetch_usb_playlist_tracks`
 /// and `fetch_usb_history_tracks`.
 pub(super) fn paginate_usb_tracks(
-    command: &str,
-    scope_id: &str,
     mut tracks: Vec<UsbTrack>,
     req: &crate::models::FetchUsbTracksRequest,
     warnings: Vec<WarningEntry>,
@@ -190,38 +188,16 @@ pub(super) fn paginate_usb_tracks(
     let sort = crate::service::TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref());
     sort.apply(&mut tracks);
 
-    let signature = crate::service::build_track_cursor_signature(&[
-        "track_cursor_v1",
-        command,
-        scope_id,
-        query.as_str(),
-        sort.by,
-        sort.dir,
-    ]);
-    let start = match req.offset {
-        Some(offset) => offset,
-        None => {
-            crate::service::decode_offset_cursor(req.cursor.as_deref(), &signature)?.unwrap_or(0)
-        }
-    };
-    let start = start.min(total);
-    let limit = if req.limit == 0 {
-        total.saturating_sub(start).max(1)
-    } else {
-        req.limit.clamp(1, 5000)
-    };
-
-    let page: Vec<UsbTrack> = tracks.into_iter().skip(start).take(limit).collect();
-    let next_offset = start + page.len();
-    let has_more = next_offset < total;
-    let next_cursor =
-        has_more.then(|| crate::service::encode_offset_cursor(&signature, next_offset));
+    let range = crate::service::track_list::page_range(total, req.offset, req.limit);
+    let page: Vec<UsbTrack> = tracks
+        .into_iter()
+        .skip(range.start)
+        .take(range.len())
+        .collect();
 
     Ok(crate::models::FetchUsbTracksData {
         items: page,
         total,
-        next_cursor,
-        has_more,
         total_duration_ms,
         duration_unknown_count,
         list_track_count,

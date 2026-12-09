@@ -1910,7 +1910,6 @@ fn shown_rows(backend: &BackendCommands) -> Vec<(String, String)> {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data

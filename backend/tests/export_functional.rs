@@ -302,7 +302,6 @@ fn scan_library_detects_real_flac_wav_and_aif_fixtures() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -347,7 +346,6 @@ fn scan_library_detects_wav_extensible_kind_for_real_fixtures() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -417,7 +415,6 @@ fn export_to_usb_normalizes_extensible_pcm_wav_and_leaves_extensible_other_untou
         .browse_source_files(BrowseSourceFilesRequest {
             query: "wav extensible".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -562,7 +559,6 @@ fn export_to_usb_preserves_flac_wav_and_aif_media_paths_in_edb_and_pdb() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "format".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -1154,7 +1150,6 @@ fn export_to_usb_does_not_change_player_menu_in_edb_or_pdb() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "menu guard".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -1259,7 +1254,6 @@ fn export_to_usb_many_playlists_pdb_growth_does_not_change_player_menu_in_edb_or
         .browse_source_files(BrowseSourceFilesRequest {
             query: "growth".to_string(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -1401,7 +1395,6 @@ fn export_to_usb_preserves_t07_playlist_tree_tombstone_page() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "tombstone".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -1628,7 +1621,6 @@ fn export_edb_and_pdb_media_and_analysis_paths_match_exactly() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "path".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -1776,7 +1768,6 @@ fn export_edb_and_pdb_artwork_paths_both_resolve_when_artwork_enabled() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -1919,7 +1910,6 @@ fn export_to_usb_rejects_when_playlist_tracks_are_missing_analysis() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2012,7 +2002,6 @@ fn export_to_usb_skips_missing_source_files_and_reports_warning() {
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 20,
-        cursor: None,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");
@@ -2050,7 +2039,6 @@ fn export_to_usb_skips_missing_source_files_and_reports_warning() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2131,7 +2119,6 @@ fn export_to_usb_leaves_formats_players_dont_play_off_the_usb() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2243,7 +2230,6 @@ fn backend_with_scanned_media(
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2559,7 +2545,6 @@ fn export_truncated_name_twins_in_two_runs(first_in_edb_only: bool) {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2828,7 +2813,6 @@ fn export_to_usb_blocks_mirror_prune_when_source_files_are_missing() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2960,7 +2944,6 @@ fn export_import_add_roundtrip_for_noart_fixture_keeps_exact_track_without_key_o
         .browse_source_files(BrowseSourceFilesRequest {
             query: "no art".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3211,7 +3194,6 @@ fn export_to_usb_option_matrix_controls_artwork_analysis_and_prune_behavior() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "matrix".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3253,7 +3235,6 @@ fn export_to_usb_option_matrix_controls_artwork_analysis_and_prune_behavior() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "freshinit".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3406,7 +3387,6 @@ fn export_to_usb_reexport_is_idempotent_for_media_and_assets() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "idempotent".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3748,7 +3728,6 @@ fn export_to_usb_does_not_use_post_write_parity_merge() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3902,7 +3881,6 @@ fn first_export_after_initialize_usb_writes_export_pdb_without_skip_warning() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "freshinit".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4005,7 +3983,6 @@ fn repeated_same_playlist_export_keeps_pdb_and_db_membership_stable() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "stable".to_string(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4047,7 +4024,6 @@ fn repeated_same_playlist_export_keeps_pdb_and_db_membership_stable() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "stable".to_string(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4183,7 +4159,6 @@ fn export_sync_mode_additive_preserves_existing_playlist_entries() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4358,7 +4333,6 @@ fn export_sync_mode_mirror_new_playlist_does_not_prune_existing_playlists() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4508,7 +4482,6 @@ fn fetch_usb_playlists_reports_reorder_lock_only_for_additive_same_name_collisio
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4753,7 +4726,6 @@ fn export_saves_the_sort_it_is_given_unless_the_order_is_locked_on_the_usb() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4952,7 +4924,6 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -5216,7 +5187,6 @@ fn export_backup_creates_timestamped_files_when_enabled() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -5384,7 +5354,6 @@ fn export_backup_skipped_when_disabled() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -5694,7 +5663,6 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "reorder".to_string(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -6178,7 +6146,6 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
         .browse_source_files(BrowseSourceFilesRequest {
             query: "growth".to_string(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -6197,7 +6164,6 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
         .browse_source_files(BrowseSourceFilesRequest {
             query: "target".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -6317,7 +6283,7 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
         .zip(first_paths.iter().cloned())
         .collect();
 
-    // --- Reorder (full set required), then remove two tracks, before the next export. ---
+    // --- Reorder, then remove two tracks, before the next export. ---
     // T2 is a plain removal (no history) and must be pruned by the mirror export.
     // T1 gets a device play-history entry injected before the mirror export and
     // must survive pruning despite no longer being in the playlist -- mirroring
@@ -6330,15 +6296,18 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
         target_ids[1].clone(),
         target_ids[0].clone(),
     ];
-    let reordered = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
-        playlist_id: target_playlist_id.clone(),
-        ordered_track_ids: new_order_ids.clone(),
-        ..Default::default()
-    });
-    assert!(
-        reordered.ok,
-        "reorder target playlist failed: {reordered:?}"
-    );
+    // Drag each track to the end, in the new order.
+    for track_id in &new_order_ids {
+        let reordered = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
+            playlist_id: target_playlist_id.clone(),
+            move_track_id: Some(track_id.clone()),
+            ..Default::default()
+        });
+        assert!(
+            reordered.ok,
+            "reorder target playlist failed: {reordered:?}"
+        );
+    }
 
     // --- An additive re-export after a pure local reorder (no removals yet) is a ---
     // --- no-op for entry order: additive mode preserves each already-exported ---
@@ -6762,7 +6731,6 @@ fn export_mirror_reexport_keeps_reused_analysis_and_artwork_files() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -6964,7 +6932,6 @@ fn assert_mirror_prune_keeps_history_protected_track_full_shape(history_db: Hist
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -7356,7 +7323,6 @@ fn export_mirror_prune_keeps_dropped_track_rows_when_shared_by_another_playlist(
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -7577,7 +7543,6 @@ fn mirror_reexport_after_swapping_colliding_tracks_keeps_their_files() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -7633,7 +7598,8 @@ fn mirror_reexport_after_swapping_colliding_tracks_keeps_their_files() {
 
     let reordered = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
         playlist_id: playlist_id.clone(),
-        ordered_track_ids: vec![track_ids[1].clone(), track_ids[0].clone()],
+        move_track_id: Some(track_ids[1].clone()),
+        before_track_id: Some(track_ids[0].clone()),
         ..Default::default()
     });
     assert!(reordered.ok, "reorder failed: {reordered:?}");
@@ -8260,11 +8226,10 @@ fn batch_export_forces_the_apps_track_order_onto_a_playlist_already_on_the_stick
     export_one(&backend, &usb, &ids["Batch A"]);
     let reordered = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
         playlist_id: ids["Batch A"].clone(),
-        ordered_track_ids: vec![tracks["Two"].clone(), tracks["One"].clone()],
         sort_by: None,
         sort_dir: None,
-        move_track_id: None,
-        before_track_id: None,
+        move_track_id: Some(tracks["Two"].clone()),
+        before_track_id: Some(tracks["One"].clone()),
     });
     assert!(reordered.ok, "reorder failed: {reordered:?}");
     let on_stick = edb_playlist_files(&usb, "Batch A");
@@ -9508,7 +9473,6 @@ fn export_keeps_a_sticks_hidden_vendor_folder() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "hidden".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data

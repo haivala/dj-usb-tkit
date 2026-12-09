@@ -185,34 +185,6 @@ fn rekordbox_db_analysis_file_candidates_prefer_ext_for_pwv4() {
     );
 }
 
-#[test]
-fn decode_track_page_cursor_rejects_invalid_token() {
-    let signature = build_track_cursor_signature(&[TRACK_CURSOR_VERSION, "list_tracks"]);
-    let result = decode_track_page_cursor(Some("not-base64"), &signature);
-    assert!(result.is_err());
-}
-
-#[test]
-fn decode_track_page_cursor_rejects_signature_mismatch() {
-    let sig_a = build_track_cursor_signature(&[TRACK_CURSOR_VERSION, "list_tracks"]);
-    let sig_b = build_track_cursor_signature(&[TRACK_CURSOR_VERSION, "search_tracks", "abc"]);
-    let token = encode_track_page_cursor(&sig_a, "/music/a.mp3", "track-a").expect("token");
-    let result = decode_track_page_cursor(Some(&token), &sig_b);
-    assert!(result.is_err());
-}
-
-#[test]
-fn decode_track_page_cursor_accepts_matching_signature() {
-    let sig = build_track_cursor_signature(&[TRACK_CURSOR_VERSION, "search_tracks", "q"]);
-    let token = encode_track_page_cursor(&sig, "/music/a.mp3", "track-a").expect("token");
-    let decoded = decode_track_page_cursor(Some(&token), &sig)
-        .expect("decode ok")
-        .expect("cursor present");
-    assert_eq!(decoded.file_path, "/music/a.mp3");
-    assert_eq!(decoded.id, "track-a");
-    assert_eq!(decoded.signature, sig);
-}
-
 // --- find_confident_fingerprint_match / untainted_usb_root_paths ---
 
 fn test_db() -> (tempfile::TempDir, crate::db::Db) {
@@ -632,14 +604,6 @@ fn path_file_name_and_stem_lower_handle_backslashes() {
     assert_eq!(matching_file_name(r"C:\Music\Song.MP3"), "song.mp3");
     assert_eq!(matching_file_stem(r"C:\Music\Song.MP3"), "song");
     assert_eq!(matching_file_stem("no-extension"), "no-extension");
-}
-
-#[test]
-fn build_track_cursor_signature_differs_by_input() {
-    let sig_a = build_track_cursor_signature(&["v1", "list_tracks"]);
-    let sig_b = build_track_cursor_signature(&["v1", "search_tracks"]);
-    assert_ne!(sig_a, sig_b);
-    assert_eq!(sig_a, build_track_cursor_signature(&["v1", "list_tracks"]));
 }
 
 #[test]

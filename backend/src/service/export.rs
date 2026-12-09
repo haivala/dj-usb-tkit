@@ -2208,7 +2208,6 @@ impl BackendService {
         {
             self.save_playlist_track_order(crate::models::ReorderPlaylistTracksRequest {
                 playlist_id: playlist_id.clone(),
-                ordered_track_ids: Vec::new(),
                 sort_by: Some(sort.sort_by),
                 sort_dir: sort.sort_dir,
                 move_track_id: None,

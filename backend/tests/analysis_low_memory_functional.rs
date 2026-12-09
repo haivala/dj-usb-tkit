@@ -72,7 +72,6 @@ fn a_track_waits_for_memory_while_another_runs_and_starts_when_nothing_is_left_r
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .expect("browse succeeds")

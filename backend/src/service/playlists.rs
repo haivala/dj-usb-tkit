@@ -668,28 +668,12 @@ impl BackendService {
         let sort = TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref());
         sort.apply(&mut items);
 
-        let signature = build_track_cursor_signature(&[
-            TRACK_CURSOR_VERSION,
-            "get_playlist_tracks",
-            &req.playlist_id,
-            query.as_str(),
-            sort.by,
-            sort.dir,
-        ]);
-        let cursor = decode_track_page_cursor(req.cursor.as_deref(), &signature)?;
-        let start_idx = match req.offset {
-            Some(offset) => offset.min(items.len()),
-            None => cursor_start_index(&items, cursor.as_ref()),
-        };
-        // `limit == 0` ⇒ return the whole (filtered) playlist, for callers that
-        // predate pagination.
-        let limit = if req.limit == 0 {
-            items.len().saturating_sub(start_idx).max(1)
-        } else {
-            req.limit.clamp(1, TRACK_QUERY_LIMIT_MAX)
-        };
-        let mut page: Vec<Track> = items.into_iter().skip(start_idx).take(limit + 1).collect();
-        let (has_more, next_cursor) = paginate_tracks(&mut page, limit, &signature);
+        let range = super::track_list::page_range(total, req.offset, req.limit);
+        let mut page: Vec<Track> = items
+            .into_iter()
+            .skip(range.start)
+            .take(range.len())
+            .collect();
         let usb_root = req
             .usb_root
             .as_deref()
@@ -713,8 +697,6 @@ impl BackendService {
             playlist_id: req.playlist_id,
             items: page,
             total,
-            next_cursor,
-            has_more,
             total_duration_ms,
             duration_unknown_count,
             unanalyzed_count,
@@ -1248,9 +1230,7 @@ impl BackendService {
         &self,
         req: ReorderPlaylistTracksRequest,
     ) -> BackendResult<ReorderPlaylistTracksData> {
-        let sort_mode = req.ordered_track_ids.is_empty()
-            && req.move_track_id.is_none()
-            && req.sort_by.is_some();
+        let sort_mode = req.move_track_id.is_none() && req.sort_by.is_some();
         if sort_mode {
             let prune_stale = export_prune_stale_setting(&*self.db.connect()?)?;
             let usb_root = self.selected_usb_root();
@@ -1322,9 +1302,7 @@ impl BackendService {
         }
 
         // Resolve the complete new order from whichever mode the request uses.
-        let ordered_track_ids: Vec<String> = if !req.ordered_track_ids.is_empty() {
-            req.ordered_track_ids.clone()
-        } else if let Some(move_id) = req.move_track_id.as_deref() {
+        let ordered_track_ids: Vec<String> = if let Some(move_id) = req.move_track_id.as_deref() {
             if !row_by_track_id.contains_key(move_id) {
                 return Err(BackendError::Internal(
                     "moveTrackId is not in this playlist".to_string(),
@@ -1352,35 +1330,11 @@ impl BackendService {
             tracks.into_iter().map(|t| t.id).collect()
         } else {
             return Err(BackendError::Internal(
-                "reorder_playlist_tracks needs one of orderedTrackIds, moveTrackId, or sortBy"
-                    .to_string(),
+                "reorder_playlist_tracks needs moveTrackId or sortBy".to_string(),
             ));
         };
-
-        if ordered_track_ids.is_empty() {
-            return Err(BackendError::Internal(
-                "orderedTrackIds must contain at least one id".to_string(),
-            ));
-        }
-
-        let mut uniq_ordered_ids = ordered_track_ids.clone();
-        uniq_ordered_ids.sort();
-        uniq_ordered_ids.dedup();
-        if uniq_ordered_ids.len() != ordered_track_ids.len() {
-            return Err(BackendError::Internal(
-                "orderedTrackIds must not contain duplicates".to_string(),
-            ));
-        }
-
-        let existing_track_ids: std::collections::HashSet<&String> =
-            row_by_track_id.keys().collect();
-        let requested_track_ids: std::collections::HashSet<&String> =
-            ordered_track_ids.iter().collect();
-        if existing_track_ids != requested_track_ids {
-            return Err(BackendError::Internal(
-                "orderedTrackIds must match the playlist's current track set".to_string(),
-            ));
-        }
+        // Both modes reorder the playlist's own tracks: a sort's rows are
+        // the playlist's, and a move only places one of them.
 
         // Two-phase update: `playlist_tracks` has UNIQUE(playlist_id, position),
         // so writing final positions directly can collide mid-transaction with

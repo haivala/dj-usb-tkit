@@ -102,12 +102,12 @@ fn main() {
 
     // The library view's pages (at most 5000 rows each), until the last one.
     let mut track_map = HashMap::new();
-    let mut cursor = None;
+    let mut offset = 0;
     loop {
         let page = backend.browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 5000,
-            cursor: cursor.take(),
+            offset: Some(offset),
             ..Default::default()
         });
         let Some(data) = page.data.filter(|_| page.ok) else {
@@ -122,15 +122,16 @@ fn main() {
                 &data_dir,
             );
         };
+        let got = data.items.len();
+        offset += got;
         track_map.extend(
             data.items
                 .into_iter()
                 .filter_map(|t| canonical_path_key(&t.file_path).map(|key| (key, t.id))),
         );
-        if !data.has_more {
+        if offset >= data.total || got == 0 {
             break;
         }
-        cursor = data.next_cursor;
     }
 
     let usb = backend.fetch_usb_playlists_with_progress(

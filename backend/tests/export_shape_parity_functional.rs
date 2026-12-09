@@ -211,7 +211,6 @@ fn strict_shape_compare_detects_match_and_mismatch_on_generated_usb_roots() {
     let search = backend.browse_source_files(backend::models::BrowseSourceFilesRequest {
         query: String::new(),
         limit: 100,
-        cursor: None,
         ..Default::default()
     });
     let tracks = search.data.expect("search data").items;
@@ -482,7 +481,6 @@ fn export_preserves_full_20_table_family() {
     let search = backend.browse_source_files(backend::models::BrowseSourceFilesRequest {
         query: String::new(),
         limit: 100,
-        cursor: None,
         ..Default::default()
     });
     let tracks = search.data.expect("search data").items;

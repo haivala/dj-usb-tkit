@@ -952,7 +952,6 @@ fn export_to_usb_fingerprint_fallback_reuses_foreign_scheme_track_instead_of_dup
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data

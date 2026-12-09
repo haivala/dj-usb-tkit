@@ -39,18 +39,15 @@ ids never change with the language.
 commands (`fetch_usb_playlist_tracks`, `fetch_usb_history_tracks`) share a
 pagination shape: the request carries `query`, `sortBy` (`title` | `artist` |
 `album` | `genre` | `year` | `format` | `bpm` | `durationMs` | `key`; absent ⇒ natural order),
-`sortDir` (`asc` | `desc`), `offset` or `cursor`, and `limit` (`0` ⇒
-unpaginated). The response carries `items`, `total` (filtered count),
-`nextCursor`, `hasMore`, plus any whole-set aggregates (`totalDurationMs`,
+`sortDir` (`asc` | `desc`), `offset` (absent ⇒ the start) and `limit` (at
+most 5000; `0` ⇒ the rest of the list). The response carries `items`, `total`
+(filtered count), plus any whole-set aggregates (`totalDurationMs`,
 `durationUnknownCount`, and `durationText`, the footer's "Total time: 1:02:03
 (2 without length)"). Filtering and sorting are server-side so they span the
 entire list, not just the loaded page.
 
-`offset` is a position in the filtered, sorted list and takes precedence over
-`cursor`; the track tables use it to load whichever part of a list is on
-screen. A `cursor` is bound by signature to its exact
-`query`/`sortBy`/`sortDir`/scope and is rejected with a validation error if any
-of those changed.
+`offset` is a position in the filtered, sorted list; the track tables use it to
+load whichever part of a list is on screen.
 
 ## Event model
 
@@ -642,7 +639,7 @@ to playlist membership insertion. Each resolution names the candidate's `previou
 `trackId`, plus the new library row (`track`) when a listed file was materialized.
 
 `reorder_playlist_tracks` persists a new order to the `playlist_tracks.position` column for a
-local (app-owned) playlist, in one of three request shapes — `orderedTrackIds` (the full order),
+local (app-owned) playlist, in one of two request shapes —
 `sortBy`/`sortDir` (server sorts the whole playlist by that column and persists it — commits a
 client column sort; left unsaved, `reordered` 0, while the playlist's order is locked on the
 selected USB), or `moveTrackId` + optional `beforeTrackId` (single-move for a paginated

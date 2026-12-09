@@ -109,7 +109,6 @@ fn user_like_flow_imports_sources_analyzes_and_adds_from_library_usb_and_history
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -143,7 +142,6 @@ fn user_like_flow_imports_sources_analyzes_and_adds_from_library_usb_and_history
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -529,7 +527,6 @@ fn first_analysis_keeps_imported_bpm_and_key_and_reanalysis_resets_them() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -684,7 +681,6 @@ fn analyze_local_track_waveform_preview_comes_from_anlz_roundtrip() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -775,7 +771,6 @@ fn save_track_analysis_edits_bakes_cues_and_first_beat_into_cached_anlz() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -907,7 +902,6 @@ fn export_to_usb_writes_cues_into_anlz_and_edb() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -1302,7 +1296,6 @@ fn export_one_track_with_cues_to(
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3448,7 +3441,6 @@ fn startup_hydration_reopen_keeps_waveform_bpm_key_and_length_without_reanalysis
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3476,7 +3468,6 @@ fn startup_hydration_reopen_keeps_waveform_bpm_key_and_length_without_reanalysis
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3528,7 +3519,6 @@ fn startup_hydration_reopen_keeps_waveform_bpm_key_and_length_without_reanalysis
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3597,7 +3587,6 @@ fn browse_only_track_is_indexed_when_added_without_scan_or_analysis() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data

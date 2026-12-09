@@ -102,7 +102,6 @@ impl BackendService {
             if !self.playlist_sort_locked(id, usb_root.as_deref(), prune_stale_now)? {
                 let saved = self.save_playlist_track_order(ReorderPlaylistTracksRequest {
                     playlist_id: id.to_string(),
-                    ordered_track_ids: Vec::new(),
                     sort_by: Some(sort.sort_by),
                     sort_dir: sort.sort_dir,
                     move_track_id: None,

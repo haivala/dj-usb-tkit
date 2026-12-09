@@ -92,7 +92,6 @@ fn setup_clean_strict_parity_fixture_with(
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data

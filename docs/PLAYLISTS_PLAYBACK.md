@@ -108,8 +108,7 @@ The playlist command layer is intentionally CRUD-oriented:
   all or part of a selection
 - `remove_tracks_from_playlist` removes membership rows
 - `reorder_playlist_tracks` persists a new track order to `playlist_tracks.position`,
-  in one of three modes: `orderedTrackIds` (the complete order, must match the
-  current set), `sortBy`/`sortDir` (server sorts the whole playlist by that
+  in one of two modes: `sortBy`/`sortDir` (server sorts the whole playlist by that
   column — the same comparator `get_playlist_tracks` uses — and persists it;
   this is how a client column sort is committed on navigate-away; an export takes
   the sort itself, as `export_to_usb`'s `sort`), or

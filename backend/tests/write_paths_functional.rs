@@ -125,7 +125,6 @@ fn stick() -> Stick {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "gate".to_string(),
             limit: 100,
-            cursor: None,
             ..Default::default()
         })
         .data

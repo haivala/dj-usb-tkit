@@ -1045,12 +1045,11 @@ fn get_playlist_tracks_paginates_filters_and_sorts_server_side() {
         page1.items.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
         ["t1", "t2"]
     );
-    assert!(page1.has_more);
     let page2 = service
         .get_playlist_tracks(GetPlaylistTracksRequest {
             playlist_id: pid.clone(),
             limit: 2,
-            cursor: page1.next_cursor.clone(),
+            offset: Some(2),
             ..Default::default()
         })
         .expect("page 2");
@@ -1058,9 +1057,8 @@ fn get_playlist_tracks_paginates_filters_and_sorts_server_side() {
         page2.items.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
         ["t3"]
     );
-    assert!(!page2.has_more);
 
-    // An offset jumps straight to a position, with no cursor needed.
+    // An offset jumps straight to a position.
     let jumped = service
         .get_playlist_tracks(GetPlaylistTracksRequest {
             playlist_id: pid.clone(),
@@ -1077,7 +1075,6 @@ fn get_playlist_tracks_paginates_filters_and_sorts_server_side() {
             .collect::<Vec<_>>(),
         ["t2"]
     );
-    assert!(jumped.has_more);
 
     // Server-side title sort spans the whole playlist.
     let sorted = service
@@ -1095,17 +1092,6 @@ fn get_playlist_tracks_paginates_filters_and_sorts_server_side() {
             .collect::<Vec<_>>(),
         ["Alpha", "Bravo", "Charlie"]
     );
-
-    // A cursor from one sort/query is rejected under another.
-    let err = service
-        .get_playlist_tracks(GetPlaylistTracksRequest {
-            playlist_id: pid.clone(),
-            cursor: page1.next_cursor,
-            sort_by: Some("title".into()),
-            ..Default::default()
-        })
-        .unwrap_err();
-    assert!(matches!(err, BackendError::Internal(_)));
 
     // Query filters and still reports whole-playlist... no -- total is the
     // filtered count, duration spans the filtered set.
@@ -1191,80 +1177,6 @@ fn remove_tracks_from_playlist_recompacts_positions() {
             .map(|t| t.id.clone())
             .collect::<Vec<_>>(),
         vec!["t1".to_string(), "t3".to_string()]
-    );
-}
-
-#[test]
-fn reorder_playlist_tracks_applies_arbitrary_new_order() {
-    let (_dir, service) = test_service();
-    let conn = service.db.connect().expect("connect");
-    insert_full_track(
-        &conn,
-        "t1",
-        "Song A",
-        "Artist",
-        "/music/a.mp3",
-        None,
-        None,
-        false,
-    );
-    insert_full_track(
-        &conn,
-        "t2",
-        "Song B",
-        "Artist",
-        "/music/b.mp3",
-        None,
-        None,
-        false,
-    );
-    insert_full_track(
-        &conn,
-        "t3",
-        "Song C",
-        "Artist",
-        "/music/c.mp3",
-        None,
-        None,
-        false,
-    );
-    drop(conn);
-
-    let playlist = service
-        .create_playlist(CreatePlaylistRequest {
-            name: "PL".to_string(),
-            folder_id: None,
-        })
-        .expect("create playlist");
-    service
-        .add_tracks_to_playlist(AddTracksToPlaylistRequest {
-            playlist_id: playlist.playlist_id.clone(),
-            track_ids: vec!["t1".to_string(), "t2".to_string(), "t3".to_string()],
-        })
-        .expect("add tracks");
-
-    let reordered = service
-        .reorder_playlist_tracks(ReorderPlaylistTracksRequest {
-            playlist_id: playlist.playlist_id.clone(),
-            ordered_track_ids: vec!["t3".to_string(), "t1".to_string(), "t2".to_string()],
-            ..Default::default()
-        })
-        .expect("reorder tracks");
-    assert_eq!(reordered.reordered, 3);
-
-    let tracks = service
-        .get_playlist_tracks(GetPlaylistTracksRequest {
-            playlist_id: playlist.playlist_id,
-            ..Default::default()
-        })
-        .expect("get playlist tracks");
-    assert_eq!(
-        tracks
-            .items
-            .iter()
-            .map(|t| t.id.clone())
-            .collect::<Vec<_>>(),
-        vec!["t3".to_string(), "t1".to_string(), "t2".to_string()]
     );
 }
 
@@ -1448,7 +1360,7 @@ fn reorder_playlist_tracks_single_move_mode_repositions_one_track() {
 }
 
 #[test]
-fn reorder_playlist_tracks_rejects_mismatched_track_set() {
+fn reorder_playlist_tracks_rejects_unknown_move_and_no_mode() {
     let (_dir, service) = test_service();
     let conn = service.db.connect().expect("connect");
     insert_full_track(
@@ -1486,26 +1398,13 @@ fn reorder_playlist_tracks_rejects_mismatched_track_set() {
         })
         .expect("add tracks");
 
-    let missing_track = service.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
-        playlist_id: playlist.playlist_id.clone(),
-        ordered_track_ids: vec!["t1".to_string()],
-        ..Default::default()
-    });
-    assert!(missing_track.is_err());
-
+    // A move of a track the playlist doesn't hold is rejected.
     let unknown_track = service.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
         playlist_id: playlist.playlist_id.clone(),
-        ordered_track_ids: vec!["t1".to_string(), "t2".to_string(), "t3".to_string()],
+        move_track_id: Some("t3".to_string()),
         ..Default::default()
     });
     assert!(unknown_track.is_err());
-
-    let duplicate_track = service.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
-        playlist_id: playlist.playlist_id.clone(),
-        ordered_track_ids: vec!["t1".to_string(), "t1".to_string()],
-        ..Default::default()
-    });
-    assert!(duplicate_track.is_err());
 
     // No-mode request is rejected.
     let no_mode = service.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
@@ -1581,7 +1480,6 @@ fn browse_source_files_empty_without_roots_or_rekordbox_db() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 100,
-            cursor: None,
             ..Default::default()
         })
         .expect("browse source files");
@@ -1610,7 +1508,6 @@ fn browse_source_files_includes_rekordbox_db_tracks_when_requested() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 100,
-            cursor: None,
             ..Default::default()
         })
         .expect("browse source files");
@@ -1654,7 +1551,6 @@ fn browse_source_files_computes_duration_total_over_countable_tracks_only() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 100,
-            cursor: None,
             ..Default::default()
         })
         .expect("browse source files");
@@ -1679,9 +1575,9 @@ fn browse_source_files_sorts_server_side_across_pages() {
     drop(conn);
 
     set_library_sources(&service, &[], true, false);
-    let req = |cursor: Option<String>| BrowseSourceFilesRequest {
+    let req = |offset: Option<usize>| BrowseSourceFilesRequest {
         limit: 2,
-        cursor,
+        offset,
         sort_by: Some("title".to_string()),
         sort_dir: Some("desc".to_string()),
         ..Default::default()
@@ -1695,10 +1591,7 @@ fn browse_source_files_sorts_server_side_across_pages() {
             .collect::<Vec<_>>(),
         ["Zeta", "Mu"]
     );
-    assert!(page1.has_more);
-    let page2 = service
-        .browse_source_files(req(page1.next_cursor))
-        .expect("page 2");
+    let page2 = service.browse_source_files(req(Some(2))).expect("page 2");
     assert_eq!(
         page2
             .items
@@ -1724,7 +1617,6 @@ fn browse_source_files_sorts_server_side_across_pages() {
             .collect::<Vec<_>>(),
         ["Mu"]
     );
-    assert!(jumped.has_more);
     assert_eq!(jumped.total, 3);
 }
 
@@ -1753,7 +1645,6 @@ fn track_rows_carry_analysis_ready_computed_from_db_fields() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 100,
-            cursor: None,
             ..Default::default()
         })
         .expect("browse source files");
@@ -1787,7 +1678,6 @@ fn track_rows_derive_format_ext_from_path_when_the_column_is_null() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 100,
-            cursor: None,
             ..Default::default()
         })
         .expect("browse source files");
@@ -2683,7 +2573,6 @@ fn playlist_tracks_say_where_their_file_is_and_whether_its_usb_is_selected() {
                 query: String::new(),
                 sort_by: None,
                 sort_dir: None,
-                cursor: None,
                 offset: None,
                 limit: 0,
                 usb_root,

@@ -22,7 +22,7 @@ use backend::models::{
 use tempfile::tempdir;
 
 #[test]
-fn browse_source_files_cursor_paginates_stably_and_rejects_query_mismatch_cursor() {
+fn browse_source_files_offset_pages_cover_the_list_once() {
     let root = tempdir().expect("temp root");
     let media = root.path().join("media");
     fs::create_dir_all(&media).expect("create media dir");
@@ -55,15 +55,12 @@ fn browse_source_files_cursor_paginates_stably_and_rejects_query_mismatch_cursor
     let page1 = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 2,
-        cursor: None,
         ..Default::default()
     });
     assert!(page1.ok, "page1 failed: {page1:?}");
     let page1_data = page1.data.expect("page1 data");
     assert_eq!(page1_data.total, 5);
     assert_eq!(page1_data.items.len(), 2);
-    assert!(page1_data.has_more);
-    let page1_cursor = page1_data.next_cursor.clone().expect("page1 next cursor");
 
     library_sources::show_only(
         &backend,
@@ -74,15 +71,13 @@ fn browse_source_files_cursor_paginates_stably_and_rejects_query_mismatch_cursor
     let page2 = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 2,
-        cursor: Some(page1_cursor.clone()),
+        offset: Some(2),
         ..Default::default()
     });
     assert!(page2.ok, "page2 failed: {page2:?}");
     let page2_data = page2.data.expect("page2 data");
     assert_eq!(page2_data.total, 5);
     assert_eq!(page2_data.items.len(), 2);
-    assert!(page2_data.has_more);
-    let page2_cursor = page2_data.next_cursor.clone().expect("page2 next cursor");
 
     library_sources::show_only(
         &backend,
@@ -93,14 +88,13 @@ fn browse_source_files_cursor_paginates_stably_and_rejects_query_mismatch_cursor
     let page3 = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 2,
-        cursor: Some(page2_cursor),
+        offset: Some(4),
         ..Default::default()
     });
     assert!(page3.ok, "page3 failed: {page3:?}");
     let page3_data = page3.data.expect("page3 data");
     assert_eq!(page3_data.total, 5);
     assert_eq!(page3_data.items.len(), 1);
-    assert!(!page3_data.has_more);
 
     let mut seen = HashSet::new();
     for item in page1_data
@@ -116,27 +110,6 @@ fn browse_source_files_cursor_paginates_stably_and_rejects_query_mismatch_cursor
         );
     }
     assert_eq!(seen.len(), 5, "expected all tracks across 3 pages");
-
-    library_sources::show_only(
-        &backend,
-        vec![media.to_string_lossy().to_string()],
-        false,
-        false,
-    );
-    let mismatch = backend.browse_source_files(BrowseSourceFilesRequest {
-        query: "Artist".to_string(),
-        limit: 2,
-        cursor: Some(page1_cursor),
-        ..Default::default()
-    });
-    assert!(!mismatch.ok, "expected cursor/query mismatch failure");
-    let mismatch_error = mismatch.error.expect("mismatch error payload");
-    assert!(
-        mismatch_error
-            .message
-            .contains("cursor does not match current query"),
-        "unexpected mismatch error: {mismatch_error:?}"
-    );
 }
 
 #[test]
@@ -239,7 +212,6 @@ fn playlist_order_remains_stable_after_remove_and_readd() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -373,7 +345,6 @@ fn reorder_playlist_tracks_persists_a_custom_order() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -413,7 +384,8 @@ fn reorder_playlist_tracks_persists_a_custom_order() {
 
     let reorder = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
         playlist_id: playlist_id.clone(),
-        ordered_track_ids: vec![track_c.clone(), track_a.clone(), track_b.clone()],
+        move_track_id: Some(track_c.clone()),
+        before_track_id: Some(track_a.clone()),
         ..Default::default()
     });
     assert!(reorder.ok, "reorder failed: {reorder:?}");
@@ -598,16 +570,13 @@ fn list_tracks_paginates_the_full_library() {
     let page = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 2,
-        cursor: None,
         ..Default::default()
     });
     assert!(page.ok, "list_tracks failed: {page:?}");
     let page_data = page.data.expect("page data");
     assert_eq!(page_data.total, 3);
     assert_eq!(page_data.items.len(), 2);
-    assert!(page_data.has_more);
 
-    let next_cursor = page_data.next_cursor.expect("next cursor");
     library_sources::show_only(
         &backend,
         vec![media.to_string_lossy().to_string()],
@@ -617,13 +586,12 @@ fn list_tracks_paginates_the_full_library() {
     let page2 = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 2,
-        cursor: Some(next_cursor),
+        offset: Some(2),
         ..Default::default()
     });
     assert!(page2.ok, "second page failed: {page2:?}");
     let page2_data = page2.data.expect("page2 data");
     assert_eq!(page2_data.items.len(), 1);
-    assert!(!page2_data.has_more);
 }
 
 #[test]
@@ -1052,7 +1020,6 @@ fn save_track_analysis_edits_persists_cues_and_first_beat_and_validates() {
     let listed = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 10,
-        cursor: None,
         ..Default::default()
     });
     let track_id = listed

@@ -38,14 +38,7 @@ fn hydrate_usb_page_stops_reading_files_once_superseded() {
 
     // A newer load starts after the first row: later rows skip the reads
     // but keep their cheap fields.
-    let mut page = paginate_usb_tracks(
-        "fetch_usb_playlist_tracks",
-        "pl",
-        tracks.clone(),
-        &req,
-        Vec::new(),
-    )
-    .expect("page");
+    let mut page = paginate_usb_tracks(tracks.clone(), &req, Vec::new()).expect("page");
     let checks = std::cell::Cell::new(0);
     hydrate_usb_page(
         "fetch_usb_playlist_tracks",
@@ -61,8 +54,7 @@ fn hydrate_usb_page_stops_reading_files_once_superseded() {
     assert!(page.items[1..].iter().all(|t| t.artwork_data_url.is_none()));
     assert_eq!(page.items.len(), 3);
 
-    let mut page = paginate_usb_tracks("fetch_usb_playlist_tracks", "pl", tracks, &req, Vec::new())
-        .expect("page");
+    let mut page = paginate_usb_tracks(tracks, &req, Vec::new()).expect("page");
     hydrate_usb_page(
         "fetch_usb_playlist_tracks",
         &mut page.items,
@@ -1999,7 +1991,6 @@ fn fetch_usb_playlist_tracks_paginates_filters_sorts_and_hydrates_the_page() {
         .expect("page 1");
     assert_eq!(page1.total, 3);
     assert_eq!(page1.items.len(), 2);
-    assert!(page1.has_more);
     assert_eq!(page1.total_duration_ms, 600_000);
     // The page is hydrated: format is populated (from Stage A) ...
     assert_eq!(page1.items[0].format_ext.as_deref(), Some("mp3"));
@@ -2009,14 +2000,13 @@ fn fetch_usb_playlist_tracks_paginates_filters_sorts_and_hydrates_the_page() {
     let page2 = service
         .fetch_usb_playlist_tracks(req(crate::models::FetchUsbTracksRequest {
             limit: 2,
-            cursor: page1.next_cursor.clone(),
+            offset: Some(2),
             ..Default::default()
         }))
         .expect("page 2");
     assert_eq!(page2.items.len(), 1);
-    assert!(!page2.has_more);
 
-    // An offset jumps straight to a position, with no cursor needed.
+    // An offset jumps straight to a position.
     let jumped = service
         .fetch_usb_playlist_tracks(req(crate::models::FetchUsbTracksRequest {
             limit: 1,
@@ -2026,7 +2016,6 @@ fn fetch_usb_playlist_tracks_paginates_filters_sorts_and_hydrates_the_page() {
         .expect("offset page");
     assert_eq!(jumped.items.len(), 1);
     assert_eq!(jumped.items[0].id, page1.items[1].id);
-    assert!(jumped.has_more);
 
     // Server-side title sort spans the whole playlist.
     let sorted = service
@@ -2043,16 +2032,6 @@ fn fetch_usb_playlist_tracks_paginates_filters_sorts_and_hydrates_the_page() {
             .collect::<Vec<_>>(),
         ["Alpha", "Bravo", "Charlie"]
     );
-
-    // A cursor is rejected once the sort changes.
-    let err = service
-        .fetch_usb_playlist_tracks(req(crate::models::FetchUsbTracksRequest {
-            cursor: page1.next_cursor,
-            sort_by: Some("title".to_string()),
-            ..Default::default()
-        }))
-        .unwrap_err();
-    assert!(matches!(err, crate::error::BackendError::Internal(_)));
 
     // Query filters server-side.
     let filtered = service

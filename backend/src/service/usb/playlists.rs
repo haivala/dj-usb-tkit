@@ -560,13 +560,7 @@ impl BackendService {
                 crate::service::usb::order_edit::track_order_key,
             );
         }
-        let mut data = paginate_usb_tracks(
-            "fetch_usb_playlist_tracks",
-            &req.id,
-            tracks,
-            &req,
-            resolved.warnings.clone(),
-        )?;
+        let mut data = paginate_usb_tracks(tracks, &req, resolved.warnings.clone())?;
         // Local ids first: a matched track's waveform + artwork come from the
         // library's own files instead of the stick.
         let files = self.resolve_usb_track_page_local_ids(&mut data.items, &usb_root)?;

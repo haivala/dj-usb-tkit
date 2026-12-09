@@ -98,17 +98,13 @@ use crate::models::{
 };
 use crate::player::PlaybackController;
 use crate::scanner::{ScanCache, scan_audio_files};
-use base64::Engine;
 use chrono::Utc;
 use rusqlite::{OptionalExtension, params, params_from_iter};
-use serde::{Deserialize, Serialize};
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use uuid::Uuid;
 
-const TRACK_QUERY_LIMIT_MAX: usize = 5000;
 const SETTING_EXPORT_OWNED_FILES_PREFIX: &str = "export_owned_files_v1";
 pub(crate) const SETTING_EXPORT_MASTER_DB_ID: &str = "export_master_db_id_v1";
 
@@ -148,8 +144,6 @@ pub(crate) const SETTING_UI_CUE_BEATGRID_LEVEL: &str = "ui_cue_beatgrid_level_v1
 pub(crate) const SETTING_UI_CUE_QUANTIZE: &str = "ui_cue_quantize_v1";
 pub(crate) const SETTING_UI_CUE_METRONOME_MIX: &str = "ui_cue_metronome_mix_v1";
 pub(crate) const SETTING_UI_CUE_FOLLOW_GRID: &str = "ui_cue_follow_grid_v1";
-
-const TRACK_CURSOR_VERSION: &str = "track_cursor_v1";
 
 pub(crate) const TRACK_COLS: &str = "id, title, artist, album, track_number, bpm, tonality, file_path, \
     file_size_bytes, format_ext, sample_rate_hz, bit_depth, bitrate_kbps, duration_ms, \

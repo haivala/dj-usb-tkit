@@ -794,14 +794,12 @@ pub struct FetchUsbTracksRequest {
     pub sort_by: Option<String>,
     #[serde(default)]
     pub sort_dir: Option<String>,
-    #[serde(default)]
-    pub cursor: Option<String>,
-    /// Absolute start position in the filtered + sorted list; takes
-    /// precedence over `cursor`. Lets a client jump straight to any part of
-    /// the list (the track tables load the rows under the viewport).
+    /// Start position in the filtered + sorted list (none: the start). Lets
+    /// a client jump straight to any part of the list (the track tables load
+    /// the rows under the viewport).
     #[serde(default)]
     pub offset: Option<usize>,
-    /// `0` ⇒ the whole (filtered) list.
+    /// Rows from `offset`, at most 5000; `0` ⇒ the rest of the list.
     #[serde(default)]
     pub limit: usize,
 }
@@ -814,9 +812,6 @@ pub struct FetchUsbTracksData {
     pub items: Vec<UsbTrack>,
     /// Count matching `query`, before pagination.
     pub total: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-    pub has_more: bool,
     /// Sum over the whole filtered list, not just the page.
     pub total_duration_ms: u64,
     pub duration_unknown_count: usize,

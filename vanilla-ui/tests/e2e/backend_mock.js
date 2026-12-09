@@ -82,27 +82,23 @@
     const offset = Number(request.offset || 0) || 0;
     const limit = pageSize || Number(request.limit || 0) || rows.length;
     const items = rows.slice(offset, offset + limit).map(map);
-    const next = offset + items.length;
     const counted = rows.filter(countable);
     const totalDurationMs = counted.reduce((sum, t) => sum + t.durationMs, 0);
     return {
       total: rows.length,
       items,
-      nextCursor: next < rows.length ? String(next) : null,
-      hasMore: next < rows.length,
       totalDurationMs,
       durationUnknownCount: rows.length - counted.length,
       durationText: totalTimeText(totalDurationMs, rows.length - counted.length, leftOut)
     };
   }
 
-  // A playlist's track order after `reorder_playlist_tracks`: a whole order,
-  // a sort, or one track moved before another.
+  // A playlist's track order after `reorder_playlist_tracks`: a sort, or one
+  // track moved before another.
   function applyReorder(list, request) {
     const byId = new Map(list.map((t) => [t.id, t]));
     let ids = list.map((t) => t.id);
-    if (request.orderedTrackIds?.length) ids = request.orderedTrackIds;
-    else if (request.sortBy) ids = sortRows(list, request.sortBy, request.sortDir).map((t) => t.id);
+    if (request.sortBy) ids = sortRows(list, request.sortBy, request.sortDir).map((t) => t.id);
     else if (request.moveTrackId) {
       ids = ids.filter((id) => id !== request.moveTrackId);
       const at = request.beforeTrackId ? ids.indexOf(request.beforeTrackId) : -1;

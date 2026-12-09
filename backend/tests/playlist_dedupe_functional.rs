@@ -39,7 +39,6 @@ fn adding_a_track_already_in_the_playlist_skips_it() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -442,7 +441,6 @@ fn library_tracks(backend: &BackendCommands, media: &std::path::Path) -> Vec<(St
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data

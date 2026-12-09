@@ -58,7 +58,6 @@ fn scan_and_export_single_track(
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -146,7 +145,6 @@ fn scan_and_export_tracks(
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data

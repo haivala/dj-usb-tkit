@@ -466,7 +466,6 @@ fn milestone_one_flow_works() {
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: "track".to_string(),
         limit: 20,
-        cursor: None,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");
@@ -558,7 +557,6 @@ fn removing_source_root_prunes_corresponding_tracks() {
     let before = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 20,
-        cursor: None,
         ..Default::default()
     });
     assert!(before.ok, "search before failed: {before:?}");
@@ -580,7 +578,6 @@ fn removing_source_root_prunes_corresponding_tracks() {
     let after = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 20,
-        cursor: None,
         ..Default::default()
     });
     assert!(after.ok, "search after failed: {after:?}");
@@ -621,7 +618,6 @@ fn playlist_tracks_persist_across_backend_restart() {
             .browse_source_files(BrowseSourceFilesRequest {
                 query: "persist".to_string(),
                 limit: 20,
-                cursor: None,
                 ..Default::default()
             })
             .data
@@ -713,7 +709,6 @@ fn analyzer_fixtures_validate_artwork_and_waveform_behavior() {
     let indexed = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 200,
-        cursor: None,
         ..Default::default()
     });
     assert!(indexed.ok, "search failed: {indexed:?}");
@@ -740,7 +735,6 @@ fn analyzer_fixtures_validate_artwork_and_waveform_behavior() {
     let analyzed = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 200,
-        cursor: None,
         ..Default::default()
     });
     assert!(analyzed.ok, "search analyzed failed: {analyzed:?}");
@@ -876,7 +870,6 @@ fn export_to_usb_writes_canonical_outputs() {
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: "track".to_string(),
         limit: 20,
-        cursor: None,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");
@@ -1025,7 +1018,6 @@ fn export_to_usb_copies_anlz_bundle_for_fixture_mp3() {
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: "fixture".to_string(),
         limit: 20,
-        cursor: None,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");
@@ -1158,7 +1150,6 @@ fn export_to_usb_prunes_stale_owned_assets_when_enabled() {
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: "track".to_string(),
         limit: 20,
-        cursor: None,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");
@@ -1291,7 +1282,6 @@ fn export_to_usb_mirror_prune_keeps_shared_audio_referenced_by_other_playlists()
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 20,
-        cursor: None,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");
@@ -1504,7 +1494,6 @@ fn export_to_usb_mirror_prune_keeps_shared_artwork_referenced_by_other_playlists
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -1682,7 +1671,6 @@ fn export_to_usb_mirror_prune_keeps_shared_analysis_referenced_by_other_playlist
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 20,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -1852,7 +1840,6 @@ fn export_to_usb_preserves_existing_export_db_metadata_when_local_track_is_thin(
         .browse_source_files(BrowseSourceFilesRequest {
             query: "thin meta".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2053,7 +2040,6 @@ fn export_to_usb_additive_does_not_overwrite_existing_cover_art_by_playlist_posi
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 20,
-        cursor: None,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");
@@ -2216,7 +2202,6 @@ fn analyze_new_tracks_emits_per_file_progress() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 100,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2360,7 +2345,6 @@ fn analyze_new_tracks_progress_reports_library_duration_total_scoped_to_visible_
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 100,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2519,7 +2503,6 @@ fn analyze_new_tracks_uses_audio_content_for_bpm_key_not_filename_tokens() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2545,7 +2528,6 @@ fn analyze_new_tracks_uses_audio_content_for_bpm_key_not_filename_tokens() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2595,7 +2577,6 @@ fn analyze_new_tracks_does_not_guess_bpm_key_from_filename_on_silence() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2621,7 +2602,6 @@ fn analyze_new_tracks_does_not_guess_bpm_key_from_filename_on_silence() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2682,7 +2662,6 @@ fn analyze_new_tracks_uses_the_bpm_range_setting() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2714,7 +2693,6 @@ fn analyze_new_tracks_uses_the_bpm_range_setting() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -2808,7 +2786,6 @@ fn analyze_new_tracks_commits_periodically_not_only_at_the_end() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .expect("search succeeds")
@@ -2838,7 +2815,6 @@ fn analyze_new_tracks_commits_periodically_not_only_at_the_end() {
                 .browse_source_files(BrowseSourceFilesRequest {
                     query: String::new(),
                     limit: 50,
-                    cursor: None,
                     ..Default::default()
                 })
                 .expect("observer search succeeds")
@@ -2939,7 +2915,6 @@ fn analyze_new_tracks_pauses_and_resumes_between_tracks() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .expect("search succeeds")
@@ -3065,7 +3040,6 @@ fn one_worker_library(root: &Path, count: usize) -> (BackendService, Vec<String>
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .expect("search succeeds")
@@ -3493,7 +3467,6 @@ fn a_request_skips_a_track_already_in_the_job_until_that_track_is_done() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .expect("search succeeds")
@@ -3593,7 +3566,6 @@ fn analyze_new_tracks_cancel_stops_early_without_hanging() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .expect("search succeeds")
@@ -3700,7 +3672,6 @@ fn scan_library_rescan_preserves_existing_key_when_scanner_has_no_tonality() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3735,7 +3706,6 @@ fn scan_library_rescan_preserves_existing_key_when_scanner_has_no_tonality() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3840,7 +3810,6 @@ fn analyze_new_tracks_extracts_bpm_key_from_aiff() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -3866,7 +3835,6 @@ fn analyze_new_tracks_extracts_bpm_key_from_aiff() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4182,7 +4150,6 @@ fn export_to_usb_test_matches_expected_usb_content_rows_for_exported_tracks() {
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 10_000,
-        cursor: None,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");
@@ -4472,7 +4439,6 @@ fn export_to_usb_produces_identical_content_and_pdb_rows_across_two_runs() {
     let search = backend.browse_source_files(BrowseSourceFilesRequest {
         query: String::new(),
         limit: 10,
-        cursor: None,
         ..Default::default()
     });
     assert!(search.ok, "search failed: {search:?}");
@@ -4714,7 +4680,6 @@ fn fetch_usb_playlists_matches_existing_local_track_by_fingerprint_without_touch
         .browse_source_files(BrowseSourceFilesRequest {
             query: "Dedup Roundtrip".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4880,7 +4845,6 @@ fn export_to_usb_records_usb_device_export_history() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "Export History".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -4989,7 +4953,6 @@ fn adding_usb_track_creates_placeholder_when_no_local_match() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: "Placeholder Case".to_string(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -5108,7 +5071,6 @@ fn analyze_new_tracks_essentia_without_node_returns_error_not_panic() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -5393,7 +5355,6 @@ fn analysis_writes_rekordbox_mp3_and_flac_seek_indexes() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -5418,7 +5379,6 @@ fn analysis_writes_rekordbox_mp3_and_flac_seek_indexes() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 10,
-            cursor: None,
             ..Default::default()
         })
         .data

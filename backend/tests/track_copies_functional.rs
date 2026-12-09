@@ -72,7 +72,6 @@ impl Library {
             .browse_source_files(BrowseSourceFilesRequest {
                 query: String::new(),
                 limit: 50,
-                cursor: None,
                 ..Default::default()
             })
             .expect("browse")
@@ -214,7 +213,6 @@ fn the_library_counts_the_copies_it_leaves_out() {
             .browse_source_files(BrowseSourceFilesRequest {
                 query: String::new(),
                 limit: 50,
-                cursor: None,
                 ..Default::default()
             })
             .expect("browse")

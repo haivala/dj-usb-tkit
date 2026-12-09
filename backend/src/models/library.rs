@@ -36,12 +36,11 @@ pub struct ScanLibraryData {
 #[serde(rename_all = "camelCase")]
 pub struct BrowseSourceFilesRequest {
     pub query: String,
+    /// Rows from `offset`, at most 5000; `0` ⇒ the rest of the list.
     pub limit: usize,
-    #[serde(default)]
-    pub cursor: Option<String>,
-    /// Absolute start position in the filtered + sorted list; takes
-    /// precedence over `cursor`. Lets a client jump straight to any part of
-    /// the list (the track tables load the rows under the viewport).
+    /// Start position in the filtered + sorted list (none: the start). Lets
+    /// a client jump straight to any part of the list (the track tables load
+    /// the rows under the viewport).
     #[serde(default)]
     pub offset: Option<usize>,
     /// One of `title` | `artist` | `album` | `year` | `format` | `bpm` | `durationMs` |
@@ -58,9 +57,6 @@ pub struct BrowseSourceFilesRequest {
 pub struct BrowseSourceFilesData {
     pub total: usize,
     pub items: Vec<Track>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-    pub has_more: bool,
     #[serde(default)]
     pub total_duration_ms: u64,
     #[serde(default)]

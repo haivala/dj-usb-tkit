@@ -93,7 +93,6 @@ fn scan_incremental_covers_unchanged_new_and_deleted_files() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -243,7 +242,6 @@ fn scan_missing_source_root_reports_not_found_without_pruning_tracks() {
             .browse_source_files(BrowseSourceFilesRequest {
                 query: String::new(),
                 limit: 50,
-                cursor: None,
                 ..Default::default()
             })
             .data
@@ -326,7 +324,6 @@ fn relocate_source_root_rewrites_paths_and_preserves_playlist_membership() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data
@@ -378,7 +375,6 @@ fn relocate_source_root_rewrites_paths_and_preserves_playlist_membership() {
         .browse_source_files(BrowseSourceFilesRequest {
             query: String::new(),
             limit: 50,
-            cursor: None,
             ..Default::default()
         })
         .data

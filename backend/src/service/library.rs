@@ -1556,8 +1556,6 @@ impl BackendService {
             return Ok(BrowseSourceFilesData {
                 total: 0,
                 items: Vec::new(),
-                next_cursor: None,
-                has_more: false,
                 total_duration_ms: 0,
                 duration_unknown_count: 0,
                 list_track_count: 0,
@@ -1572,29 +1570,8 @@ impl BackendService {
             });
         }
 
-        let limit = req.limit.clamp(1, 5000);
         let query = TrackQuery::new(&req.query);
         let sort = TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref());
-        let roots_signature = source_roots.join("\u{1F}");
-        let signature = build_track_cursor_signature(&[
-            TRACK_CURSOR_VERSION,
-            "browse_source_files",
-            query.as_str(),
-            &roots_signature,
-            if libraries.rekordbox_db {
-                "rekordbox_db"
-            } else {
-                "no_rekordbox_db"
-            },
-            if libraries.mixxx_db {
-                "mixxx_db"
-            } else {
-                "no_mixxx_db"
-            },
-            sort.by,
-            sort.dir,
-        ]);
-        let cursor = decode_track_page_cursor(req.cursor.as_deref(), &signature)?;
 
         let built = self.compute_all_library_tracks(&conn, &source_roots, libraries)?;
         let (list_track_count, list_size_bytes) = list_totals(
@@ -1615,25 +1592,19 @@ impl BackendService {
             duration_totals_where(items.iter().copied(), library_length_known);
 
         let total = items.len();
-        let start_idx = match req.offset {
-            Some(offset) => offset.min(total),
-            None => cursor_start_index(&items, cursor.as_ref()),
-        };
+        let range = super::track_list::page_range(total, req.offset, req.limit);
         let mut page_items = items
             .into_iter()
-            .skip(start_idx)
-            .take(limit + 1)
+            .skip(range.start)
+            .take(range.len())
             .cloned()
             .collect::<Vec<_>>();
-        let (has_more, next_cursor) = paginate_tracks(&mut page_items, limit, &signature);
         // Only the page's rows read their waveforms, as a USB page does.
         page_items.iter_mut().for_each(load_waveform_previews);
         apply_frontend_track_fields(&conn, &mut page_items)?;
         Ok(BrowseSourceFilesData {
             total,
             items: page_items,
-            next_cursor,
-            has_more,
             total_duration_ms,
             duration_unknown_count,
             list_track_count,
@@ -1984,148 +1955,6 @@ pub(crate) fn load_waveform_previews(track: &mut Track) {
         return;
     };
     track.waveform_preview = load_waveform_preview_from_analysis_path(path);
-}
-
-/// Resolve a decoded page cursor to the index the next page starts at, over an
-/// already-sorted+filtered `items` slice. `id` is unique, so it alone
-/// identifies the boundary row regardless of the active sort.
-pub(super) fn cursor_start_index(
-    items: &[impl std::borrow::Borrow<Track>],
-    cursor: Option<&TrackPageCursor>,
-) -> usize {
-    match cursor {
-        Some(cursor) => items
-            .iter()
-            .position(|track| track.borrow().id == cursor.id)
-            .map(|idx| idx + 1)
-            .unwrap_or(0),
-        None => 0,
-    }
-}
-
-pub(super) fn paginate_tracks(
-    items: &mut Vec<Track>,
-    limit: usize,
-    signature: &str,
-) -> (bool, Option<String>) {
-    let has_more = items.len() > limit;
-    if has_more {
-        items.truncate(limit);
-    }
-    let next_cursor = items
-        .last()
-        .and_then(|last| encode_track_page_cursor(signature, &last.file_path, &last.id));
-    (has_more, next_cursor)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct TrackPageCursor {
-    pub(super) version: String,
-    pub(super) signature: String,
-    pub(super) file_path: String,
-    pub(super) id: String,
-}
-
-pub(crate) fn build_track_cursor_signature(parts: &[&str]) -> String {
-    let joined = parts.join("|");
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    joined.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
-
-/// Offset-based page cursor for the fully-in-memory list producers (the USB
-/// per-list track commands): the source list is rebuilt deterministically per
-/// request, so a plain offset is a stable boundary. Bound to its query/sort by
-/// `signature` -- a stale cursor is rejected, and the frontend restarts from
-/// page 1.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct OffsetPageCursor {
-    pub(super) version: String,
-    pub(super) signature: String,
-    pub(super) offset: usize,
-}
-
-pub(crate) fn encode_offset_cursor(signature: &str, offset: usize) -> String {
-    let payload = OffsetPageCursor {
-        version: TRACK_CURSOR_VERSION.to_string(),
-        signature: signature.to_string(),
-        offset,
-    };
-    let json = serde_json::to_vec(&payload).unwrap_or_default();
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)
-}
-
-pub(crate) fn decode_offset_cursor(
-    raw_cursor: Option<&str>,
-    expected_signature: &str,
-) -> BackendResult<Option<usize>> {
-    let cursor = decode_cursor(raw_cursor, expected_signature, |c: &OffsetPageCursor| {
-        (&c.version, &c.signature)
-    })?;
-    Ok(cursor.map(|c| c.offset))
-}
-
-pub(super) fn encode_track_page_cursor(
-    signature: &str,
-    file_path: &str,
-    id: &str,
-) -> Option<String> {
-    if file_path.trim().is_empty() || id.trim().is_empty() {
-        return None;
-    }
-    let payload = TrackPageCursor {
-        version: TRACK_CURSOR_VERSION.to_string(),
-        signature: signature.to_string(),
-        file_path: file_path.to_string(),
-        id: id.to_string(),
-    };
-    let json = serde_json::to_vec(&payload).ok()?;
-    Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json))
-}
-
-pub(super) fn decode_track_page_cursor(
-    raw_cursor: Option<&str>,
-    expected_signature: &str,
-) -> BackendResult<Option<TrackPageCursor>> {
-    let cursor = decode_cursor(raw_cursor, expected_signature, |c: &TrackPageCursor| {
-        (&c.version, &c.signature)
-    })?;
-    if let Some(cursor) = &cursor
-        && (cursor.file_path.trim().is_empty() || cursor.id.trim().is_empty())
-    {
-        return Err(BackendError::Internal("invalid cursor payload".to_string()));
-    }
-    Ok(cursor)
-}
-
-/// Decodes a base64 JSON page cursor and checks its version and query
-/// signature; `header` returns the cursor's `(version, signature)`.
-fn decode_cursor<T: serde::de::DeserializeOwned>(
-    raw_cursor: Option<&str>,
-    expected_signature: &str,
-    header: impl Fn(&T) -> (&String, &String),
-) -> BackendResult<Option<T>> {
-    let raw = match raw_cursor {
-        Some(value) if !value.trim().is_empty() => value.trim(),
-        _ => return Ok(None),
-    };
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(raw)
-        .map_err(|_| BackendError::Internal("invalid cursor token".to_string()))?;
-    let cursor: T = serde_json::from_slice(&decoded)
-        .map_err(|_| BackendError::Internal("invalid cursor payload".to_string()))?;
-    let (version, signature) = header(&cursor);
-    if version != TRACK_CURSOR_VERSION {
-        return Err(BackendError::Internal(
-            "unsupported cursor version".to_string(),
-        ));
-    }
-    if signature != expected_signature {
-        return Err(BackendError::Internal(
-            "cursor does not match current query".to_string(),
-        ));
-    }
-    Ok(Some(cursor))
 }
 
 impl BackendService {

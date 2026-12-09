@@ -277,14 +277,12 @@ pub struct GetPlaylistTracksRequest {
     pub sort_by: Option<String>,
     #[serde(default)]
     pub sort_dir: Option<String>,
-    #[serde(default)]
-    pub cursor: Option<String>,
-    /// Absolute start position in the filtered + sorted list; takes
-    /// precedence over `cursor`. Lets a client jump straight to any part of
-    /// the list (the track tables load the rows under the viewport).
+    /// Start position in the filtered + sorted list (none: the start). Lets
+    /// a client jump straight to any part of the list (the track tables load
+    /// the rows under the viewport).
     #[serde(default)]
     pub offset: Option<usize>,
-    /// `0` ⇒ unpaginated (the whole playlist), for backward compatibility.
+    /// Rows from `offset`, at most 5000; `0` ⇒ the rest of the list.
     #[serde(default)]
     pub limit: usize,
     /// The selected USB: each returned track then carries
@@ -363,10 +361,6 @@ pub struct GetPlaylistTracksData {
     /// Count of tracks matching `query` (before pagination).
     #[serde(default)]
     pub total: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-    #[serde(default)]
-    pub has_more: bool,
     /// Sum over the whole filtered playlist (not just the returned page).
     #[serde(default)]
     pub total_duration_ms: u64,
@@ -640,10 +634,6 @@ pub struct RemoveTracksFromPlaylistData {
 #[serde(rename_all = "camelCase")]
 pub struct ReorderPlaylistTracksRequest {
     pub playlist_id: String,
-    /// Explicit-order mode: the complete new track order. Must match the
-    /// playlist's current track set exactly.
-    #[serde(default)]
-    pub ordered_track_ids: Vec<String>,
     /// Sort-commit mode: reorder the whole playlist by this column (same
     /// comparator as `get_playlist_tracks`), then persist it as the new
     /// position order. Used when a client column sort is committed on

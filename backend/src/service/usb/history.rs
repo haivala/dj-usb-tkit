@@ -672,13 +672,7 @@ impl BackendService {
             .iter()
             .find(|history| history.id == req.id)
             .ok_or_else(|| BackendError::NotFound(tr::error_usb_history_not_found(&req.id)))?;
-        let mut data = paginate_usb_tracks(
-            "fetch_usb_history_tracks",
-            &req.id,
-            history.tracks.clone(),
-            &req,
-            all.warnings.clone(),
-        )?;
+        let mut data = paginate_usb_tracks(history.tracks.clone(), &req, all.warnings.clone())?;
         // Local ids first: a matched track's waveform + artwork come from the
         // library's own files instead of the stick.
         let files = self.resolve_usb_track_page_local_ids(&mut data.items, &usb_root)?;
