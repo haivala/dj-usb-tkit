@@ -648,7 +648,10 @@ fn break_usb_copy(usb: &Path, broken: &Path) {
     let edb = backend::service::usb::vendor_compat::vendor_edb_path(broken);
     // PIONEER/rekordbox/exportLibrary.db: the analysis is beside rekordbox/.
     let vendor_dir = edb.parent().and_then(Path::parent).expect("vendor dir");
-    let analysis = files(&vendor_dir.join("USBANLZ"), "dat");
+    let analysis = files(
+        &vendor_dir.join(backend::service::usb::vendor_compat::USB_ANALYSIS_DIR),
+        "dat",
+    );
     let emptied = analysis
         .last()
         .unwrap_or_else(|| fail("break usb", "no analysis"));

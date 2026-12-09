@@ -1,7 +1,7 @@
 use backend::cli_support;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rusqlite::{Connection, types::Value};
 
@@ -14,8 +14,8 @@ fn main() {
         std::process::exit(2);
     }
 
-    let expected_db = db_path_from_usb_root(Path::new(&args[1]));
-    let actual_db = db_path_from_usb_root(Path::new(&args[2]));
+    let expected_db = backend::service::usb::vendor_compat::vendor_edb_path(Path::new(&args[1]));
+    let actual_db = backend::service::usb::vendor_compat::vendor_edb_path(Path::new(&args[2]));
 
     let expected = match backend::edb::open_rekordbox_db_for_tools(&expected_db) {
         Ok(c) => c,
@@ -63,12 +63,6 @@ fn main() {
         }
         compare_table(&expected, &actual, table);
     }
-}
-
-fn db_path_from_usb_root(root: &Path) -> PathBuf {
-    let vendor_root = ["PIO", "NEER"].join("");
-    let db_dir = ["reko", "rdbox"].join("");
-    root.join(vendor_root).join(db_dir).join("exportLibrary.db")
 }
 
 fn list_tables(conn: &Connection) -> Vec<String> {

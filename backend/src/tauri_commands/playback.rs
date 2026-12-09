@@ -10,7 +10,7 @@ use crate::models::{
 use serde::Serialize;
 use std::panic::{self, AssertUnwindSafe};
 use std::thread;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 pub(super) const PLAYBACK_EVENT_CHANNEL: &str = "playback:event";
 
@@ -155,9 +155,7 @@ pub(super) fn emit_playback_event<R: tauri::Runtime>(app: &AppHandle<R>, event: 
         },
     };
 
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.emit(PLAYBACK_EVENT_CHANNEL, payload.clone());
-    }
+    // Once: `emit` reaches every window, the main one included.
     let _ = app.emit(PLAYBACK_EVENT_CHANNEL, payload);
 }
 

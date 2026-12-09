@@ -204,11 +204,7 @@ pub(super) fn emit_job_payload<R: tauri::Runtime>(
     }
     let direct_event_name = event_name.replace('.', ":");
     let _ = app.emit(&direct_event_name, payload.clone());
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.emit(JOB_EVENT_CHANNEL, payload);
-    } else {
-        let _ = app.emit(JOB_EVENT_CHANNEL, payload);
-    }
+    let _ = app.emit(JOB_EVENT_CHANNEL, payload);
 }
 
 pub(super) fn emit_job_failed<R: tauri::Runtime>(
