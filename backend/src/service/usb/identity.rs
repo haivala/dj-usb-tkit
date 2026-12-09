@@ -79,6 +79,14 @@ impl UsbAudioFormats {
         &self.0
     }
 
+    /// The ticked formats, in the order of preference.
+    pub(crate) fn ticked(&self) -> impl Iterator<Item = UsbAudioFormat> + '_ {
+        self.0
+            .iter()
+            .filter(|(_, allowed)| *allowed)
+            .map(|&(format, _)| format)
+    }
+
     pub(crate) fn allows(&self, format: UsbAudioFormat) -> bool {
         self.0
             .iter()

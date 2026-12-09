@@ -11,7 +11,7 @@ use crate::i18n::tr;
 /// Player menu kinds that cannot be removed once present in the current menu.
 /// TRACK=131, PLAYLIST=132, FOLDER=144, SEARCH=145, HISTORY=149, as rekordbox
 /// locks them, and DATE ADDED.
-pub(super) const REQUIRED_PLAYER_MENU_KINDS: &[u32] = &[131, 132, 140, 144, 145, 149];
+const REQUIRED_PLAYER_MENU_KINDS: &[u32] = &[131, 132, 140, 144, 145, 149];
 
 /// DATE ADDED is forced on: the player always shows it, last, while rekordbox's
 /// editor doesn't count it, and rekordbox's own edits leave its row out of step
@@ -25,24 +25,35 @@ type T17RowByItem = (u32, [u8; 8]);
 /// Whether a player-menu item of this kind may be removed from the current
 /// menu. Mirrored onto `UsbPlayerMenuItem.removable` so the frontend never
 /// re-derives the set; `update_usb_player_menu_config` is the authority.
-pub(super) fn player_menu_kind_removable(kind: u32) -> bool {
+fn player_menu_kind_removable(kind: u32) -> bool {
     !REQUIRED_PLAYER_MENU_KINDS.contains(&kind)
 }
 
-pub(super) fn normalize_player_menu_name(raw: &str) -> String {
+fn normalize_player_menu_name(raw: &str) -> String {
     raw.replace(['\u{fffa}', '\u{fffb}'], "").trim().to_string()
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct EdbMenuRow {
-    menu_item_id: u32,
-    kind: u32,
-    name: String,
-    sequence_no: Option<u32>,
-    is_visible: bool,
+impl MenuRow {
+    /// A t16 catalog entry as a menu row.
+    fn of_catalog(
+        entry: &crate::service::export_helpers::PdbT16Row,
+        visible: bool,
+        sequence_no: u32,
+    ) -> Self {
+        Self {
+            menu_item_id: u32::from(entry.id),
+            kind: u32::from(entry.kind),
+            name: normalize_player_menu_name(&entry.name),
+            visible,
+            sequence_no,
+        }
+    }
 }
 
-pub(super) fn load_edb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<EdbMenuRow>> {
+/// The eDB's menu. An item with no `category` row (or none with an order)
+/// isn't a browse category: COMMENTS and the like are `sort` items, and CUE
+/// is in neither.
+fn edb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
     let Some(conn) = staging::UsbDatabases::present(usb_root)?
         .and_then(|databases| databases.open_edb_writable())
     else {
@@ -63,35 +74,32 @@ pub(super) fn load_edb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Ve
                c.sequenceNo,
                COALESCE(c.isVisible, 0)
         FROM menuItem m
-        LEFT JOIN category c ON c.menuItem_id = m.menuItem_id
-        ORDER BY COALESCE(c.sequenceNo, 2147483647), m.menuItem_id
+        JOIN category c ON c.menuItem_id = m.menuItem_id
+        WHERE c.sequenceNo IS NOT NULL
+        ORDER BY c.sequenceNo, m.menuItem_id
         "#,
     )?;
     let rows = stmt
         .query_map([], |row| {
-            Ok(EdbMenuRow {
+            let Ok(sequence_no) = u32::try_from(row.get::<_, i64>(3)?) else {
+                return Ok(None);
+            };
+            Ok(Some(MenuRow {
                 menu_item_id: u32::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
                 kind: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
                 name: normalize_player_menu_name(&row.get::<_, String>(2)?),
-                sequence_no: row
-                    .get::<_, Option<i64>>(3)?
-                    .and_then(|v| u32::try_from(v).ok()),
-                is_visible: row.get::<_, i64>(4).unwrap_or(0) == 1,
-            })
+                visible: row.get::<_, i64>(4).unwrap_or(0) == 1,
+                sequence_no,
+            }))
         })?
+        .filter_map(Result::transpose)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
-/// Load the player menu state from a USB, treating eDB.category as the master source.
-///
-/// eDB is what the player software reads; PDB t16 is a secondary index that
-/// must mirror eDB. `current` is the eDB-visible set in sequenceNo order;
-/// `available` is the full eDB menuItem catalog minus the visible set.
-/// Build PDB t17 8-byte rows from the current eDB.category state, by item, and
-/// DATE ADDED's item.
-/// Used to keep PDB t17 in sync with eDB.category after a menu config save.
-pub(super) fn load_t17_encoded_rows(
+/// PDB t17 8-byte rows from the eDB's `category` state, by item, and DATE
+/// ADDED's item: what keeps t17 in step with the eDB after a menu save.
+fn load_t17_encoded_rows(
     usb_root: &std::path::Path,
     warnings: &mut Vec<WarningEntry>,
 ) -> BackendResult<(Vec<T17RowByItem>, Option<u32>)> {
@@ -140,7 +148,7 @@ pub(super) fn load_t17_encoded_rows(
 fn player_menu_label(name: &str, kind: u32) -> String {
     let name = name.trim();
     if name.is_empty() {
-        crate::i18n::tr::usb_player_menu_unnamed(kind).render()
+        tr::usb_player_menu_unnamed(kind).render()
     } else {
         name.to_string()
     }
@@ -156,23 +164,6 @@ struct MenuRow {
     sequence_no: u32,
 }
 
-/// The eDB's menu. An item with no `category` row isn't a browse category:
-/// COMMENTS and the like are `sort` items, and CUE is in neither.
-fn edb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
-    Ok(load_edb_menu_rows(usb_root)?
-        .into_iter()
-        .filter_map(|row| {
-            Some(MenuRow {
-                sequence_no: row.sequence_no?,
-                menu_item_id: row.menu_item_id,
-                kind: row.kind,
-                name: row.name,
-                visible: row.is_visible,
-            })
-        })
-        .collect())
-}
-
 /// The PDB's menu: `t17` says what shows and in what order, `t16` names it.
 fn pdb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
     let catalog = crate::service::export_helpers::load_pdb_t16_decoded(usb_root)?;
@@ -180,17 +171,13 @@ fn pdb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
     Ok(rows
         .iter()
         .filter_map(|row| {
-            let menu_item_id = u32::from(pdb::row::category_item(row));
-            let entry = catalog
-                .iter()
-                .find(|entry| u32::from(entry.id) == menu_item_id)?;
-            Some(MenuRow {
-                menu_item_id,
-                kind: u32::from(entry.kind),
-                name: normalize_player_menu_name(&entry.name),
-                visible: pdb::row::category_flag(row) != pdb::row::CATEGORY_HIDDEN,
-                sequence_no: u32::from(pdb::row::category_sequence(row)),
-            })
+            let item = pdb::row::category_item(row);
+            let entry = catalog.iter().find(|entry| entry.id == item)?;
+            Some(MenuRow::of_catalog(
+                entry,
+                pdb::row::category_flag(row) != pdb::row::CATEGORY_HIDDEN,
+                u32::from(pdb::row::category_sequence(row)),
+            ))
         })
         .collect())
 }
@@ -219,14 +206,8 @@ fn menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
         ));
     }
     Ok((1u32..)
-        .zip(catalog)
-        .map(|(sequence_no, entry)| MenuRow {
-            menu_item_id: u32::from(entry.id),
-            kind: u32::from(entry.kind),
-            name: normalize_player_menu_name(&entry.name),
-            visible: true,
-            sequence_no,
-        })
+        .zip(&catalog)
+        .map(|(sequence_no, entry)| MenuRow::of_catalog(entry, true, sequence_no))
         .collect())
 }
 
@@ -259,7 +240,7 @@ fn menu_databases_differ(usb_root: &std::path::Path) -> bool {
     !pdb.is_empty() && compared_menu_order(&edb) != compared_menu_order(&pdb)
 }
 
-pub(super) fn load_usb_player_menu_config(
+fn load_usb_player_menu_config(
     usb_root: &std::path::Path,
 ) -> BackendResult<(Vec<UsbPlayerMenuItem>, Vec<UsbPlayerMenuItem>)> {
     let editable = menu_is_editable(usb_root)?;
@@ -407,7 +388,7 @@ fn t17_rows_for_kinds(usb_root: &std::path::Path, kinds: &[u32]) -> BackendResul
 /// eDB `category` rows are set `isVisible = 0`. Kinds in PDB that have no
 /// matching eDB `menuItem` row are left unmirrored (eDB cannot show them);
 /// this is surfaced via a warning so callers can notice.
-pub(super) fn mirror_edb_category_from_pdb_kinds(
+fn mirror_edb_category_from_pdb_kinds(
     conn: &mut rusqlite::Connection,
     pdb_kind_order: &[u32],
 ) -> BackendResult<bool> {
@@ -536,13 +517,16 @@ pub(crate) fn apply_player_menu_edit(
 /// the stick's menu can't be read.
 pub(crate) fn shown_player_menu_kinds(usb_root: &std::path::Path) -> Option<Vec<u32>> {
     let (current, _) = load_usb_player_menu_config(usb_root).ok()?;
-    Some(
-        current
-            .iter()
-            .map(|item| item.kind)
-            .filter(|&kind| kind != DATE_ADDED_KIND)
-            .collect(),
-    )
+    Some(edited_kinds(&current))
+}
+
+/// The kinds `current` shows, in order, without DATE ADDED (never edited).
+fn edited_kinds(current: &[UsbPlayerMenuItem]) -> Vec<u32> {
+    current
+        .iter()
+        .map(|item| item.kind)
+        .filter(|&kind| kind != DATE_ADDED_KIND)
+        .collect()
 }
 
 /// Shows `kinds` in `session`'s databases, both of them, as a menu edit
@@ -585,7 +569,7 @@ impl BackendService {
             ));
         }
         Ok(GetUsbPlayerMenuConfigData {
-            status_text: crate::i18n::tr::usb_player_menu_loaded().render(),
+            status_text: tr::usb_player_menu_loaded().render(),
             current_items,
             available_items,
             warnings,
@@ -634,11 +618,7 @@ impl BackendService {
             ));
         }
 
-        let before_kinds = before_current
-            .iter()
-            .map(|item| item.kind)
-            .filter(|&kind| kind != DATE_ADDED_KIND)
-            .collect::<Vec<_>>();
+        let before_kinds = edited_kinds(&before_current);
         let desired_kinds = if req.kind == DATE_ADDED_KIND {
             before_kinds.clone()
         } else {
@@ -650,7 +630,7 @@ impl BackendService {
             // Nothing to write (and no backup to make).
             return Ok(UpdateUsbPlayerMenuConfigData {
                 updated: false,
-                status_text: crate::i18n::tr::usb_player_menu_unchanged().render(),
+                status_text: tr::usb_player_menu_unchanged().render(),
                 current_items: before_current,
                 available_items: before_available,
                 warnings,
@@ -741,9 +721,9 @@ impl BackendService {
         Ok(UpdateUsbPlayerMenuConfigData {
             updated,
             status_text: if updated {
-                crate::i18n::tr::usb_player_menu_updated()
+                tr::usb_player_menu_updated()
             } else {
-                crate::i18n::tr::usb_player_menu_unchanged()
+                tr::usb_player_menu_unchanged()
             }
             .render(),
             current_items,

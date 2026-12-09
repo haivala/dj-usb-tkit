@@ -104,11 +104,7 @@ fn transcode_format_of(format: UsbAudioFormat) -> Option<TranscodeFormat> {
 
 /// The first of the USB's ticked formats the app can convert to.
 fn first_convertible_format(formats: &UsbAudioFormats) -> Option<TranscodeFormat> {
-    formats
-        .entries()
-        .iter()
-        .filter(|(_, allowed)| *allowed)
-        .find_map(|&(format, _)| transcode_format_of(format))
+    formats.ticked().find_map(transcode_format_of)
 }
 
 /// Whether `path` is a file players don't play that export still puts on a
@@ -263,14 +259,7 @@ fn choose_export_file(
     formats: &UsbAudioFormats,
 ) -> ExportFile {
     let own = library_usb_audio_format(&track.file_path, track.bit_depth);
-    let ticked = || {
-        formats
-            .entries()
-            .iter()
-            .filter(|(_, allowed)| *allowed)
-            .map(|&(format, _)| format)
-    };
-    for format in ticked() {
+    for format in formats.ticked() {
         if Some(format) == own {
             return ExportFile::Source;
         }

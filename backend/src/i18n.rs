@@ -361,7 +361,7 @@ fn matching_language<'a>(
 }
 
 /// Keys with this prefix are the text JS and `index.html` show, sent by `get_ui_texts`.
-pub const UI_KEY_PREFIX: &str = "ui-";
+const UI_KEY_PREFIX: &str = "ui-";
 
 /// Every `ui-` text in the current language, English where it has none: `get_ui_texts`.
 pub fn ui_texts() -> GetUiTextsData {

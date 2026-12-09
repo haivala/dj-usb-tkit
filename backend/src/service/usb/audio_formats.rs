@@ -21,11 +21,7 @@ use crate::models::{
 use crate::service::BackendService;
 
 fn formats_data(formats: &UsbAudioFormats, writable: bool) -> UsbAudioFormatsData {
-    let ticked = formats
-        .entries()
-        .iter()
-        .filter(|(_, allowed)| *allowed)
-        .count();
+    let ticked = formats.ticked().count();
     UsbAudioFormatsData {
         formats: formats
             .entries()
