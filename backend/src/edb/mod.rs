@@ -11,9 +11,10 @@
 //! - `content`, `cues`: `content` and `cue` rows written, updated, deleted.
 //! - `menu`: the player menu (`menuItem`, `category`).
 //! - `property`: the `property` row's settings.
-//! - `write`: playlist and folder rows, names (artists, albums, genres,
-//!   labels, keys, images), dates.
-//! - `sql`: rows inserted from a template row, the next free id.
+//! - `write`: playlist, folder and history rows, names (artists, albums,
+//!   genres, labels, keys, images).
+//! - `rows`: rows inserted (from a template row where there is one), the
+//!   next free id, values as written.
 //! - `types`, `error`: a track as a `content` row takes it, and this
 //!   module's errors.
 //!
@@ -33,8 +34,8 @@ mod menu;
 mod open;
 mod property;
 mod read;
+mod rows;
 mod schema;
-mod sql;
 mod types;
 mod write;
 
@@ -46,8 +47,8 @@ pub use menu::*;
 pub use open::*;
 pub use property::*;
 pub use read::*;
+pub use rows::*;
 pub use schema::*;
-pub use sql::*;
 pub use types::*;
 pub use write::*;
 

@@ -47,35 +47,7 @@ pub fn replace_edb_cues(
         ];
         // Only the columns this eDB's `cue` table has.
         fields.retain(|(name, _)| cue_columns.contains(*name));
-        let col_list = fields
-            .iter()
-            .map(|(name, _)| *name)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let placeholders = (1..=fields.len())
-            .map(|n| format!("?{n}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let values: Vec<Value> = fields.into_iter().map(|(_, v)| v).collect();
-        conn.execute(
-            &format!("INSERT INTO cue ({col_list}) VALUES ({placeholders})"),
-            rusqlite::params_from_iter(values.iter()),
-        )?;
-    }
-    Ok(())
-}
-
-/// Turns on hot-cue auto load for `content_id`, when `content` has the column.
-pub fn set_hot_cue_auto_load(
-    conn: &rusqlite::Connection,
-    content_id: i64,
-    content_columns: &HashSet<String>,
-) -> EdbResult<()> {
-    if content_columns.contains("isHotCueAutoLoadOn") {
-        conn.execute(
-            "UPDATE content SET isHotCueAutoLoadOn = 1 WHERE content_id = ?1",
-            params![content_id],
-        )?;
+        insert_row(conn, "cue", &fields)?;
     }
     Ok(())
 }

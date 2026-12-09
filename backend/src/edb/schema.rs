@@ -113,14 +113,14 @@ pub fn load_table_column_set(
     Ok(load_table_columns(conn, table)?.into_iter().collect())
 }
 
-pub(crate) fn initialize_fullshape_edb(db_path: &Path, created_date: &str) -> EdbResult<()> {
+pub fn initialize_fullshape_edb(db_path: &Path, created_date: &str) -> EdbResult<()> {
     let conn = create_edb_at(db_path)?;
     conn.execute_batch(EDB_SCHEMA)?;
     seed_edb_defaults(&conn, created_date)?;
     Ok(())
 }
 
-pub(crate) const EDB_SCHEMA: &str = r#"
+pub const EDB_SCHEMA: &str = r#"
 CREATE TABLE album(album_id integer primary key, name varchar, artist_id integer, image_id integer, isComplation integer, nameForSearch varchar);
 CREATE TABLE artist(artist_id integer primary key, name varchar, nameForSearch varchar);
 CREATE TABLE category(category_id integer primary key, menuItem_id integer, sequenceNo integer, isVisible integer);

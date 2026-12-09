@@ -1,20 +1,5 @@
 use super::*;
 
-pub(super) fn sanitized_metadata_text(value: &str) -> String {
-    sanitize_metadata(value).into_owned()
-}
-
-pub(super) fn sanitized_optional_metadata_text(value: Option<&str>) -> Option<String> {
-    value.map(sanitized_metadata_text)
-}
-
-pub(super) fn sanitized_optional_nonempty_metadata_text(value: Option<&str>) -> Option<String> {
-    value
-        .map(sanitized_metadata_text)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
 /// Where an exported playlist goes in the stick's playlist list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaylistPlacement {
@@ -345,33 +330,6 @@ pub fn replace_export_playlist_row_with_identity(
     Ok(playlist_id)
 }
 
-/// A reference id the track really has: 0 means none, as in the PDB.
-pub(super) fn nonzero_id(id: Option<u32>) -> Option<i64> {
-    id.filter(|&id| id != 0).map(i64::from)
-}
-
-/// Sets `column` of a `content` row being written, when the eDB's table has
-/// it: `value` runs only then, so a lookup that inserts (an artist, a genre)
-/// happens only for a column that is there.
-pub(super) fn set_column(
-    values: &mut HashMap<String, Value>,
-    column: &str,
-    value: impl FnOnce() -> EdbResult<Value>,
-) -> EdbResult<()> {
-    if let Some(slot) = values.get_mut(column) {
-        *slot = value()?;
-    }
-    Ok(())
-}
-
-pub(super) fn integer_or_null(value: Option<i64>) -> Value {
-    value.map_or(Value::Null, Value::Integer)
-}
-
-pub(super) fn text_or_null(value: Option<String>) -> Value {
-    value.map_or(Value::Null, Value::Text)
-}
-
 pub fn duration_ms_to_seconds(duration_ms: u64) -> i64 {
     (duration_ms / 1000) as i64
 }
@@ -617,28 +575,6 @@ pub fn link_playlist_content(
     Ok(())
 }
 
-pub(super) fn dynamic_insert(
-    conn: &rusqlite::Connection,
-    table: &str,
-    columns: &[String],
-    values: &HashMap<String, Value>,
-) -> EdbResult<()> {
-    let placeholders = (0..columns.len())
-        .map(|_| "?")
-        .collect::<Vec<_>>()
-        .join(", ");
-    let cols_sql = columns
-        .iter()
-        .map(|c| format!("\"{c}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let sql = format!("INSERT INTO {table} ({cols_sql}) VALUES ({placeholders})");
-    let ordered = map_values_for_insert(columns, values);
-    let params = rusqlite::params_from_iter(ordered.iter());
-    conn.execute(&sql, params)?;
-    Ok(())
-}
-
 /// Sets the `sequenceNo` of the playlist entry `rowid`. Returns the rows
 /// changed.
 pub fn set_playlist_entry_sequence(
@@ -731,6 +667,105 @@ pub fn replace_history_entries(
         conn.execute(
             "INSERT INTO history_content(history_id, content_id, sequenceNo) VALUES (?1, ?2, ?3)",
             params![history_id, content_id, sequence_no],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn preferred_export_playlist_row_id(
+    conn: &rusqlite::Connection,
+    playlist_name: &str,
+) -> EdbResult<Option<i64>> {
+    preferred_export_playlist_row_id_in(conn, playlist_name, None)
+}
+
+/// [`preferred_export_playlist_row_id`], in the folder `parent` (0: the top
+/// level) when given, else in any folder.
+pub(super) fn preferred_export_playlist_row_id_in(
+    conn: &rusqlite::Connection,
+    playlist_name: &str,
+    parent: Option<i64>,
+) -> EdbResult<Option<i64>> {
+    let playlist_name = sanitize_metadata(playlist_name);
+    let in_parent = if parent.is_some() {
+        "AND COALESCE(p.playlist_id_parent, 0) = ?2"
+    } else {
+        "AND ?2 IS NULL"
+    };
+    conn.query_row(
+        &format!(
+            r#"
+        SELECT p.playlist_id
+        FROM playlist p
+        LEFT JOIN playlist_content pc ON pc.playlist_id = p.playlist_id
+        WHERE p.name = ?1 AND COALESCE(p.attribute, 0) = 0 {in_parent}
+        GROUP BY p.playlist_id
+        ORDER BY COUNT(pc.content_id) DESC, p.playlist_id ASC
+        LIMIT 1
+        "#
+        ),
+        params![playlist_name.as_ref(), parent],
+        |row| row.get::<_, i64>(0),
+    )
+    .optional()
+    .map_err(EdbError::from)
+}
+
+pub(super) fn move_export_playlist_row_to_front(
+    conn: &rusqlite::Connection,
+    playlist_id: i64,
+    columns: &[String],
+) -> EdbResult<()> {
+    if !columns.iter().any(|c| c == "sequenceNo") {
+        return Ok(());
+    }
+
+    let has_parent_col = columns.iter().any(|c| c == "playlist_id_parent");
+
+    // Renumber siblings to a fresh contiguous sequence (target = 0, the rest
+    // keep their existing relative order at 1..N) instead of incrementing
+    // every other sibling's sequenceNo unconditionally. An unconditional +1
+    // diverges from the PDB side (`move_playlist_tree_row_to_front`, which
+    // always recomputes a tight contiguous sort_order) after the very first
+    // run whenever a sibling already sorts after the target, and the two
+    // surfaces drift further apart on every additional additive export.
+    let mut sibling_ids: Vec<i64> = if has_parent_col {
+        let parent_id = conn
+            .query_row(
+                "SELECT COALESCE(playlist_id_parent, 0) FROM playlist WHERE playlist_id = ?1",
+                params![playlist_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        // Folders and playlists share one sequence per parent, as rekordbox
+        // numbers them and as the PDB side renumbers its siblings.
+        let mut stmt = conn.prepare(
+            "SELECT playlist_id FROM playlist
+             WHERE COALESCE(playlist_id_parent, 0) = ?1
+               AND playlist_id <> ?2
+             ORDER BY COALESCE(sequenceNo, 0) ASC, playlist_id ASC",
+        )?;
+        let rows = stmt.query_map(params![parent_id, playlist_id], |row| row.get::<_, i64>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT playlist_id FROM playlist
+             WHERE attribute = 0 AND playlist_id <> ?1
+             ORDER BY COALESCE(sequenceNo, 0) ASC, playlist_id ASC",
+        )?;
+        let rows = stmt.query_map(params![playlist_id], |row| row.get::<_, i64>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
+    conn.execute(
+        "UPDATE playlist SET sequenceNo = 0 WHERE playlist_id = ?1",
+        params![playlist_id],
+    )?;
+    for (idx, sibling_id) in sibling_ids.drain(..).enumerate() {
+        conn.execute(
+            "UPDATE playlist SET sequenceNo = ?1 WHERE playlist_id = ?2",
+            params![(idx as i64) + 1, sibling_id],
         )?;
     }
     Ok(())

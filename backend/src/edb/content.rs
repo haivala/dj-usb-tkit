@@ -9,7 +9,7 @@ pub fn delete_edb_tracks(
     content_ids: &[i64],
 ) -> EdbResult<(usize, usize)> {
     use rusqlite::OptionalExtension;
-    let image = crate::edb::content_image_column(conn);
+    let image = content_image_column(conn);
     let has_image = image != "NULL";
     let mut images = std::collections::BTreeSet::<i64>::new();
     if has_image {
@@ -28,7 +28,7 @@ pub fn delete_edb_tracks(
     }
     let (mut entries, mut rows) = (0, 0);
     for content_id in content_ids {
-        let (e, r) = crate::edb::delete_edb_content(conn, *content_id)?;
+        let (e, r) = delete_edb_content(conn, *content_id)?;
         entries += e;
         rows += r;
     }
@@ -96,12 +96,8 @@ pub fn update_existing_content_row(
     export_date_added: Option<&str>,
 ) -> EdbResult<bool> {
     use rusqlite::types::Value;
-    let text = |value: Option<&str>| {
-        value
-            .map(|v| sanitize_metadata(v).trim().to_string())
-            .filter(|v| !v.is_empty())
-            .map(Value::Text)
-    };
+    let text =
+        |value: Option<&str>| sanitized_optional_nonempty_metadata_text(value).map(Value::Text);
     let int = |value: Option<i64>| value.map(Value::Integer);
     let from_library = track.from_library;
 
@@ -138,17 +134,11 @@ pub fn update_existing_content_row(
             .filter(|p| !p.trim().is_empty())
             .map(|p| Value::Text(p.to_string())),
     );
-    want(
-        "bpmx100",
-        int(track.bpm.map(|bpm| (bpm * 100.0).round() as i64)),
-    );
+    want("bpmx100", int(track.bpm.map(bpm_x100)));
     want("length", int(track.duration_ms.map(duration_ms_to_seconds)));
     want(
         "artist_id_artist",
-        match track.artist.trim() {
-            "" => None,
-            artist => int(find_or_insert_artist(tx, artist)?),
-        },
+        int(find_or_insert_artist(tx, &track.artist)?),
     );
     want(
         "key_id",
@@ -204,40 +194,34 @@ pub fn update_existing_content_row(
         int(track.artist_id_lyricist.map(i64::from)),
     );
     // A 0 id means none: rekordbox keeps such a reference NULL.
-    let nonzero_id = crate::edb::nonzero_id;
     want(
         "artist_id_originalArtist",
         int(nonzero_id(track.artist_id_original_artist)),
     );
-    let named_artist = |name: Option<&str>| -> EdbResult<Option<i64>> {
-        match name.map(str::trim).filter(|v| !v.is_empty()) {
-            Some(name) => find_or_insert_artist(tx, name),
-            None => Ok(None),
-        }
-    };
     want(
         "artist_id_remixer",
-        int(named_artist(track.remixer.as_deref())?.or(nonzero_id(track.artist_id_remixer))),
+        int(named_artist(tx, track.remixer.as_deref())?.or(nonzero_id(track.artist_id_remixer))),
     );
     want(
         "artist_id_composer",
-        int(named_artist(track.composer.as_deref())?.or(nonzero_id(track.artist_id_composer))),
+        int(named_artist(tx, track.composer.as_deref())?.or(nonzero_id(track.artist_id_composer))),
     );
     // By name, as the PDB row is: the library's `genre_id` is never set, so
     // writing it would clear the genre the PDB keeps.
     want(
         "genre_id",
-        match track.genre.as_deref().filter(|v| !v.trim().is_empty()) {
-            Some(genre) => int(crate::edb::find_or_insert_genre(tx, genre)?),
+        int(match track.genre.as_deref() {
+            Some(genre) => find_or_insert_genre(tx, genre)?,
             None => None,
-        },
+        }),
     );
     want(
         "label_id",
-        match track.label.as_deref().filter(|v| !v.trim().is_empty()) {
-            Some(label) => int(crate::edb::find_or_insert_label(tx, label)?),
-            None => int(nonzero_id(track.label_id)),
-        },
+        int(match track.label.as_deref() {
+            Some(label) => find_or_insert_label(tx, label)?,
+            None => None,
+        }
+        .or(nonzero_id(track.label_id))),
     );
     if from_library {
         // rekordbox writes 41 on a new row (see `insert_content_from_template`)
@@ -313,22 +297,20 @@ pub fn update_existing_content_row(
         })
         .map(|((change, _), _)| change)
         .collect();
-    if changes.is_empty() {
-        return Ok(false);
+    Ok(update_content_values(tx, content_id, &changes)? > 0)
+}
+
+/// A tempo as the `bpmx100` column stores it.
+fn bpm_x100(bpm: f64) -> i64 {
+    (bpm * 100.0).round() as i64
+}
+
+/// The artist named `name`, inserted when missing; `None` without a name.
+fn named_artist(conn: &rusqlite::Connection, name: Option<&str>) -> EdbResult<Option<i64>> {
+    match name {
+        Some(name) => find_or_insert_artist(conn, name),
+        None => Ok(None),
     }
-    let assignments = changes
-        .iter()
-        .enumerate()
-        .map(|(i, (column, _))| format!("\"{column}\" = ?{}", i + 2))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut values: Vec<Value> = vec![Value::Integer(content_id)];
-    values.extend(changes.into_iter().map(|(_, value)| value));
-    tx.execute(
-        &format!("UPDATE content SET {assignments} WHERE content_id = ?1"),
-        rusqlite::params_from_iter(values),
-    )?;
-    Ok(true)
 }
 
 pub fn find_content_id_by_path(conn: &rusqlite::Connection, path: &str) -> EdbResult<Option<i64>> {
@@ -382,9 +364,7 @@ pub(super) fn populate_content_values_map(
         Ok(text_or_null(track.waveform_path.clone()))
     })?;
     set_column(values, "bpmx100", || {
-        Ok(Value::Integer(
-            track.bpm.map(|v| (v * 100.0).round() as i64).unwrap_or(0),
-        ))
+        Ok(Value::Integer(track.bpm.map(bpm_x100).unwrap_or(0)))
     })?;
     set_column(values, "length", || {
         Ok(Value::Integer(
@@ -479,20 +459,14 @@ pub(super) fn populate_content_values_map(
     set_column(values, "artist_id_originalArtist", || {
         Ok(integer_or_null(nonzero_id(track.artist_id_original_artist)))
     })?;
-    let named_artist = |name: Option<&str>| -> EdbResult<Option<i64>> {
-        match name.map(str::trim).filter(|v| !v.is_empty()) {
-            Some(name) => find_or_insert_artist(conn, name),
-            None => Ok(None),
-        }
-    };
     set_column(values, "artist_id_remixer", || {
         Ok(integer_or_null(
-            named_artist(track.remixer.as_deref())?.or(nonzero_id(track.artist_id_remixer)),
+            named_artist(conn, track.remixer.as_deref())?.or(nonzero_id(track.artist_id_remixer)),
         ))
     })?;
     set_column(values, "artist_id_composer", || {
         Ok(integer_or_null(
-            named_artist(track.composer.as_deref())?.or(nonzero_id(track.artist_id_composer)),
+            named_artist(conn, track.composer.as_deref())?.or(nonzero_id(track.artist_id_composer)),
         ))
     })?;
     // By name only, as the PDB row is: the library never sets `genre_id`, and
@@ -504,7 +478,7 @@ pub(super) fn populate_content_values_map(
         }))
     })?;
     set_column(values, "label_id", || {
-        let named = match track.label.as_deref().filter(|v| !v.trim().is_empty()) {
+        let named = match track.label.as_deref() {
             Some(label) => find_or_insert_label(conn, label)?,
             None => None,
         };
@@ -622,7 +596,7 @@ pub fn set_content_bpm(
     if content_columns.contains("bpmx100") {
         conn.execute(
             "UPDATE content SET bpmx100 = ?1 WHERE content_id = ?2",
-            params![(bpm * 100.0).round() as i64, content_id],
+            params![bpm_x100(bpm), content_id],
         )?;
     }
     Ok(())
@@ -821,4 +795,34 @@ pub fn read_content_text_columns(
     });
     rows.map(|rows| rows.flatten().collect())
         .unwrap_or_default()
+}
+
+/// Sets `column` of a `content` row being written, when the eDB's table has
+/// it: `value` runs only then, so a lookup that inserts (an artist, a genre)
+/// happens only for a column that is there.
+fn set_column(
+    values: &mut HashMap<String, Value>,
+    column: &str,
+    value: impl FnOnce() -> EdbResult<Value>,
+) -> EdbResult<()> {
+    if let Some(slot) = values.get_mut(column) {
+        *slot = value()?;
+    }
+    Ok(())
+}
+
+/// Turns on hot-cue auto load for `content_id`, when `content` has the column.
+pub fn set_hot_cue_auto_load(
+    conn: &rusqlite::Connection,
+    content_id: i64,
+    content_columns: &HashSet<String>,
+) -> EdbResult<()> {
+    if content_columns.contains("isHotCueAutoLoadOn") {
+        update_content_values(
+            conn,
+            content_id,
+            &[("isHotCueAutoLoadOn", Value::Integer(1))],
+        )?;
+    }
+    Ok(())
 }

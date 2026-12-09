@@ -169,6 +169,21 @@ pub fn read_edb_history(
     Ok((playlists, entries))
 }
 
+/// `(select, join)` for a name looked up in `table`, when the eDB has it;
+/// `("NULL", "")` otherwise.
+fn join_if_table(
+    conn: &rusqlite::Connection,
+    table: &str,
+    select: &'static str,
+    join: &'static str,
+) -> (&'static str, &'static str) {
+    if table_exists(conn, table) {
+        (select, join)
+    } else {
+        ("NULL", "")
+    }
+}
+
 /// A row id in the parsed PDB's shape: 0 for none, or one out of range.
 pub(super) fn row_id(value: Option<i64>) -> u32 {
     value.and_then(|v| u32::try_from(v).ok()).unwrap_or(0)
@@ -217,7 +232,7 @@ pub fn read_edb_playlist_tree(
 
 /// The eDB content ids in a play history; none without `history_content`.
 pub fn edb_history_content_ids(conn: &rusqlite::Connection) -> EdbResult<HashSet<i64>> {
-    if !crate::edb::table_exists(conn, "history_content") {
+    if !table_exists(conn, "history_content") {
         return Ok(HashSet::new());
     }
     let mut stmt = conn.prepare("SELECT DISTINCT content_id FROM history_content")?;
@@ -228,7 +243,6 @@ pub fn edb_history_content_ids(conn: &rusqlite::Connection) -> EdbResult<HashSet
 /// The eDB's played tracks as (content id, path), in history order; none
 /// without `history_content` or `content`.
 pub fn edb_history_content_paths(conn: &rusqlite::Connection) -> EdbResult<Vec<(i64, String)>> {
-    use crate::edb::table_exists;
     if !table_exists(conn, "history_content") || !table_exists(conn, "content") {
         return Ok(Vec::new());
     }
@@ -435,11 +449,12 @@ pub struct EdbBpmKey {
 /// Every `content` row with a path, as an [`EdbBpmKey`]; the key's name is
 /// none without a `key` table, the analysis path none without its column.
 pub fn read_content_bpm_keys(conn: &rusqlite::Connection) -> EdbResult<Vec<EdbBpmKey>> {
-    let (key_name, key_join) = if table_exists(conn, "key") {
-        ("k.name", r#"LEFT JOIN "key" k ON k.key_id = c.key_id"#)
-    } else {
-        ("NULL", "")
-    };
+    let (key_name, key_join) = join_if_table(
+        conn,
+        "key",
+        "k.name",
+        r#"LEFT JOIN "key" k ON k.key_id = c.key_id"#,
+    );
     let analysis = content_column_or_null(conn, "analysisDataFilePath");
     let mut stmt = conn.prepare(&format!(
         "SELECT c.content_id, c.path, c.bpmx100, {key_name}, {analysis} FROM content c \
@@ -574,13 +589,7 @@ pub fn read_content_links(conn: &rusqlite::Connection) -> EdbResult<Vec<EdbConte
     if !table_exists(conn, "content") {
         return Ok(Vec::new());
     }
-    let joined = |table: &str, select: &'static str, join: &'static str| {
-        if table_exists(conn, table) {
-            (select, join)
-        } else {
-            ("NULL", "")
-        }
-    };
+    let joined = |table, select, join| join_if_table(conn, table, select, join);
     let (key_select, key_join) = joined(
         "key",
         "k.name",
@@ -630,15 +639,8 @@ pub fn read_content_files(conn: &rusqlite::Connection) -> EdbResult<Vec<EdbConte
     if !table_exists(conn, "content") {
         return Ok(Vec::new());
     }
-    let path = content_column_or_null(conn, "path");
-    let analysis = content_column_or_null(conn, "analysisDataFilePath");
-    let (image, join) = content_image_select(conn);
-    let mut stmt = conn.prepare(&format!(
-        "SELECT c.content_id, {path}, {analysis}, {image} FROM content c {join}"
-    ))?;
-    let rows = stmt.query_map([], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-    })?;
+    let mut stmt = conn.prepare(&content_files_query(conn))?;
+    let rows = stmt.query_map([], content_files_row)?;
     Ok(rows.flatten().collect())
 }
 
@@ -647,28 +649,42 @@ pub fn content_files_at_path(
     conn: &rusqlite::Connection,
     path: &str,
 ) -> EdbResult<Option<EdbContentFiles>> {
-    let analysis = content_column_or_null(conn, "analysisDataFilePath");
-    let (image, join) = content_image_select(conn);
     Ok(conn
         .query_row(
-            &format!(
-                "SELECT c.content_id, c.path, {analysis}, {image} FROM content c {join} \
-                 WHERE c.path = ?1 LIMIT 1"
-            ),
+            &format!("{} WHERE c.path = ?1 LIMIT 1", content_files_query(conn)),
             params![path],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            content_files_row,
         )
         .optional()?)
 }
 
+/// The query [`read_content_files`] runs, without a filter.
+fn content_files_query(conn: &rusqlite::Connection) -> String {
+    let path = content_column_or_null(conn, "path");
+    let analysis = content_column_or_null(conn, "analysisDataFilePath");
+    let (image, join) = content_image_select(conn);
+    format!("SELECT c.content_id, {path}, {analysis}, {image} FROM content c {join}")
+}
+
+fn content_files_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EdbContentFiles> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+}
+
 /// The `image` rows' paths; none without the table.
 pub fn read_image_paths(conn: &rusqlite::Connection) -> EdbResult<Vec<String>> {
-    if !table_exists(conn, "image") {
+    read_texts(conn, "image", "path")
+}
+
+/// `table`'s non-NULL `column` values; none without the table.
+fn read_texts(conn: &rusqlite::Connection, table: &str, column: &str) -> EdbResult<Vec<String>> {
+    if !table_exists(conn, table) {
         return Ok(Vec::new());
     }
-    let mut stmt = conn.prepare("SELECT path FROM image WHERE path IS NOT NULL")?;
-    let images = stmt.query_map([], |row| row.get::<_, String>(0))?;
-    Ok(images.collect::<Result<Vec<_>, _>>()?)
+    let mut stmt = conn.prepare(&format!(
+        r#"SELECT "{column}" FROM "{table}" WHERE "{column}" IS NOT NULL"#
+    ))?;
+    let values = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(values.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// The playlists (not folders): each one's id and name.
@@ -722,12 +738,7 @@ pub fn read_playlist_entries(
 
 /// The `genre` rows' names; none without the table.
 pub fn read_genre_names(conn: &rusqlite::Connection) -> EdbResult<Vec<String>> {
-    if !table_exists(conn, "genre") {
-        return Ok(Vec::new());
-    }
-    let mut stmt = conn.prepare("SELECT name FROM genre WHERE name IS NOT NULL")?;
-    let names = stmt.query_map([], |row| row.get::<_, String>(0))?;
-    Ok(names.collect::<Result<Vec<_>, _>>()?)
+    read_texts(conn, "genre", "name")
 }
 
 /// A `content` row's path, analysis file and tempo, as stored.
@@ -811,4 +822,48 @@ pub fn playlist_entry_count(conn: &rusqlite::Connection, playlist_id: i64) -> Ed
         params![playlist_id],
         |row| row.get(0),
     )?)
+}
+
+/// One eDB track's star rating and colour, as the PDB track row carries them
+/// (bytes 89 and 88): rating 0–5, colour 0 (none) or a `color` row id 1–8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EdbRatingColour {
+    pub rating: u8,
+    pub color_id: u8,
+}
+
+/// `content.path` → rating and colour for every eDB track with a path. A
+/// schema without either column reads as 0 for it.
+pub fn read_rating_colour_by_path(conn: &rusqlite::Connection) -> HashMap<String, EdbRatingColour> {
+    if !table_exists(conn, "content") {
+        return HashMap::new();
+    }
+    let columns = load_table_columns(conn, "content").unwrap_or_default();
+    let column_or_zero = |name: &str| {
+        if columns.iter().any(|c| c == name) {
+            format!("COALESCE({name}, 0)")
+        } else {
+            "0".to_string()
+        }
+    };
+    let sql = format!(
+        "SELECT path, {}, {} FROM content WHERE path IS NOT NULL AND trim(path) <> ''",
+        column_or_zero("rating"),
+        column_or_zero("color_id"),
+    );
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return HashMap::new();
+    };
+    let byte = |v: i64| u8::try_from(v).unwrap_or(0);
+    stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            EdbRatingColour {
+                rating: byte(row.get::<_, i64>(1)?),
+                color_id: byte(row.get::<_, i64>(2)?),
+            },
+        ))
+    })
+    .map(|rows| rows.flatten().collect())
+    .unwrap_or_default()
 }
