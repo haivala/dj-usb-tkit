@@ -15,21 +15,17 @@ use tauri::{AppHandle, Emitter, State};
 pub(super) const PLAYBACK_EVENT_CHANNEL: &str = "playback:event";
 
 pub(super) fn playback_panic_response<T: serde::Serialize>(
-    app: &AppHandle,
     action: &str,
     panic_text: String,
 ) -> ApiResponse<T> {
     let message = format!("native playback {action} crashed: {panic_text}");
-    let _ = app.emit(
-        "backend:log",
-        serde_json::json!({
-            "level": "error",
-            "source": "playback",
-            "code": "playback.crash",
-            "message": message,
-            "timestamp": crate::service::now(),
-        }),
-    );
+    crate::logging::emit_line(&crate::logging::LogLine {
+        level: crate::logging::Level::Error,
+        source: "playback",
+        code: "playback.crash",
+        message: &message,
+        english: &message,
+    });
     ApiResponse::failure(ErrorPayload::new(ErrorCode::InternalError, message))
 }
 
@@ -54,7 +50,7 @@ where
                     "Native playback {action} crashed: {panic_text}"
                 ))),
             );
-            Err(playback_panic_response(app, action, panic_text))
+            Err(playback_panic_response(action, panic_text))
         }
         Err(e) => {
             let message = format!("native playback {action} task failed: {e}");
@@ -181,16 +177,14 @@ pub fn start_playback_transition_relay(
         // The channel only disconnects if the playback worker thread exited (panicked or
         // the process is shutting down) — natural end-of-track detection is silently gone
         // for the rest of the session, so this needs to be visible, not just dropped.
-        let _ = app.emit(
-            "backend:log",
-            serde_json::json!({
-                "level": "warn",
-                "source": "playback",
-                "code": "playback.transition_relay_stopped",
-                "message": "playback transition relay stopped: worker channel disconnected; natural end-of-track detection is no longer active",
-                "timestamp": crate::service::now(),
-            }),
-        );
+        let message = "playback transition relay stopped: worker channel disconnected; natural end-of-track detection is no longer active";
+        crate::logging::emit_line(&crate::logging::LogLine {
+            level: crate::logging::Level::Warn,
+            source: "playback",
+            code: "playback.transition_relay_stopped",
+            message,
+            english: message,
+        });
     });
 }
 

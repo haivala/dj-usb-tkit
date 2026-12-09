@@ -49,19 +49,6 @@ fn start_track_labels(tracks: &[UsbTrack]) -> Vec<String> {
         .collect()
 }
 
-/// `m:ss`, or `h:mm:ss` from an hour on.
-fn time_stamp(ms: u64) -> String {
-    let total_seconds = ms / 1000;
-    let hours = total_seconds / 3600;
-    let minutes = (total_seconds % 3600) / 60;
-    let seconds = total_seconds % 60;
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
-}
-
 /// One line per track. The clock starts at the first track, and a track with no
 /// known length adds nothing to it.
 fn tracklist_text(tracks: &[UsbTrack], time_mode: TracklistTimeMode) -> String {
@@ -70,7 +57,7 @@ fn tracklist_text(tracks: &[UsbTrack], time_mode: TracklistTimeMode) -> String {
         .iter()
         .map(|track| {
             let line = track_line(track);
-            let stamp = time_stamp(clock_ms);
+            let stamp = crate::utils::duration_text(clock_ms);
             clock_ms = clock_ms.saturating_add(track.duration_ms.unwrap_or(0));
             match time_mode {
                 TracklistTimeMode::Off => line,

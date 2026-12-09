@@ -897,9 +897,6 @@ fn analysis_capacity(engine: AnalysisEngines) -> usize {
         "worker budget: engine={engine:?} cpu_workers={cpu_workers} memory_cap={:?} env_cap={:?} budget={budget}",
         cap.memory_cap, cap.env_cap,
     );
-    if analysis_debug_workers_enabled() {
-        eprintln!("{line}");
-    }
     logging::debug("analysis", line);
     budget
 }
@@ -978,16 +975,6 @@ fn combine_worker_caps(a: Option<usize>, b: Option<usize>) -> Option<usize> {
 
 fn memory_worker_cap(bytes_per_worker: u64) -> Option<usize> {
     available_system_memory_bytes().map(|bytes| resolve_memory_worker_cap(bytes, bytes_per_worker))
-}
-
-fn analysis_debug_workers_enabled() -> bool {
-    std::env::var("DJTKIT_ANALYSIS_DEBUG_WORKERS")
-        .ok()
-        .map(|v| {
-            let s = v.trim().to_ascii_lowercase();
-            !(s.is_empty() || s == "0" || s == "false" || s == "off")
-        })
-        .unwrap_or(false)
 }
 
 /// The memory/env worker caps for a given engine, broken down for debug

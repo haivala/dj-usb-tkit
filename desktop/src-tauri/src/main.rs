@@ -49,7 +49,8 @@ fn push_backend_log_entry(
     message: String,
     english: &str,
 ) -> BackendLogPayload {
-    let timestamp = chrono::Utc::now().to_rfc3339();
+    // Local time: the log file is read by people, like every time the app shows.
+    let timestamp = chrono::Local::now().to_rfc3339();
     let payload = BackendLogPayload {
         level: level.to_string(),
         source: source.to_string(),
@@ -586,7 +587,7 @@ fn write_frontend_log_lines(rx: &mpsc::Receiver<String>) {
 
 #[tauri::command]
 fn append_frontend_log(level: String, message: String) -> Result<(), String> {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = chrono::Local::now().to_rfc3339();
     send_log_file_line(log_file_line(&now, &level, &message))
 }
 

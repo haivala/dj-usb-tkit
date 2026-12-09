@@ -69,21 +69,13 @@ pub fn emit(level: Level, source: &str, message: &str) {
 
 /// Emit a catalog text: the Event Log gets the current language, the log file English.
 pub fn emit_text(level: Level, source: &str, text: &crate::i18n::Text) {
-    emit_rendered(level, source, "", text);
-}
-
-/// Emits both texts and returns the shown one.
-fn emit_rendered(level: Level, source: &str, code: &str, text: &crate::i18n::Text) -> String {
-    let message = text.render();
-    let english = text.render_english();
     emit_line(&LogLine {
         level,
         source,
-        code,
-        message: &message,
-        english: &english,
+        code: "",
+        message: &text.render(),
+        english: &text.render_english(),
     });
-    message
 }
 
 /// Emit a line whose shown and English texts were rendered already (`ApiResponse::failure`).
@@ -110,13 +102,7 @@ pub fn log_text(
     code: &str,
     text: &crate::i18n::Text,
 ) -> crate::models::WarningEntry {
-    let message = emit_rendered(level, source, code, text);
-    crate::models::WarningEntry {
-        level: level.as_str().to_string(),
-        code: code.to_string(),
-        message,
-        source: source.to_string(),
-    }
+    log_rendered(level, source, code, text.render(), &text.render_english())
 }
 
 /// [`log_text`] for a line rendered twice by its caller: `shown` for the Event Log and the returned
