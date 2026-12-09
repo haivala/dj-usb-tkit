@@ -1408,10 +1408,13 @@ test("USB playlist reorder", async ({ page }) => {
   await expect(editBtn).toBeVisible();
 
   // With nothing changed, leaving just ends the edit.
+  await page.waitForTimeout(1200); // let the previous USB read's completion message clear
+  await expect(page.locator("#progressFooter")).not.toHaveClass(/active/);
   await editBtn.click();
   await libraryNav.click();
   await expect(page.locator("#panel-library")).toHaveClass(/active/);
   await expect(dialog).toBeHidden();
+  await expect(page.locator("#progressFooter")).not.toHaveClass(/active/);
   expect(await sentRequests(page, "cancel_usb_order_edit")).toHaveLength(2);
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
 
@@ -1463,6 +1466,22 @@ test("USB playlist reorder", async ({ page }) => {
   await expect(trackHeader).not.toHaveClass(/sort-(asc|desc)/);
   await cancelBtn.click();
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-b", "t-k", "t-l"]);
+});
+
+test("cancelling an untouched USB order edit does not show progress", async ({ page }) => {
+  await installTauriMock(page, "valid");
+  await page.goto("/");
+  await openUsb(page, "usb-playlists");
+
+  const progress = page.locator("#progressFooter");
+  const editBtn = page.locator("#usbEditOrderBtn");
+  const readsBeforeCancel = (await sentRequests(page, "fetch_usb_playlists")).length;
+  await editBtn.click();
+  await expect(page.locator("#usbOrderEditText")).toHaveText("Editing order: nothing changed yet");
+  await page.locator("#usbCancelOrderBtn").click();
+  await expect(page.locator("#statusText")).toContainText("Order changes discarded");
+  await expect(progress).not.toHaveClass(/active/);
+  expect(await sentRequests(page, "fetch_usb_playlists")).toHaveLength(readsBeforeCancel);
 });
 
 // A failed save re-reads the list, shows the error and keeps the edit on, also when it was the

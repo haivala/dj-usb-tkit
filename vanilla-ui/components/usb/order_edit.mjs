@@ -64,9 +64,9 @@ export async function cancelUsbOrderEdit(ctx, { status = true } = {}) {
   const changed = ctx.state.usbOrderEdit.changed;
   const data = await ctx.command("cancel_usb_order_edit", { usbRoot: ctx.state.usbRoot });
   applyUsbOrderEdit(ctx, data.orderEdit);
-  // An untouched edit has nothing to restore; otherwise show the read that
-  // brings the on-stick order back.
-  await refreshUsb(ctx, { silent: !changed }).catch((err) => console.error("USB playlist re-read failed:", err));
+  // An untouched edit has nothing to restore. After a changed order, show the
+  // read that brings the on-stick order back.
+  if (changed) await refreshUsb(ctx).catch((err) => console.error("USB playlist re-read failed:", err));
   if (status) ctx.emitStatus(data.statusText, { warningText: data.warningText });
 }
 
