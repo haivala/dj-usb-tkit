@@ -376,7 +376,6 @@ impl BackendCommands {
         wrap(self.service.playlists_state())
     }
 
-    /// No USB selected any more; answers with the playlists' export status without one.
     pub fn get_playlist_tracks(
         &self,
         req: GetPlaylistTracksRequest,

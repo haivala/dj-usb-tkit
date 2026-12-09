@@ -12,7 +12,7 @@ use crate::i18n::tr;
 use crate::logging::{self, Level};
 use crate::models::{
     FetchUsbHistoriesData, FetchUsbHistoriesRequest, FetchUsbTracksData, FetchUsbTracksRequest,
-    UsbHistory, UsbHistoryCounts, UsbTrack, WarningEntry,
+    UsbHistory, UsbTrack, WarningEntry,
 };
 use crate::pdb;
 use crate::pdb::reader::{ParsedPdb, PdbHistoryEntryRow, PdbHistoryPlaylistRow};
@@ -476,9 +476,12 @@ pub(super) fn apply_history_dates_from_track_date_created(
 /// cache holds the data only, so a cached read answers in the current language.
 pub(super) fn with_usb_history_texts(data: &FetchUsbHistoriesData) -> FetchUsbHistoriesData {
     let mut data = data.clone();
-    data.summary_text =
-        tr::usb_history_summary(data.counts.imported_playlists, data.counts.imported_tracks)
-            .render();
+    let track_count = data
+        .items
+        .iter()
+        .map(|history| history.track_count)
+        .sum::<usize>();
+    data.summary_text = tr::usb_history_summary(data.items.len(), track_count).render();
     data.status_text = tr::usb_history_loaded(data.items.len()).render();
     data.warning_text = warning_text(data.warning_count);
     for history in &mut data.items {
@@ -559,16 +562,6 @@ impl BackendService {
             )];
             return Ok(with_usb_history_texts(&FetchUsbHistoriesData {
                 items: Vec::new(),
-                counts: UsbHistoryCounts {
-                    imported_playlists: 0,
-                    imported_tracks: 0,
-                    pdb_t11_playlists: 0,
-                    pdb_t12_entries: 0,
-                    pdb_t17_playlists: 0,
-                    pdb_t18_entries: 0,
-                    edb_history_rows: 0,
-                    edb_history_content_rows: 0,
-                },
                 summary_text: String::new(),
                 status_text: String::new(),
                 warning_count: logging::count_warnings(&warnings),
@@ -692,38 +685,7 @@ impl BackendService {
         // (viewed page) and the add-to-playlist path -- see the note in
         // `fetch_usb_playlists_with_progress`.
 
-        let pdb_rows = |source_table: u32| {
-            pdb.map(|parsed| {
-                parsed
-                    .history_playlists
-                    .iter()
-                    .filter(|row| row.source_table == source_table)
-                    .count()
-            })
-            .unwrap_or(0)
-        };
-        let pdb_entries = |source_table: u32| {
-            pdb.map(|parsed| {
-                parsed
-                    .history_entries
-                    .iter()
-                    .filter(|row| row.source_table == source_table)
-                    .count()
-            })
-            .unwrap_or(0)
-        };
-        let imported_tracks: usize = items.iter().map(|history| history.tracks.len()).sum();
         let data = Arc::new(FetchUsbHistoriesData {
-            counts: UsbHistoryCounts {
-                imported_playlists: items.len(),
-                imported_tracks,
-                pdb_t11_playlists: pdb_rows(crate::pdb::table::HISTORY_PLAYLISTS),
-                pdb_t12_entries: pdb_entries(crate::pdb::table::HISTORY_ENTRIES),
-                pdb_t17_playlists: pdb_rows(crate::pdb::table::CATEGORY_MENU),
-                pdb_t18_entries: pdb_entries(crate::pdb::table::SORT_MENU),
-                edb_history_rows: edb_history_playlists.len(),
-                edb_history_content_rows: edb_history_entries.len(),
-            },
             items,
             // Built when answering: see `with_usb_history_texts`.
             summary_text: String::new(),

@@ -438,7 +438,7 @@ impl BackendService {
         let cached: Option<std::collections::HashSet<String>> =
             super::staging::cache_dirs().map(|dirs| dirs.into_iter().map(|(key, _)| key).collect());
         let mut stmt = conn.prepare(
-            "SELECT id, root_path, label, mounted, first_seen_at, last_seen_at, name_slug
+            "SELECT id, root_path, label, mounted, last_seen_at, name_slug
              FROM usb_devices
              WHERE deleted_at IS NULL
              ORDER BY last_seen_at DESC",
@@ -447,7 +447,7 @@ impl BackendService {
             .query_map([], |row| {
                 let root_path: String = row.get(1)?;
                 let label: Option<String> = row.get(2)?;
-                let name_slug: Option<String> = row.get(6)?;
+                let name_slug: Option<String> = row.get(5)?;
                 let root = Path::new(&root_path);
                 // Its name's cache, or the one from before it was named.
                 let missing = cached.as_ref().is_some_and(|cached| {
@@ -467,8 +467,7 @@ impl BackendService {
                     root_path,
                     label,
                     mounted: row.get::<_, i64>(3)? != 0,
-                    first_seen_at: row.get(4)?,
-                    last_seen_at: row.get(5)?,
+                    last_seen_at: row.get(4)?,
                     missing,
                 })
             })?

@@ -764,8 +764,6 @@ fn fetch_usb_histories_returns_empty_result_when_pdb_is_missing() {
     assert!(histories.ok, "fetch usb histories failed: {histories:?}");
     let data = histories.data.expect("history data");
     assert!(data.items.is_empty());
-    assert_eq!(data.counts.imported_playlists, 0);
-    assert_eq!(data.counts.imported_tracks, 0);
     assert!(
         data.warnings
             .iter()
@@ -924,9 +922,8 @@ fn fetch_usb_histories_reads_injected_pdb_history_rows_and_materializes_tracks()
     );
     assert!(histories.ok, "fetch usb histories failed: {histories:?}");
     let data = histories.data.expect("history data");
-    assert_eq!(data.counts.imported_playlists, 2);
-    assert_eq!(data.counts.pdb_t11_playlists, 2);
-    assert_eq!(data.counts.pdb_t12_entries, 3);
+    assert_eq!(data.items.len(), 2);
+    assert_eq!(data.items.iter().map(|h| h.track_count).sum::<usize>(), 3);
     // Newest first, and the same from the cache.
     let ids = |items: &[backend::models::UsbHistory]| {
         items.iter().map(|h| h.id.clone()).collect::<Vec<_>>()

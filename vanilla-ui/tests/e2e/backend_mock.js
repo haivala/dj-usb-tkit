@@ -442,7 +442,6 @@
       const items = (overrides.items || []).map((item) => ({ selectedText: "mock selected", removeConfirmText: "mock remove confirm", ...item }));
       return {
         items: [],
-        stats: { indexedTracks: 0, playlistReferencedTracks: 0, playlistEntries: 0 },
         summaryText: "mock playlists summary",
         statusText: "mock playlists status",
         doneText: "mock done",
@@ -477,26 +476,14 @@
 
     // `FetchUsbHistoriesData` (fetch_usb_histories).
     usbHistories(overrides = {}) {
-      const { counts, ...rest } = overrides;
       const items = (overrides.items || []).map((item) => ({ canExportTracklist: !!item.tracks?.length, headingText: item.name, ...item }));
       return {
         items: [],
         summaryText: "mock histories summary",
         statusText: "mock histories status",
-        counts: {
-          importedPlaylists: 0,
-          importedTracks: 0,
-          pdbT11Playlists: 0,
-          pdbT12Entries: 0,
-          pdbT17Playlists: 0,
-          pdbT18Entries: 0,
-          edbHistoryRows: 0,
-          edbHistoryContentRows: 0,
-          ...counts
-        },
         warnings: [],
         warningText: "",
-        ...rest,
+        ...overrides,
         items
       };
     },

@@ -46,7 +46,6 @@ function installTauriMock(page, { trackCount, gateFetches = false, unhydratedId 
       if (command === "fetch_usb_playlists") {
         return backend.ok({
           items: [{ id: "usb-1", name: "Big Playlist", source: "mock-tauri", trackCount: tracks.length, tracks: [], totalDurationMs: 0, durationUnknownCount: 0 }],
-          stats: { indexedTracks: tracks.length, playlistReferencedTracks: tracks.length, playlistEntries: tracks.length },
           summaryText: `1 playlist, ${tracks.length} tracks`
         });
       }

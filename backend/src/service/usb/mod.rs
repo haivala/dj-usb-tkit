@@ -282,7 +282,6 @@ impl BackendService {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = root;
     }
 
-    /// No USB selected any more: the window cleared its choice.
     /// Selects the USB at `req.path` (none when empty): checks it, makes it the selected USB
     /// when valid, saves it as the folder the app reopens with, and answers with what the USB
     /// page shows for it.

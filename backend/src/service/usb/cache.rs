@@ -6,7 +6,7 @@ use super::staging::{UsbDatabases, UsbDatabasesExt};
 use crate::edb::open_edb_from_usb_root;
 use crate::error::{BackendError, BackendResult};
 use crate::models::{
-    FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest, UsbImportStats, UsbPlaylist, WarningEntry,
+    FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest, UsbPlaylist, WarningEntry,
 };
 use crate::pdb::reader::{ParsedPdb, parse_pdb};
 use crate::service::BackendService;
@@ -58,7 +58,6 @@ pub(crate) struct CachedUsbPlaylists {
     pub(in crate::service) items: Vec<UsbPlaylist>,
     /// The stick's folders and playlists (`items` by id).
     pub(in crate::service) tree: Vec<super::playlist_tree::UsbTreeNode>,
-    pub(super) stats: UsbImportStats,
     pub(super) warnings: Vec<WarningEntry>,
 }
 

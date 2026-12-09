@@ -172,7 +172,6 @@ pub struct UsbDeviceSummary {
     #[serde(default)]
     pub label: Option<String>,
     pub mounted: bool,
-    pub first_seen_at: String,
     pub last_seen_at: String,
     /// This computer keeps no cache of it (staged databases, archived
     /// backups), checked when listed.
@@ -449,14 +448,6 @@ pub struct UsbPlaylist {
     pub order_edited: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsbImportStats {
-    pub indexed_tracks: usize,
-    pub playlist_referenced_tracks: usize,
-    pub playlist_entries: usize,
-}
-
 /// For one local playlist, whether it shares a name with a playlist already
 /// on the connected USB, and -- combining that with the user's current
 /// export sync mode -- whether reordering its tracks right now would have no
@@ -512,7 +503,6 @@ pub struct FetchUsbPlaylistsData {
     /// when it can.
     #[serde(default)]
     pub order_edit_blocked_text: Option<String>,
-    pub stats: UsbImportStats,
     /// The panel's totals ("3 playlists, 30 tracks"). The track figure is the sum
     /// over `items` (post name-dedupe), not a distinct count, so a track in two
     /// playlists counts twice.
@@ -748,22 +738,8 @@ pub struct BuildUsbHistoryTracklistData {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UsbHistoryCounts {
-    pub imported_playlists: usize,
-    pub imported_tracks: usize,
-    pub pdb_t11_playlists: usize,
-    pub pdb_t12_entries: usize,
-    pub pdb_t17_playlists: usize,
-    pub pdb_t18_entries: usize,
-    pub edb_history_rows: usize,
-    pub edb_history_content_rows: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct FetchUsbHistoriesData {
     pub items: Vec<UsbHistory>,
-    pub counts: UsbHistoryCounts,
     /// The panel's totals ("2 sessions, 9 tracks").
     #[serde(default)]
     pub summary_text: String,
@@ -803,8 +779,7 @@ pub struct InspectUsbTrackData {
     pub warnings: Vec<WarningEntry>,
 }
 
-/// One paginated/searched/sorted page of a USB playlist or history session,
-/// with waveform-preview bytes + artwork data URLs already hydrated server-side.
+/// Which page of a USB playlist or history session to read, searched and sorted.
 /// See the "Paginated track lists" envelope in `docs/COMMANDS.md`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -831,6 +806,8 @@ pub struct FetchUsbTracksRequest {
     pub limit: usize,
 }
 
+/// One page of a USB playlist or history session, with waveform-preview bytes
+/// and artwork data URLs already hydrated server-side.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FetchUsbTracksData {

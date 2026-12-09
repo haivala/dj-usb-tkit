@@ -12,8 +12,7 @@ use crate::i18n::tr;
 use crate::logging::{self, Level};
 use crate::models::{
     FetchUsbPlaylistsData, FetchUsbPlaylistsRequest, FetchUsbTracksData, FetchUsbTracksRequest,
-    RemoveUsbPlaylistData, RemoveUsbPlaylistRequest, UsbImportStats, UsbPlaylist, UsbTrack,
-    WarningEntry,
+    RemoveUsbPlaylistData, RemoveUsbPlaylistRequest, UsbPlaylist, UsbTrack, WarningEntry,
 };
 use crate::pdb::reader::ParsedPdb;
 use crate::service::BackendService;
@@ -71,7 +70,6 @@ impl BackendService {
             tree: super::playlist_tree::tree_rows(&walked, &pending),
             order_edit,
             order_edit_blocked_text: self.usb_order_edit_blocked_text(usb_root),
-            stats: resolved.stats.clone(),
             status_text: tr::usb_playlists_loaded(playlist_count).render(),
             done_text: tr::usb_playlists_done(&summary_text).render(),
             summary_text,
@@ -214,8 +212,6 @@ impl BackendService {
 
         on_progress(70, 100, &tr::usb_progress_resolving_playlists().render());
         let mut items = Vec::new();
-        let mut referenced_track_ids = HashSet::<u32>::new();
-        let mut playlist_entries_total = 0usize;
         let mut source_counts = HashMap::<&'static str, usize>::new();
         let mut empty_source_playlists = Vec::<String>::new();
         // Each item's path and place, for the tree.
@@ -226,7 +222,6 @@ impl BackendService {
                 let mut rows = entries_by_playlist.remove(&pdb_id).unwrap_or_default();
                 rows.sort_by_key(|e| e.entry_index);
                 for entry in rows {
-                    referenced_track_ids.insert(entry.track_id);
                     if let Some(track) = track_by_id.get(&entry.track_id) {
                         pdb_tracks.push(track.clone());
                     } else if let Some(track) = edb_track_by_id.get(&entry.track_id) {
@@ -244,16 +239,10 @@ impl BackendService {
             .cloned()
             .unwrap_or_default();
             let (playlist_tracks, source) = pick_playlist_tracks(&pdb_tracks, &export_tracks);
-            for t in &playlist_tracks {
-                if let Ok(id) = t.id.parse::<u32>() {
-                    referenced_track_ids.insert(id);
-                }
-            }
             if playlist_tracks.is_empty() {
                 empty_source_playlists.push(candidate.display_name.clone());
             }
             *source_counts.entry(source).or_insert(0) += 1;
-            playlist_entries_total += playlist_tracks.len();
 
             let (total_duration_ms, duration_unknown_count) = duration_totals(&playlist_tracks);
             let id = candidate
@@ -303,11 +292,6 @@ impl BackendService {
             100,
             &tr::usb_progress_finalizing_playlist_import().render(),
         );
-        let stats = UsbImportStats {
-            indexed_tracks: parsed.map(|p| p.tracks.len()).unwrap_or(0),
-            playlist_referenced_tracks: referenced_track_ids.len(),
-            playlist_entries: playlist_entries_total,
-        };
         // Per-track materialization (local `tracks` rows, `track_usb_links`,
         // ANLZ cue import) is deferred out of the import: the add-to-playlist
         // path materializes on demand (browsing pages never writes). Importing every
@@ -378,7 +362,6 @@ impl BackendService {
         let resolved = Arc::new(CachedUsbPlaylists {
             items,
             tree,
-            stats,
             warnings,
         });
         if let Ok(mut guard) = self.usb_playlists_cache.lock() {

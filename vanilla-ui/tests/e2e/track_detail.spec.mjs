@@ -289,7 +289,6 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
         case "fetch_usb_histories":
           return backend.ok({
             items: [{ id: "hist-1", name: "HISTORY 2024-01-01", source: "mock", trackCount: 1, tracks: [{}] }],
-            counts: { importedPlaylists: 1, importedTracks: 1 },
           });
         case "fetch_usb_playlist_tracks":
         case "fetch_usb_history_tracks":

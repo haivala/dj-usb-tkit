@@ -957,7 +957,7 @@ test("a successful export clears the stale diagnostics report and sends the back
         window.__historyReads += 1;
         return backend.ok({
           items: [{ id: "h-1", name: "HISTORY 001", tracks: [] }],
-          summaryText: "1 session, 3 tracks", counts: { importedPlaylists: 1, importedTracks: 3 },
+          summaryText: "1 session, 3 tracks",
           warnings: []
         });
       }

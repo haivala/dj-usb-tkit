@@ -1937,7 +1937,6 @@ fn fetch_usb_playlists_returns_playlist_with_track() {
     assert_eq!(result.items[0].name, "My Playlist");
     assert_eq!(result.items[0].track_count, 1);
     assert_eq!(result.items[0].tracks[0].title, "Song A");
-    assert_eq!(result.stats.indexed_tracks, 1);
 }
 
 #[test]

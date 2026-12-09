@@ -139,7 +139,6 @@ function installSelectionMock(page, mockOpts = {}) {
         if (command === "fetch_usb_playlists") {
           return backend.ok({
             items: [{ id: "usb-1", name: "Stick Set", source: "mock", trackCount: 2, tracks: [{}, {}] }],
-            stats: { indexedTracks: 2, playlistReferencedTracks: 2, playlistEntries: 2 },
             playlistUsbExportStatus: [],
             warnings: [],
           });
