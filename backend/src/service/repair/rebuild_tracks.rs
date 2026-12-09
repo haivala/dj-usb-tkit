@@ -60,6 +60,25 @@ pub(super) fn has_nul_run(value: &str) -> bool {
     value.trim_end_matches('\0').contains('\0')
 }
 
+/// A string the crash left whole: not empty, no NUL run.
+fn intact(value: &str) -> bool {
+    !value.is_empty() && !has_nul_run(value)
+}
+
+/// The eDB `content` column of each string a row's facts hold, by its key
+/// there: `REBUILT_STRINGS`' PDB field names, then the eDB-only columns
+/// under their own names.
+fn edb_string_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
+    REBUILT_STRINGS
+        .into_iter()
+        .chain(EDB_ONLY_STRINGS.into_iter().map(|column| (column, column)))
+}
+
+/// The file name of a USB path: its last component.
+fn file_name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 /// One damaged row's rebuild: its id and the new value of every string it
 /// changes, keyed by PDB field name (`REBUILT_STRINGS`) or, for eDB-only
 /// columns, by column name. `None` empties the string.
@@ -85,7 +104,13 @@ impl<Id> RowFacts<Id> {
     fn path(&self) -> &str {
         self.strings.get("file_path").map_or("", String::as_str)
     }
-    /// NUL runs in a string, or no path at all.
+    /// The row's path when the crash left it whole.
+    fn intact_path(&self) -> Option<&str> {
+        Some(self.path()).filter(|path| intact(path))
+    }
+    /// NUL runs in a string, or no path at all. An eDB row's empty path is
+    /// filled when a source names its file, else left as it is (players
+    /// find the file anyway): see `leftovers`.
     fn is_damaged(&self) -> bool {
         self.path().is_empty() || self.strings.values().any(|v| has_nul_run(v))
     }
@@ -124,27 +149,23 @@ fn edb_facts(conn: &rusqlite::Connection) -> Vec<RowFacts<i64>> {
     if !table_exists(conn, "content") {
         return Vec::new();
     }
-    let columns: Vec<&'static str> = REBUILT_STRINGS
-        .iter()
-        .map(|(_, column)| *column)
-        .chain(EDB_ONLY_STRINGS)
-        .collect();
+    let columns: Vec<(&'static str, &'static str)> = edb_string_columns().collect();
     let sql = format!(
         "SELECT content_id, fileSize, length, {} FROM content",
-        columns.join(", ")
+        columns
+            .iter()
+            .map(|(_, column)| *column)
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     let Ok(mut stmt) = conn.prepare(&sql) else {
         return Vec::new();
     };
     let rows = stmt.query_map([], |row| {
         let mut strings = HashMap::new();
-        for (i, column) in columns.iter().enumerate() {
+        for (i, (key, _)) in columns.iter().enumerate() {
             let value: Option<String> = row.get(3 + i)?;
-            let key = REBUILT_STRINGS
-                .iter()
-                .find(|(_, c)| c == column)
-                .map_or(*column, |(field, _)| *field);
-            strings.insert(key, value.unwrap_or_default());
+            strings.insert(*key, value.unwrap_or_default());
         }
         let size: Option<i64> = row.get(1)?;
         let length: Option<i64> = row.get(2)?;
@@ -282,12 +303,12 @@ impl StringSources<'_> {
         let undamaged = |strings: Option<&&HashMap<&'static str, String>>, field: &str| {
             strings
                 .and_then(|strings| strings.get(field))
-                .filter(|v| !v.is_empty() && !has_nul_run(v))
+                .filter(|v| intact(v))
                 .cloned()
         };
         let other_value =
             |field: &str| undamaged(twin.as_ref(), field).or_else(|| undamaged(other, field));
-        let file_name = path.rsplit('/').next().unwrap_or(path).to_string();
+        let file_name = file_name_of(path).to_string();
         let mut values = BTreeMap::new();
         if path_changed {
             values.insert("file_path", Some(path.to_string()));
@@ -338,10 +359,9 @@ fn analysis_bundles_by_track(usb_root: &Path) -> HashMap<String, String> {
         })
         .filter_map(|entry| {
             let ppth = crate::service::diagnostics::bundle_ppth(entry.path())?;
-            let rel = entry.path().strip_prefix(usb_root).ok()?;
             Some((
                 usb_path_key(&ppth),
-                format!("/{}", rel.to_string_lossy().replace('\\', "/")),
+                usb_relative_path(usb_root, entry.path())?,
             ))
         })
         .collect()
@@ -356,8 +376,8 @@ fn unowned_files<Id>(
 ) -> HashMap<String, u64> {
     let owned: HashSet<String> = rows
         .iter()
-        .filter(|r| !r.path().is_empty() && !has_nul_run(r.path()))
-        .map(|r| usb_path_key(r.path()))
+        .filter_map(RowFacts::intact_path)
+        .map(usb_path_key)
         .collect();
     contents
         .iter()
@@ -378,10 +398,7 @@ fn other_sources<Id, Other>(
     other_rows: &[RowFacts<Other>],
 ) -> Vec<String> {
     let mut paths = Vec::new();
-    if let Some(anlz) = row
-        .strings
-        .get("anlz_path")
-        .filter(|a| !a.is_empty() && !has_nul_run(a))
+    if let Some(anlz) = row.strings.get("anlz_path").filter(|a| intact(a))
         && let Some(ppth) =
             crate::service::diagnostics::bundle_ppth(&usb_root.join(anlz.trim_start_matches('/')))
     {
@@ -420,8 +437,7 @@ fn backup_paths(usb_root: &Path, ids: &[u32]) -> HashMap<u32, String> {
         for track in &parsed.tracks {
             if ids.contains(&track.id)
                 && !found.contains_key(&track.id)
-                && !track.track_file_path.is_empty()
-                && !has_nul_run(&track.track_file_path)
+                && intact(&track.track_file_path)
             {
                 found.insert(track.id, track.track_file_path.clone());
             }
@@ -621,8 +637,7 @@ fn leftovers<'a, Id: Copy + Eq + std::hash::Hash>(
         if !damaged || is_twinned(&row.id) || targeted.contains(&row.id) {
             continue;
         }
-        let path_lost = row.path().is_empty() || has_nul_run(row.path());
-        if !path_lost {
+        if row.intact_path().is_some() {
             out.cleaned.push(Target {
                 row,
                 path: row.path().to_string(),
@@ -658,7 +673,7 @@ fn stripped_values<Id>(row: &RowFacts<Id>) -> BTreeMap<&'static str, Option<Stri
         })
         .collect();
     if let Some(Some(path)) = values.get("file_path") {
-        let file_name = path.rsplit('/').next().unwrap_or(path).to_string();
+        let file_name = file_name_of(path).to_string();
         values.insert("file_name", Some(file_name));
     }
     values
@@ -729,7 +744,7 @@ fn targets_for<'a, Id: Copy + Eq + std::hash::Hash, Other>(
     }
     for row in damaged
         .iter()
-        .filter(|r| !r.path().is_empty() && !has_nul_run(r.path()) && file_there(r))
+        .filter(|r| r.intact_path().is_some() && file_there(r))
     {
         targets.push(Target {
             row,
@@ -774,10 +789,7 @@ fn rows_by_path<'a, Id: Copy + Eq + std::hash::Hash>(
         .collect();
     rows.iter()
         .filter_map(|r| {
-            let path = picked
-                .get(&r.id)
-                .copied()
-                .or_else(|| (!r.path().is_empty() && !has_nul_run(r.path())).then(|| r.path()))?;
+            let path = picked.get(&r.id).copied().or_else(|| r.intact_path())?;
             Some((usb_path_key(path), &r.strings))
         })
         .collect()
@@ -817,16 +829,10 @@ pub(super) fn apply_pdb_track_rebuilds(
             let mut row =
                 crate::pdb::encoding::PdbTrackRowData::from_reader_row(by_id.get(&rebuild.id)?);
             let mut changed = Vec::new();
+            // eDB-only columns have no PDB field: the match skips them.
             for (&field, value) in &rebuild.values {
-                let Some(name) = REBUILT_STRINGS
-                    .iter()
-                    .map(|(f, _)| *f)
-                    .find(|f| *f == field)
-                else {
-                    continue;
-                };
                 let text = value.clone().unwrap_or_default();
-                match name {
+                match field {
                     "file_path" => row.file_path = text,
                     "title" => row.title = text,
                     "anlz_path" => row.anlz_path = text,
@@ -838,7 +844,7 @@ pub(super) fn apply_pdb_track_rebuilds(
                     "release_date" => row.release_date = value.clone(),
                     _ => continue,
                 }
-                changed.push(name);
+                changed.push(field);
             }
             (!changed.is_empty()).then_some(crate::pdb::writer::PdbTrackRowMutation {
                 row,
@@ -862,10 +868,9 @@ pub(super) fn apply_edb_track_rebuilds(
             .values
             .iter()
             .map(|(&field, value)| {
-                let column = REBUILT_STRINGS
-                    .iter()
-                    .find(|(f, _)| *f == field)
-                    .map_or(field, |(_, column)| *column);
+                let column = edb_string_columns()
+                    .find(|(key, _)| *key == field)
+                    .map_or(field, |(_, column)| column);
                 (column, value.clone())
             })
             .collect();
