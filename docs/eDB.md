@@ -295,7 +295,7 @@ Most shared fields are `must_match`. Current allowed-difference fields are
 
 **`playlist_id` collision avoidance must consider all rows, not just
 `attribute = 0`.** `replace_export_playlist_row_with_identity`
-(`backend/src/edb.rs`) reassigns a colliding existing row before
+([`backend/src/edb/write.rs`](../backend/src/edb/write.rs)) reassigns a colliding existing row before
 inserting a playlist at a specific target `playlist_id`; a relocated folder
 takes its children along (their `playlist_id_parent` follows). The row it
 replaces is the same-named playlist in the same folder only: same-named
@@ -312,7 +312,7 @@ existed in eDB (needing a fresh PDB-side id allocated via the
 `backend/src/service/repair/strict_parity.rs`, which only avoids collisions against
 PDB-side folder ids) landed on ids already occupied by an eDB-side folder
 row. Regression test: `replace_export_playlist_row_with_identity_relocates_folder_collider`
-in `backend/src/edb.rs`'s own test module.
+in [`backend/src/edb/tests.rs`](../backend/src/edb/tests.rs)'s own test module.
 
 ## Known Unknowns
 

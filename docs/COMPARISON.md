@@ -160,4 +160,5 @@ This is import-time inference for display, not a database write — the
 underlying USB history rows aren't modified by it. See
 `apply_history_dates_from_export_log` and
 `apply_history_dates_from_track_date_created` in
-`backend/src/service/usb.rs` and `backend/src/service/export_log.rs`.
+[`backend/src/service/usb/history.rs`](../backend/src/service/usb/history.rs) and
+[`backend/src/service/export_log.rs`](../backend/src/service/export_log.rs).

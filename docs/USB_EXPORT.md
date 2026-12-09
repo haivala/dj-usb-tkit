@@ -163,8 +163,8 @@ to commit — e.g. Rekordbox itself wrote to the drive in between — the write-
 an error instead of silently overwriting that external change; re-opening the USB re-syncs the
 local copy and the operation can be retried.
 
-Implementation: `backend/src/service/usb/staging.rs` (staging/write-back core),
-`backend/src/edb.rs` (`open_edb_from_usb_root`/`open_edb_rw` route eDB access through it
+Implementation: [`backend/src/service/usb/staging.rs`](../backend/src/service/usb/staging.rs) (staging/write-back core),
+[`backend/src/service/usb/staging.rs`](../backend/src/service/usb/staging.rs) (`open_edb_from_usb_root`/`open_edb_rw` route eDB access through it
 transparently), `backend/src/service/usb/cache.rs` (`parse_staged_pdb` wraps `pdb::reader::parse_pdb`
 for PDB reads).
 

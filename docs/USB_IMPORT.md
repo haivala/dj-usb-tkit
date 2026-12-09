@@ -113,7 +113,7 @@ freshly exported drives. Only sessions named `HISTORY NNN` are listed.
 USB History then lists the sessions of both databases, matched by session id
 (the PDB row id and the eDB `history_id`, which are the same for one session):
 `resolve_history_sessions` and `merge_history_sessions` in
-`backend/src/service/usb.rs`. Each session's tracks come from one database,
+[`backend/src/service/usb/history.rs`](../backend/src/service/usb/history.rs). Each session's tracks come from one database,
 looked up in that database's own tracks, because the two can number a track
 differently:
 
@@ -148,7 +148,7 @@ the History panel isn't guaranteed to be a real hardware-recorded value —
 PDB `t19` rows can carry a date per history session when the CDJ wrote one,
 but when that's absent the app estimates it from the session's own tracks'
 `date_added` metadata instead (`apply_history_dates_from_track_date_created`
-in `backend/src/service/usb.rs`). The backend builds this export from the
+in [`backend/src/service/usb/history.rs`](../backend/src/service/usb/history.rs)). The backend builds this export from the
 cached `UsbHistory` data (`backend/src/service/usb/history_tracklist.rs`); it does not
 read PDB/eDB again and is unrelated to the USB export/write pipeline.
 
@@ -156,9 +156,9 @@ Corruption tolerance is intentional: unreadable optional analysis artifacts shou
 
 Implementation anchors:
 
-- playlist import: `backend/src/service/usb.rs`
-- history import: `backend/src/service/usb.rs`
-- per-track/batched hydration: `backend/src/service/usb.rs`
+- playlist import: [`backend/src/service/usb/playlists.rs`](../backend/src/service/usb/playlists.rs)
+- history import: [`backend/src/service/usb/history.rs`](../backend/src/service/usb/history.rs)
+- per-track/batched hydration: [`backend/src/service/usb/tracks.rs`](../backend/src/service/usb/tracks.rs)
 - parser compatibility logic: `backend/src/pdb/reader.rs`
 
 ## Verification links

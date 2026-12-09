@@ -578,5 +578,5 @@ Relevant test areas:
   nothing in
 - `backend/src/service/diagnostics/tests.rs` unit tests
 - `backend/src/service/repair/tests.rs` unit tests
-- `backend/src/edb.rs` unit tests
+- [`backend/src/edb/tests.rs`](../backend/src/edb/tests.rs) unit tests
 - `vanilla-ui/tests/e2e/usb_flows.spec.mjs`

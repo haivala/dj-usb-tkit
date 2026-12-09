@@ -156,7 +156,7 @@ certificate). One-time setup:
    themselves again: a new key means a new pubkey, which old builds don't trust.
 
 With the secrets set, `scripts/release.sh` and `scripts/linux-release-docker.sh`
-add `scripts/tauri.updater.conf.json` (`createUpdaterArtifacts`), so every
+add [`scripts/tauri.updater.conf.json`](../scripts/tauri.updater.conf.json) (`createUpdaterArtifacts`), so every
 updater artifact gets a `.sig`. The publish job runs
 `scripts/make_updater_manifest.mjs`, which:
 
@@ -193,7 +193,7 @@ Release pipeline behavior (`scripts/release.sh`):
 - runs backend and frontend tests when `RUN_TESTS=1`
 - installs the Playwright Chromium browser before frontend tests
 - builds desktop bundles from `desktop/src-tauri/`
-- uses `scripts/tauri.release.conf.json` for release configuration
+- uses [`scripts/tauri.release.conf.json`](../scripts/tauri.release.conf.json) for release configuration
 
 macOS note: `scripts/macos-build-setup.sh` installs all prerequisites (Xcode Command Line Tools, CMake, Rust, Node.js) and builds the app. Safe to re-run.
 

@@ -86,7 +86,7 @@ can handle an empty stick.
 | --- | --- |
 | `backend/src/service/usb/staging.rs` | `UsbDatabases`, `TrackLocation`, `UsbWriteSession`, staging |
 | `backend/src/service/repair/strict_parity.rs` | `rebuild_missing_database` and the shared strict-parity rebuild |
-| `backend/src/edb.rs` | eDB reads; `edb_as_parsed_pdb` for PDB-less repair detection and histories |
-| `backend/src/service/usb.rs` | connect, browse, histories, playlist removal, parse caches |
+| [`backend/src/edb/mod.rs`](../backend/src/edb/mod.rs) | eDB reads; `edb_as_parsed_pdb` for PDB-less repair detection and histories |
+| [`backend/src/service/usb/mod.rs`](../backend/src/service/usb/mod.rs) | connect, browse, histories, playlist removal, parse caches |
 | `backend/src/service/export.rs` | export: rebuild if needed, eDB then PDB, one commit |
 | `backend/src/service/repair/run.rs` | detection, then apply in one session |
