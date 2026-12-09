@@ -18,6 +18,8 @@ pub mod logging;
 mod loudness;
 pub mod metronome;
 pub mod models;
+#[cfg(test)]
+mod module_boundaries;
 mod mp3_frame;
 mod opus_decoder;
 pub mod pdb;

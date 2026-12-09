@@ -53,13 +53,8 @@ impl TrackIdMap {
             .iter()
             .map(|t| (t.id, t.track_file_path.clone()))
             .collect::<Vec<_>>();
-        let mut stmt =
-            conn.prepare("SELECT content_id, path FROM content WHERE path IS NOT NULL")?;
-        let edb_paths = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?
-            .filter_map(|row| row.ok())
+        let edb_paths = crate::edb::read_content_paths(conn)?
+            .into_iter()
             .filter_map(|(id, path)| Some((u32::try_from(id).ok()?, path)))
             .collect::<Vec<_>>();
         let pdb_by_path = ids_by_path(pdb_paths.iter().cloned());
@@ -195,24 +190,16 @@ pub(super) fn apply_edb_history_sync(
 ) -> BackendResult<()> {
     let tx = conn.transaction()?;
     for session in sessions {
+        let id = i64::from(session.id);
         if session.new_session {
-            tx.execute(
-                "INSERT INTO history(history_id, sequenceNo, name, attribute, history_id_parent) \
-                 VALUES (?1, 0, ?2, 0, 0)",
-                params![session.id, session.name],
-            )?;
+            crate::edb::insert_history_session(&tx, id, &session.name)?;
         }
-        tx.execute(
-            "DELETE FROM history_content WHERE history_id = ?1",
-            params![session.id],
-        )?;
-        for &(index, content_id) in &session.entries {
-            tx.execute(
-                "INSERT INTO history_content(history_id, content_id, sequenceNo) \
-                 VALUES (?1, ?2, ?3)",
-                params![session.id, content_id, index],
-            )?;
-        }
+        let entries = session
+            .entries
+            .iter()
+            .map(|&(index, content_id)| (i64::from(index), i64::from(content_id)))
+            .collect::<Vec<_>>();
+        crate::edb::replace_history_entries(&tx, id, &entries)?;
     }
     tx.commit()?;
     Ok(())

@@ -1,4 +1,4 @@
-use backend::cli_support::{fail, sqlite_value_text, table_columns};
+use backend::cli_support::fail;
 use std::env;
 use std::path::{Path, PathBuf};
 
@@ -72,73 +72,12 @@ fn list_edb_playlists(input: &Path) {
     let conn = backend::edb::open_rekordbox_db_for_tools(&edb_path)
         .unwrap_or_else(|err| fail(format!("open eDB failed: {err}")));
 
-    let cols = table_columns(&conn, "playlist").unwrap_or_default();
-    if cols.is_empty() {
-        fail("playlist table missing or unreadable");
-    }
-
-    let id_col = if cols.iter().any(|c| c == "playlist_id") {
-        "playlist_id"
-    } else {
-        fail("playlist table missing playlist_id column");
-    };
-    let name_col = if cols.iter().any(|c| c == "name") {
-        "name"
-    } else {
-        fail("playlist table missing name column");
-    };
-    let parent_col = if cols.iter().any(|c| c == "parent_id") {
-        Some("parent_id")
-    } else {
-        None
-    };
-    let sort_col = if cols.iter().any(|c| c == "sort_order") {
-        Some("sort_order")
-    } else if cols.iter().any(|c| c == "seq") {
-        Some("seq")
-    } else {
-        None
-    };
-    let attr_col = if cols.iter().any(|c| c == "attribute") {
-        Some("attribute")
-    } else {
-        None
-    };
-
-    let select_parts = [
-        format!("{id_col} AS id"),
-        format!("{name_col} AS name"),
-        parent_col
-            .map(|c| format!("{c} AS parent_id"))
-            .unwrap_or_else(|| "NULL AS parent_id".to_string()),
-        sort_col
-            .map(|c| format!("{c} AS sort_order"))
-            .unwrap_or_else(|| "NULL AS sort_order".to_string()),
-        attr_col
-            .map(|c| format!("{c} AS attribute"))
-            .unwrap_or_else(|| "NULL AS attribute".to_string()),
-    ];
-    let sql = format!(
-        "SELECT {} FROM playlist ORDER BY name COLLATE NOCASE, id",
-        select_parts.join(", ")
-    );
-
-    let mut stmt = conn
-        .prepare(&sql)
-        .unwrap_or_else(|err| fail(format!("prepare query failed: {err}")));
-    let mut rows = stmt
-        .query([])
-        .unwrap_or_else(|err| fail(format!("query failed: {err}")));
-
-    while let Ok(Some(row)) = rows.next() {
-        let id = row.get_ref(0).map(sqlite_value_text).unwrap_or_default();
-        let name = row.get_ref(1).map(sqlite_value_text).unwrap_or_default();
-        let parent_id = row.get_ref(2).map(sqlite_value_text).unwrap_or_default();
-        let sort_order = row.get_ref(3).map(sqlite_value_text).unwrap_or_default();
-        let attribute = row.get_ref(4).map(sqlite_value_text).unwrap_or_default();
+    let rows = backend::edb::read_edb_playlist_tree(&conn)
+        .unwrap_or_else(|err| fail(format!("read eDB playlists failed: {err}")));
+    for row in rows {
         println!(
-            "playlist|db=edb|id={}|name={}|parent_id={}|sort_order={}|attribute={}",
-            id, name, parent_id, sort_order, attribute
+            "playlist|db=edb|id={}|name={}|parent_id={}|sort_order={}|is_folder={}",
+            row.id, row.name, row.parent_id, row.sort_order, row.is_folder
         );
     }
 }

@@ -15,9 +15,7 @@ use crate::pdb::reader::parse_pdb;
 use crate::service::export_helpers::{
     ExportManifest, ExportManifestTrack, ExportPlaylistData, write_pdb,
 };
-use crate::service::usb::vendor_compat::{
-    DEFAULT_USB_EDB_KEY, USB_VENDOR_DB_DIR, USB_VENDOR_ROOT_DIR,
-};
+use crate::service::usb::vendor_compat::{USB_VENDOR_DB_DIR, USB_VENDOR_ROOT_DIR};
 
 fn vendor_db_dir(usb_root: &Path) -> PathBuf {
     usb_root.join(USB_VENDOR_ROOT_DIR).join(USB_VENDOR_DB_DIR)
@@ -25,19 +23,7 @@ fn vendor_db_dir(usb_root: &Path) -> PathBuf {
 
 /// Opens an eDB, unlocking it with the SQLCipher key when it is encrypted.
 fn open_edb(path: &Path) -> rusqlite::Connection {
-    let conn = rusqlite::Connection::open(path).expect("open eDB");
-    let has_schema = conn
-        .query_row(
-            "SELECT COUNT(1) FROM sqlite_master WHERE type IN ('table','view')",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .unwrap_or(0);
-    if has_schema == 0 {
-        conn.execute_batch(&format!("PRAGMA key='{DEFAULT_USB_EDB_KEY}';"))
-            .expect("apply SQLCipher key");
-    }
-    conn
+    crate::edb::open_edb_rw_at(path).expect("open eDB")
 }
 
 /// The library shows exactly `roots` (added if new); the imported libraries

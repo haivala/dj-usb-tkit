@@ -1,13 +1,7 @@
 //! Text read from the stick's databases: cleaning it for display, undoing
 //! double-decoded UTF-8, and the key playlist names are matched by.
 
-pub(crate) fn canonicalize_playlist_name(value: &str) -> String {
-    value
-        .chars()
-        .flat_map(|c| c.to_lowercase())
-        .filter(|c| c.is_alphanumeric())
-        .collect::<String>()
-}
+pub(crate) use crate::pdb::text::canonicalize_playlist_name;
 
 /// The key the PDB writer matches artist, album, genre and label names by:
 /// letters and digits only, ignoring case, so names that differ only in

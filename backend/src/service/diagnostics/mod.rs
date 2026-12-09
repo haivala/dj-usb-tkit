@@ -3,9 +3,7 @@
 //! layout they feed.
 
 use super::BackendService;
-use super::export_helpers::{load_table_columns, table_exists};
 use super::usb::vendor_compat::vendor_edb_path;
-use crate::edb::{ExportDbPlaylist, open_edb_from_usb_root};
 use crate::error::BackendResult;
 use crate::logging::{self, Level};
 use crate::models::{
@@ -15,8 +13,10 @@ use crate::models::{
     WarningEntry,
 };
 use crate::pdb::file::{collect_chain_lenient as collect_chain, table_ptr_fields};
+use crate::service::usb::edb_library::ExportDbPlaylist;
 use crate::service::usb::history::is_named_history_playlist;
 use crate::service::usb::root::resolve_usb_root;
+use crate::service::usb::staging::open_edb_from_usb_root;
 use crate::service::usb::stick_files::collect_contents_files;
 use crate::service::usb::text::{canonicalize_playlist_name, repair_utf8_mojibake};
 use crate::utils::counted;

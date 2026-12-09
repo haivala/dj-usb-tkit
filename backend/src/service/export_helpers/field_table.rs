@@ -7,10 +7,9 @@
 //! it is mapped or listed as not synced, and a test fails on any eDB
 //! template `content` column in neither list below.
 
-use super::{ExportManifestTrack, load_table_columns, table_exists};
-use crate::edb::{column_or_null, content_image_select};
+use super::ExportManifestTrack;
+use crate::edb::{EdbContentFields, is_placeholder_date};
 
-use crate::error::BackendResult;
 use crate::pdb::encoding::PdbTrackRowData;
 use std::collections::HashMap;
 
@@ -180,175 +179,6 @@ fn pdb_track_row_fields_are_classified(row: &PdbTrackRowData) {
     } = row;
 }
 
-/// A `content` row's values the repair carries over, with the names its
-/// dictionary ids point at. Missing or empty values are `None`.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct EdbContentFields {
-    pub(crate) content_id: i64,
-    pub(crate) path: Option<String>,
-    pub(crate) title: Option<String>,
-    pub(crate) artist: Option<String>,
-    pub(crate) album: Option<String>,
-    pub(crate) genre: Option<String>,
-    pub(crate) label: Option<String>,
-    pub(crate) key: Option<String>,
-    pub(crate) remixer: Option<String>,
-    pub(crate) composer: Option<String>,
-    pub(crate) artwork_path: Option<String>,
-    pub(crate) analysis_path: Option<String>,
-    pub(crate) comment: Option<String>,
-    pub(crate) isrc: Option<String>,
-    pub(crate) date_added: Option<String>,
-    pub(crate) date_created: Option<String>,
-    pub(crate) release_date: Option<String>,
-    pub(crate) bpmx100: Option<i64>,
-    pub(crate) length: Option<i64>,
-    pub(crate) track_no: Option<i64>,
-    pub(crate) disc_no: Option<i64>,
-    pub(crate) rating: Option<i64>,
-    pub(crate) color_id: Option<i64>,
-    pub(crate) release_year: Option<i64>,
-    pub(crate) bitrate: Option<i64>,
-    pub(crate) sampling_rate: Option<i64>,
-    pub(crate) bit_depth: Option<i64>,
-    pub(crate) file_size: Option<i64>,
-    pub(crate) file_type: Option<i64>,
-    pub(crate) master_db_id: Option<i64>,
-    pub(crate) master_content_id: Option<i64>,
-    pub(crate) content_link: Option<i64>,
-}
-
-/// Whether a date added/created is the 1970-01-01 placeholder the strict
-/// parity repair wrote to the eDB before it used the export writers, for
-/// tracks it had no date for (and later merges copied into the PDB).
-/// rekordbox never writes it, so it means "no date" on either side: the
-/// other database's or the export's date replaces it.
-pub(crate) fn is_placeholder_date(date: &str) -> bool {
-    date.trim().starts_with("1970-01-01")
-}
-
-/// Every eDB `content` row's [`EdbContentFields`], by `content_id`. Reads
-/// raw values: nothing is substituted for a missing one, and a placeholder
-/// date ([`is_placeholder_date`]) reads as missing.
-pub(crate) fn read_edb_content_fields(
-    conn: &rusqlite::Connection,
-) -> BackendResult<HashMap<i64, EdbContentFields>> {
-    use rusqlite::types::Value;
-    if !table_exists(conn, "content") {
-        return Ok(HashMap::new());
-    }
-    let columns = load_table_columns(conn, "content")?;
-    let col = |name: &str| column_or_null(&columns, "c", name);
-    let mut joins = Vec::<String>::new();
-    // The name in `table` the `fk` column points at.
-    let mut name_of = |table: &str, alias: &str, fk: &str| match col(fk).as_str() {
-        "NULL" => "NULL".to_string(),
-        _ if !table_exists(conn, table) => "NULL".to_string(),
-        fk => {
-            joins.push(format!(
-                "LEFT JOIN \"{table}\" {alias} ON {alias}.{table}_id = {fk}"
-            ));
-            format!("{alias}.name")
-        }
-    };
-    let artist = name_of("artist", "ar", "artist_id_artist");
-    let remixer = name_of("artist", "rx", "artist_id_remixer");
-    let composer = name_of("artist", "cp", "artist_id_composer");
-    let album = name_of("album", "al", "album_id");
-    let genre = name_of("genre", "ge", "genre_id");
-    let label = name_of("label", "lb", "label_id");
-    let key = name_of("key", "ky", "key_id");
-    let (artwork, image_join) = content_image_select(conn);
-    if !image_join.is_empty() {
-        joins.push(image_join);
-    }
-    let sql = format!(
-        "SELECT c.content_id, {}, {}, {artist}, {album}, {genre}, {label}, {key}, {remixer}, \
-         {composer}, {artwork}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, \
-         {}, {}, {}, {}, {} FROM content c {}",
-        col("path"),
-        col("title"),
-        col("analysisDataFilePath"),
-        col("djComment"),
-        col("isrc"),
-        col("dateAdded"),
-        col("dateCreated"),
-        col("releaseDate"),
-        col("bpmx100"),
-        col("length"),
-        col("trackNo"),
-        col("discNo"),
-        col("rating"),
-        col("color_id"),
-        col("releaseYear"),
-        col("bitrate"),
-        col("samplingRate"),
-        col("bitDepth"),
-        col("fileSize"),
-        col("fileType"),
-        col("masterDbId"),
-        col("masterContentId"),
-        col("contentLink"),
-        joins.join(" "),
-    );
-    let text = |v: Value| match v {
-        Value::Text(t) => Some(t).filter(|t| !t.trim().is_empty()),
-        Value::Integer(i) => Some(i.to_string()),
-        Value::Real(f) => Some(f.to_string()),
-        _ => None,
-    };
-    let int = |v: Value| match v {
-        Value::Integer(i) => Some(i),
-        Value::Real(f) => Some(f as i64),
-        Value::Text(t) => t.trim().parse::<i64>().ok(),
-        _ => None,
-    };
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([], |row| {
-        let v = |i: usize| row.get::<_, Value>(i);
-        Ok(EdbContentFields {
-            content_id: row.get(0)?,
-            path: text(v(1)?),
-            title: text(v(2)?),
-            artist: text(v(3)?),
-            album: text(v(4)?),
-            genre: text(v(5)?),
-            label: text(v(6)?),
-            key: text(v(7)?),
-            remixer: text(v(8)?),
-            composer: text(v(9)?),
-            artwork_path: text(v(10)?),
-            analysis_path: text(v(11)?),
-            comment: text(v(12)?),
-            isrc: text(v(13)?),
-            date_added: text(v(14)?).filter(|d| !is_placeholder_date(d)),
-            date_created: text(v(15)?).filter(|d| !is_placeholder_date(d)),
-            release_date: text(v(16)?),
-            bpmx100: int(v(17)?),
-            length: int(v(18)?),
-            track_no: int(v(19)?),
-            disc_no: int(v(20)?),
-            rating: int(v(21)?),
-            color_id: int(v(22)?),
-            release_year: int(v(23)?),
-            bitrate: int(v(24)?),
-            sampling_rate: int(v(25)?),
-            bit_depth: int(v(26)?),
-            file_size: int(v(27)?),
-            file_type: int(v(28)?),
-            master_db_id: int(v(29)?),
-            master_content_id: int(v(30)?),
-            content_link: int(v(31)?),
-        })
-    })?;
-    let mut out = HashMap::new();
-    for row in rows {
-        let row = row?;
-        out.insert(row.content_id, row);
-    }
-    Ok(out)
-}
-
 /// The text, or `None` when missing or blank.
 fn present(v: Option<&str>) -> Option<&str> {
     v.map(str::trim).filter(|v| !v.is_empty())
@@ -506,9 +336,9 @@ mod tests {
     fn every_edb_template_content_column_is_mapped_or_listed_as_not_synced() {
         let dir = tempfile::tempdir().expect("tempdir");
         let conn = rusqlite::Connection::open(dir.path().join("t.db")).expect("open");
-        conn.execute_batch(crate::service::usb::initialize::EDB_SCHEMA)
+        conn.execute_batch(crate::edb::EDB_SCHEMA)
             .expect("template schema");
-        let columns = load_table_columns(&conn, "content").expect("columns");
+        let columns = crate::edb::load_table_columns(&conn, "content").expect("columns");
         let synced: HashSet<&str> = EDB_CONTENT_SYNCED_COLUMNS.iter().copied().collect();
         let not_synced: HashSet<&str> = EDB_CONTENT_NOT_SYNCED_COLUMNS.iter().copied().collect();
         assert!(synced.is_disjoint(&not_synced), "a column is in both lists");

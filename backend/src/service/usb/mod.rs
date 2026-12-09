@@ -6,6 +6,7 @@ pub(crate) mod audio_formats;
 pub mod backups;
 pub(crate) mod cache;
 pub(crate) mod display_files;
+pub(crate) mod edb_library;
 pub(crate) mod engine_library;
 pub(crate) mod history;
 pub(super) mod history_tracklist;
@@ -368,5 +369,7 @@ impl BackendService {
     }
 }
 
+#[cfg(test)]
+mod edb_tests;
 #[cfg(test)]
 mod tests;

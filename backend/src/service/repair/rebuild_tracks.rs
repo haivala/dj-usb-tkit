@@ -146,38 +146,24 @@ fn pdb_facts(parsed: &ParsedPdb) -> Vec<RowFacts<u32>> {
 }
 
 fn edb_facts(conn: &rusqlite::Connection) -> Vec<RowFacts<i64>> {
-    if !table_exists(conn, "content") {
-        return Vec::new();
-    }
     let columns: Vec<(&'static str, &'static str)> = edb_string_columns().collect();
-    let sql = format!(
-        "SELECT content_id, fileSize, length, {} FROM content",
-        columns
-            .iter()
-            .map(|(_, column)| *column)
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    let Ok(mut stmt) = conn.prepare(&sql) else {
-        return Vec::new();
-    };
-    let rows = stmt.query_map([], |row| {
-        let mut strings = HashMap::new();
-        for (i, (key, _)) in columns.iter().enumerate() {
-            let value: Option<String> = row.get(3 + i)?;
-            strings.insert(*key, value.unwrap_or_default());
-        }
-        let size: Option<i64> = row.get(1)?;
-        let length: Option<i64> = row.get(2)?;
-        Ok(RowFacts {
-            id: row.get(0)?,
-            size: size.filter(|&s| s > 0).map(|s| s as u64),
-            duration: length.filter(|&l| l >= 0).map(|l| l as u64),
-            strings,
+    let names = columns
+        .iter()
+        .map(|(_, column)| *column)
+        .collect::<Vec<_>>();
+    crate::edb::read_content_text_columns(conn, &names)
+        .into_iter()
+        .map(|row| RowFacts {
+            id: row.content_id,
+            size: row.file_size.filter(|&s| s > 0).map(|s| s as u64),
+            duration: row.length.filter(|&l| l >= 0).map(|l| l as u64),
+            strings: columns
+                .iter()
+                .zip(row.values)
+                .map(|((key, _), value)| (*key, value.unwrap_or_default()))
+                .collect(),
         })
-    });
-    rows.map(|rows| rows.flatten().collect())
-        .unwrap_or_default()
+        .collect()
 }
 
 /// Whether `candidate` fits `damaged`: each run of NULs stands for up to as
@@ -558,7 +544,7 @@ pub(super) fn detect_track_rebuilds(
     edb_targets.extend(kept_twin_targets(&edb_rows, &twinned.edb_twins));
     let pdb_history = crate::service::usb::history::pdb_history_track_ids(parsed);
     let edb_history = edb
-        .and_then(|conn| crate::service::usb::history::edb_history_content_ids(conn).ok())
+        .and_then(|conn| crate::edb::edb_history_content_ids(conn).ok())
         .unwrap_or_default();
     let pdb_left = leftovers(
         &pdb_rows,
@@ -874,25 +860,16 @@ pub(super) fn apply_edb_track_rebuilds(
                 (column, value.clone())
             })
             .collect();
-        if assignments.is_empty() {
-            continue;
-        }
-        let set = assignments
-            .iter()
-            .enumerate()
-            .map(|(i, (column, _))| format!("{column} = ?{}", i + 2))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(rebuild.id)];
-        params.extend(
-            assignments
-                .into_iter()
-                .map(|(_, value)| Box::new(value) as Box<dyn rusqlite::ToSql>),
-        );
-        updated += tx.execute(
-            &format!("UPDATE content SET {set} WHERE content_id = ?1"),
-            rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
-        )?;
+        let values = assignments
+            .into_iter()
+            .map(|(column, value)| {
+                (
+                    column,
+                    value.map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+                )
+            })
+            .collect::<Vec<_>>();
+        updated += crate::edb::update_content_values(tx, rebuild.id, &values)?;
     }
     Ok(updated)
 }

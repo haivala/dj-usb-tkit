@@ -26,7 +26,6 @@ use backend::service::anlz::{
     AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz, read_beatgrid_tempo_from_anlz,
     read_cues_from_anlz, read_first_beat_from_anlz,
 };
-use backend::service::usb::vendor_compat::DEFAULT_USB_EDB_KEY;
 
 fn find_files_named(dir: &Path, name: &str, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -1013,9 +1012,7 @@ fn export_to_usb_writes_cues_into_anlz_and_edb() {
         .join("PIONEER")
         .join("rekordbox")
         .join("exportLibrary.db");
-    let conn = rusqlite::Connection::open(&edb_path).expect("open edb");
-    conn.pragma_update(None, "key", DEFAULT_USB_EDB_KEY)
-        .expect("edb key");
+    let conn = backend::edb::open_edb_rw_at(&edb_path).expect("open edb");
     let cue_count: i64 = conn
         .query_row("SELECT COUNT(1) FROM cue", [], |row| row.get(0))
         .expect("count cue rows");
@@ -1418,15 +1415,12 @@ fn usb_editor_cues(
 }
 
 fn open_usb_edb(usb: &Path) -> rusqlite::Connection {
-    let conn = rusqlite::Connection::open(
-        usb.join("PIONEER")
+    backend::edb::open_edb_rw_at(
+        &usb.join("PIONEER")
             .join("rekordbox")
             .join("exportLibrary.db"),
     )
-    .expect("open edb");
-    conn.pragma_update(None, "key", DEFAULT_USB_EDB_KEY)
-        .expect("edb key");
-    conn
+    .expect("open edb")
 }
 
 fn first_usb_playlist_track(backend: &BackendCommands, usb: &Path) -> backend::models::UsbTrack {

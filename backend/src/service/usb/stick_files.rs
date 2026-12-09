@@ -3,13 +3,13 @@
 
 use super::root::resolve_usb_side_path;
 use super::vendor_compat::{USB_ANALYSIS_DIR, USB_CONTENTS_DIR, names_vendor_dir, vendor_root_dir};
-use crate::edb::open_edb_from_usb_root;
 use crate::i18n::tr;
 use crate::logging;
 use crate::logging::Level;
 use crate::models::WarningEntry;
 use crate::pdb::reader::parse_pdb;
 use crate::service::anlz_read::anlz_file_walks_cleanly;
+use crate::service::usb::staging::open_edb_from_usb_root;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -269,39 +269,16 @@ pub(crate) fn load_existing_analysis_paths_by_content_path(
 pub(crate) fn load_existing_analysis_paths_by_content_path_with_conn(
     conn: &rusqlite::Connection,
 ) -> HashMap<String, String> {
-    let mut stmt = match conn.prepare(
-        r#"
-        SELECT path, analysisDataFilePath
-        FROM content
-        WHERE path IS NOT NULL
-          AND analysisDataFilePath IS NOT NULL
-          AND analysisDataFilePath != ''
-        "#,
-    ) {
-        Ok(s) => s,
-        Err(_) => return HashMap::new(),
-    };
-    let rows = match stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    }) {
-        Ok(r) => r,
-        Err(_) => return HashMap::new(),
-    };
-
-    let mut out = HashMap::<String, String>::new();
-    for row in rows {
-        let Ok((path, anlz)) = row else { continue };
-        let p = path.trim();
-        let a = anlz.trim();
-        if p.is_empty() || a.is_empty() {
-            continue;
-        }
-        out.insert(
-            crate::service::export_helpers::usb_path_key(p),
-            a.to_string(),
-        );
-    }
-    out
+    crate::edb::read_content_analysis_paths(conn)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(path, analysis)| {
+            (
+                crate::service::export_helpers::usb_path_key(&path),
+                analysis,
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn load_existing_analysis_paths_by_pdb_track_path(

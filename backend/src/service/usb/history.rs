@@ -2,11 +2,12 @@
 //! and paging a session's tracks.
 
 use super::root::resolve_usb_root;
+use super::staging::open_edb_from_usb_root;
 use super::staging::{DbKind, UsbDatabases, UsbDatabasesExt};
 use super::text::sanitize_text;
 use super::tracks::{build_usb_track_index, hydrate_usb_page, paginate_usb_tracks};
 use super::{push_usb_stage_timing, push_usb_stage_timing_with_threshold, slow_stage_threshold_ms};
-use crate::edb::open_edb_from_usb_root;
+use crate::edb::edb_history_content_paths;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging::{self, Level};
@@ -32,16 +33,6 @@ pub(crate) fn pdb_history_track_ids(parsed: &ParsedPdb) -> HashSet<u32> {
         .collect()
 }
 
-/// The eDB content ids in a play history; none without `history_content`.
-pub(crate) fn edb_history_content_ids(conn: &rusqlite::Connection) -> BackendResult<HashSet<i64>> {
-    if !crate::edb::table_exists(conn, "history_content") {
-        return Ok(HashSet::new());
-    }
-    let mut stmt = conn.prepare("SELECT DISTINCT content_id FROM history_content")?;
-    let ids = stmt.query_map([], |row| row.get::<_, i64>(0))?;
-    Ok(ids.flatten().collect())
-}
-
 /// `usb_path_key`s of the tracks in a play history: the PDB's history
 /// entries and the eDB's `history_content` rows, both databases always. A
 /// track in either history is never removed, whatever removes tracks.
@@ -61,26 +52,6 @@ pub(crate) fn played_track_path_keys(
         keys.extend(rows.iter().map(|(_, path)| usb_path_key(path)));
     }
     keys
-}
-
-/// The eDB's played tracks as (content id, path), in history order; none
-/// without `history_content` or `content`.
-fn edb_history_content_paths(conn: &rusqlite::Connection) -> BackendResult<Vec<(i64, String)>> {
-    use crate::edb::table_exists;
-    if !table_exists(conn, "history_content") || !table_exists(conn, "content") {
-        return Ok(Vec::new());
-    }
-    let mut stmt = conn.prepare(
-        "SELECT hc.content_id, c.path FROM history_content hc \
-         JOIN content c ON c.content_id = hc.content_id WHERE c.path IS NOT NULL \
-         ORDER BY hc.history_id, hc.sequenceNo",
-    )?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
 }
 
 /// Played tracks only one database has a row for, matched by path: the
@@ -115,14 +86,9 @@ pub(crate) fn unshared_played_tracks(
     if !table_exists(conn, "content") {
         return Ok(out);
     }
-    let edb_paths = {
-        let mut stmt = conn.prepare("SELECT path FROM content WHERE path IS NOT NULL")?;
-        stmt.query_map([], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let edb_keys = edb_paths
+    let edb_keys = crate::edb::read_content_paths(conn)?
         .iter()
-        .map(|p| usb_path_key(p))
+        .map(|(_, p)| usb_path_key(p))
         .collect::<HashSet<_>>();
     let pdb_keys = parsed
         .tracks

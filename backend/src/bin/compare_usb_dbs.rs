@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, types::Value};
+use rusqlite::{Connection, types::Value};
 
 fn main() {
     let args = env::args().collect::<Vec<_>>();
@@ -72,21 +72,7 @@ fn db_path_from_usb_root(root: &Path) -> PathBuf {
 }
 
 fn list_tables(conn: &Connection) -> Vec<String> {
-    let mut stmt = match conn.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-    ) {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
-    let rows = match stmt.query_map([], |r| r.get::<_, String>(0)) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    let mut out = Vec::new();
-    for row in rows.flatten() {
-        out.push(row);
-    }
-    out
+    backend::edb::table_names(conn).unwrap_or_default()
 }
 
 fn compare_table(expected: &Connection, actual: &Connection, table: &str) {
@@ -239,21 +225,14 @@ fn is_allowed_to_differ(table: &str, column: &str) -> bool {
 }
 
 fn table_columns(conn: &Connection, table: &str) -> BTreeSet<String> {
-    cli_support::table_columns(conn, table)
+    backend::edb::load_table_columns(conn, table)
         .unwrap_or_default()
         .into_iter()
         .collect()
 }
 
 fn table_count(conn: &Connection, table: &str) -> i64 {
-    let ident = table_ident(table);
-    conn.query_row(&format!("SELECT COUNT(1) FROM {ident}"), [], |r| {
-        r.get::<_, i64>(0)
-    })
-    .optional()
-    .ok()
-    .flatten()
-    .unwrap_or(0)
+    backend::edb::table_row_count(conn, table).unwrap_or(0) as i64
 }
 
 fn key_columns(table: &str) -> Vec<String> {

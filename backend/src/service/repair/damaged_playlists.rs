@@ -90,17 +90,7 @@ impl PlaylistNameSources {
         edb: Option<&rusqlite::Connection>,
         library: Vec<String>,
     ) -> Self {
-        let edb = edb.map(|conn| {
-            if !table_exists(conn, "playlist") {
-                return Vec::new();
-            }
-            conn.prepare("SELECT name FROM playlist WHERE name IS NOT NULL")
-                .and_then(|mut stmt| {
-                    let names = stmt.query_map([], |row| row.get::<_, String>(0))?;
-                    Ok(names.flatten().collect())
-                })
-                .unwrap_or_default()
-        });
+        let edb = edb.map(|conn| crate::edb::read_playlist_names(conn).unwrap_or_default());
         Self {
             edb,
             backups: Vec::new(),

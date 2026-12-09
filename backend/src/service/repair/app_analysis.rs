@@ -1083,25 +1083,10 @@ fn repoint_edb_analysis_paths(
         .map(|(track, rel)| (usb_path_key(track), rel))
         .collect::<HashMap<_, _>>();
     let tx = conn.transaction()?;
-    let targets = {
-        let mut stmt = tx.prepare("SELECT content_id, path FROM content WHERE path IS NOT NULL")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut targets = Vec::<(i64, String)>::new();
-        for row in rows {
-            let (content_id, path) = row?;
-            if let Some(rel) = new_by_key.get(&usb_path_key(&path)) {
-                targets.push((content_id, (*rel).clone()));
-            }
+    for (content_id, path) in crate::edb::read_content_paths(&tx)? {
+        if let Some(rel) = new_by_key.get(&usb_path_key(&path)) {
+            crate::edb::set_content_analysis_path(&tx, content_id, rel)?;
         }
-        targets
-    };
-    for (content_id, rel) in targets {
-        tx.execute(
-            "UPDATE content SET analysisDataFilePath = ?1 WHERE content_id = ?2",
-            params![rel, content_id],
-        )?;
     }
     tx.commit()?;
     Ok(())

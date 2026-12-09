@@ -158,40 +158,22 @@ pub(super) fn remove_edb_empty_duplicate_playlists(
     conn: &rusqlite::Connection,
     removed: &[EmptyDuplicatePlaylist],
 ) -> BackendResult<usize> {
-    use rusqlite::OptionalExtension;
     if removed.is_empty() || !table_exists(conn, "playlist") {
         return Ok(0);
     }
     let has_content = table_exists(conn, "playlist_content");
     let mut count = 0;
     for playlist in removed {
-        let name: Option<String> = conn
-            .query_row(
-                "SELECT name FROM playlist WHERE playlist_id = ?1",
-                params![playlist.id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
+        let name = crate::edb::playlist_name(conn, i64::from(playlist.id))?;
         if name.is_none_or(|n| {
             canonicalize_playlist_name(&n) != canonicalize_playlist_name(&playlist.name)
         }) {
             continue;
         }
-        if has_content {
-            let entries: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM playlist_content WHERE playlist_id = ?1",
-                params![playlist.id],
-                |row| row.get(0),
-            )?;
-            if entries > 0 {
-                continue;
-            }
+        if has_content && crate::edb::playlist_entry_count(conn, i64::from(playlist.id))? > 0 {
+            continue;
         }
-        count += conn.execute(
-            "DELETE FROM playlist WHERE playlist_id = ?1",
-            params![playlist.id],
-        )?;
+        count += crate::edb::delete_edb_playlist(conn, i64::from(playlist.id))?;
     }
     Ok(count)
 }

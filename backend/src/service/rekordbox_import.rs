@@ -11,7 +11,6 @@ use super::dropbox_paths::{dropbox_roots, resolve_in_dropbox};
 use super::external_import::{
     ExternalSource, SourceArtwork, SourceExtras, SourceTrack, external_db_path,
 };
-use super::usb::vendor_compat::DEFAULT_MASTER_DB_KEY;
 use super::wine_paths::{translate_wine_path, wine_prefix_of};
 use super::{
     BackendService, annotate_imported_playlists, non_empty_db_value,
@@ -59,7 +58,7 @@ fn open_rekordbox_db(path: Option<&str>) -> BackendResult<(PathBuf, Connection)>
     // Open read-only with SQLCipher key
     let conn = Connection::open_with_flags(&master_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| BackendError::Validation(tr::library_error_rekordbox_open(e)))?;
-    conn.execute_batch(&format!("PRAGMA key='{}';", DEFAULT_MASTER_DB_KEY))
+    crate::edb::unlock_master_db(&conn)
         .map_err(|e| BackendError::Validation(tr::library_error_rekordbox_key(e)))?;
 
     // Verify we can read the schema

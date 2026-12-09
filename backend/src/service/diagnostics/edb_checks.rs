@@ -6,84 +6,13 @@ use super::*;
 /// `FolderPath` + `FileNameL` in older schemas). Match them with
 /// `usb_path_key`.
 pub(crate) fn collect_edb_audio_paths(conn: &rusqlite::Connection) -> Vec<String> {
-    if !table_exists(conn, "content") {
-        return Vec::new();
-    }
-    let Ok(content_columns) = load_table_columns(conn, "content") else {
-        logging::debug("usb-diagnostics", "eDB content column scan failed");
-        return Vec::new();
-    };
-    let has_column = |name: &str| content_columns.iter().any(|column| column == name);
-    let (query_sql, mode) = if has_column("path") {
-        (
-            r#"
-            SELECT DISTINCT COALESCE(c.path, '')
-            FROM content c
-            "#,
-            "path",
-        )
-    } else if has_column("FolderPath") && has_column("FileNameL") {
-        (
-            r#"
-            SELECT DISTINCT
-              COALESCE(c.FolderPath, ''),
-              COALESCE(c.FileNameL, '')
-            FROM content c
-            "#,
-            "folder_file",
-        )
-    } else {
+    crate::edb::read_content_audio_paths(conn).unwrap_or_else(|err| {
         logging::debug(
             "usb-diagnostics",
-            "eDB content schema missing path columns (expected path or FolderPath/FileNameL)",
+            format!("eDB content path query failed: {err}"),
         );
-        return Vec::new();
-    };
-    let mut stmt = match conn.prepare(query_sql) {
-        Ok(stmt) => stmt,
-        Err(err) => {
-            logging::debug(
-                "usb-diagnostics",
-                format!("eDB playlist path query prepare failed: {err}"),
-            );
-            return Vec::new();
-        }
-    };
-    let mut out = Vec::<String>::new();
-    let rows = match stmt.query_map([], |row| match mode {
-        "path" => Ok((row.get::<_, String>(0).unwrap_or_default(), String::new())),
-        _ => Ok((
-            row.get::<_, String>(0).unwrap_or_default(),
-            row.get::<_, String>(1).unwrap_or_default(),
-        )),
-    }) {
-        Ok(rows) => rows,
-        Err(err) => {
-            logging::debug(
-                "usb-diagnostics",
-                format!("eDB playlist path query failed: {err}"),
-            );
-            return Vec::new();
-        }
-    };
-    for item in rows {
-        let Ok((folder, file)) = item else { continue };
-        let full = if mode == "path" {
-            folder.trim().to_string()
-        } else {
-            let folder = folder.trim();
-            let file = file.trim();
-            if folder.is_empty() || file.is_empty() {
-                continue;
-            }
-            format!("{}/{}", folder.trim_end_matches('/'), file)
-        };
-        if full.is_empty() {
-            continue;
-        }
-        out.push(full);
-    }
-    out
+        Vec::new()
+    })
 }
 
 /// Playlist tracks whose star rating or colour differs between the eDB and

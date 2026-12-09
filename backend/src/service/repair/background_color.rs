@@ -70,17 +70,6 @@ fn background_color_note(pdb: Option<u8>, edb: Option<u8>, reason: Option<&str>)
     }
 }
 
-/// The eDB's color, `None` without a `property` row.
-fn edb_background_color(conn: &rusqlite::Connection) -> Option<u8> {
-    conn.query_row(
-        "SELECT COALESCE(backGroundColorType, 0) FROM property LIMIT 1",
-        [],
-        |row| row.get::<_, i64>(0),
-    )
-    .ok()
-    .map(|color| u8::try_from(color).unwrap_or(0))
-}
-
 /// Why a color can't be set, if it can't.
 fn background_color_refusal(has_a_place: bool, writable: bool) -> Option<Text> {
     if !has_a_place {
@@ -108,7 +97,7 @@ fn read_background_colors(usb_root: &Path, pdb: &[u8]) -> UsbBackgroundColorData
         .ok()
         .flatten()
         .and_then(|databases| databases.open_edb_writable())
-        .and_then(|conn| edb_background_color(&conn));
+        .and_then(|conn| crate::edb::read_background_color(&conn));
     let reason = background_color_refusal(
         pdb_color.is_some() || edb_color.is_some(),
         crate::service::usb::root::has_write_access(usb_root),
@@ -206,10 +195,7 @@ impl BackendService {
             let conn = session
                 .edb()?
                 .ok_or_else(|| BackendError::Validation(tr::usb_background_color_error_no_edb()))?;
-            conn.execute(
-                "UPDATE property SET backGroundColorType = ?1",
-                params![req.color],
-            )?;
+            crate::edb::set_background_color(conn, req.color)?;
         }
         pdb.save()?;
         session.commit()?;

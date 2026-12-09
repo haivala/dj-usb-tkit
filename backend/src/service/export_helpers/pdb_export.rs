@@ -202,21 +202,13 @@ pub(crate) fn edb_t19_property(usb_root: &Path) -> Option<crate::pdb::t19::T19Pr
 pub(crate) fn t19_property_from_conn(
     conn: &rusqlite::Connection,
 ) -> Option<crate::pdb::t19::T19Property> {
-    conn.query_row(
-        "SELECT COALESCE(deviceName, ''), createdDate, \
-         COALESCE(backGroundColorType, 0) FROM property LIMIT 1",
-        [],
-        |row| {
-            let name: String = row.get(0)?;
-            Ok(crate::pdb::t19::T19Property {
-                created_date: row.get(1)?,
-                db_version: crate::pdb::t19::T19_DB_VERSION.to_string(),
-                device_name: (!name.is_empty()).then_some(name),
-                background_color: u8::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
-            })
-        },
-    )
-    .ok()
+    let property = crate::edb::read_property(conn)?;
+    Some(crate::pdb::t19::T19Property {
+        created_date: property.created_date?,
+        db_version: crate::pdb::t19::T19_DB_VERSION.to_string(),
+        device_name: property.device_name.filter(|name| !name.is_empty()),
+        background_color: u8::try_from(property.background_color.unwrap_or(0)).unwrap_or(0),
+    })
 }
 
 /// Write PDB export data: one playlist, in a write session of its own,
@@ -610,82 +602,21 @@ fn read_edb_content_facts(
     let Some(conn) = databases.and_then(|dbs| dbs.open_edb_writable()) else {
         return facts;
     };
-    if !table_exists(&conn, "content") {
-        return facts;
-    }
-    let has_key_table = table_exists(&conn, "key");
-    let has_artist_table = table_exists(&conn, "artist");
-    let has_album_table = table_exists(&conn, "album");
-
-    let (key_select, key_join) = if has_key_table {
-        ("k.name", "LEFT JOIN \"key\" k ON k.key_id = c.key_id")
-    } else {
-        ("NULL", "")
-    };
-    let (artist_select, artist_join) = if has_artist_table {
-        (
-            "ar.name",
-            "LEFT JOIN artist ar ON ar.artist_id = c.artist_id_artist",
-        )
-    } else {
-        ("NULL", "")
-    };
-    let (album_select, album_join) = if has_album_table {
-        ("al.name", "LEFT JOIN album al ON al.album_id = c.album_id")
-    } else {
-        ("NULL", "")
-    };
-    let (image_select, image_join) = crate::edb::content_image_select(&conn);
-    let sql = format!(
-        r#"
-            SELECT
-              c.path,
-              {key_select},
-              {artist_select},
-              {album_select},
-              {image_select},
-              CAST(c.contentLink AS INTEGER),
-              CAST(c.masterContentId AS INTEGER),
-              CAST(c.masterDbId AS INTEGER),
-              CAST(c.bitDepth AS INTEGER)
-            FROM content c
-            {key_join}
-            {artist_join}
-            {album_join}
-            {image_join}
-            WHERE c.path IS NOT NULL AND TRIM(c.path) != ''
-            "#,
-    );
-    let Ok(mut stmt) = conn.prepare(&sql) else {
-        return facts;
-    };
-    let Ok(rows) = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, Option<String>>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<i64>>(5)?,
-            row.get::<_, Option<i64>>(6)?,
-            row.get::<_, Option<i64>>(7)?,
-            row.get::<_, Option<i64>>(8)?,
-        ))
-    }) else {
+    let Ok(rows) = crate::edb::read_content_links(&conn) else {
         return facts;
     };
     let name = |value: Option<String>| value.filter(|name| !name.trim().is_empty());
-    for (
+    for crate::edb::EdbContentLinks {
         path,
         key,
         artist,
         album,
-        image,
+        image_path: image,
         content_link,
         master_content_id,
         master_db_id,
         bit_depth,
-    ) in rows.flatten()
+    } in rows
     {
         let path_key = usb_path_key(&path);
         if path_key.is_empty() {
@@ -1281,8 +1212,7 @@ pub(crate) fn build_pdb_for_playlists(
     }
     let mut written_playlist_ids = HashSet::<u32>::new();
     for write in writes {
-        let export_date = normalize_export_date(Some(&write.manifest.generated_at))
-            .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+        let export_date = write.manifest.export_date();
         let mut target = rows.playlist_target(write);
         if !write.tracks_only {
             written_playlist_ids.insert(target.id);

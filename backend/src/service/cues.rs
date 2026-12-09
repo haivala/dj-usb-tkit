@@ -19,7 +19,7 @@ use super::anlz::{
     AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz, atomic_write_bytes,
     read_cues_from_anlz, read_first_beat_from_anlz,
 };
-use super::export_helpers::{key_names_match, load_table_columns_tx, write_edb_cues_for_content};
+use super::export_helpers::key_names_match;
 use super::key_notation::{self, KeyNotation, key_notation_setting};
 use super::track_matching::{content_fingerprint_key, pdb_track_fingerprint};
 use super::transcode_export::transcode_offset_for_usb_file;
@@ -28,7 +28,7 @@ use super::{
     BackendService, TRACK_COLS, apply_frontend_track_fields, local_cache_bundle_dat, now,
     row_to_track,
 };
-use crate::edb::find_key_id_by_name;
+use crate::edb::{EdbCue, load_table_column_set, replace_edb_cues, set_hot_cue_auto_load};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging;
@@ -625,6 +625,68 @@ pub fn split_cues(cues: &[TrackCue]) -> SplitCues<'_> {
     memory.sort_by_key(|c| c.position_ms);
     memory.dedup_by_key(|c| c.position_ms);
     SplitCues { start, hot, memory }
+}
+
+/// Rewrites the eDB `cue` rows of `content_id` from the app's cue list; a
+/// track with cues gets hot-cue auto load. The app owns the cues of the
+/// tracks it exports: the rows it has are replaced. `content.cueUpdateCount`
+/// is the caller's to set.
+pub fn write_edb_cues_for_content(
+    conn: &Connection,
+    content_id: i64,
+    cues: &[TrackCue],
+    content_columns: &HashSet<String>,
+) -> BackendResult<()> {
+    if !crate::edb::table_exists(conn, "cue") {
+        return Ok(());
+    }
+    replace_edb_cues(conn, content_id, &edb_cue_rows(cues))?;
+    if !cues.is_empty() {
+        set_hot_cue_auto_load(conn, content_id, content_columns)?;
+    }
+    Ok(())
+}
+
+/// The eDB `cue` rows of a cue list. Each hot cue is written twice: a
+/// memory point (kind 0) and, for the first 8 by position, a hot-cue pad
+/// (kind 1) carrying the colour; hot-slot order is the insert order. The
+/// playback-start cue is a lone memory point, written first; each memory cue
+/// is a lone memory point with its own colour, in position order among the
+/// hot cues. Hot cues carry `colorTableIndex`; a hot cue's memory point and
+/// the playback-start cue use `-1`; a memory cue its colour or `-1`, and its
+/// name like a hot cue.
+fn edb_cue_rows(cues: &[TrackCue]) -> Vec<EdbCue> {
+    const MEMORY: (i64, i64) = (0, -1);
+    let split = split_cues(cues);
+    let color_index = |cue: &TrackCue| cue.color_id.map_or(-1, i64::from);
+    let mut points: Vec<(&TrackCue, Vec<(i64, i64)>)> = split
+        .memory
+        .into_iter()
+        .map(|cue| (cue, vec![(0, color_index(cue))]))
+        .chain(
+            split
+                .hot
+                .into_iter()
+                .map(|cue| (cue, vec![MEMORY, (1, i64::from(cue.color_id.unwrap_or(0)))])),
+        )
+        .collect();
+    points.sort_by_key(|(cue, _)| cue.position_ms);
+    split
+        .start
+        .map(|cue| (cue, vec![MEMORY]))
+        .into_iter()
+        .chain(points)
+        .flat_map(|(cue, kinds)| {
+            kinds
+                .into_iter()
+                .map(move |(kind, color_table_index)| EdbCue {
+                    kind,
+                    color_table_index,
+                    position_ms: cue.position_ms,
+                    comment: cue.name.clone().unwrap_or_default(),
+                })
+        })
+        .collect()
 }
 
 /// Expand each hot cue into a memory `AnlzCue` **and** a hot `AnlzCue`
@@ -1337,33 +1399,18 @@ impl BackendService {
             && let Some(edb_conn) = session.edb()?
         {
             let tx = edb_conn.transaction()?;
-            let content_columns = load_table_columns_tx(&tx, "content")?;
+            let content_columns = load_table_column_set(&tx, "content")?;
             if let Some(cues) = new_cues {
                 write_edb_cues_for_content(&tx, content_id, cues, &content_columns)?;
-                if !cues.is_empty() && content_columns.contains("cueUpdateCount") {
-                    tx.execute(
-                    "UPDATE content SET cueUpdateCount = (COALESCE(CAST(cueUpdateCount AS INTEGER), 0) + 1) WHERE content_id = ?1",
-                    params![content_id],
-                )?;
+                if !cues.is_empty() {
+                    crate::edb::bump_cue_update_count(&tx, content_id, &content_columns)?;
                 }
             }
-            if let Some(bpm) = req.bpm
-                && content_columns.contains("bpmx100")
-            {
-                let bpmx100 = (bpm * 100.0).round() as i64;
-                tx.execute(
-                    "UPDATE content SET bpmx100 = ?1 WHERE content_id = ?2",
-                    params![bpmx100, content_id],
-                )?;
+            if let Some(bpm) = req.bpm {
+                crate::edb::set_content_bpm(&tx, content_id, bpm, &content_columns)?;
             }
-            if let Some(key) = edits.key.as_deref()
-                && content_columns.contains("key_id")
-            {
-                let key_id = find_key_id_by_name(&tx, Some(key))?;
-                tx.execute(
-                    "UPDATE content SET key_id = ?1 WHERE content_id = ?2",
-                    params![key_id, content_id],
-                )?;
+            if let Some(key) = edits.key.as_deref() {
+                crate::edb::set_content_key(&tx, content_id, key, &content_columns)?;
             }
             tx.commit()?;
         }

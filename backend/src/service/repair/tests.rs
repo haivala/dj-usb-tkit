@@ -130,11 +130,11 @@ fn match_moved_audio_does_not_relink_across_encodings() {
     let unindexed = vec![("/Contents/Track.flac".to_string(), fp(100, "one"))];
     assert!(match_moved_audio(&missing, &unindexed).is_empty());
 }
-use crate::edb::ExportDbPlaylist;
 use crate::models::{DiagStatus, UsbParityPlaylistDetail};
 use crate::pdb::reader::{ParsedPdb, PdbHistoryEntryRow, PdbPlaylistTreeRow, PdbTrackRow};
 use crate::service::anlz::read_beatgrid_tempo_from_anlz;
 use crate::service::export_helpers::inspect_pdb_columns_playlist_order;
+use crate::service::usb::edb_library::ExportDbPlaylist;
 use tempfile::tempdir;
 
 fn make_strict_repair_detail(name: &str) -> UsbParityPlaylistDetail {
@@ -336,7 +336,7 @@ fn background_color_sets_both_databases_on_the_usb() {
     // On the USB itself, not just the staged copies.
     let pdb = std::fs::read(vendor_pdb_path(&usb_root)).expect("read pdb");
     assert_eq!(crate::pdb::t19::t19_background_color(&pdb, 4096), Some(5));
-    let conn = crate::edb::open_edb(
+    let conn = crate::service::usb::staging::open_edb(
         &super::super::usb::vendor_compat::vendor_edb_path(&usb_root),
         &mut Vec::new(),
     )
@@ -2274,12 +2274,12 @@ fn edb_playlist_tracks(usb_root: &Path, path: &str) -> Vec<String> {
         .expect("databases")
         .open_edb_writable()
         .expect("open eDB");
-    let library = crate::edb::read_edb(
+    let library = crate::service::usb::edb_library::read_edb(
         &conn,
         usb_root,
-        crate::edb::EdbRead {
+        crate::service::usb::edb_library::EdbRead {
             playlists: true,
-            ..crate::edb::EdbRead::default()
+            ..crate::service::usb::edb_library::EdbRead::default()
         },
     )
     .expect("read eDB");

@@ -72,7 +72,6 @@ enum Classification {
     Missing,
 }
 
-use backend::cli_support::sqlite_value_text;
 use backend::waveform_tools::resolve_ext;
 
 fn main() {
@@ -482,18 +481,19 @@ fn load_track_map(usb_root: &Path) -> Result<BTreeMap<i64, TrackInfo>, String> {
         .join("rekordbox")
         .join("exportLibrary.db");
     let conn = backend::edb::open_rekordbox_db_for_tools(&db)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT path, analysisDataFilePath, fileSize FROM content \
-             WHERE path IS NOT NULL AND TRIM(path) != '' AND fileSize IS NOT NULL",
-        )
-        .map_err(|e| format!("prepare: {e}"))?;
-    let mut rows = stmt.query([]).map_err(|e| format!("query: {e}"))?;
+    let analysis_by_path = backend::edb::read_content_analysis_paths(&conn)
+        .map_err(|e| format!("read analysis paths: {e}"))?
+        .into_iter()
+        .collect::<std::collections::HashMap<_, _>>();
+    let identities =
+        backend::edb::read_content_identities(&conn).map_err(|e| format!("read content: {e}"))?;
     let mut out = BTreeMap::new();
-    while let Ok(Some(row)) = rows.next() {
-        let path = sqlite_value_text(row.get_ref(0).map_err(|e| e.to_string())?);
-        let anlz = sqlite_value_text(row.get_ref(1).map_err(|e| e.to_string())?);
-        let file_size: i64 = row.get(2).map_err(|e| e.to_string())?;
+    for row in identities {
+        let path = row.path.unwrap_or_default().trim().to_string();
+        let Some(file_size) = row.file_size else {
+            continue;
+        };
+        let anlz = analysis_by_path.get(&path).cloned().unwrap_or_default();
         if path.is_empty() || anlz.is_empty() || file_size == 0 {
             continue;
         }

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::edb::open_edb;
+use crate::service::usb::staging::open_edb;
 use crate::service::usb::vendor_compat::{vendor_edb_path, vendor_pdb_path};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -75,24 +75,8 @@ fn load_edb_schema(path: &Path) -> BTreeMap<String, Vec<String>> {
     let mut warnings = Vec::new();
     let conn = open_edb(path, &mut warnings).expect("open eDB");
     let mut schema = BTreeMap::<String, Vec<String>>::new();
-    let mut tables_stmt = conn
-        .prepare(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-        )
-        .expect("prepare table list");
-    let table_rows = tables_stmt
-        .query_map([], |row| row.get::<_, String>(0))
-        .expect("query table list");
-    for table in table_rows {
-        let table = table.expect("table name");
-        let mut cols_stmt = conn
-            .prepare(&format!("PRAGMA table_info(\"{table}\")"))
-            .expect("prepare table_info");
-        let cols = cols_stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .expect("query table_info")
-            .map(|row| row.expect("column name"))
-            .collect::<Vec<_>>();
+    for table in crate::edb::table_names(&conn).expect("table list") {
+        let cols = crate::edb::load_table_columns(&conn, &table).expect("table columns");
         schema.insert(table, cols);
     }
     schema

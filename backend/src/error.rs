@@ -34,6 +34,15 @@ impl From<crate::pdb::error::PdbError> for BackendError {
     }
 }
 
+impl From<crate::edb::EdbError> for BackendError {
+    fn from(err: crate::edb::EdbError) -> Self {
+        match err {
+            crate::edb::EdbError::Sql(err) => Self::Db(err),
+            crate::edb::EdbError::Invalid(message) => Self::Internal(message),
+        }
+    }
+}
+
 impl From<rusqlite::Error> for BackendError {
     fn from(err: rusqlite::Error) -> Self {
         Self::Db(err)

@@ -141,44 +141,34 @@ pub(super) fn detect_nul_damaged_tracks(
     found.pdb_twins = pdb_twins;
 
     let edb_rows: Vec<TrackFacts<i64>> = edb
-        .filter(|conn| table_exists(conn, "content"))
-        .and_then(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT content_id, path, title, fileSize, length, masterDbId, masterContentId \
-                     FROM content WHERE path IS NOT NULL",
-                )
-                .ok()?;
-            let rows = stmt
-                .query_map([], |row| {
-                    let path: String = row.get(1)?;
-                    let title: Option<String> = row.get(2)?;
-                    let size: Option<i64> = row.get(3)?;
-                    let length: Option<i64> = row.get(4)?;
-                    let master_db: Option<i64> = row.get(5)?;
-                    let master_content: Option<i64> = row.get(6)?;
-                    let key = match (size, length, master_db, master_content) {
-                        (Some(size), Some(length), Some(db), Some(content))
-                            if size > 0 && db != 0 && content != 0 =>
-                        {
-                            Some((size as u64, length.max(0) as u64, db, content))
-                        }
-                        _ => None,
-                    };
-                    Ok(TrackFacts {
-                        id: row.get(0)?,
-                        damaged: has_nul_run(&path) || title.as_deref().is_some_and(has_nul_run),
-                        missing: missing(&path),
-                        path,
-                        key,
-                    })
-                })
-                .ok()?;
-            Some(rows.flatten().collect())
+        .and_then(|conn| crate::edb::read_content_twin_facts(conn).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| {
+            let key = match (
+                row.file_size,
+                row.length,
+                row.master_db_id,
+                row.master_content_id,
+            ) {
+                (Some(size), Some(length), Some(db), Some(content))
+                    if size > 0 && db != 0 && content != 0 =>
+                {
+                    Some((size as u64, length.max(0) as u64, db, content))
+                }
+                _ => None,
+            };
+            TrackFacts {
+                id: row.content_id,
+                damaged: has_nul_run(&row.path) || row.title.as_deref().is_some_and(has_nul_run),
+                missing: missing(&row.path),
+                path: row.path,
+                key,
+            }
         })
-        .unwrap_or_default();
+        .collect();
     let edb_history = edb
-        .and_then(|conn| crate::service::usb::history::edb_history_content_ids(conn).ok())
+        .and_then(|conn| crate::edb::edb_history_content_ids(conn).ok())
         .unwrap_or_default();
     let (edb_twins, edb_without) = pair_twins(&edb_rows, &edb_history);
     found.merged_paths.extend(
@@ -236,26 +226,10 @@ impl BackendService {
             };
             let conn = handle.conn();
             let tx = conn.transaction()?;
-            let has_playlists = table_exists(&tx, "playlist_content");
-            let has_history = table_exists(&tx, "history_content");
             for (&gone, &kept) in &found.edb_twins {
-                if has_playlists {
-                    merge.edb_dropped += tx.execute(
-                        "DELETE FROM playlist_content WHERE content_id = ?1 AND playlist_id IN \
-                         (SELECT playlist_id FROM playlist_content WHERE content_id = ?2)",
-                        params![gone, kept],
-                    )?;
-                    merge.edb_moved += tx.execute(
-                        "UPDATE playlist_content SET content_id = ?2 WHERE content_id = ?1",
-                        params![gone, kept],
-                    )?;
-                }
-                if has_history {
-                    merge.edb_moved += tx.execute(
-                        "UPDATE history_content SET content_id = ?2 WHERE content_id = ?1",
-                        params![gone, kept],
-                    )?;
-                }
+                let (dropped, moved) = crate::edb::move_content_entries(&tx, gone, kept)?;
+                merge.edb_dropped += dropped;
+                merge.edb_moved += moved;
             }
             let gone = found.edb_twins.keys().copied().collect::<Vec<_>>();
             merge.edb_deleted += delete_edb_tracks(&tx, &gone)?.1;

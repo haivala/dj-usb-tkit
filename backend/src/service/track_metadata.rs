@@ -6,13 +6,10 @@ use super::cues::{
     UsbLocalTrackHint, mark_track_edited_tx, pdb_track_by_media_path, read_usb_pdb,
     report_usb_database_gaps, track_not_in_usb_database,
 };
-use super::export_helpers::load_table_columns_tx;
 use super::usb::staging::{SessionBackup, UsbDatabases};
 use super::{BackendService, now};
-use crate::edb::{
-    complete_partial_date, content_column_or_null, find_or_insert_genre, resolve_release_date,
-    table_exists,
-};
+use crate::edb::load_table_column_set;
+use crate::edb::{complete_partial_date, find_or_insert_genre, resolve_release_date};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging;
@@ -259,14 +256,8 @@ impl UsbMetadataSource {
             return Ok(parsed.genres.values().cloned().collect());
         }
         match self.edb.as_ref() {
-            Some(conn) if table_exists(conn, "genre") => {
-                let mut stmt = conn.prepare("SELECT name FROM genre WHERE name IS NOT NULL")?;
-                let names = stmt
-                    .query_map([], |row| row.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(names)
-            }
-            _ => Ok(Vec::new()),
+            Some(conn) => Ok(crate::edb::read_genre_names(conn)?),
+            None => Ok(Vec::new()),
         }
     }
 }
@@ -274,28 +265,12 @@ impl UsbMetadataSource {
 /// An eDB `content` row's genre, rating and release date: the date string,
 /// else just the year, as [`pdb_row_metadata`] reads a PDB row.
 fn edb_content_metadata(conn: &Connection, content_id: i64) -> BackendResult<EditableMetadata> {
-    let genre = if table_exists(conn, "genre") {
-        format!(
-            "(SELECT g.name FROM genre g WHERE g.genre_id = {})",
-            content_column_or_null(conn, "genre_id")
-        )
-    } else {
-        "NULL".to_string()
-    };
-    let sql = format!(
-        "SELECT {genre}, {rating}, {date}, {year} FROM content c WHERE c.content_id = ?1",
-        rating = content_column_or_null(conn, "rating"),
-        date = content_column_or_null(conn, "releaseDate"),
-        year = content_column_or_null(conn, "releaseYear"),
-    );
-    let (genre, rating, date, year) = conn.query_row(&sql, params![content_id], |row| {
-        Ok((
-            row.get::<_, Option<String>>(0)?,
-            row.get::<_, Option<i64>>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<i64>>(3)?,
-        ))
-    })?;
+    let crate::edb::EdbGenreRatingRelease {
+        genre,
+        rating,
+        release_date: date,
+        release_year: year,
+    } = crate::edb::read_content_genre_rating_release(conn, content_id)?;
     Ok(EditableMetadata {
         genre: non_blank(genre),
         rating: rating_byte(rating),
@@ -783,54 +758,51 @@ impl BackendService {
             && !content_ids.is_empty()
         {
             let tx = edb_conn.transaction()?;
-            let content_columns = load_table_columns_tx(&tx, "content")?;
+            let content_columns = load_table_column_set(&tx, "content")?;
             let edb_genre_id = match &edits.genre {
                 Some(Some(name)) if content_columns.contains("genre_id") => {
                     find_or_insert_genre(&tx, name)?
                 }
                 _ => None,
             };
-            for content_id in &content_ids {
+            for &content_id in &content_ids {
+                let mut values = Vec::new();
                 if edits.genre.is_some() && content_columns.contains("genre_id") {
-                    tx.execute(
-                        "UPDATE content SET genre_id = ?1 WHERE content_id = ?2",
-                        params![edb_genre_id, content_id],
-                    )?;
+                    values.push((
+                        "genre_id",
+                        edb_genre_id.map_or(
+                            rusqlite::types::Value::Null,
+                            rusqlite::types::Value::Integer,
+                        ),
+                    ));
                 }
                 if let Some(rating) = edits.rating
                     && content_columns.contains("rating")
                 {
-                    tx.execute(
-                        "UPDATE content SET rating = ?1 WHERE content_id = ?2",
-                        params![rating, content_id],
-                    )?;
+                    values.push(("rating", rusqlite::types::Value::Integer(i64::from(rating))));
                 }
                 if let Some(edit) = &edits.release_date {
                     // Without a releaseDate column only the year is written,
                     // which completing the date leaves as it is.
-                    let existing: Option<String> = if content_columns.contains("releaseDate") {
-                        tx.query_row(
-                            "SELECT releaseDate FROM content WHERE content_id = ?1",
-                            params![content_id],
-                            |row| row.get(0),
-                        )?
-                    } else {
-                        None
-                    };
+                    let existing =
+                        crate::edb::content_release_date(&tx, content_id, &content_columns)?;
                     let date = usb_release_date_after(edit, existing.as_deref());
                     if content_columns.contains("releaseYear") {
-                        tx.execute(
-                            "UPDATE content SET releaseYear = ?1 WHERE content_id = ?2",
-                            params![date.as_deref().and_then(year_of).unwrap_or(0), content_id],
-                        )?;
+                        values.push((
+                            "releaseYear",
+                            rusqlite::types::Value::Integer(i64::from(
+                                date.as_deref().and_then(year_of).unwrap_or(0),
+                            )),
+                        ));
                     }
                     if content_columns.contains("releaseDate") {
-                        tx.execute(
-                            "UPDATE content SET releaseDate = ?1 WHERE content_id = ?2",
-                            params![date.unwrap_or_default(), content_id],
-                        )?;
+                        values.push((
+                            "releaseDate",
+                            rusqlite::types::Value::Text(date.unwrap_or_default()),
+                        ));
                     }
                 }
+                crate::edb::update_content_values(&tx, content_id, &values)?;
             }
             tx.commit()?;
         }

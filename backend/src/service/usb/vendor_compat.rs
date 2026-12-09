@@ -19,11 +19,6 @@ pub(crate) const REKORDBOX_DB_ENV_KEY: &str = "DJUSBTKIT_REKORDBOX_DB_PATH";
 pub(crate) const LEGACY_REKORDBOX_DB_ENV_KEY: &str = "DJUSBTKIT_MASTER_DB_PATH";
 pub(crate) const USB_ROOT_ENV_KEY: &str = "DJUSBTKIT_USB_ROOT";
 
-pub const DEFAULT_MASTER_DB_KEY: &str =
-    "402fd482c38817c35ffa8ffb8c7d93143b749e7d315df7a81732a1ff43608497";
-pub const DEFAULT_USB_EDB_KEY: &str =
-    "r8gddnr4k847830ar6cqzbkk0el6qytmb3trbbx805jm74vez64i5o8fnrqryqls";
-
 /// The PDB's file name in the vendor database folder.
 pub(crate) const PDB_FILE_NAME: &str = "export.pdb";
 /// The eDB's file name in the vendor database folder.

@@ -61,39 +61,23 @@ fn edb_menu_rows(usb_root: &std::path::Path) -> BackendResult<Vec<MenuRow>> {
             tr::usb_player_menu_error_no_edb(),
         ));
     };
-    if !table_exists(&conn, "menuItem") || !table_exists(&conn, "category") {
+    if !crate::edb::has_menu_tables(&conn) {
         return Err(crate::error::BackendError::Validation(
             tr::usb_player_menu_error_tables(),
         ));
     }
-    let mut stmt = conn.prepare(
-        r#"
-        SELECT m.menuItem_id,
-               COALESCE(m.kind, 0),
-               COALESCE(m.name, ''),
-               c.sequenceNo,
-               COALESCE(c.isVisible, 0)
-        FROM menuItem m
-        JOIN category c ON c.menuItem_id = m.menuItem_id
-        WHERE c.sequenceNo IS NOT NULL
-        ORDER BY c.sequenceNo, m.menuItem_id
-        "#,
-    )?;
-    let rows = stmt
-        .query_map([], |row| {
-            let Ok(sequence_no) = u32::try_from(row.get::<_, i64>(3)?) else {
-                return Ok(None);
-            };
-            Ok(Some(MenuRow {
-                menu_item_id: u32::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
-                kind: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
-                name: normalize_player_menu_name(&row.get::<_, String>(2)?),
-                visible: row.get::<_, i64>(4).unwrap_or(0) == 1,
-                sequence_no,
-            }))
-        })?
-        .filter_map(Result::transpose)
-        .collect::<Result<Vec<_>, _>>()?;
+    let rows = crate::edb::read_menu_entries(&conn)?
+        .into_iter()
+        .filter_map(|entry| {
+            Some(MenuRow {
+                sequence_no: u32::try_from(entry.sequence_no).ok()?,
+                menu_item_id: u32::try_from(entry.menu_item_id).unwrap_or(0),
+                kind: u32::try_from(entry.kind).unwrap_or(0),
+                name: normalize_player_menu_name(&entry.name),
+                visible: entry.visible,
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(rows)
 }
 
@@ -106,38 +90,22 @@ fn load_t17_encoded_rows(
     let Some(conn) = open_edb_from_usb_root(usb_root, warnings) else {
         return Ok((Vec::new(), None));
     };
-    let mut stmt = conn.prepare(
-        "SELECT c.category_id, c.menuItem_id, c.sequenceNo, c.isVisible, m.kind
-         FROM category c
-         JOIN menuItem m ON m.menuItem_id = c.menuItem_id
-         ORDER BY c.category_id",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, i64>(2)?,
-            row.get::<_, i64>(3)?,
-            row.get::<_, i64>(4)?,
-        ))
-    })?;
     let mut out = Vec::new();
     let mut date_added_item = None;
-    for r in rows {
-        let (cat_id, menu_item_id, seq_no, is_visible, kind) = r?;
-        let kind = u32::try_from(kind).unwrap_or(0);
-        let item = u32::try_from(menu_item_id).unwrap_or(0);
+    for category in crate::edb::read_categories(&conn)? {
+        let kind = u32::try_from(category.kind).unwrap_or(0);
+        let item = u32::try_from(category.menu_item_id).unwrap_or(0);
         if kind == DATE_ADDED_KIND {
             date_added_item = Some(item);
         }
         out.push((
             item,
             crate::pdb::encoding::encode_category_row(
-                u16::try_from(menu_item_id).unwrap_or(0),
-                u16::try_from(cat_id).unwrap_or(0),
-                is_visible != 0,
+                u16::try_from(category.menu_item_id).unwrap_or(0),
+                u16::try_from(category.category_id).unwrap_or(0),
+                category.visible,
                 kind,
-                u16::try_from(seq_no).unwrap_or(0),
+                u16::try_from(category.sequence_no).unwrap_or(0),
             ),
         ));
     }
@@ -392,7 +360,7 @@ fn mirror_edb_category_from_pdb_kinds(
     conn: &mut rusqlite::Connection,
     pdb_kind_order: &[u32],
 ) -> BackendResult<bool> {
-    if !table_exists(conn, "menuItem") || !table_exists(conn, "category") {
+    if !crate::edb::has_menu_tables(conn) {
         return Err(crate::error::BackendError::Validation(
             tr::usb_player_menu_error_tables(),
         ));
@@ -406,22 +374,15 @@ fn mirror_edb_category_from_pdb_kinds(
         }
     }
 
-    let menu_item_id_by_kind: HashMap<u32, i64> = {
-        let mut stmt = conn.prepare("SELECT menuItem_id, kind FROM menuItem")?;
-        stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?
-            .filter_map(|result| result.ok())
-            .filter_map(|(id, kind)| u32::try_from(kind).ok().map(|k| (k, id)))
-            .collect()
-    };
+    let menu_item_id_by_kind: HashMap<u32, i64> = crate::edb::read_menu_item_kinds(conn)?
+        .into_iter()
+        .filter_map(|(id, kind)| u32::try_from(kind).ok().map(|k| (k, id)))
+        .collect();
 
     {
         let tx = conn.transaction()?;
 
-        let category_rows = {
-            let mut stmt = tx.prepare("SELECT category_id, menuItem_id FROM category")?;
-            stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?
-                .collect::<Result<Vec<_>, _>>()?
-        };
+        let category_rows = crate::edb::read_category_menu_items(&tx)?;
         let mut category_by_menu = HashMap::<i64, i64>::new();
         let mut max_category_id = 0i64;
         for (category_id, menu_item_id) in category_rows {
@@ -433,17 +394,9 @@ fn mirror_edb_category_from_pdb_kinds(
 
         // DATE ADDED's row stays exactly as it is.
         let date_added_menu_id = menu_item_id_by_kind.get(&DATE_ADDED_KIND).copied();
-        let date_added_sequence: Option<u32> = match date_added_menu_id {
-            Some(menu_id) => tx
-                .query_row(
-                    "SELECT sequenceNo FROM category WHERE menuItem_id = ?1 AND isVisible = 1",
-                    params![menu_id],
-                    |row| row.get::<_, i64>(0),
-                )
-                .ok()
-                .and_then(|value| u32::try_from(value).ok()),
-            None => None,
-        };
+        let date_added_sequence: Option<u32> = date_added_menu_id
+            .and_then(|menu_id| crate::edb::visible_menu_item_sequence(&tx, menu_id))
+            .and_then(|value| u32::try_from(value).ok());
         let sequence_values = menu_sequence_values(&desired_kinds, date_added_sequence);
 
         let mut mirrored_menu_ids = HashSet::<i64>::new();
@@ -459,16 +412,10 @@ fn mirror_edb_category_from_pdb_kinds(
             mirrored_menu_ids.insert(menu_id);
             let seq_i64 = i64::from(*seq);
             if let Some(category_id) = category_by_menu.get(&menu_id).copied() {
-                tx.execute(
-                    "UPDATE category SET isVisible = 1, sequenceNo = ?2 WHERE category_id = ?1",
-                    params![category_id, seq_i64],
-                )?;
+                crate::edb::show_category(&tx, category_id, seq_i64)?;
             } else {
                 max_category_id += 1;
-                tx.execute(
-                    "INSERT INTO category (category_id, menuItem_id, sequenceNo, isVisible) VALUES (?1, ?2, ?3, 1)",
-                    params![max_category_id, menu_id, seq_i64],
-                )?;
+                crate::edb::insert_category(&tx, max_category_id, menu_id, seq_i64)?;
                 category_by_menu.insert(menu_id, max_category_id);
             }
         }
@@ -477,10 +424,7 @@ fn mirror_edb_category_from_pdb_kinds(
             if mirrored_menu_ids.contains(menu_id) {
                 continue;
             }
-            tx.execute(
-                "UPDATE category SET isVisible = 0, sequenceNo = 0 WHERE category_id = ?1",
-                params![category_id],
-            )?;
+            crate::edb::hide_category(&tx, *category_id)?;
         }
 
         tx.commit()?;

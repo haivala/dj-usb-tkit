@@ -3,7 +3,6 @@
 //! each keyed by the staged files' signatures so a changed stick re-reads.
 
 use super::staging::{UsbDatabases, UsbDatabasesExt};
-use crate::edb::open_edb_from_usb_root;
 use crate::error::{BackendError, BackendResult};
 use crate::models::{
     FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest, UsbPlaylist, WarningEntry,
@@ -12,6 +11,7 @@ use crate::pdb::reader::{ParsedPdb, parse_pdb};
 use crate::service::BackendService;
 use crate::service::diagnostics::{OutdatedBeatGrid, detect_outdated_beat_grids};
 use crate::service::track_matching::ContentFingerprint;
+use crate::service::usb::staging::open_edb_from_usb_root;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -72,7 +72,7 @@ pub(crate) type EdbLibraryCache = std::sync::Mutex<
     Option<(
         std::path::PathBuf,
         StagedFileSig,
-        Arc<crate::edb::EdbLibrary>,
+        Arc<crate::service::usb::edb_library::EdbLibrary>,
     )>,
 >;
 
@@ -255,7 +255,7 @@ impl BackendService {
         usb_root: &Path,
         conn: Option<&rusqlite::Connection>,
         warnings: &mut Vec<WarningEntry>,
-    ) -> Option<Arc<crate::edb::EdbLibrary>> {
+    ) -> Option<Arc<crate::service::usb::edb_library::EdbLibrary>> {
         let edb_path = UsbDatabases::present(usb_root)
             .ok()
             .flatten()
@@ -277,10 +277,10 @@ impl BackendService {
                 &owned_conn
             }
         };
-        let library = Arc::new(crate::edb::read_edb(
+        let library = Arc::new(crate::service::usb::edb_library::read_edb(
             conn,
             usb_root,
-            crate::edb::EdbRead::ALL,
+            crate::service::usb::edb_library::EdbRead::ALL,
         )?);
         if let Ok(mut guard) = self.edb_library_cache.lock() {
             *guard = Some((edb_path, sig, Arc::clone(&library)));

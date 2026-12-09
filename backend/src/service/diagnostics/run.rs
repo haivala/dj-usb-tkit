@@ -114,7 +114,7 @@ impl BackendService {
         let edb_library = conn.and_then(|c| self.staged_edb(&usb_root, Some(c), &mut raw_warnings));
         let edb_playlist_tracks = edb_library
             .as_deref()
-            .and_then(crate::edb::EdbLibrary::playlists_or_none)
+            .and_then(crate::service::usb::edb_library::EdbLibrary::playlists_or_none)
             .map(|m| {
                 m.iter()
                     .map(|(name, playlist)| (name.clone(), playlist.tracks.clone()))
@@ -132,22 +132,8 @@ impl BackendService {
         // eDB history counts
         {
             let (edb_h, edb_hc) = if let Some(conn) = conn {
-                let h = if table_exists(conn, "history") {
-                    conn.query_row("SELECT COUNT(*) FROM history", [], |r| r.get::<_, i64>(0))
-                        .unwrap_or(0)
-                        .max(0) as usize
-                } else {
-                    0
-                };
-                let hc = if table_exists(conn, "history_content") {
-                    conn.query_row("SELECT COUNT(*) FROM history_content", [], |r| {
-                        r.get::<_, i64>(0)
-                    })
-                    .unwrap_or(0)
-                    .max(0) as usize
-                } else {
-                    0
-                };
+                let h = crate::edb::table_row_count(conn, "history").unwrap_or(0);
+                let hc = crate::edb::table_row_count(conn, "history_content").unwrap_or(0);
                 (h, hc)
             } else {
                 (0, 0)
@@ -291,11 +277,7 @@ impl BackendService {
             CHECK_STEPS,
             &tr::diagnostics_progress_checking_analysis_references().render(),
         );
-        let edb_content_rows = conn.and_then(|c| {
-            c.query_row("SELECT COUNT(*) FROM content", [], |r| r.get::<_, i64>(0))
-                .ok()
-                .map(|n| n.max(0) as usize)
-        });
+        let edb_content_rows = conn.and_then(|c| crate::edb::table_row_count(c, "content"));
         let mut analysis_integrity = diagnose_analysis_integrity(
             has_pdb.then_some(parsed_pdb),
             has_edb.then_some(edb_playlist_tracks.as_ref()),

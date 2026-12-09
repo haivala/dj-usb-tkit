@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 
 const APP_IDENTIFIER: &str = "art.chiph.djusbtkit";
@@ -38,11 +37,4 @@ pub fn sqlite_value_text(value: ValueRef<'_>) -> String {
         ValueRef::Text(v) => String::from_utf8_lossy(v).into_owned(),
         ValueRef::Blob(v) => format!("<blob:{} bytes>", v.len()),
     }
-}
-
-/// The column names of `table`, in table order.
-pub fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
-    let ident = format!("\"{}\"", table.replace('"', "\"\""));
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({ident})"))?;
-    stmt.query_map([], |row| row.get::<_, String>(1))?.collect()
 }

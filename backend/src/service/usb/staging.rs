@@ -873,7 +873,7 @@ impl UsbDatabases {
         &self,
         warnings: &mut Vec<crate::models::WarningEntry>,
     ) -> Option<rusqlite::Connection> {
-        crate::edb::open_edb(self.edb()?, warnings)
+        crate::service::usb::staging::open_edb(self.edb()?, warnings)
     }
 
     /// A read-write connection to the staged eDB; `None` without one.
@@ -976,6 +976,54 @@ fn staged_path(usb_root: &Path, kind: DbKind, on_connect: bool) -> BackendResult
 /// writer that may create it (in a write session).
 pub(crate) fn staged_write_path(usb_root: &Path, kind: DbKind) -> BackendResult<PathBuf> {
     staged_path(usb_root, kind, false)
+}
+
+/// A read-only connection to the eDB at `path`; `None` when it isn't there,
+/// or when it can't be opened (that adds a warning).
+pub fn open_edb(
+    path: &Path,
+    warnings: &mut Vec<crate::models::WarningEntry>,
+) -> Option<rusqlite::Connection> {
+    if !path.exists() {
+        return None;
+    }
+    let conn = crate::edb::open_edb_at(path);
+    if conn.is_some() {
+        crate::logging::debug("edb", "eDB opened read-only");
+    } else {
+        warnings.push(crate::logging::log_text(
+            crate::logging::Level::Warn,
+            "edb",
+            "edb.open.failed",
+            &crate::i18n::tr::usb_warning_edb_unreadable(),
+        ));
+    }
+    conn
+}
+
+/// A read-only connection to `usb_root`'s staged eDB (see [`UsbDatabases`]);
+/// `None` without one, or when it can't be opened (that adds a warning).
+pub fn open_edb_from_usb_root(
+    usb_root: &Path,
+    warnings: &mut Vec<crate::models::WarningEntry>,
+) -> Option<rusqlite::Connection> {
+    let databases = match UsbDatabases::present(usb_root) {
+        Ok(databases) => databases,
+        Err(err) => {
+            crate::logging::debug(
+                "edb",
+                format!(
+                    "failed to stage eDB locally, falling back to USB path: {err}",
+                    err = err.english()
+                ),
+            );
+            return open_edb(
+                &crate::service::usb::vendor_compat::vendor_edb_path(usb_root),
+                warnings,
+            );
+        }
+    };
+    open_edb(databases.edb()?, warnings)
 }
 
 /// A read-write connection to the staged eDB of `usb_root`; `None` without one.
@@ -1108,9 +1156,7 @@ fn write_fresh_database(kind: DbKind, path: &Path, created_date: &str) -> Backen
             path,
             crate::service::usb::initialize::build_fullshape_pdb_bytes(created_date),
         )?,
-        DbKind::Edb => {
-            crate::service::usb::initialize::initialize_fullshape_edb(path, created_date)?
-        }
+        DbKind::Edb => crate::edb::initialize_fullshape_edb(path, created_date)?,
     }
     Ok(())
 }

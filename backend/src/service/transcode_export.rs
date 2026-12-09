@@ -20,10 +20,10 @@ use rusqlite::{OptionalExtension, params, params_from_iter};
 
 use crate::audio_encode::TranscodeFormat;
 use crate::audio_format::{AudioFormat, UsbAudioFormat, format_ext_of, track_rekordbox_file_type};
-use crate::edb::ExportTrackData;
 use crate::error::BackendResult;
 use crate::i18n::tr;
 use crate::models::{Track, TrackExportFile};
+use crate::service::export_helpers::ExportTrackData;
 
 use super::anlz::{atomic_write_bytes, transcode_bundle_file};
 use super::format_compat;

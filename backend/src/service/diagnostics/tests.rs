@@ -431,7 +431,8 @@ fn edb_with_rating_colour(
     .expect("seed export db");
     drop(conn);
     let mut warnings = Vec::new();
-    crate::edb::open_edb_from_usb_root(root, &mut warnings).expect("reopen export db")
+    crate::service::usb::staging::open_edb_from_usb_root(root, &mut warnings)
+        .expect("reopen export db")
 }
 
 #[test]

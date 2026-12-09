@@ -174,6 +174,16 @@ pub fn sanitize_metadata(s: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// The key playlist (and folder) names are matched by, in both databases:
+/// letters and digits only, lowercased.
+pub fn canonicalize_playlist_name(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(|c| c.to_lowercase())
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

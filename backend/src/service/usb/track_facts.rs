@@ -157,51 +157,18 @@ pub(crate) struct EdbContentTrack {
 pub(crate) fn read_edb_content_tracks(
     conn: &rusqlite::Connection,
 ) -> crate::error::BackendResult<Vec<EdbContentTrack>> {
-    if !crate::edb::table_exists(conn, "content") {
-        return Ok(Vec::new());
-    }
-    let columns = crate::edb::load_table_columns(conn, "content")?;
-    let has = |name: &str| columns.iter().any(|column| column == name);
-    if !has("path") {
-        return Ok(Vec::new());
-    }
-    let column = |name: &str| crate::edb::column_or_null(&columns, "c", name);
-    let (artist, artist_join) =
-        if has("artist_id_artist") && crate::edb::table_exists(conn, "artist") {
-            (
-                "ar.name",
-                "LEFT JOIN artist ar ON ar.artist_id = c.artist_id_artist",
-            )
-        } else {
-            ("NULL", "")
-        };
-    let sql = format!(
-        "SELECT {}, c.path, CAST({} AS INTEGER), {}, {artist} FROM content c {artist_join}",
-        column("content_id"),
-        column("fileSize"),
-        column("title"),
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, Option<i64>>(0)?,
-            row.get::<_, Option<String>>(1)?,
-            row.get::<_, Option<i64>>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, Option<String>>(4)?,
-        ))
-    })?;
-    Ok(rows
-        .flatten()
-        .map(|(content_id, path, size, title, artist)| EdbContentTrack {
-            content_id,
-            path: path.unwrap_or_default(),
+    Ok(crate::edb::read_content_identities(conn)?
+        .into_iter()
+        .map(|row| EdbContentTrack {
+            content_id: row.content_id,
+            path: row.path.unwrap_or_default(),
             fingerprint: content_fingerprint_key(
-                size,
-                title.as_deref().unwrap_or(""),
-                artist.as_deref().unwrap_or(""),
+                row.file_size,
+                row.title.as_deref().unwrap_or(""),
+                row.artist.as_deref().unwrap_or(""),
             ),
-            size: size
+            size: row
+                .file_size
                 .and_then(|size| u32::try_from(size).ok())
                 .filter(|&size| size > 0),
         })

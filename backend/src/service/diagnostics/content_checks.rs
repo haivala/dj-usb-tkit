@@ -248,37 +248,13 @@ pub(crate) fn detect_bpm_key_mismatches(
     use crate::service::key_notation::same_key_any_notation;
     let mut edb_by_path = HashMap::<String, Vec<EdbBpmKeyRow>>::new();
     if let Some(conn) = edb {
-        let key_name = if table_exists(conn, "key") {
-            "k.name"
-        } else {
-            "NULL"
-        };
-        let key_join = if table_exists(conn, "key") {
-            r#"LEFT JOIN "key" k ON k.key_id = c.key_id"#
-        } else {
-            ""
-        };
-        let analysis = crate::edb::content_column_or_null(conn, "analysisDataFilePath");
-        let sql = format!(
-            "SELECT c.content_id, c.path, c.bpmx100, {key_name}, {analysis} FROM content c \
-             {key_join} WHERE c.path IS NOT NULL"
-        );
-        if let Ok(mut stmt) = conn.prepare(&sql)
-            && let Ok(rows) = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(1)?,
-                    EdbBpmKeyRow {
-                        content_id: row.get(0)?,
-                        bpmx100: row.get(2)?,
-                        key: row.get(3)?,
-                        analysis_path: row.get(4)?,
-                    },
-                ))
-            })
-        {
-            for (path, row) in rows.filter_map(Result::ok) {
-                edb_by_path.entry(path).or_default().push(row);
-            }
+        for row in crate::edb::read_content_bpm_keys(conn).unwrap_or_default() {
+            edb_by_path.entry(row.path).or_default().push(EdbBpmKeyRow {
+                content_id: row.content_id,
+                bpmx100: row.bpmx100,
+                key: row.key,
+                analysis_path: row.analysis_path,
+            });
         }
     }
 

@@ -1,11 +1,11 @@
 //! Playlist and track removal from eDB and PDB, content verification.
 
-use super::edb_export::delete_edb_tracks;
 use super::pdb_export::t19_property_from_conn;
 use super::{
     ExportManifest, ExportPlaylistData, normalize_owned_export_path, track_row_files, usb_path_key,
 };
-use crate::edb::{open_edb_from_usb_root, preferred_export_playlist_row_id, table_exists};
+use crate::edb::delete_edb_tracks;
+use crate::edb::{preferred_export_playlist_row_id, table_exists};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging::{self, Level};
@@ -13,10 +13,11 @@ use crate::models::WarningEntry;
 use crate::pdb;
 use crate::pdb::reader::{ParsedPdb, PdbTrackRow, parse_pdb};
 use crate::service::track_matching::pdb_track_fingerprint;
+use crate::service::usb::staging::open_edb_from_usb_root;
 use crate::service::usb::staging::{UsbDatabases, UsbDatabasesExt, UsbWriteSession};
 use crate::service::usb::text::canonicalize_playlist_name;
 use crate::utils::counted;
-use rusqlite::{OptionalExtension, params};
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
@@ -46,17 +47,11 @@ pub(crate) fn edb_playlist_ids_named(
         .iter()
         .map(|n| canonicalize_playlist_name(n))
         .collect::<HashSet<_>>();
-    let mut ids = Vec::<i64>::new();
-    let mut stmt = conn.prepare("SELECT playlist_id, name FROM playlist WHERE attribute = 0")?;
-    let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-    })?;
-    for (playlist_id, name) in rows.flatten() {
-        if wanted.contains(&canonicalize_playlist_name(&name)) {
-            ids.push(playlist_id);
-        }
-    }
-    Ok(ids)
+    Ok(crate::edb::read_playlist_ids_and_names(conn)?
+        .into_iter()
+        .filter(|(_, name)| wanted.contains(&canonicalize_playlist_name(name)))
+        .map(|(playlist_id, _)| playlist_id)
+        .collect())
 }
 
 /// The PDB playlists (not folders) named any of `name_candidates`.
@@ -129,15 +124,15 @@ impl HeldElsewhere {
         {
             if table_exists(conn, "playlist_content") {
                 held.edb_content_ids.extend(
-                    edb_playlist_content(conn)?
+                    crate::edb::read_playlist_content_pairs(conn)?
                         .into_iter()
                         .filter(|(playlist_id, _)| !targets.contains(playlist_id))
                         .map(|(_, content_id)| content_id),
                 );
             }
             held.edb_content_ids
-                .extend(crate::service::usb::history::edb_history_content_ids(conn)?);
-            for (content_id, path, analysis, artwork) in edb_content_files(conn)? {
+                .extend(crate::edb::edb_history_content_ids(conn)?);
+            for (content_id, path, analysis, artwork) in crate::edb::read_content_files(conn)? {
                 if held.edb_content_ids.contains(&content_id) {
                     held.add_files(
                         usb_root,
@@ -222,34 +217,6 @@ fn artwork_only_of(parsed: &ParsedPdb, removed: &HashSet<u32>) -> HashSet<u32> {
         .collect()
 }
 
-/// Every eDB `playlist_content` row as `(playlist_id, content_id)`.
-fn edb_playlist_content(conn: &rusqlite::Connection) -> BackendResult<Vec<(i64, i64)>> {
-    let mut stmt = conn.prepare("SELECT playlist_id, content_id FROM playlist_content")?;
-    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok(rows.flatten().collect())
-}
-
-/// An eDB `content` row's id, audio path, analysis path and artwork path.
-type ContentFiles = (i64, Option<String>, Option<String>, Option<String>);
-
-/// Every eDB `content` row's files, the artwork from `image` through
-/// `imageFilePath_id`, else older eDBs' `image_id`.
-pub(crate) fn edb_content_files(conn: &rusqlite::Connection) -> BackendResult<Vec<ContentFiles>> {
-    if !table_exists(conn, "content") {
-        return Ok(Vec::new());
-    }
-    let path = crate::edb::content_column_or_null(conn, "path");
-    let analysis = crate::edb::content_column_or_null(conn, "analysisDataFilePath");
-    let (image, join) = crate::edb::content_image_select(conn);
-    let mut stmt = conn.prepare(&format!(
-        "SELECT c.content_id, {path}, {analysis}, {image} FROM content c {join}"
-    ))?;
-    let rows = stmt.query_map([], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-    })?;
-    Ok(rows.flatten().collect())
-}
-
 /// What removing playlists took with it.
 #[derive(Debug, Clone, Default)]
 pub struct PlaylistRemoval {
@@ -329,7 +296,7 @@ pub fn remove_playlists_in(
     if !edb_targets.is_empty()
         && let Some(conn) = session.edb()?
     {
-        let target = edb_playlist_content(conn)?
+        let target = crate::edb::read_playlist_content_pairs(conn)?
             .into_iter()
             .filter(|(playlist_id, _)| edb_targets.contains(playlist_id))
             .map(|(_, content_id)| content_id)
@@ -337,7 +304,7 @@ pub fn remove_playlists_in(
         let mut removed_ids = Vec::<i64>::new();
         let mut kept_artwork = HashSet::<String>::new();
         let mut removed_artwork = HashSet::<String>::new();
-        for (content_id, path, analysis, artwork) in edb_content_files(conn)? {
+        for (content_id, path, analysis, artwork) in crate::edb::read_content_files(conn)? {
             let path = path.unwrap_or_default();
             let artwork = artwork.filter(|p| !p.trim().is_empty());
             let in_target = target.contains(&content_id);
@@ -711,39 +678,17 @@ pub fn verify_edb_content_with_conn(
         ))
     })?;
 
-    // The analysis and artwork columns whichever the eDB's schema has, as
-    // `edb_content_files` reads them.
-    let analysis = crate::edb::content_column_or_null(conn, "analysisDataFilePath");
-    let (image, join) = crate::edb::content_image_select(conn);
-    let sql = format!(
-        "SELECT c.content_id, {analysis}, {image} FROM content c {join} WHERE c.path = ?1 LIMIT 1"
-    );
     for track in &manifest.tracks {
-        let row = conn
-            .query_row(&sql, params![track.exported_path], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            })
-            .optional()?;
+        let row = crate::edb::content_files_at_path(conn, &track.exported_path)?;
 
-        let Some((content_id, analysis_path, image_path)) = row else {
+        let Some((content_id, _, analysis_path, image_path)) = row else {
             return Err(BackendError::Internal(format!(
                 "export verification failed: content row missing for exported path {}",
                 track.exported_path
             )));
         };
 
-        let linked: Option<i64> = conn
-            .query_row(
-                "SELECT 1 FROM playlist_content WHERE playlist_id = ?1 AND content_id = ?2 LIMIT 1",
-                params![playlist_id, content_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if linked.is_none() {
+        if !crate::edb::playlist_has_content(conn, playlist_id, content_id)? {
             return Err(BackendError::Internal(format!(
                 "export verification failed: playlist_content missing for content_id {content_id}"
             )));

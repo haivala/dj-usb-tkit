@@ -1,5 +1,6 @@
 use super::*;
-use crate::models::RunUsbDiagnosticsRequest;
+use crate::edb::update_existing_content_row;
+use crate::models::{RunUsbDiagnosticsRequest, TrackCue};
 use crate::pdb::encoding::PdbTrackRowData;
 use crate::service::usb::staging::UsbWriteSession;
 use crate::service::usb::vendor_compat::USB_ANALYSIS_DIR;
@@ -148,8 +149,8 @@ fn insert_content_from_template_maps_parity_critical_columns() {
         .expect("seed key");
 
     let track = mapping_test_track();
-    let content_id =
-        insert_content_from_template(&conn, &track, Some("2024-07-09")).expect("insert content");
+    let content_id = insert_content_from_template(&conn, &track.edb_track(), Some("2024-07-09"))
+        .expect("insert content");
     assert_eq!(content_id, 1);
 
     conn.query_row(
@@ -218,8 +219,8 @@ fn insert_content_from_template_sanitizes_metadata_but_preserves_paths_and_keys(
     track.exported_path = "/Contents/Bad\0Path.mp3".to_string();
     track.waveform_path = Some("/PIONEER/USBANLZ/Bad\0Anlz.DAT".to_string());
 
-    let content_id =
-        insert_content_from_template(&conn, &track, Some("2024-07-09")).expect("insert content");
+    let content_id = insert_content_from_template(&conn, &track.edb_track(), Some("2024-07-09"))
+        .expect("insert content");
     assert_eq!(content_id, 1);
 
     conn.query_row(
@@ -268,8 +269,8 @@ fn insert_content_from_template_matches_rb6_null_empty_conventions() {
     track.artist_id_composer = Some(0);
     track.label_id = Some(0);
 
-    let content_id =
-        insert_content_from_template(&conn, &track, Some("2024-07-09")).expect("insert content");
+    let content_id = insert_content_from_template(&conn, &track.edb_track(), Some("2024-07-09"))
+        .expect("insert content");
     assert_eq!(content_id, 1);
 
     let row = conn
@@ -376,8 +377,8 @@ fn update_existing_content_row_maps_identity_and_analysis_fields() {
     track.master_content_id = Some(7002);
     track.master_db_id = Some(7003);
     let tx = conn.transaction().expect("start tx");
-    let columns = load_table_columns_tx(&tx, "content").expect("content columns");
-    update_existing_content_row(&tx, 10, &track, &columns, Some("2024-07-09"))
+    let columns = load_table_column_set(&tx, "content").expect("content columns");
+    update_existing_content_row(&tx, 10, &track.edb_track(), &columns, Some("2024-07-09"))
         .expect("update content");
     tx.commit().expect("commit tx");
 
@@ -445,8 +446,8 @@ fn update_existing_content_row_sanitizes_metadata_but_preserves_paths_and_keys()
     track.waveform_path = Some("/PIONEER/USBANLZ/Bad\0Anlz.DAT".to_string());
 
     let tx = conn.transaction().expect("start tx");
-    let columns = load_table_columns_tx(&tx, "content").expect("content columns");
-    update_existing_content_row(&tx, 10, &track, &columns, Some("2024-07-09"))
+    let columns = load_table_column_set(&tx, "content").expect("content columns");
+    update_existing_content_row(&tx, 10, &track.edb_track(), &columns, Some("2024-07-09"))
         .expect("update content");
     tx.commit().expect("commit tx");
 
@@ -510,8 +511,8 @@ fn update_existing_content_row_preserves_existing_metadata_when_export_track_is_
     track.key = None;
 
     let tx = conn.transaction().expect("start tx");
-    let columns = load_table_columns_tx(&tx, "content").expect("content columns");
-    update_existing_content_row(&tx, 10, &track, &columns, Some("2024-07-09"))
+    let columns = load_table_column_set(&tx, "content").expect("content columns");
+    update_existing_content_row(&tx, 10, &track.edb_track(), &columns, Some("2024-07-09"))
         .expect("update content");
     tx.commit().expect("commit tx");
 
@@ -577,8 +578,8 @@ fn update_existing_content_row_matches_rb6_null_empty_conventions() {
     track.release_date = None;
 
     let tx = conn.transaction().expect("start tx");
-    let columns = load_table_columns_tx(&tx, "content").expect("content columns");
-    update_existing_content_row(&tx, 10, &track, &columns, Some("2024-07-09"))
+    let columns = load_table_column_set(&tx, "content").expect("content columns");
+    update_existing_content_row(&tx, 10, &track.edb_track(), &columns, Some("2024-07-09"))
         .expect("update content");
     tx.commit().expect("commit tx");
 
@@ -671,8 +672,8 @@ fn insert_content_from_template_sets_release_year_zero_when_missing() {
     track.release_date = None;
     track.file_timestamp_at = None;
 
-    let content_id =
-        insert_content_from_template(&conn, &track, Some("2024-07-09")).expect("insert content");
+    let content_id = insert_content_from_template(&conn, &track.edb_track(), Some("2024-07-09"))
+        .expect("insert content");
     assert_eq!(content_id, 1);
 
     let release_year = conn
@@ -703,8 +704,8 @@ fn update_existing_content_row_keeps_release_year_when_missing() {
     track.file_timestamp_at = None;
 
     let tx = conn.transaction().expect("start tx");
-    let columns = load_table_columns_tx(&tx, "content").expect("content columns");
-    update_existing_content_row(&tx, 10, &track, &columns, Some("2024-07-09"))
+    let columns = load_table_column_set(&tx, "content").expect("content columns");
+    update_existing_content_row(&tx, 10, &track.edb_track(), &columns, Some("2024-07-09"))
         .expect("update content");
     tx.commit().expect("commit tx");
 
@@ -729,8 +730,8 @@ fn update_existing_content_row_writes_only_the_columns_that_differ() {
     conn.execute(r#"INSERT INTO "key" (key_id, name) VALUES (1, '8A')"#, [])
         .expect("seed key");
     let mut track = mapping_test_track();
-    let content_id =
-        insert_content_from_template(&conn, &track, Some("2024-07-09")).expect("insert content");
+    let content_id = insert_content_from_template(&conn, &track.edb_track(), Some("2024-07-09"))
+        .expect("insert content");
     // A value the library doesn't have (rekordbox wrote it): never cleared.
     conn.execute(
         "UPDATE content SET isrc = 'GBXXX2400001' WHERE content_id = ?1",
@@ -754,10 +755,15 @@ fn update_existing_content_row_writes_only_the_columns_that_differ() {
     };
     let mut update = |track: &ExportManifestTrack| {
         let tx = conn.transaction().expect("start tx");
-        let columns = load_table_columns_tx(&tx, "content").expect("content columns");
-        let changed =
-            update_existing_content_row(&tx, content_id, track, &columns, Some("2025-01-01"))
-                .expect("update content");
+        let columns = load_table_column_set(&tx, "content").expect("content columns");
+        let changed = update_existing_content_row(
+            &tx,
+            content_id,
+            &track.edb_track(),
+            &columns,
+            Some("2025-01-01"),
+        )
+        .expect("update content");
         tx.commit().expect("commit tx");
         changed
     };
@@ -1290,9 +1296,13 @@ fn upsert_export_playlist_row_prefers_same_name_playlist_with_most_entries() {
         tracks: vec![],
     };
 
-    let chosen =
-        upsert_export_playlist_row_placed(&conn, &playlist, PlaylistPlacement::MoveToFront, None)
-            .unwrap();
+    let chosen = upsert_export_playlist_row_placed(
+        &conn,
+        &playlist.name,
+        PlaylistPlacement::MoveToFront,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         chosen, 1,
         "should target the fullest same-name playlist row"
@@ -3230,7 +3240,7 @@ fn write_pdb_fresh_backfills_dictionary_ids_from_edb_when_manifest_is_thin() {
     seed_track.album = Some("Fallback Album".to_string());
     seed_track.key = Some("10A".to_string());
     seed_track.artwork_path = Some("/PIONEER/Artwork/00001/fallback.jpg".to_string());
-    let _ = insert_content_from_template(&conn, &seed_track, Some("2024-01-01"))
+    let _ = insert_content_from_template(&conn, &seed_track.edb_track(), Some("2024-01-01"))
         .expect("seed content row");
 
     let playlist = ExportPlaylistData {
@@ -3598,8 +3608,8 @@ fn update_existing_content_row_keeps_rating_and_colour_the_library_lacks() {
         track.rating = rating;
         track.color_id = color_id;
         let tx = conn.transaction().expect("start tx");
-        let columns = load_table_columns_tx(&tx, "content").expect("content columns");
-        update_existing_content_row(&tx, 10, &track, &columns, Some("2024-07-09"))
+        let columns = load_table_column_set(&tx, "content").expect("content columns");
+        update_existing_content_row(&tx, 10, &track.edb_track(), &columns, Some("2024-07-09"))
             .expect("update content");
         tx.commit().expect("commit tx");
         assert_eq!(
@@ -3918,11 +3928,15 @@ fn strict_parity_report_has_no_dictionary_id_issues_for_thin_manifest_fallback()
     };
 
     let tx = conn.transaction().expect("start eDB tx");
-    let content_id = insert_content_from_template(&tx, &seed_track, Some("2024-01-01"))
+    let content_id = insert_content_from_template(&tx, &seed_track.edb_track(), Some("2024-01-01"))
         .expect("seed content row");
-    let playlist_id =
-        upsert_export_playlist_row_placed(&tx, &playlist, PlaylistPlacement::MoveToFront, None)
-            .expect("upsert playlist");
+    let playlist_id = upsert_export_playlist_row_placed(
+        &tx,
+        &playlist.name,
+        PlaylistPlacement::MoveToFront,
+        None,
+    )
+    .expect("upsert playlist");
     link_playlist_content(&tx, playlist_id, content_id, 1).expect("link playlist content");
     tx.commit().expect("commit eDB tx");
 
@@ -3992,8 +4006,8 @@ fn edb_content_fields_read_artwork_by_rekordbox_image_column() {
     let mut track = mapping_test_track();
     track.artwork_path = Some("/PIONEER/Artwork/00001/a1.jpg".to_string());
     let tx = conn.transaction().expect("start eDB tx");
-    let content_id =
-        insert_content_from_template(&tx, &track, Some("2024-01-01")).expect("seed content row");
+    let content_id = insert_content_from_template(&tx, &track.edb_track(), Some("2024-01-01"))
+        .expect("seed content row");
     tx.commit().expect("commit eDB tx");
     let artwork = |conn: &rusqlite::Connection| {
         read_edb_content_fields(conn).expect("read content")[&content_id]
@@ -4036,9 +4050,10 @@ fn strict_parity_report_has_no_dictionary_id_issues_when_edb_is_thin_but_manifes
     };
 
     let tx = conn.transaction().expect("start eDB tx");
-    let content_id = insert_content_from_template(&tx, &rich_manifest_track, Some("2024-01-01"))
-        .expect("seed content row");
-    let content_columns = load_table_columns_tx(&tx, "content").expect("content columns");
+    let content_id =
+        insert_content_from_template(&tx, &rich_manifest_track.edb_track(), Some("2024-01-01"))
+            .expect("seed content row");
+    let content_columns = load_table_column_set(&tx, "content").expect("content columns");
     if content_columns.contains("artist_id_artist") {
         tx.execute(
             "UPDATE content SET artist_id_artist = 0 WHERE content_id = ?1",
@@ -4074,9 +4089,13 @@ fn strict_parity_report_has_no_dictionary_id_issues_when_edb_is_thin_but_manifes
         )
         .expect("thin eDB imageFilePath id");
     }
-    let playlist_id =
-        upsert_export_playlist_row_placed(&tx, &playlist, PlaylistPlacement::MoveToFront, None)
-            .expect("upsert playlist");
+    let playlist_id = upsert_export_playlist_row_placed(
+        &tx,
+        &playlist.name,
+        PlaylistPlacement::MoveToFront,
+        None,
+    )
+    .expect("upsert playlist");
     link_playlist_content(&tx, playlist_id, content_id, 1).expect("link playlist content");
     tx.commit().expect("commit eDB tx");
 
@@ -4173,13 +4192,19 @@ fn strict_parity_additive_write_keeps_dictionary_ids_resolved_with_thin_manifest
     };
 
     let tx = conn.transaction().expect("start eDB tx");
-    let base_content_id = insert_content_from_template(&tx, &base_track, Some("2024-01-01"))
-        .expect("seed base content row");
-    let add_content_id = insert_content_from_template(&tx, &add_track_rich, Some("2024-01-01"))
-        .expect("seed add content row");
-    let playlist_id =
-        upsert_export_playlist_row_placed(&tx, &playlist, PlaylistPlacement::MoveToFront, None)
-            .expect("upsert playlist");
+    let base_content_id =
+        insert_content_from_template(&tx, &base_track.edb_track(), Some("2024-01-01"))
+            .expect("seed base content row");
+    let add_content_id =
+        insert_content_from_template(&tx, &add_track_rich.edb_track(), Some("2024-01-01"))
+            .expect("seed add content row");
+    let playlist_id = upsert_export_playlist_row_placed(
+        &tx,
+        &playlist.name,
+        PlaylistPlacement::MoveToFront,
+        None,
+    )
+    .expect("upsert playlist");
     link_playlist_content(&tx, playlist_id, base_content_id, 1).expect("link base track");
     tx.commit().expect("commit eDB tx");
 

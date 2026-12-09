@@ -19,7 +19,6 @@ use backend::models::{
     ScanLibraryRequest, ScanRekordboxDbRequest, SelectUsbRequest, SetPlaybackMetronomeRequest,
     SetUsbDeviceNameRequest, TrackCueInput, UsbOrderEditRequest,
 };
-use backend::service::usb::vendor_compat::DEFAULT_USB_EDB_KEY;
 use tempfile::tempdir;
 
 #[test]
@@ -764,9 +763,7 @@ fn remove_usb_playlist_with_progress_removes_playlist_from_edb() {
     fs::create_dir_all(vendor_db_dir(&usb)).expect("create usb dirs");
     let db_path = vendor_db_dir(&usb).join("exportLibrary.db");
     {
-        let conn = rusqlite::Connection::open(&db_path).expect("create export db");
-        conn.execute_batch(&format!("PRAGMA key='{DEFAULT_USB_EDB_KEY}';"))
-            .expect("set SQLCipher key");
+        let conn = backend::edb::create_edb_at(&db_path).expect("create export db");
         conn.execute_batch(
             r#"
             CREATE TABLE playlist (

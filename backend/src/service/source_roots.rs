@@ -294,7 +294,7 @@ impl CoreAnalysisFields for Track {
     }
 }
 
-impl CoreAnalysisFields for crate::edb::ExportTrackData {
+impl CoreAnalysisFields for crate::service::export_helpers::ExportTrackData {
     fn waveform_peaks_path(&self) -> Option<&str> {
         self.waveform_peaks_path.as_deref()
     }

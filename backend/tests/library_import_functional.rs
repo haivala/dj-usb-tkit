@@ -19,7 +19,6 @@ use backend::models::{
 };
 use backend::service::anlz::{WaveformData, build_anlz_dat_file, build_anlz_ext_file};
 use backend::service::cues::DEFAULT_HOTCUE_COLOR_ID;
-use backend::service::usb::vendor_compat::DEFAULT_MASTER_DB_KEY;
 use rusqlite::{Connection, params};
 use tempfile::{TempDir, tempdir};
 
@@ -237,10 +236,7 @@ fn create_rekordbox_db_with_playlists(root: &Path, media: &[PathBuf]) -> PathBuf
 }
 
 fn open_rekordbox_db(path: &Path) -> Connection {
-    let conn = Connection::open(path).expect("open master db");
-    conn.execute_batch(&format!("PRAGMA key='{DEFAULT_MASTER_DB_KEY}';"))
-        .expect("key");
-    conn
+    backend::edb::create_master_db_at(path).expect("open master db")
 }
 
 /// A rekordbox library with three present media files (`a.mp3`, `b.flac`,

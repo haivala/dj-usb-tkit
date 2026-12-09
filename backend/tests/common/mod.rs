@@ -6,9 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use backend::service::usb::vendor_compat::{
-    DEFAULT_USB_EDB_KEY, USB_VENDOR_DB_DIR, USB_VENDOR_ROOT_DIR,
-};
+use backend::service::usb::vendor_compat::{USB_VENDOR_DB_DIR, USB_VENDOR_ROOT_DIR};
 
 /// Path of an audio file under `tests/fixtures/audio`.
 pub fn fixture_audio_path(relative: &str) -> PathBuf {
@@ -104,19 +102,7 @@ pub fn pdb_path(usb_root: &Path) -> PathBuf {
 
 /// Opens an eDB, unlocking it with the SQLCipher key when it is encrypted.
 pub fn open_edb(path: &Path) -> rusqlite::Connection {
-    let conn = rusqlite::Connection::open(path).expect("open eDB");
-    let has_schema = conn
-        .query_row(
-            "SELECT COUNT(1) FROM sqlite_master WHERE type IN ('table','view')",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .unwrap_or(0);
-    if has_schema == 0 {
-        conn.execute_batch(&format!("PRAGMA key='{DEFAULT_USB_EDB_KEY}';"))
-            .expect("apply SQLCipher key");
-    }
-    conn
+    backend::edb::open_edb_rw_at(path).expect("open eDB")
 }
 
 pub fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {

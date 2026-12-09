@@ -959,8 +959,12 @@ fn selecting_a_usb_its_diagnostics_and_playlists_share_one_pdb_parse_and_edb_rea
     assert!(!std::sync::Arc::ptr_eq(&first_edb, &cached_edb(&service)));
 }
 
-fn make_export_track(id: &str, title: &str, filename: &str) -> crate::edb::ExportTrackData {
-    crate::edb::ExportTrackData {
+fn make_export_track(
+    id: &str,
+    title: &str,
+    filename: &str,
+) -> crate::service::export_helpers::ExportTrackData {
+    crate::service::export_helpers::ExportTrackData {
         cues: Vec::new(),
         id: id.to_string(),
         title: title.to_string(),
@@ -1030,7 +1034,7 @@ fn make_export_manifest(
             .iter()
             .enumerate()
             .map(
-                |(i, (id, title, filename))| crate::edb::ExportManifestTrack {
+                |(i, (id, title, filename))| crate::service::export_helpers::ExportManifestTrack {
                     date_added: None,
                     date_created: None,
                     label: None,
@@ -1095,7 +1099,7 @@ fn seeded_playlist_usb_with_tracks(
     tracks: &[(&str, &str, &str)],
 ) -> (tempfile::TempDir, std::path::PathBuf) {
     let (dir, usb_root) = test_usb_root();
-    let playlist = crate::edb::ExportPlaylistData {
+    let playlist = crate::service::export_helpers::ExportPlaylistData {
         id: "pl-1".to_string(),
         name: "My Playlist".to_string(),
         tracks: tracks
@@ -2143,7 +2147,7 @@ fn fetch_usb_playlist_tracks_is_read_only_and_finds_tracks_added_since() {
 fn adding_a_usb_track_keeps_what_the_stick_knows_about_it() {
     let (_dir, usb_root) = test_usb_root();
     let tracks = [("t1", "Song", "song.mp3")];
-    let playlist = crate::edb::ExportPlaylistData {
+    let playlist = crate::service::export_helpers::ExportPlaylistData {
         id: "pl-1".to_string(),
         name: "My Playlist".to_string(),
         tracks: vec![make_export_track("t1", "Song", "song.mp3")],
@@ -2387,7 +2391,7 @@ fn order_edit_usb() -> (tempfile::TempDir, std::path::PathBuf) {
         ("t3", "Song C", "c.mp3"),
     ];
     let (dir, usb_root) = seeded_playlist_usb_with_tracks(&tracks);
-    let playlist = crate::edb::ExportPlaylistData {
+    let playlist = crate::service::export_helpers::ExportPlaylistData {
         id: "pl-1".to_string(),
         name: "My Playlist".to_string(),
         tracks: tracks
@@ -2484,7 +2488,7 @@ fn usb_pdb_files(usb_root: &Path, name: &str) -> Vec<String> {
 /// The files of the USB's eDB playlist `name`, by `sequenceNo`, read from
 /// the stick's own file alone.
 fn usb_edb_files(usb_root: &Path, name: &str) -> Vec<String> {
-    let conn = crate::edb::open_edb(
+    let conn = crate::service::usb::staging::open_edb(
         &crate::service::usb::vendor_compat::vendor_edb_path(usb_root),
         &mut Vec::new(),
     )
@@ -2638,7 +2642,7 @@ fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
         ("pl-c", "C", false),
     ] {
         let tracks = [("t1", "Song", "a.mp3")];
-        let playlist = crate::edb::ExportPlaylistData {
+        let playlist = crate::service::export_helpers::ExportPlaylistData {
             id: id.to_string(),
             name: name.to_string(),
             tracks: vec![make_export_track("t1", "Song", "a.mp3")],
@@ -2696,7 +2700,7 @@ fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
     // With C in the PDB too, the order goes to both databases.
     {
         let tracks = [("t1", "Song", "a.mp3")];
-        let playlist = crate::edb::ExportPlaylistData {
+        let playlist = crate::service::export_helpers::ExportPlaylistData {
             id: "pl-c".to_string(),
             name: "C".to_string(),
             tracks: vec![make_export_track("t1", "Song", "a.mp3")],
@@ -2726,7 +2730,7 @@ fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
             .collect();
         assert_eq!(read, order);
 
-        let conn = crate::edb::open_edb_rw(&usb_root).expect("open edb");
+        let conn = crate::service::usb::staging::open_edb_rw(&usb_root).expect("open edb");
         for (position, name) in order.iter().enumerate() {
             let sequence: i64 = conn
                 .query_row(
@@ -2896,7 +2900,7 @@ fn usb_order_edit_incomplete_edb_checkpoint_stops_the_save() {
 
     // A reader holding a snapshot of the staged eDB keeps its log from
     // being checkpointed.
-    let reader = crate::edb::open_edb_rw(&usb_root).expect("open staged edb");
+    let reader = crate::service::usb::staging::open_edb_rw(&usb_root).expect("open staged edb");
     reader
         .execute_batch("PRAGMA journal_mode=WAL;")
         .expect("wal");
@@ -2931,7 +2935,7 @@ fn usb_order_edit_that_comes_out_different_in_the_two_databases_is_not_saved() {
     // The eDB files "Song A" under another path than the PDB does (what the
     // strict parity repair fixes): the edit's order, keyed by path, can't
     // place it in the PDB, where it ends up last.
-    let conn = crate::edb::open_edb_rw(&usb_root).expect("open edb");
+    let conn = crate::service::usb::staging::open_edb_rw(&usb_root).expect("open edb");
     conn.execute(
         "UPDATE content SET path = replace(path, 'a.mp3', 'a-moved.mp3') WHERE path LIKE '%a.mp3'",
         [],
@@ -3084,7 +3088,7 @@ fn playlist_removal_keeps_a_track_only_an_edb_playlist_still_holds() {
     let (_dir, service) = test_service();
     let (_usb, root, _) = connected_order_edit_usb(&service);
     let only_b = [("t2", "Song B", "b.mp3")];
-    let playlist = crate::edb::ExportPlaylistData {
+    let playlist = crate::service::export_helpers::ExportPlaylistData {
         id: "pl-2".to_string(),
         name: "Only In eDB".to_string(),
         tracks: only_b
@@ -3150,7 +3154,8 @@ fn playlist_removal_keeps_a_track_only_an_edb_playlist_still_holds() {
         .map(|t| file_name_of(&t.track_file_path))
         .collect::<Vec<_>>();
     assert_eq!(pdb_files, ["b.mp3"]);
-    let conn = crate::edb::open_edb_from_usb_root(&root, &mut Vec::new()).expect("open edb");
+    let conn = crate::service::usb::staging::open_edb_from_usb_root(&root, &mut Vec::new())
+        .expect("open edb");
     let edb_files = conn
         .prepare("SELECT path FROM content ORDER BY path")
         .unwrap()
@@ -3249,7 +3254,7 @@ fn remove_usb_playlist_writes_back_edb_to_the_stick() {
     // Seed the eDB counterpart directly, before staging is enabled, so
     // it lands on the raw USB path (not a staged cache copy).
     let tracks: [(&str, &str, &str); 1] = [("t1", "Song A", "a.mp3")];
-    let playlist = crate::edb::ExportPlaylistData {
+    let playlist = crate::service::export_helpers::ExportPlaylistData {
         id: "pl-1".to_string(),
         name: "My Playlist".to_string(),
         tracks: tracks
@@ -3296,7 +3301,8 @@ fn remove_usb_playlist_writes_back_edb_to_the_stick() {
     // copy and never reached this path.
     let raw_edb_path = crate::service::usb::vendor_compat::vendor_edb_path(&usb_root);
     let mut open_warnings = Vec::new();
-    let conn = crate::edb::open_edb(&raw_edb_path, &mut open_warnings).expect("open raw usb edb");
+    let conn = crate::service::usb::staging::open_edb(&raw_edb_path, &mut open_warnings)
+        .expect("open raw usb edb");
     let count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM playlist WHERE name = ?1",

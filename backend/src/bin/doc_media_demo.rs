@@ -32,7 +32,6 @@
 //!   library imported, and an imported library switched on or off.
 use backend::models::{AnalyzeNewTracksRequest, BrowseSourceFilesRequest};
 use backend::service::BackendService;
-use backend::service::usb::vendor_compat::DEFAULT_USB_EDB_KEY;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::env;
@@ -432,12 +431,8 @@ fn write_mixxx_db(tracks: &[Value], op: &Value) {
 fn write_rekordbox_db(tracks: &[Value], op: &Value) {
     let path = Path::new(str_of(op, "path"));
     fs::create_dir_all(path.parent().expect("parent")).unwrap_or_else(|e| fail("rekordbox dir", e));
-    let conn = rusqlite::Connection::open(path).unwrap_or_else(|e| fail("create master.db", e));
-    conn.execute_batch(&format!(
-        "PRAGMA key='{}';",
-        backend::service::usb::vendor_compat::DEFAULT_MASTER_DB_KEY
-    ))
-    .unwrap_or_else(|e| fail("key master.db", e));
+    let conn =
+        backend::edb::create_master_db_at(path).unwrap_or_else(|e| fail("create master.db", e));
     conn.execute_batch(
         r#"
         CREATE TABLE djmdArtist (ID VARCHAR(255) PRIMARY KEY, Name TEXT);
@@ -659,31 +654,21 @@ fn break_usb_copy(usb: &Path, broken: &Path) {
         .unwrap_or_else(|| fail("break usb", "no analysis"));
     fs::write(emptied, []).unwrap_or_else(|e| fail("empty analysis", e));
 
-    let conn = rusqlite::Connection::open(&edb).unwrap_or_else(|e| fail("open eDB", e));
-    conn.execute_batch(&format!("PRAGMA key='{DEFAULT_USB_EDB_KEY}';"))
-        .unwrap_or_else(|e| fail("unlock eDB", e));
-    let content_id: i64 = conn
-        .query_row(
-            "SELECT content_id FROM playlist_content WHERE rowid = (SELECT MAX(rowid) FROM playlist_content)",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or_else(|e| fail("find eDB playlist entry", e));
-    let dropped = conn
-        .execute(
-            "DELETE FROM playlist_content WHERE rowid = (SELECT MAX(rowid) FROM playlist_content)",
-            [],
-        )
-        .unwrap_or_else(|e| fail("drop eDB playlist entry", e));
-    if dropped != 1 {
-        fail("drop eDB playlist entry", format!("{dropped} rows deleted"));
-    }
-    // ...and that track's own row, so the PDB has a track the eDB lacks
-    // (the diagnostics summary warns for newer players).
-    let dropped = conn
-        .execute("DELETE FROM content WHERE content_id = ?1", [content_id])
+    let conn = backend::edb::open_edb_rw_at(&edb).unwrap_or_else(|| fail("open eDB", "unreadable"));
+    // Drop the last playlist entry's track: its entry and its own row, so
+    // the PDB has a track the eDB lacks (the diagnostics summary warns for
+    // newer players).
+    let (_, content_id) = backend::edb::read_playlist_content_pairs(&conn)
+        .unwrap_or_else(|e| fail("find eDB playlist entry", e))
+        .last()
+        .copied()
+        .unwrap_or_else(|| fail("find eDB playlist entry", "no entries"));
+    let (entries, rows) = backend::edb::delete_edb_content(&conn, content_id)
         .unwrap_or_else(|e| fail("drop eDB track", e));
-    if dropped != 1 {
-        fail("drop eDB track", format!("{dropped} rows deleted"));
+    if entries != 1 || rows != 1 {
+        fail(
+            "drop eDB track",
+            format!("{entries} entries and {rows} rows deleted"),
+        );
     }
 }

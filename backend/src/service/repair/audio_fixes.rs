@@ -245,18 +245,14 @@ pub(super) fn apply_bpm_key_mismatch_repair(
             };
             for &(content_id, tempo, key) in &m.edb_rows {
                 let mut changed = false;
+                let mut values = Vec::new();
                 if let Some(t) = m.tempo_x100.filter(|_| tempo) {
-                    changed |= tx.execute(
-                        "UPDATE content SET bpmx100 = ?1 WHERE content_id = ?2",
-                        params![i64::from(t), content_id],
-                    )? > 0;
+                    values.push(("bpmx100", rusqlite::types::Value::Integer(i64::from(t))));
                 }
                 if let Some(key_id) = key_id.filter(|_| key) {
-                    changed |= tx.execute(
-                        "UPDATE content SET key_id = ?1 WHERE content_id = ?2",
-                        params![key_id, content_id],
-                    )? > 0;
+                    values.push(("key_id", rusqlite::types::Value::Integer(key_id)));
                 }
+                changed |= crate::edb::update_content_values(&tx, content_id, &values)? > 0;
                 if changed {
                     edb_fixed += 1;
                 }
@@ -622,23 +618,10 @@ impl BackendService {
         if let Some(mut handle) =
             EdbRw::shared_or(edb_conn, || open_edb_from_usb_root(usb_root, warnings))
         {
-            let conn = handle.conn();
-            let mut stmt = conn.prepare(
-                "SELECT path, analysisDataFilePath, bpmx100 FROM content \
-                 WHERE analysisDataFilePath IS NOT NULL",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                ))
-            })?;
-            for row in rows {
-                let (path, analysis_path, bpmx100) = row?;
-                if let (Some(p), Some(a)) = (path.as_deref(), analysis_path.as_deref()) {
-                    let bpm = bpmx100.filter(|v| *v > 0).map(|v| v as f64 / 100.0);
-                    add_target(a, p, bpm, false);
+            for row in crate::edb::read_content_analysis_tempos(handle.conn())? {
+                if let Some(p) = row.path.as_deref() {
+                    let bpm = row.bpmx100.filter(|v| *v > 0).map(|v| v as f64 / 100.0);
+                    add_target(&row.analysis_path, p, bpm, false);
                 }
             }
         }
@@ -813,41 +796,25 @@ impl BackendService {
                 .map(|r| (usb_path_key(&r.old_path), &r.new_path))
                 .collect::<HashMap<_, _>>();
             let tx = conn.transaction()?;
-            let targets = {
-                let mut stmt =
-                    tx.prepare("SELECT content_id, path FROM content WHERE path IS NOT NULL")?;
-                let rows = stmt.query_map([], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                })?;
-                let mut targets = Vec::<(i64, String)>::new();
-                for row in rows {
-                    let (content_id, path) = row?;
-                    if let Some(new_path) = new_by_old.get(&usb_path_key(&path)) {
-                        targets.push((content_id, (*new_path).clone()));
-                    }
-                }
-                targets
-            };
+            let targets = crate::edb::read_content_paths(&tx)?
+                .into_iter()
+                .filter_map(|(content_id, path)| {
+                    let new_path = new_by_old.get(&usb_path_key(&path))?;
+                    Some((content_id, (*new_path).clone()))
+                })
+                .collect::<Vec<_>>();
             for (content_id, new_path) in targets {
                 let (rel, name, size) = file_facts(&new_path);
-                tx.execute(
-                    "UPDATE content SET path = ?1 WHERE content_id = ?2",
-                    params![rel, content_id],
-                )?;
+                let mut values = vec![("path", rusqlite::types::Value::Text(rel))];
                 if has("fileName") {
-                    tx.execute(
-                        "UPDATE content SET fileName = ?1 WHERE content_id = ?2",
-                        params![name, content_id],
-                    )?;
+                    values.push(("fileName", rusqlite::types::Value::Text(name)));
                 }
                 if has("fileSize")
                     && let Some(size) = size
                 {
-                    tx.execute(
-                        "UPDATE content SET fileSize = ?1 WHERE content_id = ?2",
-                        params![i64::from(size), content_id],
-                    )?;
+                    values.push(("fileSize", rusqlite::types::Value::Integer(i64::from(size))));
                 }
+                crate::edb::update_content_values(&tx, content_id, &values)?;
             }
             tx.commit()?;
         }
@@ -1154,21 +1121,11 @@ impl BackendService {
             let conn = handle.conn();
             let tx = conn.transaction()?;
             if table_exists(&tx, "content") {
-                let content_ids_to_remove = {
-                    let mut stmt =
-                        tx.prepare("SELECT content_id, path FROM content WHERE path IS NOT NULL")?;
-                    let rows = stmt.query_map([], |row| {
-                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                    })?;
-                    let mut ids = Vec::<i64>::new();
-                    for row in rows {
-                        let (content_id, path) = row?;
-                        if missing_keys.contains(&usb_path_key(&path)) {
-                            ids.push(content_id);
-                        }
-                    }
-                    ids
-                };
+                let content_ids_to_remove = crate::edb::read_content_paths(&tx)?
+                    .into_iter()
+                    .filter(|(_, path)| missing_keys.contains(&usb_path_key(path)))
+                    .map(|(content_id, _)| content_id)
+                    .collect::<Vec<_>>();
                 let (entries, rows) = delete_edb_tracks(&tx, &content_ids_to_remove)?;
                 removed_db_playlist_links += entries;
                 removed_db_content += rows;

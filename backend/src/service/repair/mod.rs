@@ -20,9 +20,9 @@ use super::diagnostics::{
 use super::export::APP_CONTENT_LINK_ID;
 use super::export_helpers::{
     EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData, PdbPlaylistWrite,
-    PdbTrackRemoval, PlaylistPlacement, build_pdb_for_playlists, delete_edb_tracks,
-    load_table_columns, remove_tracks_from_pdb, t19_property_from_conn, table_exists,
-    usb_relative_path, write_edb_playlists_in_tx,
+    PdbTrackRemoval, PlaylistPlacement, build_pdb_for_playlists, load_table_columns,
+    remove_tracks_from_pdb, t19_property_from_conn, table_exists, usb_relative_path,
+    write_edb_playlists_in_tx,
 };
 use super::track_matching::{
     ContentFingerprint, content_fingerprint_key, matching_file_name, pdb_track_fingerprint,
@@ -34,9 +34,8 @@ use super::usb::staging::{self, EdbRw};
 use super::usb::vendor_compat::vendor_pdb_path;
 use super::{BackendService, SETTING_EXPORT_MASTER_DB_ID};
 use crate::audio_format::same_format_extension;
-use crate::edb::{
-    EdbRead, ExportDbPlaylist, find_key_id_by_name, open_edb_from_usb_root, read_edb,
-};
+use crate::edb::delete_edb_tracks;
+use crate::edb::find_key_id_by_name;
 use crate::error::{BackendError, BackendResult};
 use crate::logging::{self, Level};
 use crate::models::{
@@ -52,7 +51,9 @@ use crate::pdb::encoding::{encode_album_row, encode_artist_row};
 use crate::pdb::file::pdb_page_size;
 use crate::pdb::reader::{ParsedPdb, parse_pdb, parse_pdb_bytes};
 use crate::scanner::scan_audio_file;
+use crate::service::usb::edb_library::{EdbRead, ExportDbPlaylist, read_edb};
 use crate::service::usb::root::{resolve_usb_root, resolve_usb_side_path};
+use crate::service::usb::staging::open_edb_from_usb_root;
 use crate::service::usb::stick_files::{sanitize_warning_path, scan_anlz};
 use crate::service::usb::text::canonicalize_playlist_name;
 use crate::utils::counted;

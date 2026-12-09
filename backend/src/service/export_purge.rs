@@ -11,7 +11,6 @@
 //! is never deleted, nor counted as deleted: it is the library's music.
 
 use super::BackendService;
-use super::export_helpers::playlist_ops::edb_content_files;
 use super::export_helpers::{
     ExportManifest, ExportTrackData, collect_manifest_referenced_paths, exported_media_target_path,
     track_row_files, usb_path_key, usb_relative_path,
@@ -214,23 +213,15 @@ fn read_stick_identity(session: &mut staging::UsbWriteSession<'_>) -> BackendRes
         }
         None => None,
     };
-    let property = match session.edb()? {
-        Some(conn) => conn
-            .query_row(
-                "SELECT deviceName, createdDate, backGroundColorType FROM property LIMIT 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<i64>>(2)?,
-                    ))
-                },
-            )
-            .ok(),
+    let crate::edb::EdbProperty {
+        device_name,
+        created_date,
+        background_color: edb_color,
+    } = match session.edb()? {
+        Some(conn) => crate::edb::read_property(conn),
         None => None,
-    };
-    let (device_name, created_date, edb_color) = property.unwrap_or_default();
+    }
+    .unwrap_or_default();
     Ok(StickIdentity {
         created_date: created_date.filter(|date| !date.trim().is_empty()),
         device_name: device_name.filter(|name| !name.trim().is_empty()),
@@ -258,13 +249,10 @@ pub(crate) fn start_from_empty_databases(
     session.recreate_database(DbKind::Edb, &created_date)?;
     if let Some(conn) = session.edb()? {
         if let Some(name) = &identity.device_name {
-            conn.execute("UPDATE property SET deviceName = ?1", [name])?;
+            crate::edb::set_device_name(conn, name)?;
         }
         if let Some(color) = identity.background_color {
-            conn.execute(
-                "UPDATE property SET backGroundColorType = ?1",
-                [i64::from(color)],
-            )?;
+            crate::edb::set_background_color(conn, color)?;
         }
     }
     if let Some(color) = identity.background_color
@@ -310,19 +298,13 @@ fn files_in_use(usb_root: &Path) -> BackendResult<HashSet<String>> {
         );
     }
     if let Some(conn) = databases.as_ref().and_then(UsbDatabases::open_edb_writable) {
-        rows.extend(
-            edb_content_files(&conn)?
-                .into_iter()
-                .map(|(_, path, analysis, artwork)| {
-                    track_row_files(path.as_deref(), analysis.as_deref(), artwork.as_deref())
-                }),
-        );
-        if crate::edb::table_exists(&conn, "image") {
-            let mut stmt = conn.prepare("SELECT path FROM image WHERE path IS NOT NULL")?;
-            let images = stmt.query_map([], |row| row.get::<_, String>(0))?;
-            for image in images {
-                rows.push(track_row_files(None, None, Some(&image?)));
-            }
+        rows.extend(crate::edb::read_content_files(&conn)?.into_iter().map(
+            |(_, path, analysis, artwork)| {
+                track_row_files(path.as_deref(), analysis.as_deref(), artwork.as_deref())
+            },
+        ));
+        for image in crate::edb::read_image_paths(&conn)? {
+            rows.push(track_row_files(None, None, Some(&image)));
         }
     }
     Ok(rows

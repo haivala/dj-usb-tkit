@@ -12,22 +12,12 @@ pub fn load_path_to_anlz_map(usb_root: &Path) -> Result<BTreeMap<String, String>
     let conn = crate::edb::open_rekordbox_db_for_tools(
         &crate::service::usb::vendor_compat::vendor_edb_path(usb_root),
     )?;
-    let mut stmt = conn
-        .prepare("SELECT path, analysisDataFilePath FROM content WHERE path IS NOT NULL AND TRIM(path) != ''")
-        .map_err(|e| format!("prepare content query: {e}"))?;
-    let mut rows = stmt.query([]).map_err(|e| format!("query content: {e}"))?;
-    let mut out = BTreeMap::<String, String>::new();
-    while let Ok(Some(row)) = rows.next() {
-        let path =
-            crate::cli_support::sqlite_value_text(row.get_ref(0).map_err(|e| e.to_string())?);
-        let anlz =
-            crate::cli_support::sqlite_value_text(row.get_ref(1).map_err(|e| e.to_string())?);
-        if path.is_empty() || anlz.is_empty() {
-            continue;
-        }
-        out.insert(path.to_ascii_lowercase(), anlz);
-    }
-    Ok(out)
+    let rows = crate::edb::read_content_analysis_paths(&conn)
+        .map_err(|e| format!("query content: {e}"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(path, analysis)| (path.to_ascii_lowercase(), analysis))
+        .collect())
 }
 
 pub fn resolve_ext(usb_root: &Path, analysis_path: &str, ext: &str) -> PathBuf {

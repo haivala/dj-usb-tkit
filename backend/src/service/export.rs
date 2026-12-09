@@ -30,7 +30,6 @@ use super::{
 use crate::audio_format::{
     AudioFormat, export_extension, is_player_extension, same_format_extension,
 };
-use crate::edb::open_edb_from_usb_root;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging::{self, Level};
@@ -42,6 +41,7 @@ use crate::models::{
     PlaylistUsbExportStatus, WarningEntry,
 };
 use crate::service::usb::root::{can_write_file_at, resolve_usb_root, resolve_usb_side_path};
+use crate::service::usb::staging::open_edb_from_usb_root;
 use crate::service::usb::stick_files::{
     analysis_bundle_usable, load_existing_analysis_paths_by_content_path,
     load_existing_analysis_paths_by_content_path_with_conn,

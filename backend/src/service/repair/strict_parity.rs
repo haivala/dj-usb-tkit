@@ -168,31 +168,14 @@ pub(crate) fn write_edb_playlist_track_order(
             continue;
         }
         // (rowid, sequenceNo, path), in the eDB's current order.
-        let mut rows = {
-            let mut stmt = tx.prepare(
-                "SELECT pc.rowid, COALESCE(pc.sequenceNo, 0), COALESCE(c.path, '') \
-                 FROM playlist_content pc LEFT JOIN content c ON c.content_id = pc.content_id \
-                 WHERE pc.playlist_id = ?1 ORDER BY pc.sequenceNo, pc.rowid",
-            )?;
-            stmt.query_map(params![playlist_id], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-        };
+        let mut rows = crate::edb::read_playlist_entries(tx, playlist_id)?;
         let Some(base) = rows.iter().map(|(_, sequence, _)| *sequence).min() else {
             continue;
         };
         order_rows(&mut rows);
         for ((rowid, sequence, _), new_sequence) in rows.iter().zip(base..) {
             if *sequence != new_sequence {
-                updated += tx.execute(
-                    "UPDATE playlist_content SET sequenceNo = ?1 WHERE rowid = ?2",
-                    params![new_sequence, rowid],
-                )?;
+                updated += crate::edb::set_playlist_entry_sequence(tx, *rowid, new_sequence)?;
             }
         }
     }
@@ -1010,10 +993,7 @@ fn align_edb_order_to_pdb(
             continue;
         };
         if sort != row.sort_order {
-            tx.execute(
-                "UPDATE playlist SET sequenceNo = ?1 WHERE playlist_id = ?2",
-                rusqlite::params![sort, row.id],
-            )?;
+            crate::edb::set_playlist_place(tx, i64::from(row.id), i64::from(sort), None)?;
         }
     }
     Ok(())
@@ -1187,16 +1167,7 @@ fn collect_merge_write(
     let tx = conn.transaction()?;
     // The flattened copies go; the PDB's playlists in folders replace them.
     for name in flattened.values() {
-        tx.execute(
-            "DELETE FROM playlist_content WHERE playlist_id IN (SELECT playlist_id FROM playlist \
-             WHERE attribute = 0 AND COALESCE(playlist_id_parent, 0) = 0 AND name = ?1)",
-            rusqlite::params![name],
-        )?;
-        result.flattened_copies_removed += tx.execute(
-            "DELETE FROM playlist WHERE attribute = 0 AND COALESCE(playlist_id_parent, 0) = 0 \
-             AND name = ?1",
-            rusqlite::params![name],
-        )?;
+        result.flattened_copies_removed += crate::edb::delete_top_level_playlists_named(&tx, name)?;
     }
     // Every PDB folder in the eDB, empty ones too.
     let pdb_tree = crate::usb_playlist_path::PlaylistTree::new(&parsed.playlist_tree);

@@ -8,28 +8,28 @@ pub mod playlist_ops;
 
 mod edb_export;
 pub(crate) mod field_table;
+mod manifest;
 mod pdb_export;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use crate::edb::is_placeholder_date;
+pub(crate) use crate::edb::{EdbContentFields, read_edb_content_fields};
 pub use deferred_close::FileCloser;
 pub use edb_export::*;
-pub(crate) use field_table::{EdbContentFields, is_placeholder_date, read_edb_content_fields};
+pub use manifest::*;
 pub(crate) use pdb_export::*;
 
 // Re-export submodule items at this level for backward compatibility.
-#[cfg(test)]
-use crate::edb::open_edb_rw;
 pub use crate::edb::{
-    ExportManifestTrack, ExportPlaylistData, ExportTrackData, PlaylistPlacement, content_file_name,
-    duration_ms_to_seconds, find_content_id_by_path, find_key_id_by_name, find_or_insert_album,
-    find_or_insert_artist, find_or_insert_image, insert_content_from_template,
-    link_playlist_content, load_table_columns, next_numeric_id, normalize_export_date,
-    preferred_export_playlist_row_id, replace_export_playlist_row_with_identity,
-    resolve_track_created_date_for_export, resolve_track_release_date_for_export,
-    resolve_track_release_year_for_export, table_exists, upsert_export_playlist_row_placed,
+    PlaylistPlacement, content_file_name, duration_ms_to_seconds, find_content_id_by_path,
+    find_key_id_by_name, find_or_insert_album, find_or_insert_artist, find_or_insert_image,
+    insert_content_from_template, link_playlist_content, load_table_column_set, load_table_columns,
+    next_numeric_id, normalize_export_date, preferred_export_playlist_row_id,
+    replace_export_playlist_row_with_identity, table_exists, upsert_export_playlist_row_placed,
 };
-pub(crate) use crate::pdb::text::sanitize_metadata;
+#[cfg(test)]
+use crate::service::usb::staging::open_edb_rw;
 #[cfg(test)]
 pub use export_paths::export_analysis_bundle_for_track;
 pub use export_paths::{
@@ -61,11 +61,11 @@ pub use playlist_ops::{
 };
 
 use crate::error::{BackendError, BackendResult};
-use crate::models::{ExportToUsbOptions, TrackCue, WarningEntry};
+use crate::models::{ExportToUsbOptions, WarningEntry};
 use crate::pdb::file::{collect_chain as collect_chain_pages, table_ptr_fields};
 use crate::pdb::reader::parse_pdb;
-use crate::service::cues::split_cues;
-use rusqlite::{OptionalExtension, params};
+#[cfg(test)]
+use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -87,6 +87,15 @@ pub struct ExportManifest {
     pub skipped_tracks: usize,
     pub warnings: Vec<WarningEntry>,
     pub tracks: Vec<ExportManifestTrack>,
+}
+
+impl ExportManifest {
+    /// The export's day (`YYYY-MM-DD`): a new track's added date in both
+    /// databases. Today when `generated_at` isn't a date.
+    pub fn export_date(&self) -> String {
+        normalize_export_date(Some(&self.generated_at))
+            .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string())
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -278,18 +278,12 @@ fn write_edb_playlist_places(
 ) -> BackendResult<usize> {
     let mut updated = 0;
     for (id, place) in places {
-        updated += tx.execute(
-            "UPDATE playlist SET sequenceNo = ?1 WHERE playlist_id = ?2 \
-             AND sequenceNo IS NOT ?1",
-            rusqlite::params![i64::from(place.position), i64::from(*id)],
+        updated += crate::edb::set_playlist_place(
+            tx,
+            i64::from(*id),
+            i64::from(place.position),
+            place.parent.map(i64::from),
         )?;
-        if let Some(parent) = place.parent {
-            updated += tx.execute(
-                "UPDATE playlist SET playlist_id_parent = ?1 WHERE playlist_id = ?2 \
-                 AND playlist_id_parent IS NOT ?1",
-                rusqlite::params![i64::from(parent), i64::from(*id)],
-            )?;
-        }
     }
     Ok(updated)
 }
@@ -340,9 +334,13 @@ fn verify_saved_order(
         if let Some(parsed) = parsed
             && !pending.tracks.is_empty()
         {
-            let edb_playlists = crate::edb::read_edb(&conn, usb_root, crate::edb::EdbRead::ALL)
-                .map(|library| library.resolved_playlists(usb_root))
-                .unwrap_or_default();
+            let edb_playlists = crate::service::usb::edb_library::read_edb(
+                &conn,
+                usb_root,
+                crate::service::usb::edb_library::EdbRead::ALL,
+            )
+            .map(|library| library.resolved_playlists(usb_root))
+            .unwrap_or_default();
             let (_, _, details, _) = build_usb_parity_comparison(
                 parsed,
                 &edb_playlists,

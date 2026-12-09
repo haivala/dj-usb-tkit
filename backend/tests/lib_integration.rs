@@ -38,8 +38,6 @@ fn test_env_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-use backend::service::usb::vendor_compat::DEFAULT_USB_EDB_KEY;
-
 /// Materialization of local rows / `track_usb_links` / `local_track_id` moved
 /// off the USB import and onto the paginated page fetch. Tests that used to
 /// read materialized state straight off `fetch_usb_playlists` now walk every
@@ -3772,9 +3770,7 @@ fn fetch_usb_histories_opens_edb_exactly_once_not_once_per_read() {
         static EDB_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
     backend::logging::set_sink(Box::new(|line| {
-        if line.english == "eDB opened without SQLCipher key"
-            || line.english.starts_with("eDB unlocked via SQLCipher")
-        {
+        if line.english == "eDB opened read-only" {
             EDB_OPENS.with(|n| n.set(n.get() + 1));
         }
     }));
@@ -4077,9 +4073,7 @@ fn remove_usb_playlist_deletes_playlist_from_edb() {
     fs::create_dir_all(vendor_db_dir(&usb)).expect("create usb dirs");
     let db_path = vendor_db_dir(&usb).join("exportLibrary.db");
     {
-        let conn = rusqlite::Connection::open(&db_path).expect("create export db");
-        conn.execute_batch(&format!("PRAGMA key='{DEFAULT_USB_EDB_KEY}';"))
-            .expect("set SQLCipher key");
+        let conn = backend::edb::create_edb_at(&db_path).expect("create export db");
         conn.execute_batch(
             r#"
             CREATE TABLE playlist (
