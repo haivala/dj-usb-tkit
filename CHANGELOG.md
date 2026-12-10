@@ -46,8 +46,12 @@
 
 ## Unreleased
 
-- **Fix:** When Edit order is disabled because the USB check found playlists that players show differently, hovering it now explains that Repair USB in Health & Diagnostics is needed first.
+## 0.7.9
+
+- **Improvement:** Paths on a USB are compared one way everywhere (export, mirror prune, purge, playlist removal, Check USB and Repair USB): differences in case, separators, the folder before `Contents` and a trailing space before the extension count as the same file, and copies named `-1`, `-2` and paths in the other vendor folder (`PIONEER` versus a Mac stick's `.PIONEER`) stay separate. Removing a playlist, a mirror export's prune and a purge also no longer look up every track's path on the stick, which makes them faster on large sticks.
+- **Improvement:** The critical update banner now says what the update fixes (USB databases, waveforms and cues, the Engine DJ library, audio, BPM and key detection or the app), so you can see why it matters.
 - **Improvement:** USB playlist selection boxes now line up with the other track lists while browsing; their drag column slides in when Edit order starts.
+- **Fix:** When Edit order is disabled because the USB check found playlists that players show differently, hovering it now explains that Repair USB in Health & Diagnostics is needed first.
 - **Fix:** Cancelling an untouched USB playlist order edit no longer re-reads the USB or shows a progress bar; after an order change, the progress remains while the original order comes back.
 - **Fix:** The Analyze button's label with several source folders, its scanning status and the hint for a track not yet in the library now follow the app's language instead of always being English.
 - **Fix:** The FMT column's format warnings (an unlisted format, one outside what players support, one not allowed on the USB, a WAV that export converts) now follow the app's language instead of always being English.
@@ -62,8 +66,6 @@
 - **Fix:** A USB track with no title or artist now reads "Unknown Title" / "Unknown Artist" in the app's language, as library tracks do, instead of always in English, and Check USB no longer reports a title or artist difference between the two databases for such a track.
 - **Fix:** A track with no artist or album tag is exported as rekordbox exports it: with no artist or album in the databases, in `/Contents/UnknownArtist/UnknownAlbum/`, instead of under a made-up "Unknown Artist" artist or a folder named "Unknown". Adding such a track from a USB keeps it without an artist instead of saving the placeholder shown in the list.
 - **Fix:** A failed Essentia download is now written to the Event Log and the log file, not only shown in Settings.
-- **Improvement:** Paths on a USB are compared one way everywhere (export, mirror prune, purge, playlist removal, Check USB and Repair USB): differences in case, separators, the folder before `Contents` and a trailing space before the extension count as the same file, and copies named `-1`, `-2` and paths in the other vendor folder (`PIONEER` versus a Mac stick's `.PIONEER`) stay separate. Removing a playlist, a mirror export's prune and a purge also no longer look up every track's path on the stick, which makes them faster on large sticks.
-- **Improvement:** The critical update banner now says what the update fixes (USB databases, waveforms and cues, the Engine DJ library, audio, BPM and key detection or the app), so you can see why it matters.
 - **Chore:** Code cleanup before 1.0.0: the PDB, eDB, analysis file (ANLZ), Engine DJ library, audio decoding/encoding and BPM/key/loudness detection code each sit in their own module that the rest of the app goes through, the UI code is layered (shared helpers, the track lists, then each page) with a test that keeps imports pointing downward, and duplicated code across the app is merged into one shared way of doing each job.
 
 ## 0.7.8
