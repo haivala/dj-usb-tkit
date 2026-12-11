@@ -668,7 +668,9 @@ fn break_usb_copy(usb: &Path, broken: &Path) {
         .unwrap_or_else(|| fail("find eDB playlist entry", "no entries"));
     let (entries, rows) = backend::edb::delete_edb_content(&conn, content_id)
         .unwrap_or_else(|e| fail("drop eDB track", e));
-    if entries != 1 || rows != 1 {
+    // A playlist may hold the same track more than once, so its content id
+    // can sit in several entries.
+    if entries < 1 || rows != 1 {
         fail(
             "drop eDB track",
             format!("{entries} entries and {rows} rows deleted"),
