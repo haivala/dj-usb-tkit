@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+- **Fix:** When a scan finds two identical files, the track now keeps the one whose file name carries more of its tags (title, track number, artist, album) instead of whichever path came first. The exported USB file is named after that file, so a track added as a badly named copy is no longer exported under the copy's name.
+
 ## 0.8.0
 
 **Severity:** feature
