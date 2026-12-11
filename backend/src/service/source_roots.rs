@@ -589,6 +589,8 @@ impl BackendService {
         match req.library {
             ExternalLibrary::Rekordbox => sources.rekordbox_db = req.enabled,
             ExternalLibrary::Mixxx => sources.mixxx_db = req.enabled,
+            // An M3U import isn't a library source: nothing to toggle.
+            ExternalLibrary::M3u => {}
         }
         sources.ever_configured |= req.enabled;
         sources.save(&conn)?;

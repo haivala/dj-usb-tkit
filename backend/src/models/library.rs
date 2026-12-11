@@ -180,6 +180,9 @@ pub struct SetSourceFolderEnabledRequest {
 pub enum ExternalLibrary {
     Rekordbox,
     Mixxx,
+    /// Not a library: an M3U import, so its playlist keys and conflict rows
+    /// carry their own name.
+    M3u,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

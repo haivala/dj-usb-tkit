@@ -141,7 +141,7 @@ pub(super) fn merge_identical_library_tracks(
         "SELECT t.id, t.waveform_peaks_path, t.created_at,
                 EXISTS(SELECT 1 FROM track_cues c WHERE c.track_id = t.id),
                 (SELECT COUNT(*) FROM playlist_tracks p WHERE p.track_id = t.id),
-                t.rekordbox_db_source, t.mixxx_db_source
+                t.rekordbox_db_source, t.mixxx_db_source, t.m3u_source
          FROM tracks t WHERE t.file_path = ?1",
     )?;
 
@@ -164,6 +164,7 @@ pub(super) fn merge_identical_library_tracks(
                         origin: track_copies::CopyOrigin {
                             rekordbox: row.get(5)?,
                             mixxx: row.get(6)?,
+                            m3u: row.get(7)?,
                         },
                     })
                 })
@@ -197,9 +198,15 @@ pub(super) fn merge_identical_library_tracks(
                 // The kept track is in the folded one's libraries too.
                 tx.execute(
                     "UPDATE tracks SET rekordbox_db_source = MAX(rekordbox_db_source, ?2),
-                            mixxx_db_source = MAX(mixxx_db_source, ?3)
+                            mixxx_db_source = MAX(mixxx_db_source, ?3),
+                            m3u_source = MAX(m3u_source, ?4)
                      WHERE id = ?1",
-                    params![kept.id, copy.origin.rekordbox, copy.origin.mixxx],
+                    params![
+                        kept.id,
+                        copy.origin.rekordbox,
+                        copy.origin.mixxx,
+                        copy.origin.m3u
+                    ],
                 )?;
                 track_copies::record_copy(tx, &copy.path, &kept.id, Some(hash), copy.origin)?;
                 merged.push(MergedDuplicateTrack {
@@ -223,8 +230,8 @@ pub(super) fn merge_identical_library_tracks(
 pub(super) struct ImportedFileCopies {
     /// Log source of the warnings.
     source: &'static str,
-    /// Which library's flag (`rekordbox_db_source` / `mixxx_db_source`) the
-    /// kept track gets.
+    /// Which library's flag (`rekordbox_db_source` / `mixxx_db_source` /
+    /// `m3u_source`) the kept track gets.
     source_flag_column: &'static str,
     /// Built on the first new file.
     files: Option<LibraryFilesBySize>,
@@ -241,7 +248,7 @@ impl ImportedFileCopies {
     pub(super) fn new(source: &'static str, source_flag_column: &'static str) -> Self {
         debug_assert!(matches!(
             source_flag_column,
-            "rekordbox_db_source" | "mixxx_db_source"
+            "rekordbox_db_source" | "mixxx_db_source" | "m3u_source"
         ));
         Self {
             source,
@@ -642,6 +649,7 @@ fn listed_file_track(scanned: ScannedTrack) -> Track {
         updated_at: now,
         rekordbox_db_source: false,
         mixxx_db_source: false,
+        m3u_source: false,
         is_usb_path: false,
         // Freshly scanned, not yet indexed -- no analysis.
         analysis_ready: false,
@@ -1936,6 +1944,7 @@ pub(crate) fn row_to_track(
         updated_at: row.get(18)?,
         rekordbox_db_source: is_rekordbox_db,
         mixxx_db_source: row.get::<_, i64>("mixxx_db_source").unwrap_or(0) != 0,
+        m3u_source: row.get::<_, i64>("m3u_source").unwrap_or(0) != 0,
         // Filled in by callers that expose Track to the frontend (see
         // apply_frontend_track_fields); internal-only callers leave this false.
         is_usb_path: false,

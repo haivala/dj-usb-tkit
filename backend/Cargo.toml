@@ -11,6 +11,7 @@ tauri = ["dep:tauri", "dep:tauri-plugin-updater", "dep:reqwest", "dep:rustls", "
 dev-tools = []
 
 [dependencies]
+encoding_rs = "0.8"
 base64 = "0.23"
 chrono = { version = "0.4", features = ["clock", "serde"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

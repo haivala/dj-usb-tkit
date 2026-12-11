@@ -46,6 +46,7 @@
 
 ## Unreleased
 
+- **New feature:** Playlists can be imported from M3U/M3U8 files, the list format most DJ software and players write: pick files or a folder of them from the playlists header's import button, and each file becomes a playlist. It works without a music folder, a relative entry is read against the playlist file's own folder, and importing the same file again updates its playlist. See `docs/M3U_IMPORT.md`.
 - **Improvement:** A playlist can hold the same track more than once, so a track can be placed twice (or more) in a set, and a playlist imported from rekordbox or Mixxx keeps the duplicates the library has. Each copy is a row of its own: it is ticked, dragged and removed apart from the others, and removing one leaves the others and the track's library entry alone. Exporting follows the sync mode: a mirror export writes the copies, an additive export appends only tracks the USB playlist doesn't hold yet. Check USB counts a repeat as stale only when the stick's database holds more copies than the app does, and Repair USB drops the extra copies it finds.
 
 ## 0.7.9

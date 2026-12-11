@@ -302,6 +302,7 @@ impl Db {
               content_hash TEXT NOT NULL,
               rekordbox_db_source INTEGER NOT NULL DEFAULT 0,
               mixxx_db_source INTEGER NOT NULL DEFAULT 0,
+              m3u_source INTEGER NOT NULL DEFAULT 0,
               found_at TEXT NOT NULL,
               FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE
             );
@@ -356,6 +357,12 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
         "INTEGER NOT NULL DEFAULT 0",
     ),
     ("tracks", "mixxx_db_source", "INTEGER NOT NULL DEFAULT 0"),
+    ("tracks", "m3u_source", "INTEGER NOT NULL DEFAULT 0"),
+    (
+        "track_file_copies",
+        "m3u_source",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
     ("tracks", "wav_extensible_kind", "TEXT"),
     ("tracks", "tonality_source", "TEXT"),
     ("tracks", "genre_source", "TEXT"),
@@ -387,7 +394,8 @@ fn ensure_column(
     column_name: &str,
     definition: &str,
 ) -> BackendResult<()> {
-    if has_column(conn, table, column_name)? {
+    // A table that doesn't exist yet is created with the column further down.
+    if !has_table(conn, table)? || has_column(conn, table, column_name)? {
         return Ok(());
     }
 
@@ -708,6 +716,12 @@ fn key_usb_devices_by_drive_name(conn: &Connection) -> BackendResult<()> {
     })
 }
 
+fn has_table(conn: &Connection, table: &str) -> BackendResult<bool> {
+    let mut stmt =
+        conn.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1")?;
+    Ok(stmt.exists([table])?)
+}
+
 fn has_column(conn: &Connection, table: &str, column_name: &str) -> BackendResult<bool> {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
@@ -793,6 +807,41 @@ mod tests {
             )
             .expect("schema_version row");
         assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migrate_adds_the_m3u_source_column_to_file_copies() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        {
+            let db = Db::new(dir.path()).expect("db init");
+            let conn = db.connect().expect("db connect");
+            // A database from before M3U import: the copies table has no flag.
+            conn.execute_batch("ALTER TABLE track_file_copies DROP COLUMN m3u_source;")
+                .expect("downgrade the copies table");
+        }
+
+        let db = Db::new(dir.path()).expect("db reopen");
+        let conn = db.connect().expect("db connect");
+        conn.execute(
+            "INSERT INTO tracks (id, title, artist, file_path, created_at, updated_at) \
+             VALUES ('t1', 'Song', 'Artist', '/music/a.mp3', 'now', 'now')",
+            [],
+        )
+        .expect("insert track");
+        conn.execute(
+            "INSERT INTO track_file_copies (file_path, track_id, file_size_bytes, \
+             content_hash, found_at) VALUES ('/music/b.mp3', 't1', 1, 'h', 'now')",
+            [],
+        )
+        .expect("insert copy");
+        let source: i64 = conn
+            .query_row(
+                "SELECT m3u_source FROM track_file_copies WHERE file_path = '/music/b.mp3'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("the column is back");
+        assert_eq!(source, 0);
     }
 
     #[test]

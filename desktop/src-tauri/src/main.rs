@@ -150,6 +150,27 @@ async fn pick_usb_folder(app: tauri::AppHandle) -> Result<Option<String>, String
     pick_one_folder(app, tr::usb_root_dialog_title().render()).await
 }
 
+/// The M3U import's "Choose playlist file…".
+#[tauri::command]
+async fn pick_m3u_files(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    let (tx, rx) = mpsc::channel::<Option<Vec<FilePath>>>();
+    app.dialog()
+        .file()
+        .set_title(tr::playlist_import_m3u_files_dialog_title().render())
+        .add_filter(tr::playlist_import_m3u_filter().render(), &["m3u", "m3u8"])
+        .pick_files(move |files| {
+            let _ = tx.send(files);
+        });
+    let selected = dialog_answer(rx).await?.unwrap_or_default();
+    Ok(selected.into_iter().map(picked_path_text).collect())
+}
+
+/// The M3U import's "Choose folder of playlists…".
+#[tauri::command]
+async fn pick_m3u_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    pick_one_folder(app, tr::playlist_import_m3u_folder_dialog_title().render()).await
+}
+
 #[tauri::command]
 async fn save_text_file(
     app: tauri::AppHandle,
@@ -881,6 +902,7 @@ fn main() {
             backend::tauri_commands::import::list_mixxx_playlists,
             backend::tauri_commands::import::list_rekordbox_playlists,
             backend::tauri_commands::import::import_external_playlists,
+            backend::tauri_commands::import::import_m3u_playlists,
             backend::tauri_commands::import::apply_external_track_data,
             backend::tauri_commands::library::browse_source_files,
             backend::tauri_commands::library::log_library_copies,
@@ -992,6 +1014,8 @@ fn main() {
             get_backend_log_buffer,
             pick_source_folders,
             pick_usb_folder,
+            pick_m3u_files,
+            pick_m3u_folder,
             save_text_file,
             show_window,
             set_theme_background

@@ -170,6 +170,7 @@ pub(super) fn external_library_label(library: ExternalLibrary) -> &'static str {
     match library {
         ExternalLibrary::Rekordbox => "rekordbox",
         ExternalLibrary::Mixxx => "Mixxx",
+        ExternalLibrary::M3u => "M3U",
     }
 }
 
@@ -178,6 +179,7 @@ pub(super) fn external_library_label(library: ExternalLibrary) -> &'static str {
 pub(super) fn imported_from_label(import_source: &str) -> Option<&'static str> {
     match import_source.split(':').next()? {
         "mixxx" => Some("Mixxx"),
+        "m3u" => Some("M3U"),
         "rekordbox" => Some("rekordbox"),
         _ => None,
     }
@@ -330,6 +332,10 @@ impl BackendService {
             let result = match item.library {
                 ExternalLibrary::Rekordbox => self.import_rekordbox_playlist(item.request),
                 ExternalLibrary::Mixxx => self.import_mixxx_playlist(item.request),
+                // M3U files have their own command (`import_m3u_playlists`).
+                ExternalLibrary::M3u => Err(crate::error::BackendError::Internal(
+                    "M3U playlists are imported by import_m3u_playlists".into(),
+                )),
             };
             out.results.push(match result {
                 Ok(mut playlist) => {

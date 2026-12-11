@@ -261,7 +261,6 @@ export function renderSourceChips(ctx) {
     }
   });
 
-  el.importPlaylistBtn.classList.toggle("hidden", !detectedExternalLibraries(ctx).length);
   ctx.updateAnalyzeLibraryButtonLabel();
   el.sourceFilterIndicator.classList.toggle("active", state.librarySources.filtering);
 }

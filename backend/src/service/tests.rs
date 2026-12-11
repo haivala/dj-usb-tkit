@@ -648,6 +648,7 @@ pub(super) fn sample_track(id: &str, file_path: &str) -> Track {
         updated_at: "2024-01-01T00:00:00Z".to_string(),
         rekordbox_db_source: false,
         mixxx_db_source: false,
+        m3u_source: false,
         is_usb_path: false,
         analysis_ready: false,
         format_compat: Default::default(),

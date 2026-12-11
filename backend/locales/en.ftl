@@ -1917,6 +1917,15 @@ library-relocated-index-failed = { $relocated } | indexing the new folder failed
 # $new: tracks new to the library. $updated: tracks already in it that were updated.
 library-import-done-rekordbox = Desktop library import done: { $new } new, { $updated } updated
 
+# The same for an M3U import.
+library-import-done-m3u = M3U import done: { $new } new, { $updated } updated
+# The same, when some of the files weren't found; the Event Log lists them.
+# $new, $updated: as above. $count: the files not found.
+library-import-done-m3u-not-found = M3U import done: { $new } new, { $updated } updated | { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+} not found (see event log)
+
 # The same, when some of the library's files weren't found; the Event Log lists them.
 # $new, $updated: as above. $count: the files not found.
 library-import-done-rekordbox-not-found = Desktop library import done: { $new } new, { $updated } updated | { $count ->
@@ -2211,6 +2220,15 @@ playlist-import-list-failed = Could not read { $library } playlists: { $error }
 # The Event Log entry for one list that could not be imported.
 # $library: rekordbox or Mixxx. $playlist: the list's name. $error: why.
 playlist-import-item-failed = { $library } playlist import: { $playlist }: { $error }
+# The file dialog of the M3U import's "Choose playlist file…".
+playlist-import-m3u-files-dialog-title = Choose playlist files
+# Its filter: the M3U files.
+playlist-import-m3u-filter = Playlists
+# The folder dialog of the M3U import's "Choose folder of playlists…".
+playlist-import-m3u-folder-dialog-title = Choose a folder of playlists
+# The Event Log entry for an M3U listing more entries than one import takes.
+# $limit: the most entries taken.
+playlist-import-m3u-capped = Only the first { $limit } entries were taken; the rest were left out
 # The status line when no list could be imported. $library: rekordbox or Mixxx. $error: the first failure's reason.
 playlist-import-one-failed = { $library } playlist import failed: { $error }
 playlist-import-many-failed = Playlist import failed: { $error }
@@ -2757,7 +2775,7 @@ ui-import-conflicts-list-aria-label = Tracks that differ
 
 ## ui-playlist-import
 
-ui-playlist-import-intro = Each is imported as a new playlist. Tracks not yet in the library are imported with it.
+ui-playlist-import-intro = Each is imported as a new playlist. Tracks not yet in the library are imported with it. M3U playlist files work without a library.
 # The import button with more than one list ticked. $count: how many.
 ui-playlist-import-ok-count = { $count ->
     [one] Import { $count }
@@ -2766,6 +2784,10 @@ ui-playlist-import-ok-count = { $count ->
 # A library's list of playlists. $library: rekordbox or Mixxx.
 ui-playlist-import-column-aria-label = { $library } lists
 ui-playlist-import-title = Import Playlists
+# The dialog's other source: M3U files, with no library involved.
+ui-playlist-import-m3u-heading = Or import M3U playlist files
+ui-playlist-import-m3u-files = Choose playlist files…
+ui-playlist-import-m3u-folder = Choose folder of playlists…
 # The dialog's groups of lists in each library's column.
 ui-playlist-import-group-playlists = Playlists
 ui-playlist-import-group-crates = Crates
@@ -2780,6 +2802,11 @@ ui-playlist-import-one-progress = Importing { $library } playlist...
 ui-playlist-import-one-progress-done = Importing { $library } playlist done
 ui-playlist-import-one-progress-failed = Importing { $library } playlist failed
 ui-playlist-import-one-starting = Importing { $name }...
+# The M3U rows' progress: the files (or the folder's) are read first.
+ui-playlist-import-m3u-progress = Importing playlists...
+ui-playlist-import-m3u-progress-done = Importing playlists done
+ui-playlist-import-m3u-progress-failed = Importing playlists failed
+ui-playlist-import-m3u-starting = Reading the picked playlists...
 # The same for several lists. $count: how many.
 ui-playlist-import-many-progress = { $count ->
     [one] Importing { $count } playlist...
@@ -2947,7 +2974,7 @@ ui-sidebar-folder-new-playlist = New playlist in this folder
 ui-sidebar-folder-rename = Rename folder
 ui-sidebar-history = History
 ui-sidebar-import-playlist-aria-label = Import playlists
-ui-sidebar-import-playlist-tooltip = Import playlists from rekordbox or Mixxx
+ui-sidebar-import-playlist-tooltip = Import playlists from rekordbox, Mixxx or an M3U file
 ui-sidebar-library = Library
 ui-sidebar-manage = Manage
 ui-sidebar-nav-aria-label = App sections

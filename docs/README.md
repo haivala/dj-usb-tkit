@@ -22,6 +22,7 @@ This is the documentation set for DJ USB Tkit.
 
 - `docs/LIBRARY_ANALYSIS.md` - library scanning, analysis, and waveform behavior
 - `docs/EXTERNAL_LIBRARIES.md` - importing tracks and playlists from rekordbox and Mixxx
+- `docs/M3U_IMPORT.md` - importing playlists from M3U/M3U8 files or a folder of them
 - `docs/PLAYLISTS_PLAYBACK.md` - playlist workflows and native playback behavior
 - `docs/CUE_EDITOR.md` - cue points, beat grid, playback start, keyboard shortcuts, metronome
 - `docs/TRANSCODES.md` - Convert…: AIFF, WAV and MP3 files of library tracks for players that can't read FLAC, ALAC, OGG or Opus

@@ -22,6 +22,7 @@ export function bindPlaylistEvents(ctx) {
     promptNewPlaylist,
     promptNewPlaylistFolder,
     importExternalPlaylist,
+    importM3uPlaylists,
     playlistImportDialog,
     command,
     getCurrentPlaylist,
@@ -125,6 +126,13 @@ export function bindPlaylistEvents(ctx) {
   el.playlistImportList.addEventListener("change", (event) => playlistImportDialog.changed(event.target));
   el.playlistImportOkBtn.addEventListener("click", () => {
     playlistImportDialog.close(true);
+  });
+  // The dialog's M3U rows: each picks its own way and closes the dialog.
+  el.playlistImportM3uFilesBtn.addEventListener("click", () => {
+    playlistImportDialog.chooseM3u("pick_m3u_files");
+  });
+  el.playlistImportM3uFolderBtn.addEventListener("click", () => {
+    playlistImportDialog.chooseM3u("pick_m3u_folder");
   });
   el.playlistImportCancelBtn.addEventListener("click", () => {
     playlistImportDialog.close(false);

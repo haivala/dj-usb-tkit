@@ -99,7 +99,7 @@
         <div class="nav-section-head">
           <div class="nav-section-label" data-text="ui-sidebar-playlists"></div>
           <div class="nav-section-head-actions">
-            <button data-action-group="library" class="sidebar-collapse-btn hidden" id="importPlaylistBtn" data-text-tooltip="ui-sidebar-import-playlist-tooltip" data-text-aria-label="ui-sidebar-import-playlist-aria-label">&#8615;</button>
+            <button class="sidebar-collapse-btn" id="importPlaylistBtn" data-text-tooltip="ui-sidebar-import-playlist-tooltip" data-text-aria-label="ui-sidebar-import-playlist-aria-label">&#8615;</button>
             <button class="sidebar-collapse-btn" id="addPlaylistFolderBtn" data-text-tooltip="ui-sidebar-new-folder" data-text-aria-label="ui-sidebar-new-folder">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
             </button>
@@ -946,6 +946,13 @@
       <div class="tracklist-export-body">
         <p class="muted" data-text="ui-playlist-import-intro"></p>
         <div class="playlist-import-columns" id="playlistImportList"><!-- tplPlaylistImportColumn per library --></div>
+        <div class="playlist-import-m3u">
+          <p class="muted" data-text="ui-playlist-import-m3u-heading"></p>
+          <div class="row">
+            <button id="playlistImportM3uFilesBtn" data-text="ui-playlist-import-m3u-files"></button>
+            <button id="playlistImportM3uFolderBtn" data-text="ui-playlist-import-m3u-folder"></button>
+          </div>
+        </div>
       </div>
       <div class="row confirm-actions">
         <button id="playlistImportCancelBtn" data-text="ui-common-cancel"></button>

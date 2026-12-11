@@ -2064,13 +2064,17 @@ ui-import-conflicts-list-aria-label = Morceaux différents
 
 ## ui-playlist-import
 
-ui-playlist-import-intro = Chacune est importée comme nouvelle playlist. Les morceaux qui ne sont pas encore dans la bibliothèque sont importés avec elle.
+ui-playlist-import-intro = Chacune est importée comme nouvelle playlist. Les morceaux qui ne sont pas encore dans la bibliothèque sont importés avec elle. Les fichiers de playlist M3U marchent sans bibliothèque.
 ui-playlist-import-ok-count = { $count ->
     [one] Importer { $count }
    *[other] Importer { $count }
 }
 ui-playlist-import-column-aria-label = Listes { $library }
 ui-playlist-import-title = Importer des playlists
+# La seconde source de la boîte : des fichiers M3U, sans bibliothèque.
+ui-playlist-import-m3u-heading = Ou importer des fichiers de playlist M3U
+ui-playlist-import-m3u-files = Choisir des fichiers de playlist…
+ui-playlist-import-m3u-folder = Choisir un dossier de playlists…
 ui-playlist-import-group-playlists = Playlists
 ui-playlist-import-group-crates = Bacs
 ui-playlist-import-group-history = Historique
@@ -2080,6 +2084,11 @@ ui-playlist-import-one-progress = Importation de la playlist { $library }...
 ui-playlist-import-one-progress-done = Importation de la playlist { $library } terminée
 ui-playlist-import-one-progress-failed = Échec de l'importation de la playlist { $library }
 ui-playlist-import-one-starting = Importation de { $name }...
+# La progression des lignes M3U : les fichiers (ou ceux du dossier) sont lus d'abord.
+ui-playlist-import-m3u-progress = Importation des playlists...
+ui-playlist-import-m3u-progress-done = Importation des playlists terminée
+ui-playlist-import-m3u-progress-failed = Échec de l'importation des playlists
+ui-playlist-import-m3u-starting = Lecture des playlists choisies...
 ui-playlist-import-many-progress = { $count ->
     [one] Importation de { $count } playlist...
    *[other] Importation de { $count } playlists...
@@ -2226,7 +2235,7 @@ ui-sidebar-folder-new-playlist = Nouvelle playlist dans ce dossier
 ui-sidebar-folder-rename = Renommer le dossier
 ui-sidebar-history = Historique
 ui-sidebar-import-playlist-aria-label = Importer des playlists
-ui-sidebar-import-playlist-tooltip = Importer des playlists depuis rekordbox ou Mixxx
+ui-sidebar-import-playlist-tooltip = Importer des playlists depuis rekordbox, Mixxx ou un fichier M3U
 ui-sidebar-library = Bibliothèque
 ui-sidebar-manage = Gérer
 ui-sidebar-nav-aria-label = Sections de l'application

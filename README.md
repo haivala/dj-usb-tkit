@@ -78,6 +78,8 @@ analysis runs.
   [docs/CUE_EDITOR.md](docs/CUE_EDITOR.md)).
 - **rekordbox and Mixxx import**: tracks, playlists and hot cues from a library
   on the same computer (see [docs/EXTERNAL_LIBRARIES.md](docs/EXTERNAL_LIBRARIES.md)).
+- **M3U import**: playlists from `.m3u`/`.m3u8` files or a folder of them, no
+  music folder needed (see [docs/M3U_IMPORT.md](docs/M3U_IMPORT.md)).
 - **USB export and import** for Pioneer CDJ/XDJ and rekordbox, in `mirror` or
   `additive` sync mode, or as a purge that leaves only the chosen playlists on
   the USB. Each USB keeps its name across replugs and computers

@@ -350,6 +350,7 @@ impl BackendService {
         match req.library {
             ExternalLibrary::Rekordbox => self.apply_rekordbox_track_data(&req),
             ExternalLibrary::Mixxx => self.apply_mixxx_track_data(&req),
+            ExternalLibrary::M3u => self.apply_m3u_track_data(&req),
         }
     }
 }

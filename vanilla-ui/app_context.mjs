@@ -97,7 +97,8 @@ export function createAppContext(env) {
     commitActivePlaylistSort updatePlaylistExportButtons createPlaylist deletePlaylist
     addTracksToCurrentPlaylist addLibrarySelectionToCurrentPlaylist populatePlaylistPanel
     getCurrentPlaylist isPlaylistSortActive clearPlaylistTrackSort renderCurrentPlaylistTracksFromState
-    refreshCurrentPlaylistTracks importExternalPlaylist renderOpenPlaylistExportStatus
+    refreshCurrentPlaylistTracks importExternalPlaylist importM3uPlaylists
+    renderOpenPlaylistExportStatus
     refreshPlaylistExportSpace reloadPlaylistForUsb`);
   bindActions(library, `applyLibrarySources
     refreshLibrarySources showExternalLibrary applyRealtimeAnalyzedTrackUpdate

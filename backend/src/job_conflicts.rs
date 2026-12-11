@@ -182,13 +182,16 @@ pub fn command_block(command: &str) -> Option<CommandBlock> {
         "scan_rekordbox_db"
         | "scan_mixxx_db"
         | "import_external_playlists"
+        | "import_m3u_playlists"
         | "apply_external_track_data"
         | "add_source_folders"
         | "remove_source_folder"
         | "set_source_folder_enabled"
         | "set_external_library_enabled"
         | "relocate_source_root"
-        | "pick_source_folders" => By(Library),
+        | "pick_source_folders"
+        | "pick_m3u_files"
+        | "pick_m3u_folder" => By(Library),
 
         "transcode_tracks"
         | "remove_track_transcodes"

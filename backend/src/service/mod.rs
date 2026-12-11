@@ -17,6 +17,7 @@ mod external_import;
 pub(crate) mod format_compat;
 mod import_conflicts;
 pub(crate) mod key_notation;
+mod m3u_import;
 mod migrations;
 mod mixxx_import;
 mod rekordbox_import;
@@ -150,7 +151,8 @@ pub(crate) const TRACK_COLS: &str = "id, title, artist, album, track_number, bpm
     file_size_bytes, format_ext, sample_rate_hz, bit_depth, bitrate_kbps, duration_ms, \
     artwork_path, waveform_peaks_path, bpm_analyzer, created_at, updated_at, \
     COALESCE(rekordbox_db_source, 0) AS rekordbox_db_source, wav_extensible_kind, tonality_source, \
-    COALESCE(mixxx_db_source, 0) AS mixxx_db_source, release_year, genre, loudness_lufs, peak_dbfs";
+    COALESCE(mixxx_db_source, 0) AS mixxx_db_source, COALESCE(m3u_source, 0) AS m3u_source, \
+    release_year, genre, loudness_lufs, peak_dbfs";
 
 fn trimmed_string(value: Option<&str>) -> Option<String> {
     value.and_then(crate::utils::non_blank).map(str::to_string)
@@ -183,9 +185,12 @@ impl ExternalLibraries {
 }
 
 /// Whether any track carries the import flag `column` (`rekordbox_db_source` /
-/// `mixxx_db_source`), i.e. that library has been imported.
+/// `mixxx_db_source` / `m3u_source`), i.e. that library has been imported.
 pub(crate) fn has_tracks_flagged(conn: &rusqlite::Connection, column: &str) -> BackendResult<bool> {
-    debug_assert!(matches!(column, "rekordbox_db_source" | "mixxx_db_source"));
+    debug_assert!(matches!(
+        column,
+        "rekordbox_db_source" | "mixxx_db_source" | "m3u_source"
+    ));
     Ok(conn.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM tracks WHERE {column} = 1)"),
         [],

@@ -713,6 +713,22 @@
         case "get_usb_player_menu_config": return ok(backend.playerMenuConfig());
         case "get_usb_background_color": return ok(backend.usbBackgroundColor());
         case "pick_usb_folder": return "/Volumes/USB-TEST";
+        // The M3U pickers answer a bare path (list), like `pick_usb_folder`.
+        case "pick_m3u_files": return ["/music/M3U/a.mp3", "/music/M3U/b.mp3"];
+        case "pick_m3u_folder": return "/music/M3U";
+        // One imported playlist per call, named after the first picked path.
+        case "import_m3u_playlists": {
+          const files = (request.files || []).map(String);
+          if (!files.length) return ok({ imported: 0, failed: 0, added: 0, skipped: 0, playlistIds: [], warnings: [], statusText: "No playlists imported." });
+          const name = String(files[0]).split("/").pop().replace(/\.m3u8?$/i, "") || "M3U";
+          const playlistId = `pl-m3u-${store.playlists.length + 1}`;
+          store.playlists.unshift({ id: playlistId, name, folderId: null, rank: 0 });
+          store.playlistTracks.set(playlistId, []);
+          return ok({
+            imported: 1, failed: 0, added: 2, skipped: 0, playlistIds: [playlistId], warnings: [],
+            statusText: `Imported 1 playlist with 2 tracks: ${name}.`
+          });
+        }
         // The picked folder is an initialized stick; no folder, no USB.
         case "select_usb": {
           const path = String(request.path || "");
@@ -837,7 +853,7 @@
     "create_playlist_folder", "rename_playlist_folder", "delete_playlist_folder",
     "set_playlist_folder_collapsed", "move_playlist_tree_item",
     "reorder_playlist_tracks", "add_track_candidates_to_playlists", "add_library_selection_to_playlists",
-    "import_external_playlists", "export_to_usb", "export_playlists_to_usb", "set_usb_device_name", "select_usb",
+    "import_external_playlists", "import_m3u_playlists", "export_to_usb", "export_playlists_to_usb", "set_usb_device_name", "select_usb",
     "restore_usb_backup", "set_export_sync_mode",
     "fetch_usb_playlists", "run_usb_diagnostics", "repair_usb_diagnostics"
   ]);

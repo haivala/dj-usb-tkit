@@ -4,5 +4,5 @@
 # Bump the version on purpose, on a default-branch push, so the caches
 # refill before the next tag.
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"
 profile = "minimal"

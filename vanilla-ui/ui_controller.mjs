@@ -312,10 +312,19 @@ export function createPlaylistImportDialogController(el, document) {
       const chosen = confirmed ? checkedItems() : [];
       dialog.close(chosen.length ? chosen : null);
     },
+    /// One of the dialog's M3U rows: the pick command name it resolves with.
+    chooseM3u(pick) {
+      if (!dialog.isOpen()) return;
+      dialog.close({ m3u: pick });
+    },
     open({ columns = [] } = {}) {
       dialog.close();
       populate(columns);
-      return dialog.open(el.playlistImportList.querySelector("input"));
+      // A library without lists leaves the columns empty: focus falls to the
+      // M3U rows.
+      return dialog.open(
+        el.playlistImportList.querySelector("input") || el.playlistImportM3uFilesBtn
+      );
     }
   };
 }

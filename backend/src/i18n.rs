@@ -637,12 +637,25 @@ usb-not-for-ui = Not sent
             "batch-export-last-exported",
             "ui-track-detail-marker-hot-cue-tooltip",
         ],
-        // The sidebar's heading, the Add to… list, the import dialog's group, a diagnostics area.
+        // The sidebar's heading, the Add to… list, the import dialog's group and M3U
+        // filter, a diagnostics area.
         &[
             "diagnostics-area-playlists",
+            "playlist-import-m3u-filter",
             "ui-add-to-list-aria-label",
             "ui-playlist-import-group-playlists",
             "ui-sidebar-playlists",
+        ],
+        // The M3U dialog's title and the button label it heads: one keeps its ellipsis.
+        &[
+            "playlist-import-m3u-files-dialog-title",
+            "ui-playlist-import-m3u-files",
+        ],
+        // The M3U import's progress line and the external import's, which it reuses
+        // only for its own wording.
+        &[
+            "ui-playlist-import-m3u-progress",
+            "ui-playlist-import-many-starting",
         ],
         // The database's name: a backup's file, a diagnostics section and check, a table column.
         &[

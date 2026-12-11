@@ -6,8 +6,9 @@ use crate::commands::BackendCommands;
 use crate::i18n::tr;
 use crate::models::{
     ApiResponse, ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, DetectExternalDbData,
-    ImportExternalPlaylistsData, ImportExternalPlaylistsRequest, ListExternalPlaylistsData,
-    ListExternalPlaylistsRequest, ScanLibraryData, ScanMixxxDbRequest, ScanRekordboxDbRequest,
+    ImportExternalPlaylistsData, ImportExternalPlaylistsRequest, ImportM3uPlaylistsData,
+    ImportM3uPlaylistsRequest, ListExternalPlaylistsData, ListExternalPlaylistsRequest,
+    ScanLibraryData, ScanMixxxDbRequest, ScanRekordboxDbRequest,
 };
 use tauri::{AppHandle, State};
 
@@ -107,6 +108,26 @@ pub async fn import_external_playlists(
                 ApiResponse::failure(
                     crate::error::BackendError::Internal(format!(
                         "import_external_playlists task failed: {err}"
+                    ))
+                    .into(),
+                )
+            }),
+    )
+}
+
+#[tauri::command]
+pub async fn import_m3u_playlists(
+    state: State<'_, BackendCommands>,
+    request: ImportM3uPlaylistsRequest,
+) -> Result<ApiResponse<crate::models::WithPlaylists<ImportM3uPlaylistsData>>, String> {
+    let commands = state.inner().clone();
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || commands.import_m3u_playlists(request))
+            .await
+            .unwrap_or_else(|err| {
+                ApiResponse::failure(
+                    crate::error::BackendError::Internal(format!(
+                        "import_m3u_playlists task failed: {err}"
                     ))
                     .into(),
                 )

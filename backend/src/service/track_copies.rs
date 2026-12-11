@@ -26,6 +26,7 @@ use crate::error::BackendResult;
 pub(super) struct CopyOrigin {
     pub rekordbox: bool,
     pub mixxx: bool,
+    pub m3u: bool,
 }
 
 impl CopyOrigin {
@@ -35,11 +36,12 @@ impl CopyOrigin {
         Self {
             rekordbox: source_flag == "rekordbox_db_source",
             mixxx: source_flag == "mixxx_db_source",
+            m3u: source_flag == "m3u_source",
         }
     }
 
     fn any(self) -> bool {
-        self.rekordbox || self.mixxx
+        self.rekordbox || self.mixxx || self.m3u
     }
 }
 
@@ -80,15 +82,16 @@ pub(super) fn record_copy(
     conn.execute(
         "INSERT INTO track_file_copies (
            file_path, track_id, file_size_bytes, file_modified_at, content_hash,
-           rekordbox_db_source, mixxx_db_source, found_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+           rekordbox_db_source, mixxx_db_source, m3u_source, found_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(file_path) DO UPDATE SET
            track_id = excluded.track_id,
            file_size_bytes = excluded.file_size_bytes,
            file_modified_at = excluded.file_modified_at,
            content_hash = excluded.content_hash,
            rekordbox_db_source = MAX(rekordbox_db_source, excluded.rekordbox_db_source),
-           mixxx_db_source = MAX(mixxx_db_source, excluded.mixxx_db_source)",
+           mixxx_db_source = MAX(mixxx_db_source, excluded.mixxx_db_source),
+           m3u_source = MAX(m3u_source, excluded.m3u_source)",
         params![
             path,
             track_id,
@@ -97,6 +100,7 @@ pub(super) fn record_copy(
             hash,
             origin.rekordbox,
             origin.mixxx,
+            origin.m3u,
             super::now()
         ],
     )?;
@@ -113,9 +117,10 @@ pub(super) fn mark_copy_origin(
         conn.execute(
             "UPDATE track_file_copies
              SET rekordbox_db_source = MAX(rekordbox_db_source, ?2),
-                 mixxx_db_source = MAX(mixxx_db_source, ?3)
+                 mixxx_db_source = MAX(mixxx_db_source, ?3),
+                 m3u_source = MAX(m3u_source, ?4)
              WHERE file_path = ?1",
-            params![path, origin.rekordbox, origin.mixxx],
+            params![path, origin.rekordbox, origin.mixxx, origin.m3u],
         )?;
     }
     Ok(())
@@ -148,7 +153,7 @@ impl KnownCopies {
     pub(super) fn load(conn: &Connection) -> BackendResult<Self> {
         let mut stmt = conn.prepare(
             "SELECT c.file_path, t.file_path, t.rowid, c.file_size_bytes,
-                    c.file_modified_at, c.rekordbox_db_source, c.mixxx_db_source
+                    c.file_modified_at, c.rekordbox_db_source, c.mixxx_db_source, c.m3u_source
              FROM track_file_copies c JOIN tracks t ON t.id = c.track_id",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -162,6 +167,7 @@ impl KnownCopies {
                     origin: CopyOrigin {
                         rekordbox: row.get(5)?,
                         mixxx: row.get(6)?,
+                        m3u: row.get(7)?,
                     },
                 },
             ))
@@ -342,7 +348,7 @@ pub(super) fn promote_copy(
     source_roots: &[String],
 ) -> BackendResult<Option<String>> {
     let mut stmt = conn.prepare(
-        "SELECT file_path, content_hash, rekordbox_db_source, mixxx_db_source
+        "SELECT file_path, content_hash, rekordbox_db_source, mixxx_db_source, m3u_source
          FROM track_file_copies WHERE track_id = ?1",
     )?;
     let mut copies = stmt
@@ -353,6 +359,7 @@ pub(super) fn promote_copy(
                 CopyOrigin {
                     rekordbox: row.get(2)?,
                     mixxx: row.get(3)?,
+                    m3u: row.get(4)?,
                 },
             ))
         })?

@@ -5112,6 +5112,24 @@ td button[data-action]:disabled,
   max-height: min(65vh, 560px);
 }
 
+/* The M3U rows under the libraries: another source of the same import. */
+.playlist-import-m3u {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.playlist-import-m3u p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.playlist-import-m3u .row {
+  gap: 8px;
+}
+
 /* After an import: the tracks whose values differ from the library's (a plain list). */
 .import-conflict-dialog {
   width: min(520px, 100%);

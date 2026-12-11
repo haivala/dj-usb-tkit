@@ -453,14 +453,17 @@ export async function importExternalPlaylist(ctx) {
         .map((item) => ({ ...item, sourceLabel: source.label, note: item.noteText }))
     }))
   }));
-  if (!columns.some((column) => column.groups.some((group) => group.items.length))) {
-    // Keep a listing error on the status line rather than hiding it.
-    if (!listed.includes(null)) emitStatus(t("ui-playlist-import-none-found"));
-    return;
+  if (!columns.some((column) => column.groups.some((group) => group.items.length))
+    && listed.includes(null)) {
+    // Keep a listing error on the status line rather than hiding it. Without
+    // one the dialog still opens: its M3U rows need no library.
+    emitStatus(t("ui-playlist-import-none-found"));
   }
 
-  const chosen = await ctx.playlistImportDialog.open({ columns });
-  if (!chosen?.length) return;
+  const choice = await ctx.playlistImportDialog.open({ columns });
+  if (!choice) return;
+  if (choice.m3u) return importM3uPlaylists(ctx, choice.m3u);
+  const chosen = choice;
 
   // `results` follows `chosen`: each list's playlist, or why it failed (the
   // backend logged each failure).
@@ -520,6 +523,58 @@ export async function importExternalPlaylist(ctx) {
   // already: the backend logged them.
   emitStatus(data.statusText);
   await ctx.resolveImportConflicts(data.conflicts);
+}
+
+/// The dialog's M3U rows: `pick` is the pick command ("pick_m3u_files" or
+/// "pick_m3u_folder"). The paths go to the backend unchanged.
+export async function importM3uPlaylists(ctx, pick) {
+  const { command, withProgress, emitStatus, updateModeText, switchView, state } = ctx;
+
+  let files;
+  try {
+    // The pickers answer a bare path (list), as the USB folder picker does.
+    if (pick === "pick_m3u_folder") {
+      const folder = await ctx.invoke(pick);
+      if (!folder) return;
+      files = [String(folder)];
+    } else {
+      files = (await ctx.invoke(pick)) || [];
+      if (!files.length) return;
+    }
+  } catch (err) {
+    // The picker failing is worth the Event Log: the dialog is already gone.
+    console.error(err);
+    emitStatus(errorText(err), { level: "error" });
+    return;
+  }
+
+  let data = null;
+  try {
+    await withProgress(
+      {
+        working: t("ui-playlist-import-m3u-progress"),
+        done: t("ui-playlist-import-m3u-progress-done"),
+        failed: t("ui-playlist-import-m3u-progress-failed")
+      },
+      async (progress) => {
+        progress(5, t("ui-playlist-import-m3u-starting"));
+        data = await command("import_m3u_playlists", { files });
+        // None imported: the status line says why.
+        if (!data.playlistIds.length) throw new Error(data.statusText);
+        applyPlaylistsState(ctx, data);
+        await ctx.resetAndLoadLibraryTracks(state.libraryQuery);
+        state.currentPlaylistId = data.playlistIds[0];
+        updateModeText();
+        await switchView(data.playlistIds[0]);
+      }
+    );
+  } catch (err) {
+    console.error(err);
+    emitStatus(errorText(err), { level: "error" });
+    return;
+  }
+
+  emitStatus(data.statusText);
 }
 
 export async function deletePlaylist(ctx, playlistId) {

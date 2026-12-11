@@ -74,6 +74,10 @@ pub struct Track {
     /// `rekordbox_db_source`: a file in both libraries carries both flags.
     #[serde(default)]
     pub mixxx_db_source: bool,
+    /// Imported from an M3U playlist file. Like the other two flags it stays
+    /// on the track: re-importing the file finds the same track.
+    #[serde(default)]
+    pub m3u_source: bool,
     /// Authoritative: true when `file_path` falls under any known USB device
     /// root (current or previously pruned). Computed fresh on every read
     /// against the `usb_devices` registry -- not stored. See

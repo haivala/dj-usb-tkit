@@ -351,7 +351,7 @@ aren't lost.
 Every command that changes playlists (`create_playlist`, `rename_playlist`, `delete_playlist`,
 the folder commands below,
 `remove_tracks_from_playlist`, `reorder_playlist_tracks`, the `add_*_to_playlist(s)` commands,
-`import_external_playlists`, `export_to_usb`, `export_to_usb_with_progress`,
+`import_external_playlists`, `import_m3u_playlists`, `export_to_usb`, `export_to_usb_with_progress`,
 `set_usb_device_name`, `restore_usb_backup`, and `select_usb`, `set_export_sync_mode`,
 `fetch_usb_playlists`, `run_usb_diagnostics` and `repair_usb_diagnostics`, which change or re-read
 the export status) also answers with the whole playlist state, the same fields
@@ -559,6 +559,19 @@ See `docs/EXTERNAL_LIBRARIES.md` for behavior and the fields read.
   whose tracks can be imported fails, changing nothing. Each failed list is
   logged in the Event Log (`playlist_import.failed`) with its reason; when none
   imported, `statusText` is the first failure's reason
+
+The M3U pickers answer a bare path list (`pick_m3u_files`) or a folder path
+(`pick_m3u_folder`) like `pick_usb_folder`, without the `ok` envelope.
+
+- `import_m3u_playlists` — `{ files: [path] }`, each path an `.m3u`/`.m3u8`
+  file or a folder to take them from (three levels deep): imports one playlist
+  per file found, named after it, through the same path as
+  `import_external_playlists`. Returns `{ imported, failed, added, skipped,
+  playlistIds, warnings, statusText }`; `skipped` counts entries not placed
+  (missing, unsupported, URLs, repeats past the cap) and `warnings` says why,
+  per file. A file whose entries are all unimportable makes no playlist; when
+  nothing imported, `statusText` says so. A repeated call for the same file
+  updates the playlist it made before. See `docs/M3U_IMPORT.md`.
 
 `export_to_usb` takes `sort` (`{ sortBy, sortDir }`, or `null`), the open playlist's column
 sort: it is saved as the playlist's track order before the export, as `reorder_playlist_tracks`'s

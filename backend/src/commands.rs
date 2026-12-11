@@ -23,10 +23,11 @@ use crate::models::{
     GetUsbHistoryTracklistOptionsData, GetUsbHistoryTracklistOptionsRequest,
     GetUsbPlayerMenuConfigData, GetUsbPlayerMenuConfigRequest, GetUsbTrackDetailRequest,
     GetUsbTracksMetadataSummaryRequest, ImportExternalPlaylistsData,
-    ImportExternalPlaylistsRequest, InitializeUsbData, InitializeUsbRequest, InspectUsbTrackData,
-    InspectUsbTrackRequest, LibrarySourcesData, ListExternalPlaylistsData,
-    ListExternalPlaylistsRequest, ListMatchingTrackIdsData, ListMatchingTrackIdsRequest,
-    ListUsbBackupsData, ListUsbBackupsRequest, ListUsbDevicesData, MovePlaylistTreeItemData,
+    ImportExternalPlaylistsRequest, ImportM3uPlaylistsData, ImportM3uPlaylistsRequest,
+    InitializeUsbData, InitializeUsbRequest, InspectUsbTrackData, InspectUsbTrackRequest,
+    LibrarySourcesData, ListExternalPlaylistsData, ListExternalPlaylistsRequest,
+    ListMatchingTrackIdsData, ListMatchingTrackIdsRequest, ListUsbBackupsData,
+    ListUsbBackupsRequest, ListUsbDevicesData, MovePlaylistTreeItemData,
     MovePlaylistTreeItemRequest, PlayResolvedTrackData, PlayResolvedTrackRequest,
     PlaybackMetronomeData, PlaybackStatusData, PruneUsbDeviceData, PruneUsbDeviceRequest,
     RelocateSourceRootData, RelocateSourceRootRequest, RemoveSourceFolderData,
@@ -138,6 +139,16 @@ impl BackendCommands {
     ) -> ApiResponse<WithPlaylists<ImportExternalPlaylistsData>> {
         wrap_failed(
             self.with_playlists(self.service.import_external_playlists(req)),
+            tr::playlist_import_many_failed,
+        )
+    }
+
+    pub fn import_m3u_playlists(
+        &self,
+        req: ImportM3uPlaylistsRequest,
+    ) -> ApiResponse<WithPlaylists<ImportM3uPlaylistsData>> {
+        wrap_failed(
+            self.with_playlists(self.service.import_m3u_playlists(req)),
             tr::playlist_import_many_failed,
         )
     }

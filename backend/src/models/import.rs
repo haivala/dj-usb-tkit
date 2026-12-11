@@ -161,6 +161,30 @@ pub struct ImportExternalPlaylistsData {
     pub conflicts: Vec<ImportConflicts>,
 }
 
+/// The M3U import: the picked `.m3u`/`.m3u8` files.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportM3uPlaylistsRequest {
+    pub files: Vec<String>,
+}
+
+/// The M3U import's outcome: each file's playlist, or why it failed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportM3uPlaylistsData {
+    pub imported: usize,
+    pub failed: usize,
+    /// Tracks placed, and entries skipped, over every imported file.
+    pub added: usize,
+    pub skipped: usize,
+    /// The playlists created or updated, in request order.
+    pub playlist_ids: Vec<String>,
+    pub warnings: Vec<WarningEntry>,
+    /// The status line: the imported playlists, or (none imported) why the
+    /// first file failed.
+    pub status_text: String,
+}
+
 /// After a rekordbox / Mixxx import: the tracks whose cues, BPM, key or beat
 /// grid differ from the library's in values the import may not replace on its
 /// own (edited in the app, analyzed, or from elsewhere). The import kept them;
