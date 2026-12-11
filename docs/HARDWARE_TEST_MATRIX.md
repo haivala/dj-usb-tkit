@@ -203,7 +203,7 @@ Artifacts:
 - `dump_pdb_track_debug` showing the affected track's title (slot 17) at
   row-relative offset 274 (`274 % 4 == 2`) and filename (slot 19) at offset 303
   (`303 % 4 == 3`), both carrying the `0x90` UTF-16 marker —
-  `encode_track_row_with_profile` only padded slot 20 (media path) to a 4-byte
+  `encode_track_row` (`pdb/encoding.rs`) only padded slot 20 (media path) to a 4-byte
   boundary, not the other 20 track string slots.
 
 Validation questions:

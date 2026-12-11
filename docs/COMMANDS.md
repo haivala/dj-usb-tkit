@@ -431,7 +431,7 @@ applies them as they come and never asks for the list again after a change.
 - `list_usb_devices` — `{ items: [{ id, rootPath, label, mounted, firstSeenAt, lastSeenAt,
   missing, tooltipText }] }`: the recent list. `missing`: this computer keeps no HDD cache of the
   drive. `rootPath` is empty for a drive back from the cache with no
-  known folder (`sync_recent_usbs` in `docs/APP_DATA_MODEL.md`). `tooltipText` is the folder,
+  known folder (`sync_recent_usbs_at_start` in `docs/APP_DATA_MODEL.md`). `tooltipText` is the folder,
   saying so when nothing of the drive is kept, or that its folder isn't known.
 - `preview_prune_usb_device` — `{ id }` → `{ titleText, messageText }`: the confirmation before
   `prune_usb_device`, counting what it deletes: the tracks only the drive's links keep (worked
@@ -696,8 +696,8 @@ A `repair_usb_diagnostics` that ran answers with `diagnostics`, the check of the
 
 ### Playback
 
-- `resolve_playback_source`
-- `play_resolved_track` — answers with where it plays from (`source`) and
+- `play_resolved_track` — resolves the source first (`resolve_playback_source`,
+  `service/playback.rs`) and answers with where it plays from (`source`) and
   `playingText`, the status line ("Playing from Library: Artist - Title")
 - `stop_playback_native`
 - `pause_playback_native` / `resume_playback_native` — hold the loaded track at

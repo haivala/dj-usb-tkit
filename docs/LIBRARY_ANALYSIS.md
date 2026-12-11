@@ -35,7 +35,7 @@ analysis keeps (step 1).
    nothing. With a BPM kept, stratum detects only the key; with a BPM kept
    and no key wanted, nothing is detected: the audio is only decoded and the
    first beat placed.
-2. **Decode, once.** `decode_audio_with_waveform` reads the file one time,
+2. **Decode, once.** `decode_audio_mono_chunks` reads the file one time,
    mixed down to mono with Symphonia. A file with no decodable audio fails
    here; it's never drawn from its raw bytes. The track's length comes from its metadata.
 3. **Waveform, from all of the audio.** While decoding, `WaveformAccumulator`
@@ -259,7 +259,7 @@ analyzed (has its waveform); the buttons' tooltips say the same:
 
 The rule lives in one place, `kept_analysis_values` (`service/analysis.rs`).
 
-"Local" here is decided by the backend-computed `Track.isUsbPath` field (see
+"Local" here is decided by the backend-computed `Track.is_usb_path` field (see
 `docs/APP_DATA_MODEL.md`), not a frontend guess — a track whose `filePath`
 falls under any known USB device root is excluded from "Analyze Missing"
 regardless of which drive is currently selected. If a track still turns out
@@ -367,7 +367,7 @@ Batch concurrency model:
 - multi-track analysis uses a shared-work-queue worker model; for a single track it processes sequentially without spinning up a thread pool
 - worker count is bounded by host parallelism, batch size, and available system memory, always reserving ~2 cores for the OS/UI thread (`resolve_analysis_parallelism_budget_with_cap`) so a high-core-count/high-RAM host doesn't peg every core and make the app unresponsive during a large batch
 - a per-worker memory budget (`ANALYSIS_MEMORY_PER_WORKER_*`: 1.5 GiB with `stratum`, 1.25 GiB with `essentia` alone, measured with the opt-in `analysis_memory_batch` test) caps parallelism on RAM-constrained hosts to avoid OOM crashes on high-core-count/lower-RAM machines — because every caller now goes through this one path, this protection applies uniformly, including the common "Analyze Library" flow that used to bypass it entirely
-- optional worker caps/diagnostics are available for development and debugging (`DJTKIT_ANALYSIS_MAX_WORKERS`, `DJTKIT_ANALYSIS_AVAILABLE_MEMORY_BYTES`, `DJTKIT_ANALYSIS_DEBUG_WORKERS`); with `DJTKIT_ANALYSIS_DEBUG_WORKERS=1`, the resolved cap breakdown prints to the terminal (stderr) as well as the in-app Event Log
+- optional worker caps/diagnostics are available for development and debugging (`DJTKIT_ANALYSIS_MAX_WORKERS`, `DJTKIT_ANALYSIS_AVAILABLE_MEMORY_BYTES`); `analysis_capacity` (`backend/src/service/analysis.rs`) logs the resolved cap breakdown (memory, env, combined) at debug level to the Event Log
 - per-piece progress (artwork, then waveform, then duration, then bpm/key — matching the track row's left-to-right column order) still streams to the UI incrementally as each piece finishes, via `job.progress` events — this is independent of the dispatch path and unaffected by the above
 - a job can be paused/resumed or cancelled via `set_analysis_paused`/`cancel_analysis`, messages to the coordinator. A track already in flight always finishes normally either way, and with nothing running both do nothing
 - one coordinator thread (`service/analysis/coordinator.rs`) runs all analysis, for as long as there is work: it owns a database connection outside the pool, the queue, the worker budget (one slot per track, read once per engine for the job) and what the user is told. `analyze_new_tracks` adds to its job and returns at once, so requests during a job grow it, first come first served. Workers only analyze: they send track pieces to the user and their result to the coordinator, which saves and reports it. A track already in the job is skipped; a Reanalyze of one still waiting makes it replace its kept values. Pause stops new tracks from starting; cancel clears the queue and lets running tracks finish. A track waits for memory while others run, and starts anyway when nothing is running, so a job never fails a track for lack of memory
@@ -398,11 +398,11 @@ Implementation anchors:
 
 - command façade: `backend/src/commands.rs`
 - Tauri bridge: `backend/src/tauri_commands/analysis.rs`
-- analysis progress type: `backend/src/service/analysis.rs:153`
-- analysis command entry: `backend/src/service/analysis.rs:490`
-- batched analysis path: `backend/src/service/analysis.rs:497`
+- analysis progress type: `backend/src/service/analysis.rs:203` (`AnalyzeTrackProgress`)
+- analysis command entry: `backend/src/service/analysis/coordinator.rs:1049` (`analyze_new_tracks_with_progress`)
+- batched analysis path: `backend/src/service/analysis/coordinator.rs` (`submit_request`)
 - worker cap resolution: `backend/src/service/analysis.rs` (`resolve_worker_cap_for_engine`)
-- pause/cancel flags and checks: `backend/src/service/analysis.rs` (`set_analysis_paused`, `cancel_analysis`)
+- pause/cancel flags and checks: `backend/src/service/analysis/coordinator.rs` (`set_analysis_paused`, `cancel_analysis`)
 - WAV `fmt ` chunk parsing/classification: `backend/src/audio/wav.rs`
 - scan-time WAV_EXTENSIBLE detection call site: `backend/src/scanner.rs` (`read_wav_extensible_kind`)
 

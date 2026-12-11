@@ -11,7 +11,7 @@ entities move between the UI, the backend and the USB's databases, see `docs/APP
 
 Represents a local library track. Core fields include identity, display metadata (title/artist/album), timing metadata (duration, BPM), and analysis/artwork paths.
 
-`isUsbPath` is derived, not stored: every command that returns `Track` rows to the frontend (`get_playlist_tracks`, `browse_source_files`, the analysis and edit responses) computes it fresh via `apply_is_usb_path`, matching `file_path` against every known USB device root in the `usb_devices` registry (including pruned ones — same `untainted_usb_root_paths`/`browse_path_matches_root` logic `resolve_playback_source` already uses for playback safety). This replaced a frontend heuristic that only checked the currently-selected USB root.
+`is_usb_path` (sent to the frontend as `isUsbPath`) is derived, not stored: every command that returns `Track` rows to the frontend (`get_playlist_tracks`, `browse_source_files`, the analysis and edit responses) computes it fresh through `UsbPathCheck::is_usb_path` (`backend/src/service/settings.rs`), matching `file_path` against every known USB device root in the `usb_devices` registry (including pruned ones — same `untainted_usb_root_paths`/`browse_path_matches_root` logic `resolve_playback_source` already uses for playback safety). This replaced a frontend heuristic that only checked the currently-selected USB root.
 
 `rekordboxDbSource` / `mixxxDbSource` are stored flags (`tracks.rekordbox_db_source`, `tracks.mixxx_db_source`) recording that the track was imported from a rekordbox or Mixxx library; a track in both carries both. The library filter uses them to show or hide those tracks (see `docs/EXTERNAL_LIBRARIES.md`).
 
@@ -106,7 +106,7 @@ media. A drive that stays in the list keeps its links, also to files since
 deleted from it; only removing the drive clears them.
 
 The recent list always holds every drive this computer keeps anything of: on
-each app start, `sync_recent_usbs` brings back the drive of each HDD cache dir
+each app start, `sync_recent_usbs_at_start` brings back the drive of each HDD cache dir
 no listed drive has (a removal that kept the cache, or whose delete failed). A
 forgotten row the dir is for comes back as it was; otherwise a row named by
 the dir's key, with no known folder (`root_path` empty, never counted as
@@ -182,7 +182,7 @@ stay in `db.rs` `migrate()` and are versioned by `schema_version`.
   records go, then the track rows from a stick (linked to a removed drive, or with their file
   on a known drive's path) that nothing keeps; a library track is never looked at. The
   removed drives' HDD caches stay: removing them didn't say they would go. They come back
-  into the recent list (`sync_recent_usbs`), to forget there.
+  into the recent list (`sync_recent_usbs_at_start`), to forget there.
   `0.6.7-split-analysis-engine`: up to 0.6.6 one setting (`ui_analysis_engine_v1`) chose
   the engine for both BPM and key; its value becomes `ui_bpm_engine_v1` and
   `ui_key_engine_v1`, unless one is already set, and the old key goes. A key with an empty

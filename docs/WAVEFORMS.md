@@ -67,8 +67,8 @@ decoding out of the USB export path.
 
 ## Cue and beat-grid chunks
 
-`anlz.rs` writes **real** cue chunks when a track has edited cues (see
-`docs/APP_DATA_MODEL.md` → TrackCue):
+`anlz/build.rs` writes **real** cue chunks when a track has edited cues (builders
+in `anlz/cues.rs`, see `docs/APP_DATA_MODEL.md` → TrackCue):
 
 - `.DAT`: `PCOB`/`PCPT` (hot + memory)
 - `.EXT`: `PCOB`/`PCPT` + `PCO2`/`PCP2` (hot + memory) — `PCP2` carries the
@@ -153,7 +153,7 @@ matches the layouts below exactly.
 first beat at 355.102 ms, every body entry is `0x0066`. The app wrote the checksum as 0 and
 `(i % 4, 0)` as the body.
 
-Both chunks now come from one constant-tempo grid (`BeatGrid` in `anlz.rs`). Export rebuilds
+Both chunks now come from one constant-tempo grid (`BeatGrid` in `anlz/grid.rs`). Export rebuilds
 the grid of every app-made bundle with a known tempo, so re-exporting fixes a stick. The USB
 repair **Update Analysis Files From This App** (`update_app_analysis_files`) rewrites both
 chunks on the stick without an export, from the grid the `.DAT` already holds: within 1 ms of the old beat times, and
@@ -187,7 +187,7 @@ Whatever the player needs, the app writes what rekordbox writes where that is kn
   named in the Event Log ("MP3 seek data not added (reason): …; please report this file")
   so the layout can be supported.
 - **`PVB2` for FLACs**, at analysis, in the same step as an MP3's `PVBR` (`fill_seek_index`
-  in `anlz.rs`). Its long-track rule matches about 98% of rekordbox's entries (the rest are one
+  in `anlz/seek.rs`). Its long-track rule matches about 98% of rekordbox's entries (the rest are one
   frame later); rekordbox has accepted it on every stick checked. Bundles analysed before 0.7.3
   get it once through the `0.7.3-cache-flac-seek-index` data migration; a track whose file
   isn't there keeps its bundle without `PVB2`. Before 0.7.3 only the USB repair **Add Missing
@@ -288,7 +288,7 @@ length, so the cap bounds a worker's memory however long the track. Duration for
 counts is resolved from track duration metadata first, then falls back to decoded sample count.
 
 The waveform is not drawn from those samples: spread over the track's length, they would
-stretch the first 9 minutes of a longer track over all of it. `decode_audio_with_waveform`
+stretch the first 9 minutes of a longer track over all of it. `decode_audio_mono_chunks`
 decodes the file once, keeping the capped samples and feeding all of the audio, a chunk at a
 time, to a `WaveformAccumulator`, whose bins each cover their own stretch of the track's length
 (`duration × rate / bins` samples), so nothing is held whole. It is the only waveform builder:
@@ -315,6 +315,11 @@ copies of the signal. BPM and key detection take about 95% of a track's analysis
 - USB export ANLZ path: `backend/src/service/export_helpers/export_paths.rs`
 - ANLZ chunk writer: `backend/src/anlz/`
 - MP3/FLAC seek-index parser: `backend/src/anlz/seek.rs`
+- Waveform dev tools (`waveform_render_gate`, `render_waveform_pair`,
+  `render_3way_waveform`, `compare_anlz_beatgrids`): the bins in
+  `backend/src/bin/`, sharing `backend/src/waveform_tools.rs` for finding a
+  stick's bundles, reading their waveform chunks, comparing two waveforms and
+  drawing overlays
 
 ## Verification
 

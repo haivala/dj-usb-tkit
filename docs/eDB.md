@@ -307,11 +307,10 @@ reassignment *update* to `attribute = 0` lets a same-id folder row go
 undetected (or detected but left unmoved), so the subsequent `INSERT` fails
 with `UNIQUE constraint failed: playlist.playlist_id`. This surfaced on a
 real corrupted export (the additional-fix fixture) where several playlists that only
-existed in eDB (needing a fresh PDB-side id allocated via the
-`allocate_unique_playlist_id` closure in `apply_strict_parity_upgrade`,
-`backend/src/service/repair/strict_parity.rs`, which only avoids collisions against
-PDB-side folder ids) landed on ids already occupied by an eDB-side folder
-row. Regression test: `replace_export_playlist_row_with_identity_relocates_folder_collider`
+existed in eDB (needing a fresh PDB-side id) landed on ids already occupied by an
+eDB-side folder row. The id is allocated inline in `merge_strict_parity_playlists`
+(`backend/src/service/repair/strict_parity.rs`) against every PDB tree id (folders and
+playlists) plus the ids it has already handed out. Regression test: `replace_export_playlist_row_with_identity_relocates_folder_collider`
 in [`backend/src/edb/tests.rs`](../backend/src/edb/tests.rs)'s own test module.
 
 ## Known Unknowns

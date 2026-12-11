@@ -14,6 +14,10 @@ This is the documentation set for DJ USB Tkit.
 
 - `docs/COMPARISON.md` - how this project differs from rekordbox
 
+## Architecture
+
+- `docs/APP_DATA_FLOW.md` - how reads and writes reach the PDB and eDB through one layer: staging, the locked write session, commit and rollback, and which database a track edit goes to
+
 ## Functional Docs
 
 - `docs/LIBRARY_ANALYSIS.md` - library scanning, analysis, and waveform behavior
@@ -33,7 +37,6 @@ This is the documentation set for DJ USB Tkit.
 
 - `docs/COMMANDS.md`
 - `docs/APP_DATA_MODEL.md`
-- `docs/APP_DATA_FLOW.md` - how reads and writes reach the PDB and eDB through one layer
 - `docs/PDB.md`
 - `docs/eDB.md`
 - `docs/ENGINE_DJ.md` - writing the Engine DJ library (Denon/Numark) from a USB export

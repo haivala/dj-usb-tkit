@@ -503,9 +503,13 @@ The mechanics of each difference:
 Scope is playlist-local in both modes: unrelated playlists are not implicitly rewritten to mirror the exported playlist state.
 
 Existing PDBs are topology-locked. Normal export does not fall back to a full
-PDB rebuild, does not call `apply_growth_shape`, and does not rewrite menu
-tables. If an export cannot be represented as an in-place additive/mirror patch,
-the PDB write fails before commit rather than producing a player-corrupt shape.
+PDB rebuild (`pdb::writer::fresh`), does not plan a new page shape (`fresh`'s own
+layout pass; `backend/src/shape_compare.rs` is what makes a shape difference
+visible), and does not rewrite menu tables. If an export cannot be represented as
+an in-place additive/mirror patch, the PDB write fails before commit rather than
+producing a player-corrupt shape. `compare_usb_shape` (that module, driven by the
+`compare_usb_shape` bin) diffs two sticks' PDB page/tree pointers and eDB schema;
+`backend/tests/export_shape_parity_functional.rs` runs it against export output.
 For PDB `t07` playlist_tree, new playlist rows are added into existing tail
 capacity first, including tombstone-preserving tail pages. When existing
 capacity is exhausted, a pure tail append (new pages chained after the

@@ -162,7 +162,7 @@ the moment a drag starts.
 ![Edit order on the USB: a playlist and a track dragged, a BPM sort, then Save order](assets/usb-playlist-order.webp)
 
 Each row of an app playlist has a small icon next to the checkbox: a USB plug for a track on a USB
-stick (`isUsbPath`), a folder for any other. It's red when the track isn't available: a USB track
+stick (`Track.is_usb_path`), a folder for any other. It's red when the track isn't available: a USB track
 whose USB isn't the selected one, or a file that can't be found. The icon, its state and its tooltip
 are the backend's (`Track.fileSource`), read with the playlist, which reloads when another USB is
 selected. A USB counts as connected by being selected (see `docs/USB_CONNECT.md`), so a stick that's
@@ -187,8 +187,7 @@ The engine can also mix metronome clicks on a beat grid into the playing track (
 Implementation anchors:
 
 - playlist command façade: `backend/src/commands.rs`
-- playback Tauri handlers: `backend/src/tauri_commands/playback.rs`
-- playback event emission: `backend/src/tauri_commands/playback.rs`
+- playback Tauri handlers and their event emission: `backend/src/tauri_commands/playback.rs`
 - invoke registration: `desktop/src-tauri/src/main.rs`
 
 ## Verification links

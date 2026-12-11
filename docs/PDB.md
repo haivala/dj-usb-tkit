@@ -93,7 +93,7 @@ Known file header fields:
 | `0x04` | `len_page` | page size in bytes (always 4096) |
 | `0x08` | `num_tables` | number of table pointer slots (always 20) |
 | `0x0c` | `next_unused_page` | next page index to allocate; must be `> max(empty_candidate)` |
-| `0x10` | `compat_field` | unknown semantics; see note below |
+| `0x10` | `compatibility` | unknown semantics; see note below (`pdb::file::compatibility` / `set_compatibility`) |
 | `0x14` | `seqdb` | global transaction counter; must be `> max(seqpage)` across all pages |
 | `0x1c` | table pointers | 20 × 16-byte table pointer slots |
 
@@ -799,7 +799,7 @@ String encoding used by the writer:
 - non-ASCII strings use marker `0x90` plus UTF-16LE payload;
 - path strings (slot 20) do **not** include a trailing NUL — `total_len` encodes exact char count.
 
-Every module finds a row's strings and reads them through `pdb_row`: the track
+Every module finds a row's strings and reads them through `pdb::row`: the track
 string offsets, the artist and album name offsets, the string lengths and the
 decoder. Rows other writers made use the same kinds: players write `t11`
 history session names (`HISTORY 001`) as short ASCII. Any other kind byte is
@@ -926,9 +926,13 @@ and, for a moved item, `playlist.playlist_id_parent` (an integer, 0 at the
 top level, as export writes it). Each item's row in each database is found
 from the stick's tree before anything is written, folders by path and eDB
 playlists by their path key, since a move changes the paths the rows pair
-by. An item in only one database is placed there; a moved item whose new
-folder has no row in a database that holds the item stops the save before
-any write, pointing at the strict parity repair. A moved row ends up the
+by. A path key is the playlist's folder names and name joined with
+`PATH_SEPARATOR` (`" / "`) and canonicalized
+(`PlaylistPath::key`, `backend/src/usb_playlist_path.rs`:43), so both
+databases' trees can be matched by one string. An item in only one database
+is placed there; a moved item whose new folder has no row in a database that
+holds the item stops the save before any write, pointing at the strict parity
+repair. A moved row ends up the
 same, field for field, as export writes an item in that folder
 (`edit_order_moves_write_the_rows_export_writes`), so moves need no hardware
 test of their own. Before anything is written back, the staged copies are

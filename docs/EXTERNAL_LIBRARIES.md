@@ -224,8 +224,8 @@ See `backend/src/service/wine_paths.rs`.
   `apply_external_track_data`, the dialog's "Use …", which imports the listed
   tracks again with `force` set
 
-Each module has one per-track importer (`RekordboxTrackImporter`,
-`MixxxTrackImporter`) that the whole-library import and the playlist import
+Each module has one per-track importer (one `TrackImporter<S>` over the module's
+`RekordboxSource` / `MixxxSource`) that the whole-library import and the playlist import
 share, so a track is treated the same whichever way it arrives. The playlist
 import runs in one transaction; when it finds no importable track it returns
 an error before creating the playlist, which also rolls back the track
