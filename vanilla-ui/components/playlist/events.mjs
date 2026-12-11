@@ -144,15 +144,16 @@ export function bindPlaylistEvents(ctx) {
     }, 180);
   });
 
-  // Remove tracks from the open playlist (the row's "×" and the selection
-  // bar's Remove); the tracks stay in the library.
-  const removeFromCurrentPlaylist = async (trackIds) => {
+  // Remove entries from the open playlist (the row's "×" and the selection
+  // bar's Remove); the tracks stay in the library and a track's other copies
+  // stay in the playlist.
+  const removeFromCurrentPlaylist = async (entryIds) => {
     const playlist = getCurrentPlaylist();
-    if (!playlist || !trackIds.length) return;
+    if (!playlist || !entryIds.length) return;
     try {
       const res = await command("remove_tracks_from_playlist", {
         playlistId: playlist.id,
-        trackIds
+        entryIds
       });
       await clearTrackSelection(ctx, "playlist");
       ctx.applyPlaylistsState(res);
@@ -181,12 +182,13 @@ export function bindPlaylistEvents(ctx) {
       });
       return data.items;
     },
+    // `ids` are the entries; the actions that work on tracks get `trackIds`.
     actions: {
-      "add-to": (ids) => addSelectionToPlaylists(ctx, "playlist", ids, []),
+      "add-to": (_ids, _rows, trackIds) => addSelectionToPlaylists(ctx, "playlist", trackIds, []),
       remove: (ids) => removeFromCurrentPlaylist(ids),
-      reanalyze: (ids) => reanalyzeTracks(ids),
-      convert: (ids) => convertTrackSelection(ctx, ids),
-      edit: (ids, rows) => editTrackSelection(ctx, "playlist", ids, rows),
+      reanalyze: (_ids, _rows, trackIds) => reanalyzeTracks(trackIds),
+      convert: (_ids, _rows, trackIds) => convertTrackSelection(ctx, trackIds),
+      edit: (_ids, rows, trackIds) => editTrackSelection(ctx, "playlist", trackIds, rows),
     },
   });
 
@@ -194,7 +196,7 @@ export function bindPlaylistEvents(ctx) {
     const hit = rowActionAt(playlistTracksCtl.view, event);
     if (!hit.track) return;
     if (hit.action === "remove-playlist-track") {
-      removeFromCurrentPlaylist([hit.track.id]);
+      removeFromCurrentPlaylist([hit.track.entryId || hit.track.id]);
       return;
     }
     if (["play-library", "scrub-play", "edit-track-detail", "analyze-track"].includes(hit.action)) {
@@ -230,14 +232,14 @@ export function bindPlaylistEvents(ctx) {
     sortActive: () => !!getCurrentPlaylist() && isPlaylistSortActive(),
     // Clears the sort hint synchronously, then awaits the backend sort-commit.
     commitSort: () => commitActivePlaylistSort(getCurrentPlaylist().id),
-    onMove: async ({ moveTrackId, beforeTrackId }) => {
+    onMove: async ({ moveEntryId, beforeEntryId }) => {
       const playlist = getCurrentPlaylist();
       if (!playlist) return;
       // The reorder cleared the playlist's last export.
       ctx.applyPlaylistsState(await command("reorder_playlist_tracks", {
         playlistId: playlist.id,
-        moveTrackId,
-        beforeTrackId
+        moveEntryId,
+        beforeEntryId
       }));
     },
     onSettled: refreshCurrentPlaylistTracks,

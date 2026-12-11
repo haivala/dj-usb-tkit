@@ -83,7 +83,8 @@ test("Playlist: Play and Remove after column sort act on the clicked row's track
     .click();
   await expect.poll(async () => (await requests(page, "remove_tracks_from_playlist")).length).toBeGreaterThan(0);
   const [removeCall] = await requests(page, "remove_tracks_from_playlist");
-  expect(removeCall.trackIds).toEqual(["t3"]);
+  // Rows are entries: the clicked row's entry is removed, not every copy of t3.
+  expect(removeCall.entryIds).toEqual(["t3"]);
 });
 
 test("Playlist: header click shows and clears the sorted-by hint like other tracklists", async ({ page }) => {

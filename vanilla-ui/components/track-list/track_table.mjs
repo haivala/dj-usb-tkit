@@ -90,10 +90,13 @@ export function createTrackRow(ctx, track, options) {
   // Every row the backend sends has an id (`Track::id`, `UsbTrack::id`). A library row a
   // playlist add resolved without replacing it (a listed file) is known by its new local id.
   const renderTrackId = String(options.origin === "local" ? track.localTrackId || track.id : track.id);
-  const rowKey = `${options.origin || "unknown"}:${renderTrackId}`;
+  // A playlist row is its entry, not its track: a track may sit in the
+  // playlist twice, and the copies must not share selection or playback.
+  const rowTrackId = String(track.entryId || renderTrackId);
+  const rowKey = `${options.origin || "unknown"}:${rowTrackId}`;
   const origin = options.origin || "usb";
   row.dataset.playbackRow = rowKey;
-  row.dataset.trackId = renderTrackId;
+  row.dataset.trackId = rowTrackId;
   row.dataset.trackIndex = String(options.index);
   row.dataset.trackOrigin = options.origin || "unknown";
 
@@ -120,8 +123,8 @@ export function createTrackRow(ctx, track, options) {
   }
 
   const checkbox = cell("select").firstElementChild;
-  checkbox.dataset.id = track.id;
-  checkbox.checked = !!options.selectedIds?.has(track.id);
+  checkbox.dataset.id = rowTrackId;
+  checkbox.checked = !!options.selectedIds?.has(rowTrackId);
 
   // The play button sits over the cover (see .cover-play).
   cell("cover").firstElementChild.prepend(coverElement(doc, coverUrl(track)));

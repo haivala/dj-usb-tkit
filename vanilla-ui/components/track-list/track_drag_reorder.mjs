@@ -65,24 +65,27 @@ export function bindTrackDragReorder(body, ctl, {
         if (pendingCommit) pendingCommit.finally(settle);
         return;
       }
-      // Single move: the backend repositions this one track relative to its new
+      // Single move: the backend repositions this one entry relative to its new
       // neighbour, over the whole list -- the DOM only holds loaded rows. The
       // next row can be a skeleton (its page not loaded yet): resolve it through
-      // its slot in the list.
+      // its slot in the list. The ids are entries: a track may repeat.
       const nextRow = movedRow.nextElementSibling;
-      const beforeTrackId = nextRow?.classList?.contains("track-grid-row")
-        ? (nextRow.dataset.trackId || ctl.view[Number(nextRow.dataset.trackIndex)]?.id || null)
+      const beforeEntryId = nextRow?.classList?.contains("track-grid-row")
+        ? (nextRow.dataset.trackId
+          || ctl.view[Number(nextRow.dataset.trackIndex)]?.entryId
+          || ctl.view[Number(nextRow.dataset.trackIndex)]?.id
+          || null)
         : null;
-      if (nextRow && !beforeTrackId) {
+      if (nextRow && !beforeEntryId) {
         emitStatus(t("ui-playlist-track-order-still-loading"));
         settle();
         return;
       }
-      const moveTrackId = movedRow.dataset.trackId;
+      const moveEntryId = movedRow.dataset.trackId;
       (async () => {
         try {
           if (pendingCommit) await pendingCommit; // the sorted order must land before the move
-          await onMove({ moveTrackId, beforeTrackId });
+          await onMove({ moveEntryId, beforeEntryId });
         } catch (err) {
           reportError(err);
         } finally {

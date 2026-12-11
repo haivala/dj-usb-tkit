@@ -1076,6 +1076,15 @@ pub(crate) fn build_tt8_test_page(rows: &[(u32, u32, u32)]) -> Vec<u8> {
     bytes
 }
 
+/// The expected copy count per `(playlist_id, track_id)`; none: one.
+fn expected_counts(entries: &[(u32, u32)]) -> std::collections::HashMap<(u32, u32), usize> {
+    let mut counts = std::collections::HashMap::new();
+    for key in entries {
+        *counts.entry(*key).or_default() += 1;
+    }
+    counts
+}
+
 fn active_tt8_rows(bytes: &[u8]) -> Vec<(u32, u32, u32)> {
     let parsed = crate::pdb::reader::parse_pdb_bytes(bytes).unwrap();
     parsed
@@ -1099,7 +1108,7 @@ fn remove_duplicate_playlist_entries_collapses_stale_copy() {
         (5, 100, 1), // kept: highest entry_index for (playlist=1, track=100)
     ]);
 
-    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes);
+    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes, &expected_counts(&[]));
     assert_eq!(removed, 1);
 
     let mut rows = active_tt8_rows(&bytes);
@@ -1108,12 +1117,29 @@ fn remove_duplicate_playlist_entries_collapses_stale_copy() {
 }
 
 #[test]
+fn remove_duplicate_playlist_entries_keeps_the_copies_a_playlist_lists() {
+    // A playlist holding the same track twice keeps both rows: the third is
+    // the stale one.
+    let mut bytes = build_tt8_test_page(&[(1, 100, 1), (2, 100, 1), (9, 100, 1), (3, 200, 1)]);
+
+    let removed = remove_duplicate_playlist_entries_inplace(
+        &mut bytes,
+        &expected_counts(&[(1, 100), (1, 100)]),
+    );
+    assert_eq!(removed, 1);
+
+    let mut rows = active_tt8_rows(&bytes);
+    rows.sort();
+    assert_eq!(rows, vec![(2, 100, 1), (3, 200, 1), (9, 100, 1)]);
+}
+
+#[test]
 fn remove_duplicate_playlist_entries_keeps_same_track_in_different_playlists() {
     // The same track_id under two different playlist_ids is not a
     // duplicate and must survive.
     let mut bytes = build_tt8_test_page(&[(1, 100, 1), (1, 100, 2)]);
 
-    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes);
+    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes, &expected_counts(&[]));
     assert_eq!(removed, 0);
 
     let mut rows = active_tt8_rows(&bytes);
@@ -1126,7 +1152,7 @@ fn remove_duplicate_playlist_entries_is_noop_when_clean() {
     let mut bytes = build_tt8_test_page(&[(1, 100, 1), (2, 200, 1), (3, 300, 1)]);
     let before = active_tt8_rows(&bytes);
 
-    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes);
+    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes, &expected_counts(&[]));
     assert_eq!(removed, 0);
     assert_eq!(active_tt8_rows(&bytes), before);
 }
@@ -1138,7 +1164,7 @@ fn remove_duplicate_playlist_entries_removes_all_but_one_of_triple() {
     let mut bytes =
         build_tt8_test_page(&[(4, 900, 33), (11, 900, 33), (26, 900, 33), (12, 950, 33)]);
 
-    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes);
+    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes, &expected_counts(&[]));
     assert_eq!(removed, 2);
 
     let mut rows = active_tt8_rows(&bytes);
@@ -1157,7 +1183,7 @@ fn remove_duplicate_playlist_entries_sets_trc_minus_one_num_rl_when_removed_row_
     let mut bytes =
         build_tt8_test_page(&[(4, 900, 33), (11, 900, 33), (26, 900, 33), (12, 950, 33)]);
 
-    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes);
+    let removed = remove_duplicate_playlist_entries_inplace(&mut bytes, &expected_counts(&[]));
     assert_eq!(removed, 2);
 
     let page = &bytes[PAGE_SIZE..PAGE_SIZE * 2];

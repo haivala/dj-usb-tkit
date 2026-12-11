@@ -601,7 +601,15 @@ pub struct MoveUsbPlaylistTrackRequest {
     #[serde(default)]
     pub usb_root: Option<String>,
     pub playlist_id: String,
-    pub move_track_id: String,
+    /// The row's entry id: a track may sit in a USB playlist more than once.
+    #[serde(default)]
+    pub move_entry_id: Option<String>,
+    /// The track id, for callers that don't name the entry: its first copy
+    /// moves.
+    #[serde(default)]
+    pub move_track_id: Option<String>,
+    #[serde(default)]
+    pub before_entry_id: Option<String>,
     #[serde(default)]
     pub before_track_id: Option<String>,
 }

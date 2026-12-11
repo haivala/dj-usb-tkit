@@ -677,11 +677,17 @@ pub(crate) struct PdbAdditiveDiff {
     /// Desired final t08 entries; passed through to the existing in-place
     /// patch helpers, which figure out what to add and where.
     pub desired_t08_entries: Vec<PdbPlaylistEntryRow>,
+    /// Desired t08 entries with no row on disk to become: the ones the
+    /// export appends. A track a playlist holds twice has one row per copy,
+    /// so a copy beyond what the disk holds is a new row here.
+    pub appended_t08_entries: Vec<PdbPlaylistEntryRow>,
     /// t08 entries whose `(playlist_id, track_id)` identity is no longer
     /// desired at all — to be removed in-place. Does NOT include entries
     /// that are still desired but at a different `entry_index`; those are
     /// `repositioned_t08_entries` instead, so a position change is never a
-    /// remove+add pair. Non-empty when mirror-mode export shrinks an
+    /// remove+add pair. A track a playlist holds more than once is the
+    /// exception: its rows are removed and appended instead, because a patch
+    /// by `(playlist_id, track_id)` can't tell the copies apart. Non-empty when mirror-mode export shrinks an
     /// existing playlist, or an additive export drops a track from it.
     pub removed_t08_entries: Vec<PdbPlaylistEntryRow>,
     /// Existing `(playlist_id, track_id)` entries whose desired
@@ -696,6 +702,13 @@ pub(crate) struct PdbAdditiveDiff {
     /// [`t19_sync_target`]).
     pub sync_t19_ring: Option<(usize, T19Property)>,
 }
+
+/// What a diff does to t08 rows: removed, repositioned, appended.
+type T08EntryDiff = (
+    Vec<PdbPlaylistEntryRow>,
+    Vec<(u32, u32, u32)>,
+    Vec<PdbPlaylistEntryRow>,
+);
 
 #[derive(Debug, Clone)]
 pub(crate) struct PdbTrackRowMutation {
@@ -1069,35 +1082,76 @@ pub(crate) fn compute_additive_diff(
     // changed from ever being computed as a remove+add pair: it is either
     // unchanged, or its position is patched in place, never both removed
     // and re-added.
-    let (removed_t08_entries, repositioned_t08_entries): (
-        Vec<PdbPlaylistEntryRow>,
-        Vec<(u32, u32, u32)>,
-    ) = if !desired_t08_entries.is_empty() {
-        let target_playlist_ids: std::collections::HashSet<u32> =
-            desired_t08_entries.iter().map(|k| k.playlist_id).collect();
-        let desired_by_identity: std::collections::HashMap<(u32, u32), u32> = desired_t08_entries
-            .iter()
-            .map(|k| ((k.playlist_id, k.track_id), k.entry_index))
-            .collect();
-        let existing_t08 = collect_t08_entry_keys(existing_bytes, PAGE_SIZE);
-        let mut removed = Vec::new();
-        let mut repositioned = Vec::new();
-        for k in existing_t08 {
-            if !target_playlist_ids.contains(&k.playlist_id) {
-                continue;
+    let (removed_t08_entries, repositioned_t08_entries, appended_t08_entries): T08EntryDiff =
+        if !desired_t08_entries.is_empty() {
+            let target_playlist_ids: std::collections::HashSet<u32> =
+                desired_t08_entries.iter().map(|k| k.playlist_id).collect();
+            // A track a playlist holds more than once has several rows under one
+            // identity, so rows are paired by occurrence: the n-th existing row of
+            // an identity is matched to the n-th desired one. Extra existing rows
+            // are removed, extra desired ones appended, and a matched pair is only
+            // a reposition when its position differs.
+            let mut desired_by_identity: std::collections::HashMap<(u32, u32), Vec<u32>> =
+                std::collections::HashMap::new();
+            for k in &desired_t08_entries {
+                desired_by_identity
+                    .entry((k.playlist_id, k.track_id))
+                    .or_default()
+                    .push(k.entry_index);
             }
-            match desired_by_identity.get(&(k.playlist_id, k.track_id)) {
-                None => removed.push(k),
-                Some(&new_entry_index) if new_entry_index != k.entry_index => {
-                    repositioned.push((k.playlist_id, k.track_id, new_entry_index));
+            for indexes in desired_by_identity.values_mut() {
+                indexes.sort_unstable();
+            }
+            let mut existing_by_identity: std::collections::HashMap<
+                (u32, u32),
+                Vec<PdbPlaylistEntryRow>,
+            > = std::collections::HashMap::new();
+            for k in collect_t08_entry_keys(existing_bytes, PAGE_SIZE) {
+                if target_playlist_ids.contains(&k.playlist_id) {
+                    existing_by_identity
+                        .entry((k.playlist_id, k.track_id))
+                        .or_default()
+                        .push(k);
                 }
-                _ => {}
             }
-        }
-        (removed, repositioned)
-    } else {
-        (Vec::new(), Vec::new())
-    };
+            let mut removed = Vec::new();
+            let mut repositioned = Vec::new();
+            let mut appended = Vec::new();
+            for (key, mut rows) in existing_by_identity {
+                rows.sort_by_key(|row| row.entry_index);
+                let matched = rows.len();
+                let desired = desired_by_identity.remove(&key).unwrap_or_default();
+                for (position, row) in rows.into_iter().enumerate() {
+                    match desired.get(position) {
+                        None => removed.push(row),
+                        Some(&new_entry_index) if new_entry_index != row.entry_index => {
+                            repositioned.push((row.playlist_id, row.track_id, new_entry_index));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                for entry_index in desired.iter().skip(matched) {
+                    appended.push(PdbPlaylistEntryRow {
+                        entry_index: *entry_index,
+                        track_id: key.1,
+                        playlist_id: key.0,
+                    });
+                }
+            }
+            // Whatever is left was never on disk at all.
+            for (key, indexes) in desired_by_identity {
+                for entry_index in indexes {
+                    appended.push(PdbPlaylistEntryRow {
+                        entry_index,
+                        track_id: key.1,
+                        playlist_id: key.0,
+                    });
+                }
+            }
+            (removed, repositioned, appended)
+        } else {
+            (Vec::new(), Vec::new(), Vec::new())
+        };
 
     Ok(PdbAdditiveDiff {
         new_tracks,
@@ -1111,6 +1165,7 @@ pub(crate) fn compute_additive_diff(
         playlist_tree_sort_order_patches,
         new_playlist_tree,
         desired_t08_entries,
+        appended_t08_entries,
         removed_t08_entries,
         repositioned_t08_entries,
         sync_t19_ring,
@@ -1742,19 +1797,12 @@ pub(crate) fn apply_additive_diff(
     // The entries in desired but not in the existing chain, through the
     // unified appender, which also handles the first-export case where t08
     // has no data pages yet.
-    if !diff.desired_t08_entries.is_empty() {
-        // Identity only (playlist_id, track_id) -- an entry whose
-        // entry_index is about to be patched in place below is still
-        // "existing" here and must not also be appended as new.
-        let existing_identities: std::collections::HashSet<(u32, u32)> =
-            collect_t08_entry_keys(&out, page_size)
-                .into_iter()
-                .map(|k| (k.playlist_id, k.track_id))
-                .collect();
+    if !diff.appended_t08_entries.is_empty() {
+        // The diff names the rows to append: an entry whose entry_index is
+        // about to be patched in place below is not among them.
         let added_rows: Vec<Vec<u8>> = diff
-            .desired_t08_entries
+            .appended_t08_entries
             .iter()
-            .filter(|k| !existing_identities.contains(&(k.playlist_id, k.track_id)))
             .map(|k| {
                 crate::pdb::encoding::encode_playlist_entry_row(
                     k.entry_index,
@@ -1845,7 +1893,15 @@ pub(crate) fn try_write_pdb_additive_in_place(
     // that already has duplicate (playlist_id, track_id) rows from before
     // that fix existed -- every additive export cleans them up a little
     // more, without requiring a manual repair action.
-    remove_duplicate_playlist_entries_inplace(&mut bytes);
+    // The expected counts keep a track the playlist holds twice.
+    let mut expected: std::collections::HashMap<(u32, u32), usize> =
+        std::collections::HashMap::new();
+    for entry in &diff.desired_t08_entries {
+        *expected
+            .entry((entry.playlist_id, entry.track_id))
+            .or_default() += 1;
+    }
+    remove_duplicate_playlist_entries_inplace(&mut bytes, &expected);
 
     // Do NOT pad to next_unused here. The blank ec pages come naturally from
     // the resize done in append_rows_to_chain_in_place when overflow is placed

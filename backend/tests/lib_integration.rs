@@ -517,14 +517,15 @@ fn milestone_one_flow_works() {
             ..Default::default()
         });
     assert!(add_again.ok, "add tracks second time failed: {add_again:?}");
-    assert_eq!(add_again.data.expect("add data second").data.skipped, 2);
+    // A playlist holds entries: adding a track it already has adds a copy.
+    assert_eq!(add_again.data.expect("add data second").data.added, 2);
 
     let tracks = backend.get_playlist_tracks(GetPlaylistTracksRequest {
         playlist_id: playlist_id.clone(),
         ..Default::default()
     });
     assert!(tracks.ok, "get playlist tracks failed: {tracks:?}");
-    assert_eq!(tracks.data.expect("tracks data").items.len(), 2);
+    assert_eq!(tracks.data.expect("tracks data").items.len(), 4);
 }
 
 #[test]
@@ -946,6 +947,7 @@ fn export_to_usb_writes_canonical_outputs() {
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![track_id.clone()],
     });
     assert!(removed.ok, "remove tracks failed: {removed:?}");
@@ -1395,6 +1397,7 @@ fn export_to_usb_mirror_prune_keeps_shared_audio_referenced_by_other_playlists()
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_a_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![shared_id.clone()],
     });
     assert!(
@@ -1600,6 +1603,7 @@ fn export_to_usb_mirror_prune_keeps_shared_artwork_referenced_by_other_playlists
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_a_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![shared_id.clone()],
     });
     assert!(
@@ -1773,6 +1777,7 @@ fn export_to_usb_mirror_prune_keeps_shared_analysis_referenced_by_other_playlist
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_a_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![shared_id.clone()],
     });
     assert!(
@@ -2133,6 +2138,7 @@ fn export_to_usb_additive_does_not_overwrite_existing_cover_art_by_playlist_posi
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: old_ids.clone(),
     });
     assert!(removed.ok, "remove old tracks failed: {removed:?}");

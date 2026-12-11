@@ -73,13 +73,15 @@ analyzed); hover it to see how many.
   one that holds some of them shows how many. Type a name under the list and press **Create** (or
   Enter) to make a new playlist; it is ticked for you, and the active playlist stays as it was.
 
-A track already in a playlist is never added to it twice.
+A playlist is a list of entries, not a set: the same track can be in it more than once, and each
+copy is its own row with its own position, selection and playback. The picker's "already holds"
+ticks still work per track, so a playlist holding every selected track shows as ticked.
 
 ![Ticking tracks, + Add to the active playlist, then Add to… another playlist and a new one](assets/selection-toolbar.webp)
 
 ## Deep technical details
 
-Playlist state is modeled as local entities with ordered mapping rows. In practice, this means playlist metadata (`name`, identity, timestamps) is stored separately from ordered membership (`playlistId`, `trackId`, position). Track ordering is therefore explicit and stable, which avoids accidental reshuffling during add/remove operations. Adding or removing playlist tracks also clears the playlist's cached USB export status so the UI stops showing stale "exported" state immediately.
+Playlist state is modeled as local entities with ordered mapping rows. In practice, this means playlist metadata (`name`, identity, timestamps) is stored separately from ordered membership (`playlistId`, `trackId`, position, the row id being the entry). Track ordering is therefore explicit and stable, which avoids accidental reshuffling during add/remove operations. Adding or removing playlist tracks also clears the playlist's cached USB export status so the UI stops showing stale "exported" state immediately.
 
 The playlist command layer is intentionally CRUD-oriented:
 
@@ -103,17 +105,22 @@ The playlist command layer is intentionally CRUD-oriented:
   track matching its filter, `allMatching`); `add_track_candidates_to_playlists` resolves
   frontend row candidates (a USB playlist or history row's "+"). Each resolves the
   selection once and adds it to every playlist in `playlistIds` (one for the open
-  playlist's add, several for the selection bar's Add to…), skipping a track a
-  playlist already holds; `get_playlist_membership` says which playlists already hold
-  all or part of a selection
-- `remove_tracks_from_playlist` removes membership rows
-- `reorder_playlist_tracks` persists a new track order to `playlist_tracks.position`,
+  playlist's add, several for the selection bar's Add to…), as a new entry each
+  time; `get_playlist_membership` says which playlists already hold all or part of a
+  selection
+- `remove_tracks_from_playlist` removes membership rows by `entryIds` (one row each,
+  the track's other copies staying); `trackIds` is the older form that removes every
+  copy of a track
+- `reorder_playlist_tracks` persists a new entry order to `playlist_tracks.position`,
   in one of two modes: `sortBy`/`sortDir` (server sorts the whole playlist by that
   column — the same comparator `get_playlist_tracks` uses — and persists it;
   this is how a client column sort is committed on navigate-away; an export takes
   the sort itself, as `export_to_usb`'s `sort`), or
-  `moveTrackId` + optional `beforeTrackId` (reposition one track relative to a
+  `moveEntryId` + optional `beforeEntryId` (reposition one entry relative to a
   neighbour, so a paginated client can drag-reorder without holding every row).
+  A playlist row's `entryId` (`Track::entryId`) is its `playlist_tracks` row id and
+  the frontend keys rows, checkboxes and playback on it; `moveTrackId`/`beforeTrackId`
+  move a track's first copy and remain for older callers.
 
 Playlist export is blocked when the selected playlist contains local tracks
 under a known missing source root. The user must relocate the source folder or

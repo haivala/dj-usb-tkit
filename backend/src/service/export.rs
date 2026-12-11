@@ -2211,6 +2211,8 @@ impl BackendService {
                 playlist_id: playlist_id.clone(),
                 sort_by: Some(sort.sort_by),
                 sort_dir: sort.sort_dir,
+                move_entry_id: None,
+                before_entry_id: None,
                 move_track_id: None,
                 before_track_id: None,
             })?;

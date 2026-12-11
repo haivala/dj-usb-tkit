@@ -5,7 +5,8 @@ import { scrubRatioFromPointer } from "../../waveform.mjs";
 // Resolve the track a row action/click targets, from the array the table
 // currently shows (`controller.view`). Every rendered row carries both its
 // position in that view (`data-index` on the control, `data-track-index` on
-// the row) and a stable identity (`data-id` / `data-track-id`). All four
+// the row) and a stable identity (`data-id` / `data-track-id`, the playlist
+// entry on a playlist row). All four
 // track-list views (library, app playlist, USB playlist, USB history) render
 // `view` in exact order, so the index is the primary key; identity is the
 // fallback for a row that was patched in place out of order.
@@ -16,9 +17,10 @@ export function resolveRowActionTrack(view, el) {
   const idx = Number(attrEl?.dataset.index ?? row?.dataset.trackIndex);
   if (Number.isInteger(idx) && idx >= 0 && idx < view.length) return view[idx];
 
+  // The row's identity is its entry in a playlist, its track id elsewhere.
   const id = attrEl?.dataset.id ?? row?.dataset.trackId;
   if (id) {
-    return view.find((t) => t?.id === id || t?.localTrackId === id) ?? null;
+    return view.find((t) => t?.entryId === id || t?.id === id || t?.localTrackId === id) ?? null;
   }
   return null;
 }

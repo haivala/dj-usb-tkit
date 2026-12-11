@@ -238,6 +238,7 @@ fn run_every_write(rekordbox_shaped: bool) {
     let dropped = stick.tracks[0][..3].to_vec();
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: stick.playlists[0].clone(),
+        entry_ids: Vec::new(),
         track_ids: dropped,
     });
     assert!(removed.ok, "remove tracks: {removed:?}");
@@ -346,8 +347,10 @@ fn run_every_write(rekordbox_shaped: bool) {
     let moved = backend.move_usb_playlist_track(MoveUsbPlaylistTrackRequest {
         usb_root: root.clone(),
         playlist_id: a.id.clone(),
-        move_track_id: a.tracks.last().expect("track").id.clone(),
-        before_track_id: Some(a.tracks[0].id.clone()),
+        move_entry_id: Some(a.tracks.last().expect("track").id.clone()),
+        before_entry_id: Some(a.tracks[0].id.clone()),
+        move_track_id: None,
+        before_track_id: None,
     });
     assert!(moved.ok, "move track: {moved:?}");
     let sorted = backend.sort_usb_playlist_tracks(SortUsbPlaylistTracksRequest {

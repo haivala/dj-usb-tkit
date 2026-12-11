@@ -2043,11 +2043,6 @@ scan-warning-cover-missing = { $count ->
     [one] { $count } cover file
    *[other] { $count } cover files
 } not found or copy failed
-# $playlist: the imported playlist.
-scan-note-playlist-duplicates = { $count ->
-    [one] { $count } repeated track
-   *[other] { $count } repeated tracks
-} in "{ $playlist }" added once
 scan-warning-playlist-tracks-deleted = { $count ->
     [one] { $count } track
    *[other] { $count } tracks
@@ -2116,13 +2111,13 @@ playlist-export-usb-and-last = { $usb } { $last }
 playlist-tracks-added = Added { $count ->
     [one] { $count } track
    *[other] { $count } tracks
-} (skipped { $skipped }) to { $name }
+} to { $name }
 # The same line when some of the tracks were left out: they are in a format that can never go on a USB.
 # $unplayable: the tracks left out.
 playlist-tracks-added-unplayable = Added { $count ->
     [one] { $count } track
    *[other] { $count } tracks
-} (skipped { $skipped }) to { $name }. Not added: { $unplayable ->
+} to { $name }. Not added: { $unplayable ->
     [one] { $unplayable } track
    *[other] { $unplayable } tracks
 } in protected AAC, which players don't play and the app can't convert

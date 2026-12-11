@@ -403,9 +403,12 @@ function installTauriMock(page, mode) {
         return orderEditAnswer({ tree });
       }
       if (command === "move_usb_playlist_track") {
-        const { playlistId, moveTrackId, beforeTrackId } = payload.request;
-        const ids = pendingPlaylists().find((p) => p.id === playlistId).tracks.map((track) => track.id);
-        setTrackOrder(playlistId, moveBefore(ids, moveTrackId, beforeTrackId));
+        // Rows are entries: a track may repeat, so the entry id names the row.
+        const { playlistId } = payload.request;
+        const moveEntryId = payload.request.moveEntryId || payload.request.moveTrackId;
+        const beforeEntryId = payload.request.beforeEntryId || payload.request.beforeTrackId;
+        const ids = pendingPlaylists().find((p) => p.id === playlistId).tracks.map((track) => track.entryId || track.id);
+        setTrackOrder(playlistId, moveBefore(ids, moveEntryId, beforeEntryId));
         return orderEditAnswer();
       }
       if (command === "sort_usb_playlist_tracks") {
@@ -1311,7 +1314,7 @@ test("USB playlist reorder", async ({ page }) => {
   await dragViaHandle(page, usbTrackHandle("t-b"), usbTrackRow("t-l"), "bottom");
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-k", "t-l", "t-b"]);
   expect(await sentRequests(page, "move_usb_playlist_track")).toEqual([
-    { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", moveTrackId: "t-b", beforeTrackId: null }
+    { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", moveEntryId: "t-b", beforeEntryId: null }
   ]);
   await expect(rows.nth(0).locator(".playlist-order-edited")).toBeVisible();
   await expect(rows.nth(1).locator(".playlist-order-edited")).toBeHidden();
@@ -1348,7 +1351,7 @@ test("USB playlist reorder", async ({ page }) => {
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-k", "t-l", "t-b"]);
   expect(await sentRequests(page, "sort_usb_playlist_tracks")).toHaveLength(5);
   expect((await sentRequests(page, "move_usb_playlist_track")).at(-1)).toEqual(
-    { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", moveTrackId: "t-k", beforeTrackId: "t-l" }
+    { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", moveEntryId: "t-k", beforeEntryId: "t-l" }
   );
   await expect(trackHeader).not.toHaveClass(/sort-(asc|desc)/);
 
@@ -1461,7 +1464,7 @@ test("USB playlist reorder", async ({ page }) => {
     { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", sortBy: "artist", sortDir: "asc" }
   ]);
   expect((await sentRequests(page, "move_usb_playlist_track")).at(-1)).toEqual(
-    { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", moveTrackId: "t-k", beforeTrackId: "t-l" }
+    { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", moveEntryId: "t-k", beforeEntryId: "t-l" }
   );
   await expect(trackHeader).not.toHaveClass(/sort-(asc|desc)/);
   await cancelBtn.click();

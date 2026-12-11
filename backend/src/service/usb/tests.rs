@@ -2522,8 +2522,10 @@ fn move_file(
     service.move_usb_playlist_track(crate::models::MoveUsbPlaylistTrackRequest {
         usb_root: root_text(usb_root),
         playlist_id: playlist_id.to_string(),
-        move_track_id: id_of(file),
-        before_track_id: before.map(id_of),
+        move_entry_id: Some(id_of(file)),
+        before_entry_id: before.map(id_of),
+        move_track_id: None,
+        before_track_id: None,
     })
 }
 

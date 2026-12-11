@@ -619,6 +619,13 @@ pub struct GetPlaylistMembershipData {
 #[serde(rename_all = "camelCase")]
 pub struct RemoveTracksFromPlaylistRequest {
     pub playlist_id: String,
+    /// The entries to remove (`Track::entry_id`): one row each, leaving the
+    /// track's other copies in the playlist.
+    #[serde(default)]
+    pub entry_ids: Vec<String>,
+    /// The older, whole-track form: removes every copy of the track. Used
+    /// when `entry_ids` is empty.
+    #[serde(default)]
     pub track_ids: Vec<String>,
 }
 
@@ -642,9 +649,14 @@ pub struct ReorderPlaylistTracksRequest {
     pub sort_by: Option<String>,
     #[serde(default)]
     pub sort_dir: Option<String>,
-    /// Single-move mode (drag-reorder): move this track to immediately before
-    /// `before_track_id` (or to the end when that is absent). Lets a paginated
-    /// client reorder without holding the whole list.
+    /// Single-move mode (drag-reorder): move this entry (`Track::entry_id`) to
+    /// immediately before `before_entry_id` (or to the end when that is
+    /// absent). Lets a paginated client reorder without holding the whole list.
+    #[serde(default)]
+    pub move_entry_id: Option<String>,
+    #[serde(default)]
+    pub before_entry_id: Option<String>,
+    /// The older, whole-track move: moves the track's first copy.
     #[serde(default)]
     pub move_track_id: Option<String>,
     #[serde(default)]

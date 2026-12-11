@@ -451,7 +451,8 @@ test("playlist track reorder", async ({ page }) => {
 
     const calls = await reorderRequests(page);
     expect(calls.length).toBeGreaterThan(0);
-    expect(calls[calls.length - 1]).toEqual({ playlistId: "pl-1", moveTrackId: "t1", beforeTrackId: null });
+    // The rows are entries: the move names the entry, not the track.
+    expect(calls[calls.length - 1]).toEqual({ playlistId: "pl-1", moveEntryId: "t1", beforeEntryId: null });
   }
 
   await page.reload();
@@ -504,11 +505,11 @@ test("playlist track reorder", async ({ page }) => {
     await dragPlaylistTrackRow(page, "t2", "t1", false);
 
     // The sorted view is persisted FIRST (sort-commit), then the single move --
-    // so `beforeTrackId` lines up with what the user actually saw.
+    // so `beforeEntryId` lines up with what the user actually saw.
     const calls = await reorderRequests(page);
     expect(calls).toEqual([
       { playlistId: "pl-1", sortBy: "artist", sortDir: "asc" },
-      { playlistId: "pl-1", moveTrackId: "t2", beforeTrackId: null },
+      { playlistId: "pl-1", moveEntryId: "t2", beforeEntryId: null },
     ]);
 
     // Sort indicator cleared the moment the drag started; nothing jumps around --

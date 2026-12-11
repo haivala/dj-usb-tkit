@@ -435,25 +435,24 @@ pub(super) fn playlist_name(
     Ok(find_playlist_name(conn, playlist_id)?.unwrap_or_default())
 }
 
-/// "Added 2 tracks (skipped 0) to Warmup".
+/// "Added 2 tracks to Warmup".
 fn tracks_added_status(
     conn: &rusqlite::Connection,
     playlist_id: &str,
     added: usize,
-    skipped: usize,
     unplayable: usize,
 ) -> BackendResult<String> {
     let name = playlist_name(conn, playlist_id)?;
-    Ok(tracks_added_text(added, skipped, unplayable, name).render())
+    Ok(tracks_added_text(added, unplayable, name).render())
 }
 
 /// The status line of an add to the playlist(s) `names`: `unplayable` of
 /// the tracks were left out (`never_goes_on_usb`).
-fn tracks_added_text(added: usize, skipped: usize, unplayable: usize, names: String) -> Text {
+fn tracks_added_text(added: usize, unplayable: usize, names: String) -> Text {
     if unplayable == 0 {
-        tr::playlist_tracks_added(added, skipped, names)
+        tr::playlist_tracks_added(added, names)
     } else {
-        tr::playlist_tracks_added_unplayable(added, skipped, names, unplayable)
+        tr::playlist_tracks_added_unplayable(added, names, unplayable)
     }
 }
 
@@ -463,7 +462,6 @@ fn log_playlist_add(
     conn: &rusqlite::Connection,
     playlist_ids: &[String],
     added: usize,
-    skipped: usize,
     unplayable: usize,
     counts: String,
 ) -> BackendResult<Text> {
@@ -471,7 +469,7 @@ fn log_playlist_add(
         .iter()
         .map(|id| playlist_name(conn, id))
         .collect::<BackendResult<Vec<_>>>()?;
-    let text = tracks_added_text(added, skipped, unplayable, names.join(", "));
+    let text = tracks_added_text(added, unplayable, names.join(", "));
     logging::log_text(Level::Info, "playlist-add", "playlist_add.result", &text);
     logging::debug("playlist-add", counts);
     Ok(text)
@@ -614,13 +612,18 @@ impl BackendService {
         playlist_id: &str,
     ) -> BackendResult<Vec<Track>> {
         let mut stmt = conn.prepare(&format!(
-            "SELECT {TRACK_COLS} FROM tracks
-             JOIN (SELECT track_id, position AS playlist_position
+            "SELECT {TRACK_COLS}, pt.entry_id AS playlist_entry_id FROM tracks
+             JOIN (SELECT id AS entry_id, track_id, position AS playlist_position
                    FROM playlist_tracks WHERE playlist_id = ?1) pt ON pt.track_id = tracks.id
              ORDER BY pt.playlist_position ASC"
         ))?;
+        // The row is the identity: a track may be in the playlist twice.
         let mut items = stmt
-            .query_map(params![playlist_id], |row| row_to_track(row, true))?
+            .query_map(params![playlist_id], |row| {
+                let mut track = row_to_track(row, true)?;
+                track.entry_id = Some(row.get("playlist_entry_id")?);
+                Ok(track)
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         apply_frontend_track_fields(conn, &mut items)?;
         // The export gate also needs the analysis files, so a playlist track
@@ -762,7 +765,6 @@ impl BackendService {
             |row| row.get(0),
         )?;
 
-        let mut skipped = 0usize;
         let mut unplayable = 0usize;
         let now = now();
 
@@ -770,11 +772,8 @@ impl BackendService {
         // whether its format can never go on a USB.
         let existing_tracks = tracks_never_on_usb(&tx)?;
 
-        // A track already in the playlist isn't added again.
-        let mut playlist_track_ids: HashSet<String> = tx
-            .prepare("SELECT track_id FROM playlist_tracks WHERE playlist_id = ?1")?
-            .query_map(params![req.playlist_id], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
+        // A track already in the playlist is added again: the playlist holds
+        // entries, and only the `never_on_usb` rule keeps one out.
         let mut to_add = Vec::new();
 
         for track_id in &req.track_ids {
@@ -788,23 +787,19 @@ impl BackendService {
                 continue;
             }
 
-            if playlist_track_ids.insert(track_id.clone()) {
-                to_add.push(track_id.clone());
-            } else {
-                skipped += 1;
-            }
+            to_add.push(track_id.clone());
         }
         append_playlist_tracks(&tx, &req.playlist_id, &to_add, next_position, &now)?;
         let added = to_add.len();
         mark_playlist_changed(&tx, &req.playlist_id, &now)?;
 
-        let status_text = tracks_added_status(&tx, &req.playlist_id, added, skipped, unplayable)?;
+        let status_text = tracks_added_status(&tx, &req.playlist_id, added, unplayable)?;
         tx.commit()?;
 
         Ok(AddTracksToPlaylistData {
             playlist_id: req.playlist_id,
             added,
-            skipped,
+            skipped: 0,
             unplayable,
             status_text,
         })
@@ -994,7 +989,6 @@ impl BackendService {
                 &conn,
                 playlist_ids,
                 added,
-                skipped,
                 unplayable,
                 format!(
                     "requested={requested} | resolved={} | added={added} | skipped={skipped} | unplayable={unplayable}",
@@ -1193,9 +1187,9 @@ impl BackendService {
         &self,
         req: RemoveTracksFromPlaylistRequest,
     ) -> BackendResult<RemoveTracksFromPlaylistData> {
-        if req.track_ids.is_empty() {
+        if req.entry_ids.is_empty() && req.track_ids.is_empty() {
             return Err(BackendError::Internal(
-                "trackIds must contain at least one id".to_string(),
+                "entryIds or trackIds must contain at least one id".to_string(),
             ));
         }
 
@@ -1203,16 +1197,30 @@ impl BackendService {
         let tx = conn.transaction()?;
         ensure_playlist_exists_conn(&tx, &req.playlist_id)?;
 
+        // An entry is a row: removing it leaves the track's other copies
+        // alone. `track_ids` is the older, whole-track form: it removes every
+        // copy of the track.
         let mut removed = 0usize;
-        let mut uniq_track_ids = req.track_ids.clone();
-        uniq_track_ids.sort();
-        uniq_track_ids.dedup();
-
-        for track_id in &uniq_track_ids {
-            removed += tx.execute(
-                "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2",
-                params![req.playlist_id, track_id],
-            )?;
+        if !req.entry_ids.is_empty() {
+            let mut uniq_entry_ids = req.entry_ids.clone();
+            uniq_entry_ids.sort();
+            uniq_entry_ids.dedup();
+            for entry_id in &uniq_entry_ids {
+                removed += tx.execute(
+                    "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND id = ?2",
+                    params![req.playlist_id, entry_id],
+                )?;
+            }
+        } else {
+            let mut uniq_track_ids = req.track_ids.clone();
+            uniq_track_ids.sort();
+            uniq_track_ids.dedup();
+            for track_id in &uniq_track_ids {
+                removed += tx.execute(
+                    "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2",
+                    params![req.playlist_id, track_id],
+                )?;
+            }
         }
 
         let row_ids: Vec<String> = tx
@@ -1296,10 +1304,11 @@ impl BackendService {
         let tx = conn.transaction()?;
         ensure_playlist_exists_conn(&tx, &req.playlist_id)?;
 
-        // `id` (playlist_tracks row id) keyed by `track_id`, and the current
-        // position order -- needed by every mode.
-        let mut row_by_track_id = std::collections::HashMap::<String, String>::new();
-        let mut current_order: Vec<String> = Vec::new();
+        // The playlist's rows in position order, and the row id of each
+        // track. A track may repeat, so the row is what moves.
+        let mut current_rows: Vec<(String, String)> = Vec::new();
+        let mut track_by_row: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
         {
             let mut stmt = tx.prepare(
                 "SELECT id, track_id FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position ASC",
@@ -1308,60 +1317,112 @@ impl BackendService {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
             for row in rows {
-                let (id, track_id) = row?;
-                current_order.push(track_id.clone());
-                row_by_track_id.insert(track_id, id);
+                let (row_id, track_id) = row?;
+                track_by_row.insert(row_id.clone(), track_id.clone());
+                current_rows.push((row_id, track_id));
             }
         }
+        let row_ids: Vec<String> = current_rows.iter().map(|(id, _)| id.clone()).collect();
 
-        // Resolve the complete new order from whichever mode the request uses.
-        let ordered_track_ids: Vec<String> = if let Some(move_id) = req.move_track_id.as_deref() {
-            if !row_by_track_id.contains_key(move_id) {
+        // Resolve the complete new order, as row ids, from whichever mode the
+        // request uses.
+        let ordered_row_ids: Vec<String> = if let Some(move_entry) = req.move_entry_id.as_deref() {
+            if !track_by_row.contains_key(move_entry) {
                 return Err(BackendError::Internal(
-                    "moveTrackId is not in this playlist".to_string(),
+                    "moveEntryId is not in this playlist".to_string(),
                 ));
             }
-            let mut order: Vec<String> = current_order
+            let mut order: Vec<String> = row_ids
                 .iter()
-                .filter(|id| id.as_str() != move_id)
+                .filter(|id| id.as_str() != move_entry)
                 .cloned()
                 .collect();
-            let insert_at = match req.before_track_id.as_deref() {
+            let insert_at = match req.before_entry_id.as_deref() {
                 Some(before) => order
                     .iter()
                     .position(|id| id == before)
                     .unwrap_or(order.len()),
                 None => order.len(),
             };
-            order.insert(insert_at, move_id.to_string());
+            order.insert(insert_at, move_entry.to_string());
+            order
+        } else if let Some(move_id) = req.move_track_id.as_deref() {
+            // The older, whole-track form: the track's first copy moves.
+            let Some(moving) = current_rows
+                .iter()
+                .find(|(_, track_id)| track_id == move_id)
+                .map(|(row_id, _)| row_id.clone())
+            else {
+                return Err(BackendError::Internal(
+                    "moveTrackId is not in this playlist".to_string(),
+                ));
+            };
+            let mut order: Vec<String> = row_ids
+                .iter()
+                .filter(|id| **id != moving)
+                .cloned()
+                .collect();
+            let insert_at = match req.before_track_id.as_deref() {
+                Some(before) => order
+                    .iter()
+                    .position(|id| track_by_row.get(id).map(String::as_str) == Some(before))
+                    .unwrap_or(order.len()),
+                None => order.len(),
+            };
+            order.insert(insert_at, moving);
             order
         } else if req.sort_by.is_some() {
             // The rows the view sorted (`get_playlist_tracks`), so the saved
-            // order is the one the user saw.
+            // order is the one the user saw. A track's copies are handed out
+            // in their current order.
             let mut tracks = self.load_playlist_tracks_ordered(&tx, &req.playlist_id)?;
             TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref()).apply(&mut tracks);
-            tracks.into_iter().map(|t| t.id).collect()
+            let mut rows_by_track: std::collections::HashMap<&str, Vec<&str>> =
+                std::collections::HashMap::new();
+            for (row_id, track_id) in &current_rows {
+                rows_by_track
+                    .entry(track_id.as_str())
+                    .or_default()
+                    .push(row_id.as_str());
+            }
+            let mut order = Vec::with_capacity(current_rows.len());
+            for track in &tracks {
+                let row_id = rows_by_track
+                    .get_mut(track.id.as_str())
+                    .and_then(|rows| rows.first().copied())
+                    .map(str::to_string)
+                    .or_else(|| track.entry_id.clone());
+                match row_id {
+                    Some(row_id) => order.push(row_id),
+                    None => {
+                        return Err(BackendError::Internal(format!(
+                            "sorted track {} has no playlist row",
+                            track.id
+                        )));
+                    }
+                }
+                if let Some(rows) = rows_by_track.get_mut(track.id.as_str()) {
+                    rows.remove(0);
+                }
+            }
+            order
         } else {
             return Err(BackendError::Internal(
-                "reorder_playlist_tracks needs moveTrackId or sortBy".to_string(),
+                "reorder_playlist_tracks needs moveEntryId, moveTrackId or sortBy".to_string(),
             ));
         };
-        // Both modes reorder the playlist's own tracks: a sort's rows are
-        // the playlist's, and a move only places one of them.
 
         // Two-phase update: `playlist_tracks` has UNIQUE(playlist_id, position),
         // so writing final positions directly can collide mid-transaction with
         // whatever a row currently holds. Shift every row to a disjoint negative
         // range first, then assign the real 1..N positions in a second pass.
-        for (idx, track_id) in ordered_track_ids.iter().enumerate() {
-            let row_id = &row_by_track_id[track_id];
+        for (idx, row_id) in ordered_row_ids.iter().enumerate() {
             tx.execute(
                 "UPDATE playlist_tracks SET position = ?1 WHERE id = ?2",
                 params![-((idx as i64) + 1), row_id],
             )?;
         }
-        for (idx, track_id) in ordered_track_ids.iter().enumerate() {
-            let row_id = &row_by_track_id[track_id];
+        for (idx, row_id) in ordered_row_ids.iter().enumerate() {
             tx.execute(
                 "UPDATE playlist_tracks SET position = ?1 WHERE id = ?2",
                 params![(idx as i64) + 1, row_id],
@@ -1373,7 +1434,7 @@ impl BackendService {
         tx.commit()?;
         Ok(ReorderPlaylistTracksData {
             playlist_id: req.playlist_id,
-            reordered: ordered_track_ids.len(),
+            reordered: ordered_row_ids.len(),
         })
     }
 }

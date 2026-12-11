@@ -366,12 +366,18 @@ struct PlaylistEntryLocation {
 /// (`num_row_offsets`/`num_rows`, not the separate and occasionally stale
 /// `num_rl` footer field — see docs/PDB.md).
 ///
-/// For each `(playlist_id, track_id)` pair with more than one active row,
-/// keeps the row with the highest `entry_index` and tombstones the rest the
-/// same way as `remove_rows_inplace`.
+/// For each `(playlist_id, track_id)` pair with more active rows than
+/// `expected` holds for it, keeps the rows with the highest `entry_index` and
+/// tombstones the rest the same way as `remove_rows_inplace`. A pair missing
+/// from `expected` keeps one row: an app playlist holds a track twice on
+/// purpose now, so a pair is only a duplicate once it has more rows than the
+/// playlist lists copies.
 ///
 /// Returns the number of rows tombstoned.
-pub(crate) fn remove_duplicate_playlist_entries_inplace(bytes: &mut [u8]) -> usize {
+pub(crate) fn remove_duplicate_playlist_entries_inplace(
+    bytes: &mut [u8],
+    expected: &std::collections::HashMap<(u32, u32), usize>,
+) -> usize {
     let Some(len_page) = inplace_page_size(bytes) else {
         return 0;
     };
@@ -409,13 +415,14 @@ pub(crate) fn remove_duplicate_playlist_entries_inplace(bytes: &mut [u8]) -> usi
     // pre-reposition copies that were never cleaned up. Keeping the lowest (the
     // prior behavior) would silently keep the stale position instead.
     let mut to_remove: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
-    for locs in locations.values() {
-        if locs.len() < 2 {
+    for (key, locs) in &locations {
+        let keep = expected.get(key).copied().unwrap_or(1).max(1);
+        if locs.len() <= keep {
             continue;
         }
         let mut sorted: Vec<&PlaylistEntryLocation> = locs.iter().collect();
         sorted.sort_by_key(|l| (l.entry_index, l.page_idx, l.slot));
-        for loc in sorted.into_iter().rev().skip(1) {
+        for loc in sorted.into_iter().rev().skip(keep) {
             to_remove.insert((loc.page_idx, loc.slot));
         }
     }

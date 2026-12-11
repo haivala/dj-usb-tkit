@@ -400,7 +400,9 @@ test("library selection and bulk add", async ({ page }) => {
     await bar.locator('[data-selection-action="remove"]').click();
     await expect(page.locator("#statusText")).toContainText("Removed 2 tracks from Trim");
     const removed = (await page.evaluate(() => window.__calls)).find((c) => c.command === "remove_tracks_from_playlist");
-    expect(removed.request.trackIds).toEqual(["t1", "t3"]);
+    // Rows are entries, so the removal names entries (the seeded rows have no
+    // entryId of their own: the entry is the row's id).
+    expect(removed.request.entryIds).toEqual(["t1", "t3"]);
     await expect(page.locator("#playlistTracksBody .track-grid-row")).toHaveCount(1);
     await expect(page.locator("#playlistTracksBody")).toContainText("Sel Two");
     await expect(bar.locator(".selection-count")).toHaveText("0 selected");

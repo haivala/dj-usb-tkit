@@ -683,14 +683,22 @@ impl BackendService {
         &self,
         req: MoveUsbPlaylistTrackRequest,
     ) -> BackendResult<UsbOrderEditData> {
+        let move_id = req
+            .move_entry_id
+            .clone()
+            .or_else(|| req.move_track_id.clone())
+            .ok_or_else(|| BackendError::Validation(tr::usb_order_edit_track_not_found("")))?;
+        let before_id = req.before_entry_id.clone().or(req.before_track_id.clone());
         self.change_usb_track_order(req.usb_root.as_deref(), &req.playlist_id, |rows| {
+            // Rows are entries (`id` is the entry): the same track may be in
+            // the playlist more than once.
             let position = |id: &str| {
                 rows.iter()
                     .position(|track| track.id == id)
                     .ok_or_else(|| BackendError::NotFound(tr::usb_order_edit_track_not_found(id)))
             };
-            let from = position(&req.move_track_id)?;
-            let before = req.before_track_id.as_deref().map(position).transpose()?;
+            let from = position(&move_id)?;
+            let before = before_id.as_deref().map(position).transpose()?;
             move_before(rows, from, before);
             Ok(())
         })

@@ -103,7 +103,6 @@ pub(crate) fn build_usb_parity_comparison(
         meta_by_track_key: HashMap<String, String>,
         /// Maps identity_key → normalized analysis-path key.
         analysis_by_track_key: HashMap<String, String>,
-        duplicate_entries: usize,
         /// Entries, and those whose track row exists (resolution).
         entries: usize,
         resolved_entries: usize,
@@ -119,6 +118,15 @@ pub(crate) fn build_usb_parity_comparison(
         meta_by_track_key: HashMap<String, String>,
         /// Maps identity_key → normalized analysis-path key.
         analysis_by_track_key: HashMap<String, String>,
+    }
+
+    /// How many times each track key appears.
+    fn track_counts(keys: &[String]) -> HashMap<&str, usize> {
+        let mut counts = HashMap::new();
+        for key in keys {
+            *counts.entry(key.as_str()).or_default() += 1;
+        }
+        counts
     }
 
     fn normalized_optional_str(value: Option<&str>) -> String {
@@ -277,9 +285,6 @@ pub(crate) fn build_usb_parity_comparison(
             }
         }
 
-        let duplicate_entries = track_keys
-            .len()
-            .saturating_sub(unique_preserve_order(&track_keys).len());
         let resolved_entries = rows
             .iter()
             .filter(|row| pdb_track_detail_by_id.contains_key(&row.track_id))
@@ -303,7 +308,6 @@ pub(crate) fn build_usb_parity_comparison(
                 track_details_by_key,
                 meta_by_track_key,
                 analysis_by_track_key,
-                duplicate_entries,
                 entries: rows.len(),
                 resolved_entries,
             },
@@ -779,7 +783,24 @@ pub(crate) fn build_usb_parity_comparison(
             }
         }
 
-        let pdb_duplicate_entries = pdb_info.map(|info| info.duplicate_entries).unwrap_or(0);
+        // A playlist may list a track more than once on purpose, so a repeat
+        // is only a stale duplicate when the PDB has more rows for that track
+        // than the eDB: the app writes the eDB the same list, and the repair
+        // takes its counts from there.
+        let pdb_duplicate_entries = match (pdb_info, edb_info) {
+            (Some(pdb), Some(edb)) => {
+                let edb_counts = track_counts(&edb.track_keys);
+                track_counts(&pdb.track_keys)
+                    .iter()
+                    .filter_map(|(key, pdb_count)| {
+                        edb_counts
+                            .get(key)
+                            .map(|edb_count| pdb_count.saturating_sub(*edb_count))
+                    })
+                    .sum()
+            }
+            _ => 0,
+        };
         // Both databases have the playlist. Its id may differ: rekordbox
         // numbers each database's playlists separately.
         let playlist_in_both = pdb_info.is_some() && edb_info.is_some();

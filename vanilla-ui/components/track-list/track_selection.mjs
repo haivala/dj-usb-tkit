@@ -15,6 +15,13 @@
 import { t, tCount } from "../../ui_texts.mjs";
 import { catchErr } from "../../ui_utils.mjs";
 
+// A row's key in a selection: its playlist entry where it has one, else its
+// track id. A track may sit in a playlist twice, so the copies are ticked,
+// removed and ordered apart.
+function rowIdOf(track) {
+  return track?.entryId || track?.id;
+}
+
 function trackSelection(ctx, view) {
   return ctx.state.trackSelections[view];
 }
@@ -73,7 +80,10 @@ function renderSelectionTime(ctx, view, bar, ids) {
   const target = bar.querySelector(".selection-time");
   if (!target) return;
   const list = ids.size ? selectionList(ctx, view) : null;
-  const request = list && { view, ...list, trackIds: [...ids] };
+  // The backend sums tracks, so the entries map back to their track.
+  const selection = trackSelection(ctx, view);
+  const trackIds = [...ids].map((id) => selection.rows.get(id)?.id ?? id);
+  const request = list && { view, ...list, trackIds };
   // A library source switched on or off changes the sum, not the request.
   const sources = view === "library" ? ctx.state.librarySources : null;
   const key = request ? JSON.stringify([request, sources]) : "";
@@ -124,7 +134,7 @@ export async function clearTrackSelection(ctx, view) {
 export function narrowTrackSelectionToLoaded(ctx, view, loaded) {
   const selection = trackSelection(ctx, view);
   if (!selection.ids.size) return;
-  const loadedIds = new Set(loaded.filter(Boolean).map((track) => track.id));
+  const loadedIds = new Set(loaded.filter(Boolean).map(rowIdOf));
   selection.ids = new Set([...selection.ids].filter((id) => loadedIds.has(id)));
   selection.rows = new Map([...selection.rows].filter(([id]) => loadedIds.has(id)));
   renderSelectionBar(ctx, view);
@@ -172,7 +182,7 @@ export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions })
     const index = rowIndexOf(box);
     const anchorIndex =
       event.shiftKey && anchorId && anchorId !== id
-        ? ctl.view.findIndex((track) => track?.id === anchorId)
+        ? ctl.view.findIndex((track) => rowIdOf(track) === anchorId)
         : -1;
     anchorId = id;
     if (anchorIndex < 0 || !Number.isInteger(index)) return;
@@ -209,7 +219,7 @@ export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions })
       selection.rows = new Map();
       for (const item of all) {
         // An id (library) or a whole row (playlists).
-        const id = typeof item === "object" ? item.id : item;
+        const id = typeof item === "object" ? rowIdOf(item) : item;
         if (!id) continue;
         selection.ids.add(id);
         if (typeof item === "object") selection.rows.set(id, item);
@@ -233,13 +243,16 @@ export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions })
     // order), then the rest in the order they were ticked.
     const position = new Map();
     ctl.view.forEach((track, index) => {
-      if (track) position.set(track.id, index);
+      if (track) position.set(rowIdOf(track), index);
     });
     const ids = [...selection.ids].sort(
       (a, b) => (position.get(a) ?? Infinity) - (position.get(b) ?? Infinity),
     );
     const rows = ids.map((id) => selection.rows.get(id)).filter(Boolean);
-    Promise.resolve(action(ids, rows)).catch(catchErr(emitStatus));
+    // `ids` are row keys (entries in a playlist); `trackIds` are the tracks
+    // behind them, for the actions that work on tracks.
+    const trackIds = rows.map((row) => row.id).filter(Boolean);
+    Promise.resolve(action(ids, rows, trackIds)).catch(catchErr(emitStatus));
   });
 
   renderSelectionBar(ctx, view);

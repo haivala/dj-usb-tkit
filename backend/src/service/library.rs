@@ -230,6 +230,8 @@ pub(super) struct ImportedFileCopies {
     files: Option<LibraryFilesBySize>,
     /// Every file this import met, new or already in the library.
     imported: HashSet<String>,
+    /// The copies already named in the log: a playlist may list one twice.
+    warned_copies: HashSet<String>,
     pub warnings: Vec<WarningEntry>,
     /// Extra copies found: new files not added plus tracks merged.
     pub found: usize,
@@ -246,6 +248,7 @@ impl ImportedFileCopies {
             source_flag_column,
             files: None,
             imported: HashSet::new(),
+            warned_copies: HashSet::new(),
             warnings: Vec::new(),
             found: 0,
         }
@@ -306,8 +309,10 @@ impl ImportedFileCopies {
             ),
             params![kept_id],
         )?;
-        self.warnings
-            .push(duplicate_file_warning(self.source, path, &kept_path));
+        if self.warned_copies.insert(path.to_string()) {
+            self.warnings
+                .push(duplicate_file_warning(self.source, path, &kept_path));
+        }
         self.found += 1;
         self.imported.insert(kept_path);
         Ok(Some(kept_id))
@@ -605,6 +610,7 @@ fn listed_file_track(scanned: ScannedTrack) -> Track {
     );
     Track {
         id: scanned.path.clone(),
+        entry_id: None,
         title: scanned.title,
         artist: scanned.artist,
         album: scanned.album,
@@ -1890,6 +1896,7 @@ pub(crate) fn row_to_track(
 
     let mut track = Track {
         id: row.get(0)?,
+        entry_id: None,
         title: row.get(1)?,
         artist: row.get(2)?,
         album: row.get(3)?,

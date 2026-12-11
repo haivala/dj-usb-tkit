@@ -214,11 +214,13 @@ begin with. `try_write_pdb_additive_in_place` also now runs
 `remove_duplicate_playlist_entries_inplace` unconditionally on every
 additive write (previously only from one specific repair path) as a
 self-healing sweep for USBs that already accumulated duplicates before this
-fix — its survivor tie-break keeps the *highest* `entry_index` per
-`(playlist_id, track_id)` (the most recently written, i.e. correct, position
-for this failure mode; do not revert to "keep lowest" without re-reading
-`remove_duplicate_playlist_entries_inplace`'s doc comment, which also
-protects an unrelated stale-page-relocation scenario).
+fix — it keeps as many rows per `(playlist_id, track_id)` as the write
+intends (a playlist may hold a track more than once), and its survivor
+tie-break keeps the *highest* `entry_index` of a group (the most recently
+written, i.e. correct, position for this failure mode; do not revert to
+"keep lowest" without re-reading `remove_duplicate_playlist_entries_inplace`'s
+doc comment, which also protects an unrelated stale-page-relocation
+scenario).
 
 Known table families used by this repository:
 
@@ -1080,7 +1082,9 @@ PDB participates in strict parity validation with eDB. Core checks include:
 
 - matching playlist rows on both sides;
 - matching playlist membership counts and order;
-- no duplicate PDB playlist entries for the same playlist, track, and order;
+- no PDB playlist entry rows beyond the eDB's count for the same playlist
+  and track (a track may legitimately repeat; a repeat only exists when the
+  app writes one too);
 - required metadata presence in PDB-linked track rows;
 - media path and analysis path consistency;
 - artist, album, key, and artwork dictionary id resolution.

@@ -7,6 +7,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct Track {
     pub id: String,
+    /// In an app playlist read: the `playlist_tracks` row id, so the row is the
+    /// identity. A track may sit in one playlist more than once, so the
+    /// frontend keys rows, checkboxes and playback on this and removes and
+    /// reorders by it (see `service::playlists`). Absent everywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_id: Option<String>,
     pub title: String,
     pub artist: String,
     pub album: Option<String>,

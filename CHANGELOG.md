@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+- **Improvement:** A playlist can hold the same track more than once, so a track can be placed twice (or more) in a set, and a playlist imported from rekordbox or Mixxx keeps the duplicates the library has. Each copy is a row of its own: it is ticked, dragged and removed apart from the others, and removing one leaves the others and the track's library entry alone. Exporting follows the sync mode: a mirror export writes the copies, an additive export appends only tracks the USB playlist doesn't hold yet. Check USB counts a repeat as stale only when the stick's database holds more copies than the app does, and Repair USB drops the extra copies it finds.
+
 ## 0.7.9
 
 - **Improvement:** Paths on a USB are compared one way everywhere (export, mirror prune, purge, playlist removal, Check USB and Repair USB): differences in case, separators, the folder before `Contents` and a trailing space before the extension count as the same file, and copies named `-1`, `-2` and paths in the other vendor folder (`PIONEER` versus a Mac stick's `.PIONEER`) stay separate. Removing a playlist, a mirror export's prune and a purge also no longer look up every track's path on the stick, which makes them faster on large sticks.

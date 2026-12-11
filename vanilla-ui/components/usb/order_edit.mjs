@@ -210,13 +210,13 @@ export async function commitUsbViewSort(ctx) {
   if (sort && ctl.scopeId != null) await sortPendingOrder(ctx, sort);
 }
 
-export async function moveUsbPlaylistTrackInOrder(ctx, { moveTrackId, beforeTrackId }) {
+export async function moveUsbPlaylistTrackInOrder(ctx, { moveEntryId, beforeEntryId }) {
   const { state } = ctx;
   const data = await ctx.command("move_usb_playlist_track", {
     usbRoot: state.usbRoot,
     playlistId: ctx.usbPlaylistTracksCtl.scopeId,
-    moveTrackId,
-    beforeTrackId,
+    moveEntryId,
+    beforeEntryId,
   });
   applyUsbOrderEdit(ctx, data.orderEdit);
   forgetUsbOrderSort(ctx);

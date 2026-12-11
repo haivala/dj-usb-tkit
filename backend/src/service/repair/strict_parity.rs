@@ -75,6 +75,9 @@ pub(super) fn edb_track_analysis_key(track: &crate::models::UsbTrack) -> String 
 }
 
 pub(crate) fn playlist_requires_strict_upgrade(detail: &UsbParityPlaylistDetail) -> bool {
+    if std::env::var_os("DEBUG_PARITY").is_some() {
+        eprintln!("DETAIL {:?}", detail);
+    }
     !matches!(detail.status, DiagStatus::Pass)
         || detail.only_in_pdb > 0
         || detail.only_in_edb > 0
@@ -804,14 +807,21 @@ pub(super) fn merge_strict_parity_playlists(
         };
 
         let mut tracks = Vec::<ExportManifestTrack>::new();
-        let mut seen = HashSet::<String>::new();
+        // A playlist may list a track more than once. The eDB's count per
+        // track is the intent: its occurrences are all kept, and PDB rows
+        // beyond them are the surplus a repair removes.
+        let mut edb_counts = HashMap::<String, usize>::new();
+        for edb_track in edb_same.iter().flat_map(|pl| pl.tracks.iter()) {
+            *edb_counts
+                .entry(edb_track_identity_key(edb_track))
+                .or_default() += 1;
+        }
+        // PDB rows already paired with an eDB occurrence, by PDB identity.
+        let mut paired = HashMap::<String, usize>::new();
         // eDB members first, in the eDB's order: the kept playlist's, then
         // the ones merged into it.
         for edb_track in edb_same.iter().flat_map(|pl| pl.tracks.iter()) {
             let ident = edb_track_identity_key(edb_track);
-            if !seen.insert(ident.clone()) {
-                continue;
-            }
             // The PDB track: the newest row of the same file (exact path
             // first; ids never pair rows across the databases, rekordbox
             // numbers each on its own); then by path identity, analysis
@@ -833,7 +843,7 @@ pub(super) fn merge_strict_parity_playlists(
                         .copied()
                 });
             if let Some(pt) = pdb_track {
-                seen.insert(pdb_identity(pt));
+                *paired.entry(pdb_identity(pt)).or_default() += 1;
             }
             let edb_row = edb_track
                 .id
@@ -859,9 +869,10 @@ pub(super) fn merge_strict_parity_playlists(
             let Some(pdb_track) = pdb_track_by_id.get(&entry.track_id).copied() else {
                 continue;
             };
-            // A repeated PDB identity under another legacy track id is the
-            // same member.
-            if !seen.insert(pdb_identity(pdb_track)) {
+            // The eDB lists the track: its occurrences are the intent, and
+            // extra PDB rows for it are the stale duplicates the repair drops.
+            let ident = pdb_identity(pdb_track);
+            if paired.contains_key(&ident) {
                 continue;
             }
             // A PDB-only member pairs with its file's newest eDB row.
@@ -1089,6 +1100,16 @@ fn collect_merge_write(
         &flattened,
     );
     result.merged_playlists = merged.len();
+    if std::env::var_os("DEBUG_PARITY").is_some() {
+        for m in &merged {
+            eprintln!(
+                "MERGED {:?} tracks={} targets={:?}",
+                m.name,
+                m.tracks.len(),
+                target_playlist_names
+            );
+        }
+    }
     // An empty folder only one database has needs the write even with no
     // playlist to merge: the folder loops below put it in the other.
     result.folders_added =

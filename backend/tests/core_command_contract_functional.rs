@@ -250,11 +250,12 @@ fn playlist_order_remains_stable_after_remove_and_readd() {
     assert!(add_initial.ok, "initial add failed: {add_initial:?}");
     assert_eq!(
         add_initial.data.expect("add data").data.status_text,
-        "Added 3 tracks (skipped 0) to Ordering Test"
+        "Added 3 tracks to Ordering Test"
     );
 
     let remove_middle = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![track_b.clone()],
     });
     assert!(remove_middle.ok, "remove failed: {remove_middle:?}");
@@ -384,6 +385,8 @@ fn reorder_playlist_tracks_persists_a_custom_order() {
 
     let reorder = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
         playlist_id: playlist_id.clone(),
+        move_entry_id: None,
+        before_entry_id: None,
         move_track_id: Some(track_c.clone()),
         before_track_id: Some(track_a.clone()),
         ..Default::default()

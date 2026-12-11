@@ -18,6 +18,13 @@ In practical terms:
 - use `additive` when you want to keep existing USB playlist members and only append missing local members
 - both modes affect only the exported playlist target; unrelated playlists are left as-is
 
+An app playlist can hold the same track more than once (`docs/PLAYLISTS_PLAYBACK.md`). What the
+export makes of that follows from the mode: **mirror** writes the app's entries in its order, so
+the copies stay copies; **additive** is a union, so a track the USB playlist already holds keeps
+its single entry and only tracks it lacks are appended — a playlist that isn't on the USB yet is
+written in full, copies included. Neither mode asks and neither is a per-track choice: additive
+is how you append one track to a playlist already on the stick.
+
 The sync mode and the backup-before-export option are in Settings:
 
 ![Settings, with the Export sync mode and the Backups options](assets/settings.png)

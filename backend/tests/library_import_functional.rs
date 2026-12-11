@@ -358,14 +358,14 @@ fn list_and_import_rekordbox_playlists_and_history() {
     let imported = import_rekordbox(&backend, &path, ExternalPlaylistKind::Playlist, "11")
         .expect("import playlist");
     assert_eq!(imported.name, "Friday");
-    assert_eq!(imported.added, 3);
+    // The library lists Alpha and Bravo twice; both copies come over.
+    assert_eq!(imported.added, 4);
     assert_eq!(
         not_found_paths(&imported.warnings),
         vec!["/nowhere/missing.mp3".to_string()]
     );
     let codes: Vec<_> = imported.warnings.iter().map(|w| w.code.as_str()).collect();
     for code in [
-        "scan.rekordbox-db.playlist-duplicates-skipped",
         "scan.rekordbox-db.playlist-tracks-deleted",
         "scan.rekordbox-db.file-not-found",
     ] {
@@ -373,7 +373,7 @@ fn list_and_import_rekordbox_playlists_and_history() {
     }
     assert_eq!(
         playlist_titles(&data_dir, &imported.playlist_id),
-        vec!["Charlie", "Alpha", "Bravo"]
+        vec!["Charlie", "Alpha", "Bravo", "Alpha"]
     );
     let db = library_db(&data_dir);
     let charlie_cues: Vec<(i64, Option<i64>, Option<String>, bool)> = db
@@ -1520,7 +1520,8 @@ fn list_and_import_mixxx_playlists_crates_and_set_logs() {
     let imported = import_mixxx(&backend, &path, ExternalPlaylistKind::Playlist, "3")
         .expect("import playlist");
     assert_eq!(imported.name, "Warmup");
-    assert_eq!(imported.added, 3);
+    // Alpha is listed twice and comes over twice.
+    assert_eq!(imported.added, 4);
     assert_eq!(imported.indexed, 3);
     assert_eq!(
         not_found_paths(&imported.warnings),
@@ -1530,14 +1531,13 @@ fn list_and_import_mixxx_playlists_crates_and_set_logs() {
     for code in [
         "scan.mixxx-db.unsupported-skipped",
         "scan.mixxx-db.cues-imported",
-        "scan.mixxx-db.playlist-duplicates-skipped",
         "scan.mixxx-db.playlist-tracks-deleted",
     ] {
         assert!(codes.contains(&code), "expected {code}, got {codes:?}");
     }
     assert_eq!(
         playlist_titles(&data_dir, &imported.playlist_id),
-        vec!["Charlie", "Alpha", "Bravo"]
+        vec!["Charlie", "Alpha", "Bravo", "Alpha"]
     );
     let db = library_db(&data_dir);
     let (mixxx_flag, cues): (i64, i64) = db
@@ -1775,14 +1775,14 @@ fn a_mixxx_import_keeps_one_track_for_identical_copies_of_a_file() {
     );
     let path = Some(mixxx_path.to_string_lossy().to_string());
 
-    // The copy isn't added: the playlist holds the kept track once, and the
-    // Event Log names the extra copy.
+    // The copy isn't added as a track: the playlist lists the kept track
+    // again, and the Event Log names the extra copy.
     let imported =
         import_mixxx(&backend, &path, ExternalPlaylistKind::Playlist, "3").expect("import");
     assert_eq!(track_count(&data_dir), 2);
     assert_eq!(
         playlist_titles(&data_dir, &imported.playlist_id),
-        vec!["Alpha", "Bravo"]
+        vec!["Alpha", "Alpha", "Bravo"]
     );
     // Imported tracks store their file's size, as scanned ones do.
     let sizes: Vec<Option<i64>> = library_db(&data_dir)
@@ -1832,9 +1832,10 @@ fn a_mixxx_import_keeps_one_track_for_identical_copies_of_a_file() {
         )
         .unwrap();
     assert_eq!(gone, 0, "the copy without cues is merged away");
+    // Both entries now name the kept track, so it is listed twice.
     assert_eq!(
         playlist_titles(&data_dir, &imported.playlist_id),
-        vec!["Alpha copy", "Bravo"]
+        vec!["Alpha copy", "Alpha copy", "Bravo"]
     );
 }
 

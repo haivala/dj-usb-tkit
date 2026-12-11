@@ -7,12 +7,12 @@ use backend::models::{
     AddLibrarySelectionToPlaylistsRequest, AddTrackCandidate, AddTrackCandidatesToPlaylistsRequest,
     BrowseSourceFilesRequest, CreatePlaylistRequest, GetPlaylistMembershipRequest,
     GetPlaylistTracksRequest, ListMatchingTrackIdsRequest, PlaylistMembershipState,
-    ScanLibraryRequest,
+    RemoveTracksFromPlaylistRequest, ReorderPlaylistTracksRequest, ScanLibraryRequest,
 };
 use tempfile::tempdir;
 
 #[test]
-fn adding_a_track_already_in_the_playlist_skips_it() {
+fn adding_a_track_already_in_the_playlist_adds_it_again() {
     let root = tempdir().expect("temp root");
     let media = root.path().join("media");
     fs::create_dir_all(&media).expect("create media dir");
@@ -90,19 +90,158 @@ fn adding_a_track_already_in_the_playlist_skips_it() {
         });
     assert!(add_again.ok, "add again failed: {add_again:?}");
     let add_again_data = add_again.data.expect("add again data");
-    assert_eq!(add_again_data.data.added, 0);
-    assert_eq!(add_again_data.data.skipped, 1);
+    assert_eq!(add_again_data.data.added, 1);
+    assert_eq!(add_again_data.data.skipped, 0);
 
     let playlist_tracks = backend
         .get_playlist_tracks(GetPlaylistTracksRequest {
-            playlist_id,
+            playlist_id: playlist_id.clone(),
             ..Default::default()
         })
         .data
         .expect("playlist tracks data")
         .items;
-    assert_eq!(playlist_tracks.len(), 1);
-    assert_eq!(playlist_tracks[0].id, track_id);
+    assert_eq!(
+        playlist_tracks.len(),
+        2,
+        "the track is in the playlist twice"
+    );
+    assert!(playlist_tracks.iter().all(|track| track.id == track_id));
+    let entry_ids: Vec<String> = playlist_tracks
+        .iter()
+        .map(|track| track.entry_id.clone().expect("entry id"))
+        .collect();
+    assert_ne!(entry_ids[0], entry_ids[1], "each copy is its own entry");
+}
+
+#[test]
+fn a_removed_entry_leaves_the_tracks_other_copies() {
+    let root = tempdir().expect("temp root");
+    let (backend, playlist_id, track_id) = playlist_with_a_track_twice(root.path());
+
+    let entries = playlist_entries(&backend, &playlist_id);
+    let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
+        playlist_id: playlist_id.clone(),
+        entry_ids: vec![entries[0].clone()],
+        track_ids: Vec::new(),
+    });
+    assert!(removed.ok, "remove failed: {removed:?}");
+    assert_eq!(removed.data.expect("remove data").data.removed, 1);
+
+    let left = playlist_entries(&backend, &playlist_id);
+    assert_eq!(left, vec![entries[1].clone()]);
+    let tracks = backend
+        .get_playlist_tracks(GetPlaylistTracksRequest {
+            playlist_id: playlist_id.clone(),
+            ..Default::default()
+        })
+        .data
+        .expect("playlist tracks data")
+        .items;
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].id, track_id);
+
+    // The older, whole-track form still removes every copy.
+    let removed_all = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
+        playlist_id: playlist_id.clone(),
+        entry_ids: Vec::new(),
+        track_ids: vec![track_id],
+    });
+    assert!(removed_all.ok, "remove all failed: {removed_all:?}");
+    assert!(playlist_entries(&backend, &playlist_id).is_empty());
+}
+
+#[test]
+fn an_entry_is_moved_on_its_own() {
+    let root = tempdir().expect("temp root");
+    let (backend, playlist_id, _track_id) = playlist_with_a_track_twice(root.path());
+    let entries = playlist_entries(&backend, &playlist_id);
+
+    let reordered = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
+        playlist_id: playlist_id.clone(),
+        move_entry_id: Some(entries[0].clone()),
+        before_entry_id: None,
+        ..Default::default()
+    });
+    assert!(reordered.ok, "reorder failed: {reordered:?}");
+
+    assert_eq!(
+        playlist_entries(&backend, &playlist_id),
+        vec![entries[1].clone(), entries[0].clone()]
+    );
+}
+
+// A playlist holding one track twice, and the ids of both entries.
+fn playlist_with_a_track_twice(root: &std::path::Path) -> (BackendCommands, String, String) {
+    let media = root.join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::write(media.join("Artist - Single.mp3"), b"audio").expect("write track");
+
+    let backend = BackendCommands::new(root.join("data")).expect("create backend");
+    let scan = backend.scan_library(ScanLibraryRequest {
+        source_roots: vec![media.to_string_lossy().to_string()],
+        incremental: true,
+    });
+    assert!(scan.ok, "scan failed: {scan:?}");
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let track_id = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: String::new(),
+            limit: 10,
+            ..Default::default()
+        })
+        .data
+        .expect("search data")
+        .items
+        .into_iter()
+        .next()
+        .expect("indexed track")
+        .id;
+
+    let playlist_id = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: "Duplicates".to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist data")
+        .data
+        .playlist_id;
+    for _ in 0..2 {
+        library_sources::show_only(
+            &backend,
+            vec![media.to_string_lossy().to_string()],
+            false,
+            false,
+        );
+        let added =
+            backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+                playlist_ids: vec![playlist_id.clone()],
+                track_ids: vec![track_id.clone()],
+                ..Default::default()
+            });
+        assert!(added.ok, "add failed: {added:?}");
+    }
+    (backend, playlist_id, track_id)
+}
+
+fn playlist_entries(backend: &BackendCommands, playlist_id: &str) -> Vec<String> {
+    backend
+        .get_playlist_tracks(GetPlaylistTracksRequest {
+            playlist_id: playlist_id.to_string(),
+            ..Default::default()
+        })
+        .data
+        .expect("playlist tracks data")
+        .items
+        .iter()
+        .map(|track| track.entry_id.clone().expect("entry id"))
+        .collect()
 }
 
 #[test]
@@ -161,7 +300,7 @@ fn library_selection_is_enumerated_and_added_entirely_server_side() {
         .expect("add-all data");
     assert_eq!(added_all.data.added, 3);
 
-    // A second call with explicit ids is fully de-duped.
+    // A second call with explicit ids adds the tracks again.
     library_sources::show_only(&backend, roots, false, false);
     let added_again = backend
         .add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
@@ -172,8 +311,8 @@ fn library_selection_is_enumerated_and_added_entirely_server_side() {
         })
         .data
         .expect("add-again data");
-    assert_eq!(added_again.data.added, 0);
-    assert_eq!(added_again.data.skipped, 3);
+    assert_eq!(added_again.data.added, 3);
+    assert_eq!(added_again.data.skipped, 0);
 
     let count = backend
         .get_playlist_tracks(GetPlaylistTracksRequest {
@@ -184,7 +323,7 @@ fn library_selection_is_enumerated_and_added_entirely_server_side() {
         .expect("playlist tracks")
         .items
         .len();
-    assert_eq!(count, 3);
+    assert_eq!(count, 6, "every track is in the playlist twice");
 }
 
 fn playlist_track_ids(backend: &BackendCommands, playlist_id: &str) -> Vec<String> {
@@ -324,7 +463,7 @@ fn add_to_picker_shows_membership_and_adds_the_selection_to_several_playlists() 
     assert!(!unknown.ok);
     assert!(playlist_track_ids(&backend, &peak).is_empty());
 
-    // Both playlists, one named twice: each takes what it lacks.
+    // Both playlists, one named twice: each gets the selection once.
     library_sources::show_only(&backend, roots, false, false);
     let multi = backend
         .add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
@@ -342,12 +481,9 @@ fn add_to_picker_shows_membership_and_adds_the_selection_to_several_playlists() 
         ),
         (2, 2, 0)
     );
-    assert_eq!((multi.data.added, multi.data.skipped), (3, 1));
+    assert_eq!((multi.data.added, multi.data.skipped), (4, 0));
     // The playlists in request order, each once.
-    assert_eq!(
-        multi.data.status_text,
-        "Added 3 tracks (skipped 1) to Warmup, Peak"
-    );
+    assert_eq!(multi.data.status_text, "Added 4 tracks to Warmup, Peak");
     let per_playlist: Vec<_> = multi
         .data
         .items
@@ -356,9 +492,13 @@ fn add_to_picker_shows_membership_and_adds_the_selection_to_several_playlists() 
         .collect();
     assert_eq!(
         per_playlist,
-        vec![(warmup.clone(), 1, 1), (peak.clone(), 2, 0)]
+        vec![(warmup.clone(), 2, 0), (peak.clone(), 2, 0)]
     );
-    assert_eq!(playlist_track_ids(&backend, &warmup), ids);
+    // Warmup keeps its earlier copy and takes both again.
+    assert_eq!(
+        playlist_track_ids(&backend, &warmup),
+        vec![ids[0].clone(), ids[0].clone(), ids[1].clone()]
+    );
     assert_eq!(playlist_track_ids(&backend, &peak), ids);
     assert_eq!(
         membership(&backend, &[Some(&ids[0]), Some(&ids[1])]),

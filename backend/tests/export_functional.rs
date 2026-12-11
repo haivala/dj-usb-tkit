@@ -2416,8 +2416,8 @@ fn a_track_that_can_never_go_on_a_usb_is_not_added_to_a_playlist() {
     assert_eq!((added.added, added.skipped, added.unplayable), (4, 0, 1));
     assert_eq!(
         added.status_text,
-        "Added 4 tracks (skipped 0) to Mixed. Not added: 1 track in protected AAC, which \
-         players don't play and the app can't convert"
+        "Added 4 tracks to Mixed. Not added: 1 track in protected AAC, which players don't \
+         play and the app can't convert"
     );
 
     let mut in_playlist: Vec<String> = backend
@@ -4216,6 +4216,7 @@ fn export_sync_mode_additive_preserves_existing_playlist_entries() {
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![track_ids[0].clone()],
     });
     assert!(removed.ok, "remove failed: {removed:?}");
@@ -4294,6 +4295,161 @@ fn export_sync_mode_additive_preserves_existing_playlist_entries() {
         modes,
         vec!["additive", "additive", "mirror"],
         "export log must record the sync mode used for each export"
+    );
+}
+
+#[test]
+fn a_track_twice_in_a_playlist_exports_twice_in_mirror_and_once_in_additive() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    let usb = root.path().join("usb");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::create_dir_all(&usb).expect("create usb dir");
+
+    copy_audio_fixture(&media, "formats/track_format_wav.wav", "Alpha.wav");
+
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+
+    let initialized = backend.initialize_usb(InitializeUsbRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+    });
+    assert!(initialized.ok, "initialize usb failed: {initialized:?}");
+
+    let scan = backend.scan_library(ScanLibraryRequest {
+        source_roots: vec![media.to_string_lossy().to_string()],
+        incremental: true,
+    });
+    assert!(scan.ok, "scan failed: {scan:?}");
+
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let track_id = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: String::new(),
+            limit: 20,
+            ..Default::default()
+        })
+        .data
+        .expect("search data")
+        .items
+        .into_iter()
+        .next()
+        .expect("scanned track")
+        .id;
+    seed_tracks_as_analyzed(&data_dir, std::slice::from_ref(&track_id));
+
+    let playlist_name = "Twice";
+    let playlist_id = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: playlist_name.to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist data")
+        .data
+        .playlist_id;
+    for _ in 0..2 {
+        library_sources::show_only(
+            &backend,
+            vec![media.to_string_lossy().to_string()],
+            false,
+            false,
+        );
+        let added =
+            backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+                playlist_ids: vec![playlist_id.clone()],
+                track_ids: vec![track_id.clone()],
+                ..Default::default()
+            });
+        assert!(added.ok, "add failed: {added:?}");
+    }
+
+    let export = |prune_stale: bool| {
+        backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+                playlist_id: playlist_id.clone(),
+                options: Some(ExportToUsbOptions {
+                    include_artwork: false,
+                    include_analysis: false,
+                    prune_stale,
+                    ..Default::default()
+                }),
+                sort: None,
+            },
+            |_, _, _| {},
+        )
+    };
+
+    // Mirror: the app's entries, copies included.
+    let mirror = export(true);
+    assert!(mirror.ok, "mirror export failed: {mirror:?}");
+    assert_eq!(
+        entry_names(&usb, playlist_name),
+        vec!["alpha.wav", "alpha.wav"],
+        "a mirror export writes the entry twice"
+    );
+
+    // Additive on a playlist the USB already holds: the track is present, so
+    // its copy isn't appended again.
+    let additive = export(false);
+    assert!(additive.ok, "additive export failed: {additive:?}");
+    assert_eq!(
+        entry_names(&usb, playlist_name),
+        vec!["alpha.wav", "alpha.wav"],
+        "an additive export of a held track adds nothing"
+    );
+
+    // Additive on a playlist the USB doesn't hold yet writes it in full.
+    let fresh_name = "Twice Fresh";
+    let fresh_id = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: fresh_name.to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("fresh playlist data")
+        .data
+        .playlist_id;
+    for _ in 0..2 {
+        library_sources::show_only(
+            &backend,
+            vec![media.to_string_lossy().to_string()],
+            false,
+            false,
+        );
+        let added =
+            backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+                playlist_ids: vec![fresh_id.clone()],
+                track_ids: vec![track_id.clone()],
+                ..Default::default()
+            });
+        assert!(added.ok, "add failed: {added:?}");
+    }
+    let fresh = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: fresh_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
+    assert!(fresh.ok, "fresh additive export failed: {fresh:?}");
+    assert_eq!(
+        entry_names(&usb, fresh_name),
+        vec!["alpha.wav", "alpha.wav"],
+        "a playlist new to the USB is written with its copies"
     );
 }
 
@@ -4861,6 +5017,46 @@ fn export_saves_the_sort_it_is_given_unless_the_order_is_locked_on_the_usb() {
         mirror.data.status_text,
         "Export sync mode: mirror (exact match)"
     );
+}
+
+/// The file names of the playlist's entries, in order.
+fn entry_names(usb_root: &Path, playlist_name: &str) -> Vec<String> {
+    usb_playlist_entry_paths(usb_root, playlist_name)
+        .into_iter()
+        .map(|path| path.rsplit('/').next().expect("a file name").to_string())
+        .collect()
+}
+
+/// The playlist's entries in order, a repeated track listed once per entry.
+fn usb_playlist_entry_paths(usb_root: &Path, playlist_name: &str) -> Vec<String> {
+    let parsed = parse_pdb(
+        &usb_root
+            .join(USB_VENDOR_ROOT_DIR)
+            .join(USB_VENDOR_DB_DIR)
+            .join("export.pdb"),
+    )
+    .expect("parse PDB");
+    let playlist_ids = parsed
+        .playlist_tree
+        .iter()
+        .filter(|row| !row.is_folder && row.name == playlist_name)
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    let by_track_id = parsed
+        .tracks
+        .iter()
+        .map(|row| (row.id, row.track_file_path.to_lowercase()))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut entries = parsed
+        .playlist_entries
+        .iter()
+        .filter(|entry| playlist_ids.contains(&entry.playlist_id))
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|entry| entry.entry_index);
+    entries
+        .into_iter()
+        .filter_map(|entry| by_track_id.get(&entry.track_id).cloned())
+        .collect()
 }
 
 fn usb_playlist_track_paths(usb_root: &Path, playlist_name: &str) -> Vec<String> {
@@ -5569,8 +5765,10 @@ fn move_usb_row(
         backend.move_usb_playlist_track(MoveUsbPlaylistTrackRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             playlist_id: playlist_id.to_string(),
-            move_track_id: id_of(file),
-            before_track_id: before.map(id_of),
+            move_entry_id: Some(id_of(file)),
+            before_entry_id: before.map(id_of),
+            move_track_id: None,
+            before_track_id: None,
         }),
         "move track",
     )
@@ -5971,7 +6169,9 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
     let history = backend.move_usb_playlist_track(MoveUsbPlaylistTrackRequest {
         usb_root: Some(usb.to_string_lossy().to_string()),
         playlist_id: "usb-h-1".to_string(),
-        move_track_id: "1".to_string(),
+        move_entry_id: Some("1".to_string()),
+        before_entry_id: None,
+        move_track_id: None,
         before_track_id: None,
     });
     assert!(!history.ok, "a history id is refused");
@@ -6300,6 +6500,8 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
     for track_id in &new_order_ids {
         let reordered = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
             playlist_id: target_playlist_id.clone(),
+            move_entry_id: None,
+            before_entry_id: None,
             move_track_id: Some(track_id.clone()),
             ..Default::default()
         });
@@ -6360,6 +6562,7 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
     let played_removed_id = target_ids[1].clone();
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: target_playlist_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![plain_removed_id.clone(), played_removed_id.clone()],
     });
     assert!(removed.ok, "remove target tracks failed: {removed:?}");
@@ -7107,6 +7310,7 @@ fn assert_mirror_prune_keeps_history_protected_track_full_shape(history_db: Hist
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![history_id.clone(), plain_id.clone()],
     });
     assert!(removed.ok, "remove tracks failed: {removed:?}");
@@ -7417,6 +7621,7 @@ fn export_mirror_prune_keeps_dropped_track_rows_when_shared_by_another_playlist(
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_a.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![shared_id.clone()],
     });
     assert!(removed.ok, "remove shared from A failed: {removed:?}");
@@ -7598,6 +7803,8 @@ fn mirror_reexport_after_swapping_colliding_tracks_keeps_their_files() {
 
     let reordered = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
         playlist_id: playlist_id.clone(),
+        move_entry_id: None,
+        before_entry_id: None,
         move_track_id: Some(track_ids[1].clone()),
         before_track_id: Some(track_ids[0].clone()),
         ..Default::default()
@@ -7626,6 +7833,7 @@ fn mirror_reexport_after_swapping_colliding_tracks_keeps_their_files() {
     // The playlist still owns both files: dropping a track prunes its file.
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: playlist_id.clone(),
+        entry_ids: Vec::new(),
         track_ids: vec![track_ids[0].clone()],
     });
     assert!(removed.ok, "remove failed: {removed:?}");
@@ -8228,6 +8436,8 @@ fn batch_export_forces_the_apps_track_order_onto_a_playlist_already_on_the_stick
         playlist_id: ids["Batch A"].clone(),
         sort_by: None,
         sort_dir: None,
+        move_entry_id: None,
+        before_entry_id: None,
         move_track_id: Some(tracks["Two"].clone()),
         before_track_id: Some(tracks["One"].clone()),
     });

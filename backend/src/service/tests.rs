@@ -616,6 +616,7 @@ fn test_service() -> (tempfile::TempDir, BackendService) {
 pub(super) fn sample_track(id: &str, file_path: &str) -> Track {
     Track {
         id: id.to_string(),
+        entry_id: None,
         title: "Title".to_string(),
         artist: "Artist".to_string(),
         album: None,

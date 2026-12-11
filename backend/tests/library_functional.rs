@@ -805,8 +805,9 @@ fn add_tracks_to_playlist_dedupe_skip_counts_skipped_and_get_playlist_tracks_ord
             track_ids: vec!["t1".to_string()],
         })
         .expect("add duplicate with skip mode");
-    assert_eq!(skip_result.added, 0);
-    assert_eq!(skip_result.skipped, 1);
+    // A playlist holds entries: a track it already has is added again.
+    assert_eq!(skip_result.added, 1);
+    assert_eq!(skip_result.skipped, 0);
 
     let tracks = service
         .get_playlist_tracks(GetPlaylistTracksRequest {
@@ -820,7 +821,7 @@ fn add_tracks_to_playlist_dedupe_skip_counts_skipped_and_get_playlist_tracks_ord
             .iter()
             .map(|t| t.id.clone())
             .collect::<Vec<_>>(),
-        vec!["t1".to_string(), "t2".to_string()]
+        vec!["t1".to_string(), "t2".to_string(), "t1".to_string()]
     );
 }
 
@@ -1159,6 +1160,7 @@ fn remove_tracks_from_playlist_recompacts_positions() {
     let removed = service
         .remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
             playlist_id: playlist.playlist_id.clone(),
+            entry_ids: Vec::new(),
             track_ids: vec!["t2".to_string()],
         })
         .expect("remove track");
@@ -1319,6 +1321,8 @@ fn reorder_playlist_tracks_single_move_mode_repositions_one_track() {
     service
         .reorder_playlist_tracks(ReorderPlaylistTracksRequest {
             playlist_id: playlist.playlist_id.clone(),
+            move_entry_id: None,
+            before_entry_id: None,
             move_track_id: Some("t3".to_string()),
             before_track_id: Some("t2".to_string()),
             ..Default::default()
@@ -1341,6 +1345,8 @@ fn reorder_playlist_tracks_single_move_mode_repositions_one_track() {
     service
         .reorder_playlist_tracks(ReorderPlaylistTracksRequest {
             playlist_id: playlist.playlist_id.clone(),
+            move_entry_id: None,
+            before_entry_id: None,
             move_track_id: Some("t1".to_string()),
             ..Default::default()
         })
@@ -1352,6 +1358,8 @@ fn reorder_playlist_tracks_single_move_mode_repositions_one_track() {
         service
             .reorder_playlist_tracks(ReorderPlaylistTracksRequest {
                 playlist_id: playlist.playlist_id.clone(),
+                move_entry_id: None,
+                before_entry_id: None,
                 move_track_id: Some("nope".to_string()),
                 ..Default::default()
             })
@@ -1401,6 +1409,8 @@ fn reorder_playlist_tracks_rejects_unknown_move_and_no_mode() {
     // A move of a track the playlist doesn't hold is rejected.
     let unknown_track = service.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
         playlist_id: playlist.playlist_id.clone(),
+        move_entry_id: None,
+        before_entry_id: None,
         move_track_id: Some("t3".to_string()),
         ..Default::default()
     });

@@ -95,16 +95,23 @@
     };
   }
 
+  // A playlist row's entry id: a track may sit in a playlist more than once,
+  // so rows are addressed by entry (`entryId`, the row id) and only the older
+  // whole-track form falls back to the track id.
+  const entryIdOf = (row) => String(row.entryId || row.id);
+
   // A playlist's track order after `reorder_playlist_tracks`: a sort, or one
-  // track moved before another.
+  // entry moved before another.
   function applyReorder(list, request) {
-    const byId = new Map(list.map((t) => [t.id, t]));
-    let ids = list.map((t) => t.id);
-    if (request.sortBy) ids = sortRows(list, request.sortBy, request.sortDir).map((t) => t.id);
-    else if (request.moveTrackId) {
-      ids = ids.filter((id) => id !== request.moveTrackId);
-      const at = request.beforeTrackId ? ids.indexOf(request.beforeTrackId) : -1;
-      ids.splice(at < 0 ? ids.length : at, 0, request.moveTrackId);
+    const byId = new Map(list.map((t) => [entryIdOf(t), t]));
+    let ids = list.map(entryIdOf);
+    if (request.sortBy) ids = sortRows(list, request.sortBy, request.sortDir).map(entryIdOf);
+    else if (request.moveEntryId || request.moveTrackId) {
+      const moving = String(request.moveEntryId || request.moveTrackId);
+      const before = request.beforeEntryId || request.beforeTrackId;
+      ids = ids.filter((id) => id !== moving);
+      const at = before ? ids.indexOf(String(before)) : -1;
+      ids.splice(at < 0 ? ids.length : at, 0, moving);
     }
     return ids.map((id) => byId.get(id)).filter(Boolean);
   }
@@ -310,9 +317,10 @@
         return ok({ playlistId: r.playlistId, reordered: reordered.length });
       }
       case "remove_tracks_from_playlist": {
-        const gone = new Set((r.trackIds || []).map(String));
+        // Entries: one copy of a repeated track goes, not every copy.
+        const gone = new Set((r.entryIds || r.trackIds || []).map(String));
         const current = store.playlistTracks.get(r.playlistId) || [];
-        const kept = current.filter((t) => !gone.has(String(t.id)));
+        const kept = current.filter((t) => !gone.has(entryIdOf(t)));
         store.playlistTracks.set(r.playlistId, kept);
         const removed = current.length - kept.length;
         return ok({ playlistId: r.playlistId, removed, statusText: `Removed ${tracksText(removed)} from ${playlistName(r.playlistId)}` });

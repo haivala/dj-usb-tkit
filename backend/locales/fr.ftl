@@ -1525,10 +1525,6 @@ scan-warning-cover-missing = { $count ->
     [one] { $count } fichier de couverture introuvable
    *[other] { $count } fichiers de couverture introuvables
 } ou copie échouée
-scan-note-playlist-duplicates = { $count ->
-    [one] { $count } morceau répété
-   *[other] { $count } morceaux répétés
-} dans « { $playlist } » ajouté(s) une seule fois
 scan-warning-playlist-tracks-deleted = { $count ->
     [one] { $count } morceau
    *[other] { $count } morceaux
@@ -1577,11 +1573,11 @@ playlist-export-usb-and-last = { $usb } { $last }
 playlist-tracks-added = { $count ->
     [one] { $count } morceau ajouté
    *[other] { $count } morceaux ajoutés
-} ({ $skipped } ignoré(s)) à { $name }
+} à { $name }
 playlist-tracks-added-unplayable = { $count ->
     [one] { $count } morceau ajouté
    *[other] { $count } morceaux ajoutés
-} ({ $skipped } ignoré(s)) à { $name }. Non ajouté(s) : { $unplayable ->
+} à { $name }. Non ajouté(s) : { $unplayable ->
     [one] { $unplayable } morceau
    *[other] { $unplayable } morceaux
 } en AAC protégé, que les lecteurs ne lisent pas et que l'application ne peut pas convertir

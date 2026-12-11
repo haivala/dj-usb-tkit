@@ -564,7 +564,8 @@ impl BackendService {
     /// the library's tracks, each with its [`ExternalSource::id`] (one the library
     /// deleted is missing). `name`: the playlist's name in the library.
     /// Tracks the library leaves out (missing or unsupported files) are
-    /// skipped, and a track listed twice is added once.
+    /// skipped. A track the playlist lists twice is added twice: a playlist
+    /// holds entries, not a set of tracks.
     pub(super) fn import_external_playlist<S: ExternalSource>(
         &self,
         source: S,
@@ -590,14 +591,8 @@ impl BackendService {
         let mut importer = TrackImporter::new(source, &tx, &self.db.data_dir())?;
 
         let mut local_ids: Vec<String> = Vec::new();
-        let mut seen: HashSet<&S::Id> = HashSet::new();
-        let mut duplicates = 0usize;
         let mut deleted_in_library = 0usize;
         for entry_id in entry_ids {
-            if !seen.insert(entry_id) {
-                duplicates += 1;
-                continue;
-            }
             let Some(t) = tracks_by_id.get(entry_id) else {
                 // Removed from the library (or its file flagged deleted).
                 deleted_in_library += 1;
@@ -608,14 +603,14 @@ impl BackendService {
             }
         }
 
-        // A track merged into an identical copy's is placed as that track,
-        // and a track the playlist names twice that way is placed once.
+        // A track merged into an identical copy's is placed as that track. A
+        // track the playlist names twice that way stays placed twice: the
+        // merge maps both copies to one local id and the playlist holds that
+        // id twice.
         let merged = importer.copies.merge(&tx, &self.db.data_dir())?;
-        let mut placed = HashSet::new();
         let local_ids: Vec<String> = local_ids
             .into_iter()
             .map(|id| merged.get(&id).cloned().unwrap_or(id))
-            .filter(|id| placed.insert(id.clone()))
             .collect();
 
         // The tracks stay in the library; the playlist doesn't take them.
@@ -631,13 +626,6 @@ impl BackendService {
 
         let mut warnings = importer.finish_warnings();
         let log = S::log;
-        if duplicates > 0 {
-            warnings.push(log(
-                Level::Info,
-                "playlist-duplicates-skipped",
-                &tr::scan_note_playlist_duplicates(duplicates, name),
-            ));
-        }
         if never_on_usb > 0 {
             warnings.push(log(
                 Level::Warn,

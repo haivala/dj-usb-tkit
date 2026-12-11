@@ -1310,12 +1310,26 @@ pub(crate) fn build_pdb_for_playlists(
     // Any existing PDB, including the initialize_usb template, is patched in
     // place: rebuilding and reshaping populated PDBs has frozen players and
     // made them report a corrupted database on real hardware.
+    // A `(playlist, track, entry_index)` triple is one row: a playlist may
+    // list a track twice, but not twice at the same position (a stale
+    // duplicate a repair source carried along).
+    let mut seen_entries = std::collections::HashSet::new();
     let desired_t08: Vec<PdbPlaylistEntryRow> = pdb_data
         .playlist_entries
         .iter()
         .filter(|e| written_playlist_ids.contains(&e.playlist_id))
+        .filter(|e| seen_entries.insert((e.playlist_id, e.track_id, e.entry_index)))
         .copied()
         .collect();
+    // One row per copy the playlist lists: a track it holds twice is not a
+    // duplicate entry.
+    let mut expected_entries: std::collections::HashMap<(u32, u32), usize> =
+        std::collections::HashMap::new();
+    for entry in &desired_t08 {
+        *expected_entries
+            .entry((entry.playlist_id, entry.track_id))
+            .or_default() += 1;
+    }
     let (mut bytes, summary) = crate::pdb::writer::try_write_pdb_additive_in_place(
         &before,
         &pdb_data,
@@ -1323,7 +1337,7 @@ pub(crate) fn build_pdb_for_playlists(
         crate::pdb::convention::PAGE_SIZE,
     )?;
     let duplicate_entries_removed = if remove_duplicate_entries {
-        crate::pdb::writer::remove_duplicate_playlist_entries_inplace(&mut bytes)
+        crate::pdb::writer::remove_duplicate_playlist_entries_inplace(&mut bytes, &expected_entries)
     } else {
         0
     };

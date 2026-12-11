@@ -100,9 +100,11 @@ pub(crate) fn normalize_contents_path(value: &str) -> String {
     }
 }
 
-pub(super) fn unique_preserve_order(input: &[String]) -> Vec<String> {
-    let mut seen = HashSet::<String>::new();
-    let mut out = Vec::<String>::new();
+pub(super) fn unique_preserve_order<T: PartialEq + Eq + std::hash::Hash + Clone>(
+    input: &[T],
+) -> Vec<T> {
+    let mut seen = HashSet::<T>::new();
+    let mut out = Vec::<T>::new();
     for item in input {
         if seen.insert(item.clone()) {
             out.push(item.clone());

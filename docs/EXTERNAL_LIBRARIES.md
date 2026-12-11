@@ -148,7 +148,9 @@ to the top level: rekordbox files it by year and month); importing it again
 updates it wherever it is now. The lists are imported one after another, in
 the checklist's order; one that fails doesn't stop the rest, and the status
 line names it. When they are done, the first imported playlist opens. A track
-listed twice in a list is added to its playlist once.
+listed twice in a list is added to its playlist twice, in both places, as the
+library lists it: an app playlist holds entries, and only a track whose file is
+missing or unsupported is left out.
 
 ![Import under New, ticking a rekordbox playlist, a rekordbox folder with both its playlists and all Mixxx crates, taking rekordbox's track data for the tracks that differ, and the first imported playlist opening](assets/import-playlist.webp)
 
