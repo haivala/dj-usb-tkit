@@ -1453,7 +1453,7 @@ fn read_file_metadata(path: &Path) -> BackendResult<std::fs::Metadata> {
     })
 }
 
-fn infer_track_number_from_name(name: &str) -> Option<u32> {
+pub(crate) fn infer_track_number_from_name(name: &str) -> Option<u32> {
     let mut digits = String::new();
     for ch in name.chars() {
         if ch.is_ascii_digit() {

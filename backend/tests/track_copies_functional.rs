@@ -15,6 +15,10 @@ use backend::models::{
     SaveTrackAnalysisEditsRequest, ScanLibraryRequest,
 };
 use backend::service::BackendService;
+use lofty::config::WriteOptions;
+use lofty::id3::v2::Id3v2Tag;
+use lofty::tag::{Accessor, TagExt};
+use std::collections::BTreeSet;
 use tempfile::{TempDir, tempdir};
 
 /// A library with source folders `A` and `B` holding the same file:
@@ -41,6 +45,58 @@ impl Library {
 
     fn folder(&self, name: &str) -> String {
         self.root.path().join(name).to_string_lossy().to_string()
+    }
+
+    /// A library whose source folders hold `files` (paths relative to the
+    /// root), all byte-identical to one MP3 tagged `Test Artist` / `Test
+    /// Album` / `Test Track 1` / track 1. Tagged once, then copied, so the
+    /// bytes really are the same.
+    fn tagged(files: &[&str]) -> Self {
+        let root = tempdir().expect("temp root");
+        let template = root.path().join("tagged.mp3");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/audio/noart/track_no_art.mp3"),
+            &template,
+        )
+        .expect("copy fixture");
+        let mut tag = Id3v2Tag::new();
+        tag.set_title("Test Track 1".to_string());
+        tag.set_artist("Test Artist".to_string());
+        tag.set_album("Test Album".to_string());
+        tag.set_track(1);
+        tag.save_to_path(&template, WriteOptions::default())
+            .expect("write tags");
+        for file in files {
+            let target = root.path().join(file);
+            fs::create_dir_all(target.parent().unwrap()).expect("create folder");
+            fs::copy(&template, &target).expect("write track");
+        }
+        let svc = BackendService::new(root.path().join("data")).expect("create service");
+        let library = Self { root, svc };
+        let folders = files
+            .iter()
+            .filter_map(|file| file.split('/').next())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        library_sources::show_only(&library.svc, library.folders(&folders), false, false);
+        library
+    }
+
+    fn at(&self, relative: &str) -> String {
+        self.root
+            .path()
+            .join(relative)
+            .to_string_lossy()
+            .to_string()
+    }
+
+    /// Another byte-identical copy, met by the next scan.
+    fn write_copy(&self, relative: &str) {
+        let target = self.root.path().join(relative);
+        fs::create_dir_all(target.parent().unwrap()).expect("create folder");
+        fs::copy(self.root.path().join("tagged.mp3"), &target).expect("write copy");
     }
 
     fn folders(&self, names: &[&str]) -> Vec<String> {
@@ -377,4 +433,84 @@ fn merged_identical_tracks_leave_the_merged_file_as_a_copy() {
         &a
     };
     assert_eq!(copy, (other.to_string_lossy().to_string(), kept.0));
+}
+
+/// The file the tags were written for wins: the stick file gets that name and
+/// the other path stays behind as a copy.
+#[test]
+fn a_better_named_file_takes_the_tracks_place() {
+    let lib = Library::tagged(&[
+        "Copies/copy of track 1.mp3",
+        "Test Artist - Test Album/01 - Test Track 1.mp3",
+    ]);
+    // "Copies" sorts first, so the badly named file becomes the track first.
+    lib.scan();
+    let id = lib.only_track();
+    let good = lib.at("Test Artist - Test Album/01 - Test Track 1.mp3");
+
+    assert_eq!(lib.tracks(), vec![(id.clone(), good.clone())]);
+    assert_eq!(
+        lib.copies(),
+        vec![(lib.at("Copies/copy of track 1.mp3"), id.clone())]
+    );
+
+    // Stable: the copy does not take the place back on a rescan.
+    lib.scan();
+    assert_eq!(lib.tracks(), vec![(id, good)]);
+}
+
+/// A worse named copy met after the good file keeps the good name.
+#[test]
+fn a_worse_named_copy_does_not_take_the_tracks_place() {
+    let lib = Library::tagged(&["AAA/01 - Test Track 1.mp3", "Zed/copy of track 1.mp3"]);
+    lib.scan();
+    let id = lib.only_track();
+
+    assert_eq!(
+        lib.tracks(),
+        vec![(id.clone(), lib.at("AAA/01 - Test Track 1.mp3"))]
+    );
+    assert_eq!(lib.copies(), vec![(lib.at("Zed/copy of track 1.mp3"), id)]);
+}
+
+/// Another identical file met after a promotion still resolves to the track
+/// instead of being taken for a new one.
+#[test]
+fn a_further_copy_after_a_promotion_still_lands_on_the_track() {
+    let lib = Library::tagged(&[
+        "Copies/copy of track 1.mp3",
+        "Test Artist - Test Album/01 - Test Track 1.mp3",
+    ]);
+    lib.scan();
+    let id = lib.only_track();
+    let good = lib.at("Test Artist - Test Album/01 - Test Track 1.mp3");
+
+    lib.write_copy("Copies/copy of track 1 again.mp3");
+    lib.scan();
+
+    assert_eq!(lib.tracks(), vec![(id.clone(), good)]);
+    assert_eq!(lib.copies().len(), 2);
+    assert!(lib.copies().iter().all(|(_, copy_id)| *copy_id == id));
+}
+
+/// The name carrying the most of the tags wins.
+#[test]
+fn the_name_with_the_most_tags_wins() {
+    let lib = Library::tagged(&[
+        "AAA/copy of track 1.mp3",
+        "BBB/01 - Test Track 1.mp3",
+        "CCC/Test Artist - Test Album - Test Track 1.mp3",
+    ]);
+    lib.scan();
+    let id = lib.only_track();
+
+    assert_eq!(
+        lib.tracks(),
+        vec![(
+            id.clone(),
+            lib.at("CCC/Test Artist - Test Album - Test Track 1.mp3")
+        )]
+    );
+    assert_eq!(lib.copies().len(), 2);
+    assert!(lib.copies().iter().all(|(_, copy_id)| *copy_id == id));
 }

@@ -80,6 +80,10 @@ libmimalloc-sys = { version = "0.1", features = ["v2", "extended"] }
 fluent-syntax = "0.12"
 
 [dev-dependencies]
+# Integration tests tag fixtures with lofty. Keep this in step with the `lofty`
+# dependency above by hand: a bump that misses one of the two silently compiles
+# two versions and leaves the tests on the old API.
+lofty = "0.26"
 tempfile = "3"
 
 [lints.rust]

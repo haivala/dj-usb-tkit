@@ -9784,3 +9784,116 @@ fn export_keeps_a_sticks_hidden_vendor_folder() {
     assert!(plain.join(USB_VENDOR_DB_DIR).join("export.pdb").is_file());
     assert!(!hidden.exists(), "initializing makes .PIONEER only on HFS+");
 }
+
+/// The stick file is named after the track's best named copy, not after the
+/// file the track first came from.
+#[test]
+fn export_names_the_stick_file_after_the_best_named_copy() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    let usb = root.path().join("usb");
+    fs::create_dir_all(&usb).expect("create usb dir");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/audio/formats/track_format_wav.wav");
+    // The same bytes under both names, so the scan sees one track with a copy.
+    let copy = media.join("Copies/copy of track.wav");
+    let good = media.join("Test Artist - Test Album/01 - Test Track.wav");
+    for path in [&copy, &good] {
+        fs::create_dir_all(path.parent().unwrap()).expect("create media dir");
+        fs::copy(&fixture, path).expect("write track");
+    }
+
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    let initialized = backend.initialize_usb(InitializeUsbRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+    });
+    assert!(initialized.ok, "initialize usb failed: {initialized:?}");
+    let scan = backend.scan_library(ScanLibraryRequest {
+        source_roots: vec![media.to_string_lossy().to_string()],
+        incremental: true,
+    });
+    assert!(scan.ok, "scan failed: {scan:?}");
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+
+    let track_ids = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: String::new(),
+            limit: 50,
+            ..Default::default()
+        })
+        .data
+        .expect("browse data")
+        .items
+        .into_iter()
+        .map(|track| track.id)
+        .collect::<Vec<_>>();
+    assert_eq!(track_ids.len(), 1, "one track from the two files");
+    let scanned = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: String::new(),
+            limit: 50,
+            ..Default::default()
+        })
+        .data
+        .expect("browse data");
+    assert_eq!(
+        scanned.items[0].file_path,
+        good.to_string_lossy(),
+        "the good file is the track"
+    );
+
+    seed_tracks_as_analyzed(&data_dir, &track_ids);
+    let playlist_id = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: "Named Copy".to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist data")
+        .data
+        .playlist_id;
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
+        track_ids,
+        ..Default::default()
+    });
+    assert!(added.ok, "add tracks failed: {added:?}");
+
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: None,
+            sort: None,
+        },
+        |_, _, _| {},
+    );
+    assert!(exported.ok, "export failed: {exported:?}");
+
+    let names = fs::read_dir(usb.join("Contents"))
+        .expect("read contents")
+        .flat_map(|entry| {
+            let entry = entry.expect("contents entry");
+            let mut dirs = vec![entry.path()];
+            let mut names = Vec::new();
+            while let Some(dir) = dirs.pop() {
+                for entry in fs::read_dir(&dir).expect("read dir") {
+                    let path = entry.expect("dir entry").path();
+                    if path.is_dir() {
+                        dirs.push(path);
+                    } else if path.extension().is_some_and(|ext| ext == "wav") {
+                        names.push(path.file_name().unwrap().to_string_lossy().to_string());
+                    }
+                }
+            }
+            names
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(names, vec!["01 - Test Track.wav".to_string()]);
+}

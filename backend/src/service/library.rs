@@ -108,6 +108,95 @@ pub(super) fn file_size(path: &str) -> Option<i64> {
         .and_then(|meta| i64::try_from(meta.len()).ok())
 }
 
+/// The tag fields a track's file name can reproduce. The name that reproduces
+/// more of them is the one the track keeps. Declared ascending, so `Ord` ranks
+/// a matching title above a matching number above a matching artist above a
+/// matching album, and a name that reproduces nothing is the lowest.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct NameEvidence {
+    album: bool,
+    artist: bool,
+    number: bool,
+    title: bool,
+}
+
+/// The tags a file name is measured against.
+struct NameTags {
+    title: String,
+    artist: String,
+    album: String,
+    track_number: Option<u32>,
+}
+
+impl NameTags {
+    fn load(conn: &rusqlite::Connection, track_id: &str) -> BackendResult<Self> {
+        let (title, artist, album, track_number) = conn.query_row(
+            "SELECT title, artist, album, track_number FROM tracks WHERE id = ?1",
+            params![track_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                ))
+            },
+        )?;
+        Ok(Self {
+            title,
+            artist,
+            album,
+            track_number: track_number.and_then(|number| u32::try_from(number).ok()),
+        })
+    }
+}
+
+/// Lowercased alphanumeric tokens, so matching ignores case, punctuation and
+/// separators.
+fn name_tokens(value: &str) -> Vec<String> {
+    value
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether `haystack` contains `needle` as a whole run of tokens, so a short
+/// title cannot match inside a longer word.
+fn name_contains(haystack: &[String], needle: &[String]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+/// Which of `tags` the file name of `path` reproduces. The file name is what
+/// the export names the USB file after, so a name carrying more of the tags is
+/// the one worth keeping.
+fn name_evidence(path: &str, tags: &NameTags) -> NameEvidence {
+    let stem = Path::new(path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default();
+    let name = name_tokens(stem);
+    let reproduces = |value: &str| name_contains(&name, &name_tokens(value));
+    let number = crate::scanner::infer_track_number_from_name(stem);
+    NameEvidence {
+        album: reproduces(&tags.album),
+        artist: reproduces(&tags.artist),
+        // A leading number that disagrees with the track's own is a sign of a
+        // different numbering; with no number to compare it is still the best
+        // naming signal an untagged file has.
+        number: match (number, tags.track_number) {
+            (Some(found), Some(track)) => found == track,
+            (Some(_), None) => true,
+            (None, _) => false,
+        },
+        title: reproduces(&tags.title),
+    }
+}
+
 /// A library track folded into a byte-identical copy's track.
 pub(super) struct MergedDuplicateTrack {
     pub id: String,
@@ -1060,21 +1149,57 @@ impl BackendService {
                 }
                 track_copies::forget_copy(&tx, &item.path)?;
             }
-            if let Some((kept, hash)) = library_files.identical_to(&item.path, item.file_size_bytes)
+            if let Some((mut kept, hash)) =
+                library_files.identical_to(&item.path, item.file_size_bytes)
             {
                 let kept_id = tx.query_row(
                     "SELECT id FROM tracks WHERE file_path = ?1",
                     params![kept],
                     |row| row.get::<_, String>(0),
                 )?;
-                track_copies::record_copy(
-                    &tx,
-                    &item.path,
-                    &kept_id,
-                    Some(hash),
-                    track_copies::CopyOrigin::default(),
-                )?;
-                warnings.push(duplicate_file_warning("library-scan", &item.path, &kept));
+                // Two names for one file. The track keeps the name that
+                // reproduces more of its tags: that name is what the export
+                // writes on the stick, and the other path stays as a copy.
+                let tags = NameTags::load(&tx, &kept_id)?;
+                if name_evidence(&item.path, &tags) > name_evidence(&kept, &tags) {
+                    let demoted = std::mem::take(&mut kept);
+                    tx.execute(
+                        "UPDATE tracks SET file_path = ?2, file_size_bytes = ?3,
+                                file_modified_at = ?4, file_created_at = ?5, updated_at = ?6
+                         WHERE id = ?1",
+                        params![
+                            kept_id,
+                            item.path,
+                            item.file_size_bytes,
+                            item.file_modified_at,
+                            item.file_created_at,
+                            &now
+                        ],
+                    )?;
+                    // Both maps still hold the demoted path: a later file of
+                    // the same size must compare against the new path, and a
+                    // later pass over the demoted path must not take it back.
+                    library_files.remove(&demoted);
+                    library_files.add(&item.path, item.file_size_bytes);
+                    existing_tracks.remove(&demoted);
+                    track_copies::record_copy(
+                        &tx,
+                        &demoted,
+                        &kept_id,
+                        Some(hash),
+                        track_copies::CopyOrigin::default(),
+                    )?;
+                    warnings.push(duplicate_file_warning("library-scan", &demoted, &item.path));
+                } else {
+                    track_copies::record_copy(
+                        &tx,
+                        &item.path,
+                        &kept_id,
+                        Some(hash),
+                        track_copies::CopyOrigin::default(),
+                    )?;
+                    warnings.push(duplicate_file_warning("library-scan", &item.path, &kept));
+                }
                 continue;
             }
             library_files.add(&item.path, item.file_size_bytes);
@@ -1995,5 +2120,51 @@ impl BackendService {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tags(title: &str, artist: &str, album: &str, track_number: Option<u32>) -> NameTags {
+        NameTags {
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album: album.to_string(),
+            track_number,
+        }
+    }
+
+    #[test]
+    fn a_leading_number_scores_when_it_is_the_tracks_number() {
+        let tags = tags("Track", "Artist", "Album", Some(3));
+        assert!(name_evidence("/x/03 - Track.mp3", &tags).number);
+        assert!(!name_evidence("/x/04 - Track.mp3", &tags).number);
+        assert!(!name_evidence("/x/copy of Track.mp3", &tags).number);
+    }
+
+    #[test]
+    fn a_leading_number_still_scores_with_no_number_to_compare() {
+        let tags = tags("copy of track", "", "", None);
+        assert!(name_evidence("/x/03 - copy of track.mp3", &tags).number);
+        assert!(!name_evidence("/x/copy of track.mp3", &tags).number);
+    }
+
+    #[test]
+    fn the_title_must_appear_as_whole_words() {
+        let tags = tags("Test Track 1", "", "", None);
+        assert!(name_evidence("/x/01 - Test Track 1.mp3", &tags).title);
+        assert!(!name_evidence("/x/01 - Test Track 10.mp3", &tags).title);
+        assert!(!name_evidence("/x/01 - Tes Track 1.mp3", &tags).title);
+    }
+
+    #[test]
+    fn a_name_with_more_of_the_tags_scores_higher() {
+        let tags = tags("Track", "Artist", "Album", Some(1));
+        let tagged = name_evidence("/x/Artist - Album - 01 - Track.mp3", &tags);
+        let copy = name_evidence("/x/copy of track.mp3", &tags);
+        assert!(tagged > copy);
+        assert!(copy > NameEvidence::default());
     }
 }
