@@ -225,6 +225,19 @@ jobs:
         shell: bash
         run: echo "APT_REFRESH=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
 
+      # The container runs as the runner user (see the Dockerfile header), so
+      # the image has to be built for its uid/gid. Resolving them here keeps the
+      # labels matching, which is what stops the release script from rebuilding
+      # the image a second time with plain `docker build` (no buildx cache).
+      - name: Resolve container uid/gid
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          {
+            echo "BUILD_UID=$(id -u)"
+            echo "BUILD_GID=$(id -g)"
+          } >> "$GITHUB_ENV"
+
       - name: Build Linux Docker build image (cached)
         if: runner.os == 'Linux'
         uses: docker/build-push-action@v6
@@ -241,6 +254,8 @@ jobs:
           load: true
           build-args: |
             APT_REFRESH=${{ env.APT_REFRESH }}
+            USER_UID=${{ env.BUILD_UID }}
+            USER_GID=${{ env.BUILD_GID }}
           cache-from: type=gha
           cache-to: ${{ github.ref_type != 'tag' && 'type=gha,mode=max' || '' }}
 

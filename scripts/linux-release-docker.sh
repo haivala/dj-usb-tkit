@@ -15,6 +15,12 @@
 # root by default (across both local runs and CI, where that directory is
 # restored/saved via actions/cache) — override with CARGO_REGISTRY_CACHE_DIR,
 # CARGO_GIT_CACHE_DIR, NPM_CACHE_DIR.
+#
+# The container runs as the calling user, never as root (see the Dockerfile
+# header for why). Migration note: a `target/` written by an older root run is
+# root-owned, so the first run after this change fails on permission errors
+# until `chown -R "$(id -u):$(id -g)" target` (or a `target/` removal). The
+# image carries the uid/gid it was built for and is rebuilt when they change.
 
 set -euo pipefail
 
@@ -31,11 +37,18 @@ IMAGE_NAME="${IMAGE_NAME:-djtkit-linux-build}"
 REBUILD_IMAGE="${REBUILD_IMAGE:-}"
 HOST_LOG_DIR="${HOST_LOG_DIR:-$ROOT_DIR/.docker-logs}"
 
+# The container runs as the calling user, never as root: every file the build
+# writes is then host-owned, so a failed run can't leave root-owned files in
+# `target/` for the next host-side build.
+HOST_UID="$(id -u)"
+HOST_GID="$(id -g)"
+
 echo "=== Building Linux release in Docker ==="
 echo "  Project: $ROOT_DIR"
 echo "  Bundles: $BUNDLES"
 echo "  Run tests: $RUN_TESTS"
 echo "  Host logs: $HOST_LOG_DIR"
+echo "  Build user: $HOST_UID:$HOST_GID"
 
 if [[ ! -f "$SCRIPT_DIR/Dockerfile.linux-build" ]]; then
   echo "error: missing Docker build file: $SCRIPT_DIR/Dockerfile.linux-build" >&2
@@ -52,11 +65,22 @@ if [[ ! -f "$ROOT_DIR/scripts/tauri.release.conf.json" ]]; then
   exit 1
 fi
 
-if [ -n "$REBUILD_IMAGE" ] || ! docker image inspect "$IMAGE_NAME" >/dev/null 2>&1; then
-  echo "==> Building Docker image $IMAGE_NAME..."
+IMAGE_UID="$(docker image inspect --format '{{index .Config.Labels "org.djtkit.build-uid"}}' "$IMAGE_NAME" 2>/dev/null || true)"
+IMAGE_GID="$(docker image inspect --format '{{index .Config.Labels "org.djtkit.build-gid"}}' "$IMAGE_NAME" 2>/dev/null || true)"
+
+if [ -n "$REBUILD_IMAGE" ] \
+  || [ -z "$IMAGE_UID" ] \
+  || [ "$IMAGE_UID" != "$HOST_UID" ] \
+  || [ "$IMAGE_GID" != "$HOST_GID" ]; then
+  echo "==> Building Docker image $IMAGE_NAME for uid:gid $HOST_UID:$HOST_GID..."
   # A new day rebuilds the apt layer, so the bundled WebKitGTK is current.
+  # The uid/gid args make the toolchain and caches belong to this user; a
+  # changed uid therefore forces a rebuild (see the labels checked above).
   docker build -f "$SCRIPT_DIR/Dockerfile.linux-build" -t "$IMAGE_NAME" \
-    --build-arg APT_REFRESH="$(date -u +%Y-%m-%d)" "$ROOT_DIR"
+    --build-arg APT_REFRESH="$(date -u +%Y-%m-%d)" \
+    --build-arg USER_UID="$HOST_UID" \
+    --build-arg USER_GID="$HOST_GID" \
+    "$ROOT_DIR"
 else
   echo "==> Using cached Docker image $IMAGE_NAME"
   echo "    (set REBUILD_IMAGE=1 to force rebuild)"
@@ -92,11 +116,14 @@ HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
 
 docker run --rm \
+  --user "$HOST_UID:$HOST_GID" \
+  -e HOME=/home/builder \
+  -e XDG_CACHE_HOME=/home/builder/.cache \
   -v "$ROOT_DIR:/project" \
   -v "$HOST_LOG_DIR:/host-logs" \
   -v "$CARGO_REGISTRY_CACHE_DIR:/usr/local/cargo/registry" \
   -v "$CARGO_GIT_CACHE_DIR:/usr/local/cargo/git" \
-  -v "$NPM_CACHE_DIR:/root/.npm" \
+  -v "$NPM_CACHE_DIR:/home/builder/.npm" \
   --privileged \
   -w /project \
   -e BUNDLES="$BUNDLES" \
@@ -223,14 +250,14 @@ docker run --rm \
     ls -ld "$DIST_DIR" /project/desktop/scripts >/dev/null
 
     echo "==> AppImage/Tauri cache contents"
-    if [[ -d /root/.cache/tauri ]]; then
-      find /root/.cache/tauri -maxdepth 2 \( -type f -o -type l \) | sort
-      if [[ -f /root/.cache/tauri/.cache-manifest ]]; then
+    if [[ -d $XDG_CACHE_HOME/tauri ]]; then
+      find $XDG_CACHE_HOME/tauri -maxdepth 2 \( -type f -o -type l \) | sort
+      if [[ -f $XDG_CACHE_HOME/tauri/.cache-manifest ]]; then
         echo "==> Cached manifest snapshot"
-        cat /root/.cache/tauri/.cache-manifest
+        cat $XDG_CACHE_HOME/tauri/.cache-manifest
       fi
     else
-      echo "WARNING: /root/.cache/tauri does not exist" >&2
+      echo "WARNING: $XDG_CACHE_HOME/tauri does not exist" >&2
     fi
 
     if [[ ",$BUNDLES," == *",appimage,"* ]]; then
@@ -254,8 +281,8 @@ docker run --rm \
 
       echo "==> Verifying cached AppImage binaries for Tauri"
       for cached in \
-        /root/.cache/tauri/linuxdeploy-x86_64.AppImage \
-        /root/.cache/tauri/linuxdeploy-plugin-appimage-x86_64.AppImage
+        $XDG_CACHE_HOME/tauri/linuxdeploy-x86_64.AppImage \
+        $XDG_CACHE_HOME/tauri/linuxdeploy-plugin-appimage-x86_64.AppImage
       do
         if [[ ! -f "$cached" || ! -x "$cached" ]]; then
           echo "error: cached AppImage binary missing or not executable: $cached" >&2
@@ -287,7 +314,6 @@ docker run --rm \
           echo "==> Tauri AppDir listing: $HOST_LOG_DIR/tauri-appdir-inspection.log"
         fi
         echo "==> Host logs directory: $HOST_LOG_DIR"
-        chown -R "$HOST_UID:$HOST_GID" "$HOST_LOG_DIR" 2>/dev/null || true
         exit "$build_status"
       fi
     )
@@ -295,16 +321,6 @@ docker run --rm \
     echo ""
     echo "=== Container build complete ==="
     echo "Bundles in: $WORKSPACE_TARGET_DIR/release/bundle/"
-
-    chown -R "$HOST_UID:$HOST_GID" \
-      /project/target \
-      /project/desktop/src-tauri/target \
-      /project/vanilla-ui/dist \
-      /usr/local/cargo/registry \
-      /usr/local/cargo/git \
-      /root/.npm \
-      "$HOST_LOG_DIR" \
-      2>/dev/null || true
   '
 
 echo ""

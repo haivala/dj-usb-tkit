@@ -3,12 +3,36 @@
 # the build base sets the oldest distro it runs on. Move to a newer base only
 # once 22.04 leaves standard support (April 2027).
 #
-# Build:  docker build -f scripts/Dockerfile.linux-build -t djtkit-linux-build .
+# Build:  docker build -f scripts/Dockerfile.linux-build -t djtkit-linux-build \
+#           --build-arg USER_UID=$(id -u) --build-arg USER_GID=$(id -g) .
 # Rebuild after Rust/Node updates to refresh cached layers.
+#
+# The container runs as the calling host user (`docker run --user`), never as
+# root: every path the build writes is then host-owned, so a failing run can't
+# leave root-owned files in `target/` for the next host-side build. That means
+# the toolchain, the Tauri/linuxdeploy cache and $HOME must be owned by that
+# uid at build time — hence the build args. The uid/gid are recorded as labels
+# so the release script rebuilds the image when they no longer match.
 
 FROM ubuntu:22.04
 
-ENV DEBIAN_FRONTEND=noninteractive
+ARG USER_UID=1000
+ARG USER_GID=1000
+
+# Normalised to ENV so an empty `--build-arg USER_UID=` still yields a usable
+# value for the user creation, the ownership fix-up and the labels below.
+ENV USER_UID="${USER_UID:-1000}" \
+    USER_GID="${USER_GID:-1000}"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    HOME=/home/builder \
+    XDG_CACHE_HOME=/home/builder/.cache
+
+LABEL org.djtkit.build-uid="$USER_UID" \
+      org.djtkit.build-gid="$USER_GID"
+
+RUN groupadd -o --gid "$USER_GID" builder \
+    && useradd -o --uid "$USER_UID" --gid "$USER_GID" --create-home --shell /bin/bash builder
 
 # Ubuntu keeps backporting new WebKitGTK releases (and their security fixes)
 # to 22.04, and the AppImage bundles whatever this layer installed. A cached
@@ -52,7 +76,7 @@ RUN curl -fsSL https://sh.rustup.rs \
 # are unused padding in the ELF ident header) but would corrupt shell script
 # shebangs, so wrapper scripts must NOT be used here.
 # Extracted copies go to /usr/local/bin/ for manual probes and plugin lookups.
-RUN mkdir -p /root/.cache/tauri && cd /root/.cache/tauri \
+RUN mkdir -p $XDG_CACHE_HOME/tauri && cd $XDG_CACHE_HOME/tauri \
     && curl -fsSL -o linuxdeploy-x86_64.AppImage \
        "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-x86_64.AppImage" \
     && curl -fsSL -o linuxdeploy-plugin-appimage-x86_64.AppImage \
@@ -76,13 +100,23 @@ RUN mkdir -p /root/.cache/tauri && cd /root/.cache/tauri \
     && chmod +x linuxdeploy-plugin-gstreamer \
     && cp AppRun-x86_64 AppRun \
     && chmod +x AppRun \
-    && find /root/.cache/tauri -maxdepth 2 \( -type f -o -type l \) | sort > /root/.cache/tauri/.cache-manifest \
-    && install -Dm755 /root/.cache/tauri/linuxdeploy-x86_64/AppRun /usr/local/bin/linuxdeploy \
-    && install -Dm755 /root/.cache/tauri/linuxdeploy-plugin-appimage-x86_64/AppRun /usr/local/bin/linuxdeploy-plugin-appimage \
-    && install -Dm755 /root/.cache/tauri/linuxdeploy-plugin-gtk /usr/local/bin/linuxdeploy-plugin-gtk \
-    && install -Dm755 /root/.cache/tauri/linuxdeploy-plugin-gstreamer /usr/local/bin/linuxdeploy-plugin-gstreamer \
-    && install -Dm755 /root/.cache/tauri/AppRun /usr/local/bin/AppRun
+    && find $XDG_CACHE_HOME/tauri -maxdepth 2 \( -type f -o -type l \) | sort > $XDG_CACHE_HOME/tauri/.cache-manifest \
+    && install -Dm755 $XDG_CACHE_HOME/tauri/linuxdeploy-x86_64/AppRun /usr/local/bin/linuxdeploy \
+    && install -Dm755 $XDG_CACHE_HOME/tauri/linuxdeploy-plugin-appimage-x86_64/AppRun /usr/local/bin/linuxdeploy-plugin-appimage \
+    && install -Dm755 $XDG_CACHE_HOME/tauri/linuxdeploy-plugin-gtk /usr/local/bin/linuxdeploy-plugin-gtk \
+    && install -Dm755 $XDG_CACHE_HOME/tauri/linuxdeploy-plugin-gstreamer /usr/local/bin/linuxdeploy-plugin-gstreamer \
+    && install -Dm755 $XDG_CACHE_HOME/tauri/AppRun /usr/local/bin/AppRun
 
 ENV NO_STRIP=1
+
+# Everything the build writes at run time must belong to the calling user:
+# the toolchain (rustup/cargo scratch, registry and git caches are bind-mounted
+# over the cache dirs, but `$CARGO_HOME/.package-cache` is not), the extracted
+# linuxdeploy copies and the cached AppImages Tauri rewrites with `dd`.
+# /root stays the default cwd of a plain `docker run` (no --user), so keep it
+# traversable for the `/root/.cargo/bin/cargo` fallback probe.
+RUN mkdir -p "$XDG_CACHE_HOME" \
+    && chown -R "$USER_UID:$USER_GID" "$HOME" "$XDG_CACHE_HOME" "$CARGO_HOME" "$RUSTUP_HOME" \
+    && chmod 755 /root
 
 WORKDIR /project

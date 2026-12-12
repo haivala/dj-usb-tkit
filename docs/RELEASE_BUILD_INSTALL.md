@@ -203,6 +203,8 @@ Linux note: AppImage builds require `linuxdeploy` available on `PATH`.
 
 Linux release builds (`scripts/linux-release-docker.sh`, also used by the release workflow) run in an Ubuntu 22.04 container (`scripts/Dockerfile.linux-build`). The container sets the glibc floor: the AppImage runs on glibc 2.35 or newer. Move the base image up only when 22.04 leaves standard support (April 2027).
 
+The container runs as your user, not as root, so build output under `target/` and the bundles stay owned by you. `RUN_TESTS=1` therefore also exercises the tests as a normal user instead of with root's capability to write read-only files. The image records the uid/gid it was built for and is rebuilt when they change; a `target/` left root-owned by an older build needs one `sudo chown -R "$(id -u):$(id -g)" target`.
+
 Runtime notes:
 
 - default analysis engine is Stratum
