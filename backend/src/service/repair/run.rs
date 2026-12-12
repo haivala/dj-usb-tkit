@@ -437,9 +437,9 @@ pub(super) enum Detail {
     /// What a user reads, composed of several catalog texts: rendered both ways up front, each
     /// part in the same language (see [`Detail::composed`]).
     Rendered { shown: String, english: String },
-    /// File-format detail (pages, tables, rows): English, for the log file and the response
-    /// only. The Event Log line names the fix without it.
-    File(String),
+    /// File-format detail (pages, tables, rows): for the log file and the response only.
+    /// The Event Log line names the fix without it.
+    Format { shown: String, english: String },
 }
 
 impl Detail {
@@ -452,12 +452,22 @@ impl Detail {
         }
     }
 
+    /// A file-format detail built from catalog texts by `compose`, left out of the Event Log.
+    pub(super) fn format(compose: impl Fn(fn(&Text) -> String) -> String) -> Self {
+        Self::Format {
+            shown: compose(Text::render),
+            english: compose(Text::render_english),
+        }
+    }
+
     /// `None` for file-format detail when it's left out (the Event Log).
     fn render(&self, english: bool, with_file_detail: bool) -> Option<String> {
         match self {
             Self::Text(text) => Some(crate::i18n::renderer(english)(text)),
             Self::Rendered { shown, english: en } => Some(if english { en } else { shown }.clone()),
-            Self::File(detail) => with_file_detail.then(|| detail.clone()),
+            Self::Format { shown, english: en } => {
+                with_file_detail.then(|| if english { en } else { shown }.clone())
+            }
         }
     }
 }
@@ -620,12 +630,13 @@ impl FixOutcomes {
         self.outcomes.iter().filter(|o| o.kind() == kind).count()
     }
 
-    /// The English lines of one kind, for the response (the CLI tools print them).
+    /// The lines of one kind, in the current language, for the response and the
+    /// summary after the repair.
     pub(super) fn lines(&self, kind: OutcomeKind) -> Vec<String> {
         self.outcomes
             .iter()
             .filter(|o| o.kind() == kind)
-            .map(|o| o.render(true, true))
+            .map(|o| o.render(false, true))
             .collect()
     }
 
@@ -1309,10 +1320,7 @@ impl BackendService {
         };
         if !updates.is_empty() {
             let count = updates.len();
-            p.issue(format!(
-                "{} with an analysis file this app wrote that is out of date",
-                counted(count, "track", "tracks")
-            ));
+            p.issue(tr::repair_issue_app_analysis(count));
             p.fix(RepairFixProposal {
                 estimated_writes: count * 3,
                 work_items: count,
@@ -1408,15 +1416,7 @@ impl BackendService {
         }
         if !inconsistent_footers.is_empty() {
             p.pdb_fix(
-                format!(
-                    "{} whose u5/num_rl don't match their tranrf (rekordbox 6 crashes \
-                     or loses its playlists on the next export)",
-                    counted(
-                        inconsistent_footers.len(),
-                        "PDB data page",
-                        "PDB data pages"
-                    )
-                ),
+                tr::repair_issue_inconsistent_footers(inconsistent_footers.len()),
                 fix_proposal(
                     PDB_INCONSISTENT_FOOTERS_FIX_ID,
                     tr::repair_fix_footer_transaction(),
@@ -1426,11 +1426,7 @@ impl BackendService {
         }
         if !damaged_headers.is_empty() {
             p.pdb_fix(
-                format!(
-                    "{} with invalid page flags or a live-row count that doesn't match the \
-                     row footer (left by a crashed rekordbox write)",
-                    counted(damaged_headers.len(), "PDB data page", "PDB data pages")
-                ),
+                tr::repair_issue_damaged_page_headers(damaged_headers.len()),
                 fix_proposal(
                     PDB_DAMAGED_PAGE_HEADERS_FIX_ID,
                     tr::repair_fix_page_headers(),
@@ -1440,11 +1436,7 @@ impl BackendService {
         }
         if !ec_conflicts.is_empty() {
             p.pdb_fix(
-                format!(
-                    "{} with empty_candidate pointing to another table's data page \
-                     (rejected as corrupted — aliased write pointer)",
-                    counted(ec_conflicts.len(), "table", "tables")
-                ),
+                tr::repair_issue_ec_conflict(ec_conflicts.len()),
                 fix_proposal(
                     PDB_EC_CONFLICT_FIX_ID,
                     tr::repair_fix_ec_conflict(),
@@ -1454,10 +1446,7 @@ impl BackendService {
         }
         if !playlist_tree_repairs.is_empty() {
             p.pdb_fix(
-                format!(
-                    "{} damaged by a crashed rekordbox write",
-                    counted(playlist_tree_repairs.len(), "playlist row", "playlist rows")
-                ),
+                tr::repair_issue_damaged_playlists(playlist_tree_repairs.len()),
                 RepairFixProposal {
                     estimated_deletes: playlist_tree_repairs.half_written.len(),
                     link: Some("event-log".to_string()),
@@ -1489,14 +1478,7 @@ impl BackendService {
         }
         if !empty_duplicate_playlists.is_empty() {
             p.pdb_fix(
-                format!(
-                    "{} with the name of a playlist that has tracks",
-                    counted(
-                        empty_duplicate_playlists.len(),
-                        "empty PDB playlist",
-                        "empty PDB playlists"
-                    )
-                ),
+                tr::repair_issue_empty_duplicate_playlists(empty_duplicate_playlists.len()),
                 RepairFixProposal {
                     estimated_deletes: empty_duplicate_playlists.len(),
                     link: Some("event-log".to_string()),
@@ -1518,11 +1500,7 @@ impl BackendService {
         }
         if !truncated_chains.is_empty() {
             p.pdb_fix(
-                format!(
-                    "{} with a declared last page beyond the physical end of the file \
-                     (interrupted export left growth pointers ahead of the actual written data)",
-                    counted(truncated_chains.len(), "table", "tables")
-                ),
+                tr::repair_issue_truncated_tables(truncated_chains.len()),
                 fix_proposal(
                     PDB_TRUNCATED_TABLE_CHAIN_FIX_ID,
                     tr::repair_fix_truncated(),
@@ -1534,16 +1512,11 @@ impl BackendService {
             let tail = torn_growth.truncate_to_pages.is_some();
             let pages = torn_growth.garbage_ec_pages.len();
             p.pdb_fix(
-                format!(
-                    "PDB shows signs of a torn additive-growth write (mid-export USB disconnect): \
-                     {} with non-zero garbage instead of a blank reusable page{}",
-                    counted(pages, "empty_candidate page", "empty_candidate pages"),
-                    if tail {
-                        ", plus a never-populated file tail beyond next_unused_page"
-                    } else {
-                        ""
-                    }
-                ),
+                if tail {
+                    tr::repair_issue_torn_growth_tail(pages)
+                } else {
+                    tr::repair_issue_torn_growth(pages)
+                },
                 fix_proposal(
                     PDB_TORN_GROWTH_PAGES_FIX_ID,
                     tr::repair_fix_torn_growth(),
@@ -1557,9 +1530,7 @@ impl BackendService {
         }
         if t19_template_state {
             p.pdb_fix(
-                "PDB history page (tt=19) does not match the USB's tracks or name \
-                 (older players show 0 or 1 tracks)"
-                    .to_string(),
+                tr::repair_issue_t19(),
                 fix_proposal(
                     PDB_T19_TEMPLATE_STATE_FIX_ID,
                     tr::repair_fix_t19(),
@@ -1568,16 +1539,10 @@ impl BackendService {
             );
         }
         if !misaligned.tracks.is_empty() {
-            p.issue(format!(
-                "{} with a misaligned UTF-16 or long ASCII string slot (freezes/comm-errors CDJ hardware while browsing or opening the track list)",
-                counted(misaligned.tracks.len(), "track row", "track rows")
-            ));
+            p.issue(tr::repair_issue_misaligned_tracks(misaligned.tracks.len()));
         }
         if !misaligned.albums.is_empty() {
-            p.issue(format!(
-                "{} with a misaligned UTF-16 name slot (freezes/comm-errors CDJ hardware while browsing)",
-                counted(misaligned.albums.len(), "album row", "album rows")
-            ));
+            p.issue(tr::repair_issue_misaligned_albums(misaligned.albums.len()));
         }
         let misaligned_rows = misaligned.tracks.len() + misaligned.albums.len();
         if misaligned_rows > 0 {
@@ -1590,12 +1555,7 @@ impl BackendService {
         }
         if !misaligned.artists.is_empty() {
             p.pdb_fix(
-                format!(
-                    "{} with the name at a different offset than rekordbox uses \
-                     (Engine DJ players show the artist's tracks without an artist; a misaligned \
-                     UTF-16 name also freezes CDJ hardware while browsing)",
-                    counted(misaligned.artists.len(), "artist row", "artist rows")
-                ),
+                tr::repair_issue_artist_layout(misaligned.artists.len()),
                 fix_proposal(
                     PDB_ARTIST_NAME_LAYOUT_FIX_ID,
                     tr::repair_fix_artist_layout(),
@@ -1605,10 +1565,7 @@ impl BackendService {
         }
         if let Some(repair) = header_compatibility_repair.as_ref() {
             if !is_known_pdb_header_compatibility_value(repair.current_value) {
-                p.issue(format!(
-                    "PDB header compatibility field 0x10..0x14 is {}",
-                    repair.current_value
-                ));
+                p.issue(tr::repair_issue_header(repair.current_value));
                 p.file_writes += 1;
             }
             p.fix(fix_proposal(
@@ -1712,7 +1669,7 @@ impl Apply<'_, '_, '_> {
                     .patch(|bytes| {
                         apply_pdb_truncated_table_chain_repair(bytes, &found.pdb_truncated_chains)
                     })
-                    .map(|n| Detail::File(format!("fixed {}", counted(n, "table", "tables"))))
+                    .map(|n| Detail::format(|r| r(&tr::repair_detail_fixed_tables(n))))
             },
         );
 
@@ -1736,15 +1693,13 @@ impl Apply<'_, '_, '_> {
                 self.pdb
                     .patch(|bytes| apply_pdb_torn_growth_pages_repair(bytes, torn_growth))
                     .map(|n| {
-                        Detail::File(format!(
-                            "zeroed {}{}",
-                            counted(n, "page", "pages"),
+                        Detail::format(|r| {
                             if torn_growth.truncate_to_pages.is_some() {
-                                ", truncated unpopulated tail"
+                                r(&tr::repair_detail_zeroed_pages_truncated(n))
                             } else {
-                                ""
+                                r(&tr::repair_detail_zeroed_pages(n))
                             }
-                        ))
+                        })
                     })
             },
         );
@@ -1762,7 +1717,7 @@ impl Apply<'_, '_, '_> {
                     .patch(|bytes| {
                         apply_pdb_damaged_page_header_repair(bytes, &found.pdb_damaged_headers)
                     })
-                    .map(|n| Detail::File(format!("patched {}", counted(n, "page", "pages"))))
+                    .map(|n| Detail::format(|r| r(&tr::repair_detail_patched_pages(n))))
             },
         );
 
@@ -1782,16 +1737,16 @@ impl Apply<'_, '_, '_> {
                         )
                     })
                     .map(|m| {
-                        Detail::File(format!(
-                            "eDB: moved {} entries, dropped {} duplicate, deleted {} rows; \
-                             PDB: moved {} entries, dropped {} duplicate, deleted {} rows",
-                            m.edb_moved,
-                            m.edb_dropped,
-                            m.edb_deleted,
-                            m.pdb_moved,
-                            m.pdb_dropped,
-                            m.pdb_deleted
-                        ))
+                        Detail::format(|r| {
+                            r(&tr::repair_detail_damaged_track_merged(
+                                m.edb_moved,
+                                m.edb_dropped,
+                                m.edb_deleted,
+                                m.pdb_moved,
+                                m.pdb_dropped,
+                                m.pdb_deleted,
+                            ))
+                        })
                     })
             },
         );
@@ -1836,13 +1791,14 @@ impl Apply<'_, '_, '_> {
                         Ok(remove_tracks_from_pdb(usb_root, &ids, t19.as_ref())?.track_rows)
                     })?
                 };
-                Ok(Detail::File(format!(
-                    "PDB: rebuilt {}, removed {}; eDB: rebuilt {}, removed {}",
-                    counted(pdb_rows, "track row", "track rows"),
-                    counted(pdb_removed, "track row", "track rows"),
-                    counted(edb_rows, "track row", "track rows"),
-                    counted(edb_removed, "track row", "track rows")
-                )))
+                Ok(Detail::format(|r| {
+                    r(&tr::repair_detail_damaged_track_rebuilt(
+                        pdb_rows,
+                        pdb_removed,
+                        edb_rows,
+                        edb_removed,
+                    ))
+                }))
             },
         );
 
@@ -1858,10 +1814,9 @@ impl Apply<'_, '_, '_> {
                     let repairs = detect_damaged_playlist_tree(bytes, &found.playlist_name_sources);
                     apply_damaged_playlist_tree(bytes, &repairs)
                 })?;
-                Ok(Detail::File(format!(
-                    "PDB: repaired {}",
-                    counted(rows, "playlist row", "playlist rows")
-                )))
+                Ok(Detail::format(|r| {
+                    r(&tr::repair_detail_playlist_rows(rows))
+                }))
             },
         );
 
@@ -1926,14 +1881,13 @@ impl Apply<'_, '_, '_> {
                 self.pdb
                     .patch(|bytes| apply_pdb_t19_template_state_repair(bytes, property.as_ref()))
                     .map(|activated| {
-                        Detail::File(
-                            if activated {
-                                "rewrote tt=19 page for the track count"
+                        Detail::format(|r| {
+                            r(&if activated {
+                                tr::repair_detail_t19_rewritten()
                             } else {
-                                "already matches the track count"
-                            }
-                            .to_string(),
-                        )
+                                tr::repair_detail_t19_already()
+                            })
+                        })
                     })
             },
         );
@@ -2002,7 +1956,7 @@ impl Apply<'_, '_, '_> {
                     .patch(|bytes| {
                         apply_pdb_inconsistent_page_footer_repair(bytes, &inconsistent_footers)
                     })
-                    .map(|n| Detail::File(format!("patched {}", counted(n, "page", "pages"))))
+                    .map(|n| Detail::format(|r| r(&tr::repair_detail_patched_pages(n))))
             },
         );
 
@@ -2018,12 +1972,7 @@ impl Apply<'_, '_, '_> {
                     .patch(|bytes| {
                         apply_pdb_stale_sentinel_btree_repair(bytes, &stale_sentinel_btree_pages)
                     })
-                    .map(|n| {
-                        Detail::File(format!(
-                            "reset {}",
-                            counted(n, "sentinel page", "sentinel pages")
-                        ))
-                    })
+                    .map(|n| Detail::format(|r| r(&tr::repair_detail_reset_sentinels(n))))
             },
         );
 
@@ -2034,7 +1983,7 @@ impl Apply<'_, '_, '_> {
             |_| {
                 self.pdb
                     .patch(|bytes| apply_pdb_ec_data_page_conflict_repair(bytes, &ec_conflicts))
-                    .map(|n| Detail::File(format!("fixed {}", counted(n, "table", "tables"))))
+                    .map(|n| Detail::format(|r| r(&tr::repair_detail_fixed_tables(n))))
             },
         );
 
@@ -2051,7 +2000,7 @@ impl Apply<'_, '_, '_> {
                             &misaligned.albums,
                         )
                     })
-                    .map(|n| Detail::File(format!("fixed {}", counted(n, "row", "rows"))))
+                    .map(|n| Detail::format(|r| r(&tr::repair_detail_fixed_rows(n))))
             },
         );
 
@@ -2062,7 +2011,7 @@ impl Apply<'_, '_, '_> {
             |_| {
                 self.pdb
                     .patch(|bytes| apply_pdb_artist_name_layout_repair(bytes, &misaligned.artists))
-                    .map(|n| Detail::File(format!("fixed {}", counted(n, "row", "rows"))))
+                    .map(|n| Detail::format(|r| r(&tr::repair_detail_fixed_rows(n))))
             },
         );
 
@@ -2074,10 +2023,12 @@ impl Apply<'_, '_, '_> {
                         .patch(|bytes| apply_pdb_header_compatibility_repair(bytes, repair))?;
                     Ok(FixResult::applied_if(
                         wrote,
-                        Detail::File(format!(
-                            "wrote 0x10..0x14 {}->{}",
-                            repair.current_value, repair.target_value,
-                        )),
+                        Detail::format(|r| {
+                            r(&tr::repair_detail_header(
+                                repair.current_value,
+                                repair.target_value,
+                            ))
+                        }),
                     ))
                 });
         }
@@ -2183,10 +2134,14 @@ impl Apply<'_, '_, '_> {
                     removed_db_content > 0
                         || removed_db_playlist_links > 0
                         || removed_pdb != PdbTrackRemoval::default(),
-                    Detail::File(format!(
-                        "removed content rows {removed_db_content}, playlist_content rows {removed_db_playlist_links}, PDB playlist entries {}, PDB track rows {}",
-                        removed_pdb.playlist_entries, removed_pdb.track_rows
-                    )),
+                    Detail::format(|r| {
+                        r(&tr::repair_detail_removed_missing_audio(
+                            removed_db_content,
+                            removed_db_playlist_links,
+                            removed_pdb.playlist_entries,
+                            removed_pdb.track_rows,
+                        ))
+                    }),
                 ))
             },
         );
@@ -2205,10 +2160,12 @@ impl Apply<'_, '_, '_> {
                 self.pdb
                     .on_file(|| sync_play_history_in_session(usb_root, &mut self.session))
                     .map(|written| {
-                        Detail::File(format!(
-                            "played tracks copied {}, sessions written {}",
-                            written.tracks, written.sessions
-                        ))
+                        Detail::format(|r| {
+                            r(&tr::repair_detail_history_sync(
+                                written.tracks,
+                                written.sessions,
+                            ))
+                        })
                     })
             },
         );
@@ -2346,8 +2303,8 @@ struct Proposals {
 }
 
 impl Proposals {
-    fn issue(&mut self, issue: String) {
-        self.detected_issues.push(issue);
+    fn issue(&mut self, issue: impl crate::i18n::IntoArg) {
+        self.detected_issues.push(crate::i18n::shown(issue));
     }
 
     fn fix(&mut self, fix: RepairFixProposal) {
@@ -2355,7 +2312,7 @@ impl Proposals {
     }
 
     /// A fix of `issue` that rewrites the PDB: one more file written.
-    fn pdb_fix(&mut self, issue: String, fix: RepairFixProposal) {
+    fn pdb_fix(&mut self, issue: impl crate::i18n::IntoArg, fix: RepairFixProposal) {
         self.issue(issue);
         self.file_writes += 1;
         self.fix(fix);
@@ -2439,14 +2396,7 @@ fn detect_analysis_folder(usb_root: &Path, p: &mut Proposals) -> Vec<std::path::
     let empty_analysis_paths = anlz_scan.empty_files;
     let malformed_analysis_entries = anlz_scan.empty_malformed_entries;
     if !empty_analysis_paths.is_empty() {
-        p.issue(format!(
-            "{} detected",
-            counted(
-                empty_analysis_paths.len(),
-                "empty USB analysis file",
-                "empty USB analysis files"
-            )
-        ));
+        p.issue(tr::repair_issue_empty_analysis(empty_analysis_paths.len()));
         let writes = empty_analysis_paths.len() * 3;
         p.file_writes += writes;
         p.fix(RepairFixProposal {
@@ -2460,13 +2410,8 @@ fn detect_analysis_folder(usb_root: &Path, p: &mut Proposals) -> Vec<std::path::
         });
     }
     if !malformed_analysis_entries.is_empty() {
-        p.issue(format!(
-            "{} detected under USBANLZ",
-            counted(
-                malformed_analysis_entries.len(),
-                "malformed entry",
-                "malformed entries"
-            )
+        p.issue(tr::repair_issue_malformed_analysis(
+            malformed_analysis_entries.len(),
         ));
         p.unsupported(
             tr::repair_unsupported_malformed_analysis(malformed_analysis_entries.len()),
@@ -2482,7 +2427,7 @@ fn detect_drive_layout(usb_root: &Path, p: &mut Proposals) {
     let drive_layout_differs = crate::service::usb::layout::read_drive_layout(usb_root)
         .is_some_and(|layout| !crate::service::usb::layout::layout_problems(&layout).is_empty());
     if drive_layout_differs {
-        p.issue("USB drive layout differs from one MBR partition with FAT32 or HFS+".into());
+        p.issue(tr::repair_issue_drive_layout());
         p.unsupported(
             tr::repair_unsupported_drive_layout(),
             tr::diagnostics_check_drive_layout_reformat(),
@@ -2502,10 +2447,7 @@ fn detect_bpm_key(
         .map(|parsed| detect_bpm_key_mismatches(usb_root, parsed, edb_conn, true, app_master_db_id))
         .unwrap_or_default();
     if !mismatches.is_empty() {
-        p.issue(format!(
-            "{} whose rows disagree on BPM or key",
-            counted(mismatches.len(), "audio file", "audio files")
-        ));
+        p.issue(tr::repair_issue_bpm_key(mismatches.len()));
         let writes = mismatches
             .iter()
             .map(|m| m.pdb_rows.len() + m.edb_rows.len())
@@ -2559,10 +2501,9 @@ fn detect_shared_analysis(
         .iter()
         .map(|b| b.track_ids.len() - b.owners.len())
         .sum::<usize>();
-    p.issue(format!(
-        "{} shared by tracks that need their own ({})",
-        counted(ownership.shared.len(), "analysis file", "analysis files"),
-        counted(movers, "track", "tracks")
+    p.issue(tr::repair_issue_shared_analysis(
+        ownership.shared.len(),
+        movers,
     ));
     for bundle in &ownership.shared {
         let tracks = bundle
@@ -2639,19 +2580,11 @@ fn detect_audio(
         ..
     } = &found;
     if !missing_audio_paths.is_empty() {
-        p.issue(format!(
-            "{} to missing audio files under Contents",
-            counted(
-                missing_audio_paths.len(),
-                "track reference",
-                "track references"
-            )
-        ));
+        p.issue(tr::repair_issue_missing_audio(missing_audio_paths.len()));
     }
     if !duplicate_audio_copies.is_empty() {
-        p.issue(format!(
-            "{} under Contents: unindexed copies of an indexed file in the same folder",
-            counted(duplicate_audio_copies.len(), "audio file", "audio files")
+        p.issue(tr::repair_issue_duplicate_audio(
+            duplicate_audio_copies.len(),
         ));
         p.file_deletes += duplicate_audio_copies.len();
         p.fix(RepairFixProposal {
@@ -2673,9 +2606,8 @@ fn detect_audio(
         }
     }
     if !unindexed_audio_files.is_empty() {
-        p.issue(format!(
-            "{} under Contents missing from the canonical-path indexed set (PDB/eDB)",
-            counted(unindexed_audio_files.len(), "audio file", "audio files")
+        p.issue(tr::repair_issue_unindexed_audio(
+            unindexed_audio_files.len(),
         ));
         p.fix(RepairFixProposal {
             estimated_writes: 2,
@@ -2769,10 +2701,7 @@ fn sort_out_audio(
         .collect::<HashSet<_>>();
     missing_keys.retain(|key| !merged_keys.contains(key));
     if !damaged_tracks.is_empty() {
-        p.issue(format!(
-            "{} damaged by a crashed rekordbox write, next to an intact twin",
-            counted(damaged_tracks.len(), "track row", "track rows")
-        ));
+        p.issue(tr::repair_issue_damaged_tracks(damaged_tracks.len()));
         p.fix(RepairFixProposal {
             estimated_deletes: damaged_tracks.len(),
             ..fix_proposal(
@@ -2785,9 +2714,8 @@ fn sort_out_audio(
     // A NUL in a damaged path is shown as U+FFFD.
     let shown = |path: &str| path.replace('\0', "\u{fffd}");
     if !track_rebuilds.is_empty() {
-        p.issue(format!(
-            "{} damaged by a crashed rekordbox write, with no intact twin",
-            counted(track_rebuilds.len(), "track row", "track rows")
+        p.issue(tr::repair_issue_damaged_tracks_no_twin(
+            track_rebuilds.len(),
         ));
         p.fix(RepairFixProposal {
             estimated_deletes: track_rebuilds.removed(),
@@ -2928,25 +2856,18 @@ fn detect_history_sync(
     let history_sync = match plan_history_sync(parsed, conn) {
         Ok(plan) => plan,
         Err(err) => {
-            p.issue(format!(
-                "play history could not be compared: {}",
-                err.english()
-            ));
+            p.issue(tr::repair_issue_history_uncomparable(err));
             HistorySyncPlan::default()
         }
     };
     if unshared_played > 0 {
-        p.issue(format!(
-            "{} only in one database",
-            counted(unshared_played, "played track", "played tracks")
-        ));
+        p.issue(tr::repair_issue_history_unshared(unshared_played));
     }
     let sessions_differ = !history_sync.pdb.is_empty() || !history_sync.edb.is_empty();
     if sessions_differ {
-        p.issue(format!(
-            "play history differs between the databases: {} sessions to the PDB, {} to the eDB",
+        p.issue(tr::repair_issue_history_differs(
             history_sync.pdb.len(),
-            history_sync.edb.len()
+            history_sync.edb.len(),
         ));
     }
     if unshared_played > 0 || sessions_differ {
@@ -3015,16 +2936,10 @@ fn detect_strict_parity(
         found.folders_missing = folder_count > 0;
         if strict_count > 0 || folder_count > 0 {
             if strict_count > 0 {
-                p.issue(format!(
-                    "{} failing strict parity",
-                    counted(strict_count, "playlist", "playlists")
-                ));
+                p.issue(tr::repair_issue_strict_parity(strict_count));
             }
             if folder_count > 0 {
-                p.issue(format!(
-                    "{} in one database only",
-                    counted(folder_count, "empty folder", "empty folders")
-                ));
+                p.issue(tr::repair_issue_folder_parity(folder_count));
             }
             // A dry run of the apply: same collect, merge and writers, eDB
             // rolled back and PDB bytes dropped.
@@ -3057,7 +2972,7 @@ fn detect_strict_parity(
             staging::DbKind::Pdb => ("PDB missing", tr::repair_fix_strict_parity_pdb_missing()),
             staging::DbKind::Edb => ("eDB missing", tr::repair_fix_strict_parity_edb_missing()),
         };
-        p.issue(issue.to_string());
+        p.issue(issue);
         p.fix(fix_proposal(
             STRICT_PARITY_UPGRADE_FIX_ID,
             tr::repair_fix_strict_parity(),

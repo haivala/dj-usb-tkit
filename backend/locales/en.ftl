@@ -1261,6 +1261,172 @@ repair-outcome-detail-app-analysis = updated { $updated ->
    *[other] { $updated } analysis files
 }, { $separated } new, { $skipped } skipped, { $failed } failed
 
+## what a fix found
+
+# The problem line above a fix in the diagnostics' fix list. $count is the number of items
+# the fix would touch.
+
+repair-issue-app-analysis = { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+} with an analysis file this app wrote that is out of date
+repair-issue-inconsistent-footers = { $count ->
+    [one] { $count } PDB data page
+   *[other] { $count } PDB data pages
+} whose u5/num_rl don't match their tranrf (rekordbox 6 crashes or loses its playlists on the next export)
+repair-issue-damaged-page-headers = { $count ->
+    [one] { $count } PDB data page
+   *[other] { $count } PDB data pages
+} with invalid page flags or a live-row count that doesn't match the row footer (left by a crashed rekordbox write)
+repair-issue-ec-conflict = { $count ->
+    [one] { $count } table
+   *[other] { $count } tables
+} with empty_candidate pointing to another table's data page (rejected as corrupted — aliased write pointer)
+repair-issue-damaged-playlists = { $count ->
+    [one] { $count } playlist row
+   *[other] { $count } playlist rows
+} damaged by a crashed rekordbox write
+repair-issue-empty-duplicate-playlists = { $count ->
+    [one] { $count } empty PDB playlist
+   *[other] { $count } empty PDB playlists
+} with the name of a playlist that has tracks
+repair-issue-truncated-tables = { $count ->
+    [one] { $count } table
+   *[other] { $count } tables
+} with a declared last page beyond the physical end of the file (interrupted export left growth pointers ahead of the actual written data)
+# The torn-growth problem; -tail when the file also continues past next_unused_page.
+repair-issue-torn-growth = PDB shows signs of a torn additive-growth write (mid-export USB disconnect): { $count ->
+    [one] { $count } empty_candidate page
+   *[other] { $count } empty_candidate pages
+} with non-zero garbage instead of a blank reusable page
+repair-issue-torn-growth-tail = PDB shows signs of a torn additive-growth write (mid-export USB disconnect): { $count ->
+    [one] { $count } empty_candidate page
+   *[other] { $count } empty_candidate pages
+} with non-zero garbage instead of a blank reusable page, plus a never-populated file tail beyond next_unused_page
+repair-issue-t19 = PDB history page (tt=19) does not match the USB's tracks or name (older players show 0 or 1 tracks)
+repair-issue-misaligned-tracks = { $count ->
+    [one] { $count } track row
+   *[other] { $count } track rows
+} with a misaligned UTF-16 or long ASCII string slot (freezes/comm-errors CDJ hardware while browsing or opening the track list)
+repair-issue-misaligned-albums = { $count ->
+    [one] { $count } album row
+   *[other] { $count } album rows
+} with a misaligned UTF-16 name slot (freezes/comm-errors CDJ hardware while browsing)
+repair-issue-artist-layout = { $count ->
+    [one] { $count } artist row
+   *[other] { $count } artist rows
+} with the name at a different offset than rekordbox uses (Engine DJ players show the artist's tracks without an artist; a misaligned UTF-16 name also freezes CDJ hardware while browsing)
+repair-issue-header = PDB header compatibility field 0x10..0x14 is { $value }
+repair-issue-empty-analysis = { $count ->
+    [one] { $count } empty USB analysis file
+   *[other] { $count } empty USB analysis files
+} detected
+repair-issue-malformed-analysis = { $count ->
+    [one] { $count } malformed entry
+   *[other] { $count } malformed entries
+} detected under USBANLZ
+repair-issue-drive-layout = USB drive layout differs from one MBR partition with FAT32 or HFS+
+repair-issue-bpm-key = { $count ->
+    [one] { $count } audio file
+   *[other] { $count } audio files
+} whose rows disagree on BPM or key
+# $tracks: how many tracks share the files and need one each.
+repair-issue-shared-analysis = { $count ->
+    [one] { $count } analysis file
+   *[other] { $count } analysis files
+} shared by tracks that need their own ({ $tracks ->
+    [one] { $tracks } track
+   *[other] { $tracks } tracks
+})
+repair-issue-missing-audio = { $count ->
+    [one] { $count } track reference
+   *[other] { $count } track references
+} to missing audio files under Contents
+repair-issue-duplicate-audio = { $count ->
+    [one] { $count } audio file
+   *[other] { $count } audio files
+} under Contents: unindexed copies of an indexed file in the same folder
+repair-issue-unindexed-audio = { $count ->
+    [one] { $count } audio file
+   *[other] { $count } audio files
+} under Contents missing from the canonical-path indexed set (PDB/eDB)
+repair-issue-damaged-tracks = { $count ->
+    [one] { $count } track row
+   *[other] { $count } track rows
+} damaged by a crashed rekordbox write, next to an intact twin
+repair-issue-damaged-tracks-no-twin = { $count ->
+    [one] { $count } track row
+   *[other] { $count } track rows
+} damaged by a crashed rekordbox write, with no intact twin
+repair-issue-history-unshared = { $count ->
+    [one] { $count } played track
+   *[other] { $count } played tracks
+} only in one database
+repair-issue-history-differs = play history differs between the databases: { $pdb } sessions to the PDB, { $edb } to the eDB
+repair-issue-history-uncomparable = play history could not be compared: { $error }
+repair-issue-strict-parity = { $count ->
+    [one] { $count } playlist
+   *[other] { $count } playlists
+} failing strict parity
+repair-issue-folder-parity = { $count ->
+    [one] { $count } empty folder
+   *[other] { $count } empty folders
+} in one database only
+
+## what a fix reports it did
+
+# How many pages, rows or tables a structural fix rewrote.
+repair-detail-fixed-tables = fixed { $count ->
+    [one] { $count } table
+   *[other] { $count } tables
+}
+repair-detail-fixed-rows = fixed { $count ->
+    [one] { $count } row
+   *[other] { $count } rows
+}
+repair-detail-patched-pages = patched { $count ->
+    [one] { $count } page
+   *[other] { $count } pages
+}
+repair-detail-reset-sentinels = reset { $count ->
+    [one] { $count } sentinel page
+   *[other] { $count } sentinel pages
+}
+repair-detail-playlist-rows = PDB: repaired { $count ->
+    [one] { $count } playlist row
+   *[other] { $count } playlist rows
+}
+# The interrupted-export fix; -truncated when it also cut the unpopulated tail.
+repair-detail-zeroed-pages = zeroed { $count ->
+    [one] { $count } page
+   *[other] { $count } pages
+}
+repair-detail-zeroed-pages-truncated = zeroed { $count ->
+    [one] { $count } page
+   *[other] { $count } pages
+}, truncated unpopulated tail
+# A damaged track row merged into its twin: per database, entries moved, duplicates dropped, rows deleted.
+repair-detail-damaged-track-merged = eDB: moved { $edb_moved } entries, dropped { $edb_dropped } duplicate, deleted { $edb_deleted } rows; PDB: moved { $pdb_moved } entries, dropped { $pdb_dropped } duplicate, deleted { $pdb_deleted } rows
+# A damaged track row with no twin: rebuilt from what was readable, the rest removed.
+repair-detail-damaged-track-rebuilt = PDB: rebuilt { $pdb_rows ->
+    [one] { $pdb_rows } track row
+   *[other] { $pdb_rows } track rows
+}, removed { $pdb_removed ->
+    [one] { $pdb_removed } track row
+   *[other] { $pdb_removed } track rows
+}; eDB: rebuilt { $edb_rows ->
+    [one] { $edb_rows } track row
+   *[other] { $edb_rows } track rows
+}, removed { $edb_removed ->
+    [one] { $edb_removed } track row
+   *[other] { $edb_removed } track rows
+}
+repair-detail-t19-rewritten = rewrote tt=19 page for the track count
+repair-detail-t19-already = already matches the track count
+repair-detail-header = wrote 0x10..0x14 { $from }->{ $to }
+repair-detail-removed-missing-audio = removed content rows { $content }, playlist_content rows { $links }, PDB playlist entries { $entries }, PDB track rows { $tracks }
+repair-detail-history-sync = played tracks copied { $tracks }, sessions written { $sessions }
+
 ## job
 
 # The progress bar's texts while a backend job runs: job-<command>-started when it starts,

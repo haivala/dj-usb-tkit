@@ -50,7 +50,7 @@ fn fix_outcomes_record_runs_each_found_fix_and_skips_the_rest() {
     let mut outcomes = FixOutcomes::default();
     let mut emit = |_, _, _: &str| {};
     let mut progress = ApplyProgress::new(&mut emit, (0, 100), &[]);
-    let ok = || Ok(Detail::File("fixed 2 rows".to_string()));
+    let ok = || Ok(Detail::format(|r| r(&tr::repair_detail_fixed_rows(2))));
     outcomes.record_with_progress(&mut progress, tr::repair_fix_header(), true, |_| ok());
     outcomes.record_with_progress(&mut progress, tr::repair_fix_bpm_key(), true, |_| {
         Err(BackendError::Internal("disk full".to_string()))
@@ -78,7 +78,7 @@ fn fix_outcomes_event_log_names_a_fix_without_its_file_format_detail() {
     let mut emit = |_, _, _: &str| {};
     let mut progress = ApplyProgress::new(&mut emit, (0, 100), &[]);
     outcomes.record_with_progress(&mut progress, tr::repair_fix_page_headers(), true, |_| {
-        Ok(Detail::File("patched 3 pages".to_string()))
+        Ok(Detail::format(|r| r(&tr::repair_detail_patched_pages(3))))
     });
     outcomes.record_with_progress(&mut progress, tr::repair_fix_relink(), true, |_| {
         Ok(Detail::Text(tr::repair_outcome_detail_relinked(1)))
