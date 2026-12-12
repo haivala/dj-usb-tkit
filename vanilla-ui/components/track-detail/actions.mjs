@@ -78,6 +78,16 @@ async function fetchTrackDetail(ctx, commandName, args) {
   return detail;
 }
 
+/// After a save that also moves on (PageUp/PageDown): open the neighbouring
+/// row's editor, the one after (`direction` 1) or before (-1) the saved one.
+/// Rows outside the rendered window aren't reachable, so it stays put there.
+function openSiblingTrackRow(ctx, rowKey, direction) {
+  if (!rowKey) return;
+  const rows = [...ctx.document.querySelectorAll(".track-grid-row")];
+  const index = rows.findIndex((row) => row.dataset.playbackRow === rowKey);
+  rows[index + direction]?.querySelector('[data-action="edit-track-detail"]')?.click();
+}
+
 /// Open the editor on `shown` (the track the view shows) with the backend's
 /// `detail`. Resolves when the dialog closes: through `onSave`, which writes
 /// the edits and reports whether they landed.
@@ -192,11 +202,12 @@ async function openUsbTrackDetail(ctx, track, { rowKey = null } = {}) {
       saveMetadata: (edits) => saveUsbMetadataEdits(ctx, [track], edits),
     });
   };
-  await openTrackDetailDialog(ctx, track, detail, {
+  const result = await openTrackDetailDialog(ctx, track, detail, {
     coverSrc: coverUrl(track),
     rowKey,
     onSave,
   });
+  if (result?.direction) openSiblingTrackRow(ctx, rowKey, result.direction);
 }
 
 /// Open the editor for a track: resolve to a local id, fetch detail, and on Save
@@ -219,7 +230,7 @@ export async function openTrackDetail(ctx, track, opts = {}) {
 
   const detail = await fetchTrackDetail(ctx, "get_track_detail", { trackId: localId });
   if (!detail) return;
-  await openTrackDetailDialog(ctx, detail.track, detail, {
+  const result = await openTrackDetailDialog(ctx, detail.track, detail, {
     coverSrc: coverUrl(track),
     rowKey: opts.rowKey || null,
     onSave: (payload) =>
@@ -235,4 +246,5 @@ export async function openTrackDetail(ctx, track, opts = {}) {
         saveMetadata: (edits) => saveLibraryMetadataEdits(ctx, [localId], edits),
       }),
   });
+  if (result?.direction) openSiblingTrackRow(ctx, opts.rowKey || null, result.direction);
 }

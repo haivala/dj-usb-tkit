@@ -39,9 +39,11 @@ function installTrackDetailMock(page, opts = {}) {
     if (opts.secondTrack) {
       tracks.push({ ...tracks[0], id: "t2", title: "Other Track", filePath: "/music/two.mp3" });
     }
-    // The detail answer is the track as it was: a save in one part of a test
-    // doesn't change what the next part opens.
-    const detailTrack = { ...tracks[0] };
+    // The detail answer is each track as it was: a save in one part of a test
+    // doesn't change what the next part opens. Every row answers with its own
+    // track, so stepping between rows (PageUp/PageDown) opens the neighbour.
+    const detailTracks = new Map(tracks.map((t) => [t.id, { ...t }]));
+    const detailOf = (trackId) => ({ ...(detailTracks.get(trackId) || detailTracks.get("t1")) });
     backend.seed({ tracks, playlists: opts.playlist ? [{ id: "pl-1", name: "My Set", tracks: [tracks[0]] }] : [] });
     if (opts.tauriEvents) backend.useTauriRuntime();
 
@@ -69,10 +71,11 @@ function installTrackDetailMock(page, opts = {}) {
           answer.data.items = answer.data.items.map(withKeyLabel);
           return answer;
         }
-        case "resolve_track_identity": return backend.ok({ trackId: "t1", resolvedBy: "self", materialized: false });
+        case "resolve_track_identity":
+          return backend.ok({ trackId: r?.trackId || "t1", resolvedBy: "self", materialized: false });
         case "get_track_detail":
           return backend.ok(backend.trackDetail({
-            track: detailTrack,
+            track: detailOf(r?.trackId),
             firstBeatMs: 120,
             cues: [
               ...(opts.seedStart != null ? [{ positionMs: opts.seedStart, playbackStart: true }] : []),
@@ -148,7 +151,7 @@ function installTrackDetailMock(page, opts = {}) {
 async function openCueEditor(page, opts) {
   await installTrackDetailMock(page, opts);
   await page.goto("/");
-  await page.locator('#libraryTableBody .waveform-cell [data-action="edit-track-detail"]').click();
+  await page.locator('#libraryTableBody .waveform-cell [data-action="edit-track-detail"]').first().click();
   await expect(page.locator("#trackDetailView")).toBeVisible();
 }
 
@@ -973,6 +976,68 @@ test("cue editor keyboard", async ({ page }) => {
     await expect.poll(async () => (await callsTo(page, "play_resolved_track")).length).toBe(2);
     expect((await callsTo(page, "play_resolved_track")).at(-1).request.startRatio).toBeCloseTo(90000 / 180000, 2);
   }
+});
+
+test("deck keyboard: pads, seeking, delete, save and stepping between tracks", async ({ page }) => {
+  await openCueEditor(page, { secondTrack: true });
+  const lastRatio = async () => (await callsTo(page, "play_resolved_track")).at(-1)?.request?.startRatio;
+  const rows = page.locator("#trackDetailCueList .cue-row");
+
+  // F1–F8 are the pad row: an empty pad adds a hot cue, with a colour of its own.
+  await page.keyboard.press("F1");
+  await page.keyboard.press("F2");
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator("#trackDetailCueMarkers .cue-marker")).toHaveText(["A", "B"]);
+  const colours = await rows
+    .locator(".cue-row-color")
+    .evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
+  expect(new Set(colours).size).toBe(2);
+
+  // Alt+←/→ move the playhead by bars, never the selected cue (B stays selected).
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect.poll(lastRatio).toBeCloseTo((8 * 4 * BEAT_MS) / 180000, 3);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect.poll(lastRatio).toBeCloseTo(0, 3);
+  await expect(rows.nth(1)).toHaveClass(/is-selected/);
+
+  // Alt+↑/↓ are 16 bars a step (twice the ←/→ step); Home and End are the track's edges.
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(lastRatio).toBeCloseTo(0, 3);
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(lastRatio).toBeCloseTo((16 * 4 * BEAT_MS) / 180000, 3);
+  await page.keyboard.press("End");
+  await expect.poll(lastRatio).toBeCloseTo(179999 / 180000, 4);
+  await page.keyboard.press("Home");
+  await expect.poll(lastRatio).toBeCloseTo(0, 3);
+
+  // Delete removes the selected cue; 1 selected A, so B stays.
+  await page.keyboard.press("1");
+  await page.keyboard.press("Delete");
+  await expect(rows).toHaveCount(1);
+  await expect(page.locator("#trackDetailCueMarkers .cue-marker")).toHaveText(["A"]);
+
+  // A pad that holds a cue plays it instead of adding another: F1 is pad A
+  // (which sits on the first beat, 120 ms).
+  await page.keyboard.press("End");
+  await page.keyboard.press("F1");
+  await expect.poll(lastRatio).toBeCloseTo(120 / 180000, 4);
+  await expect(rows).toHaveCount(1);
+
+  // Ctrl+S saves and closes, as the Save button does.
+  await page.keyboard.press("Control+s");
+  await expect.poll(async () => (await callsTo(page, "save_track_analysis_edits")).length).toBe(1);
+  await expect(page.locator("#trackDetailView")).toBeHidden();
+
+  // PageDown saves and opens the next row, PageUp the previous one.
+  await openCueEditor(page, { secondTrack: true });
+  await page.keyboard.press("F1");
+  await expect(page.locator("#trackDetailCueList .cue-row")).toHaveCount(1);
+  await page.keyboard.press("PageDown");
+  await expect(page.locator("#trackDetailTitle")).toHaveText("Other Track");
+  await expect.poll(async () => (await callsTo(page, "save_track_analysis_edits")).length).toBe(1);
+  await page.keyboard.press("PageUp");
+  await expect(page.locator("#trackDetailTitle")).toHaveText("Cue Track");
 });
 
 test("Camelot notation shows the backend's labels but saves the classic key", async ({ page }) => {

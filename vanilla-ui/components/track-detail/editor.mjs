@@ -639,7 +639,9 @@ export function createTrackDetailController(el, prefs = {}) {
     /// Save through the caller's writer and close only when it reports
     /// success. A failed write (a pulled stick, a page the device refuses)
     /// leaves the editor and its edits as they are, to retry or copy.
-    async save() {
+    /// `direction` rides along in the close result for a save that also moves
+    /// on to the neighbouring track (PageUp/PageDown).
+    async save({ direction = 0 } = {}) {
       if (!open || saving || !saveHandler) return;
       const seq = openSeq;
       saving = true;
@@ -658,7 +660,7 @@ export function createTrackDetailController(el, prefs = {}) {
         button.disabled = false;
         button.removeAttribute("aria-busy");
       }
-      if (saved && open && seq === openSeq) api.close(null);
+      if (saved && open && seq === openSeq) api.close(direction ? { direction } : null);
     },
 
     open({

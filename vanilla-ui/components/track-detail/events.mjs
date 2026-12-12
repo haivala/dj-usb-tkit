@@ -52,6 +52,7 @@ export function bindTrackDetailEvents(ctx) {
     }
   });
   const close = () => {
+    if (deckBusy) return;
     stopIfOwned();
     trackDetailDialog.close(null);
   };
@@ -83,10 +84,9 @@ export function bindTrackDetailEvents(ctx) {
   });
 
   el.trackDetailSaveBtn.addEventListener("click", () => {
-    stopIfOwned();
     // The editor closes itself once the write reports success, so a failed
     // save (a pulled stick, a refused page) leaves the edits on screen.
-    void trackDetailDialog.save();
+    void deckSave();
   });
 
   // A drag (pan, cue marker, overview) must never select text, whichever
@@ -136,6 +136,46 @@ export function bindTrackDetailEvents(ctx) {
   };
   // Adding a hot cue failed: all 8 pads are taken.
   const emitCueBlocked = () => ctx.emitStatus(t("ui-track-detail-max-cues"));
+  // A save in flight: keys that save, move the playhead or close wait for it.
+  let deckBusy = false;
+  /// Save, and with `direction` (PageUp/PageDown) have the caller open the
+  /// neighbouring track once it lands. The editor only closes on success.
+  const deckSave = async (direction = 0) => {
+    if (deckBusy || !trackDetailDialog.isOpen()) return;
+    deckBusy = true;
+    stopIfOwned();
+    try {
+      await trackDetailDialog.save({ direction });
+    } finally {
+      deckBusy = false;
+    }
+  };
+  /// Move the playhead `bars` bars (negative: back), or to a track edge,
+  /// playing on or parked as it was. Unlike the arrows it leaves the selected
+  /// cue alone, and a pending double-click placement is dropped so it can't
+  /// land behind the new position.
+  let deckSeeking = false;
+  const deckSeek = async (bars, edge = null) => {
+    if (deckSeeking || deckBusy) return;
+    const { durationMs } = trackDetailDialog.getWorking();
+    const beat = trackDetailDialog.beatIntervalMs();
+    if (!(durationMs > 0) || (edge === null && !(beat > 0))) return;
+    clearTimeout(pendingPlace);
+    pendingPlace = null;
+    const current = trackDetailDialog.stoppedAtTrackEnd()
+      ? durationMs
+      : trackDetailDialog.currentPositionMs();
+    const target =
+      edge === "start" ? 0 : edge === "end" ? durationMs - 1 : current + bars * 4 * beat;
+    deckSeeking = true;
+    try {
+      await playFromRatio(Math.max(0, Math.min(1, target / durationMs)), {
+        paused: !trackDetailDialog.isPlaying(),
+      });
+    } finally {
+      deckSeeking = false;
+    }
+  };
   const playFromCue = (cue) => {
     const dur = trackDetailDialog.getWorking().durationMs;
     if (cue && dur) playFromRatio(cue.positionMs / dur);
@@ -406,6 +446,12 @@ export function bindTrackDetailEvents(ctx) {
   const addCueAtPlayhead = (free) => {
     if (!trackDetailDialog.addCue(undefined, { free })) emitCueBlocked();
   };
+  /// A pad (F1–F8): a pad that already holds a hot cue plays it, an empty one
+  /// takes the cue at the playhead — the deck's pad row, where F1 is pad A.
+  const pressPad = (index, free) => {
+    if (trackDetailDialog.hotCueAt(index)) jumpToCue(index);
+    else addCueAtPlayhead(free);
+  };
   el.trackDetailAddCue.addEventListener("click", (event) => addCueAtPlayhead(event.shiftKey));
   const addMemoryCueAtPlayhead = (free) => {
     if (!trackDetailDialog.addMemoryCue(undefined, { free })) {
@@ -458,8 +504,25 @@ export function bindTrackDetailEvents(ctx) {
       else trackDetailDialog.undo();
     } else if (mod && !event.altKey && (key === "y" || key === "Y")) {
       trackDetailDialog.redo();
+    } else if (mod && !event.altKey && (key === "s" || key === "S")) {
+      if (!event.repeat) void deckSave();
+    } else if (event.altKey && !mod && key.startsWith("Arrow")) {
+      // Alt+arrows move the playhead by bars, not the selected cue.
+      const bars = { ArrowLeft: -8, ArrowRight: 8, ArrowUp: 16, ArrowDown: -16 }[key];
+      if (!event.repeat && bars) void deckSeek(bars);
     } else if (mod || event.altKey) {
       handled = false;
+    } else if (/^F[1-8]$/.test(key)) {
+      // The deck's pad row: F1 is pad A, F8 pad H.
+      if (!event.repeat) pressPad(Number(key.slice(1)) - 1, event.shiftKey);
+    } else if (key === "Home" || key === "End") {
+      if (!event.repeat) void deckSeek(0, key === "Home" ? "start" : "end");
+    } else if (key === "PageUp" || key === "PageDown") {
+      // Save and move on to the previous / next track.
+      if (!event.repeat) void deckSave(key === "PageUp" ? -1 : 1);
+    } else if (key === "Delete") {
+      const selected = trackDetailDialog.getWorking().selectedTempId;
+      if (!event.repeat && selected) trackDetailDialog.deleteCue(selected);
     } else if (key === " ") {
       // Also keeps Space from pressing the focused button (Save has focus on open).
       if (!event.repeat) el.trackDetailPlayPause.click();
