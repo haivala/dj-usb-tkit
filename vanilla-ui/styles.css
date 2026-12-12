@@ -2665,10 +2665,13 @@ input[type="checkbox"]:disabled {
 }
 
 /* Fixed-width pills (widest value plus padding and border), so the values
-   line up down the column: BPM fits "000.00", right-aligned to keep the
-   decimal points in line; a key fits three characters ("10A"), centred. */
+   line up down the column: BPM fits "000.00" and, for a track whose grid
+   changes tempo, the whole "000.00-000.00" range on one line; right-aligned
+   to keep the decimal points in line. A key fits three characters ("10A"),
+   centred. */
 .bpm-pill {
   display: inline-block;
+  white-space: nowrap;
   box-sizing: border-box;
   min-width: calc(6ch + 18px);
   text-align: right;
@@ -2680,6 +2683,28 @@ input[type="checkbox"]:disabled {
   color: var(--ink-secondary);
   border: 1px solid transparent;
 }
+
+/* A grid that changes tempo: its range stacked in the pill, lowest over the
+   average the track keeps over the highest, the ends small enough that the
+   column keeps the width of one value. The cell gives up its usual vertical
+   padding so the three lines fit the row's fixed height. */
+.track-grid-cell.td-bpm { padding-block: 2px; }
+.bpm-pill.variable-bpm {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+  padding-block: 2px;
+  color: var(--ink);
+  /* No box: the stack itself marks the value, and a border around three
+     lines crowds them. */
+  border-color: transparent;
+}
+/* The ends centre against the average, which is the widest line, and carry the
+   value on size alone. */
+.bpm-pill.variable-bpm .bpm-average { font-size: 12px; }
+.bpm-pill.variable-bpm .bpm-min,
+.bpm-pill.variable-bpm .bpm-max { font-size: 10px; color: var(--ink-secondary); }
 
 .key-pill {
   display: inline-block;
@@ -5679,6 +5704,10 @@ td button[data-action]:disabled,
   font-weight: 600;
 }
 .track-detail-start-note { font-size: 12px; color: var(--muted); }
+/* A beat grid that changes tempo within the track: the BPM field holds the
+   average, this says what the grid runs at. */
+.track-detail-bpm-range { font-size: 12px; color: var(--muted); }
+.track-detail-bpm-range[hidden] { display: none; }
 .track-detail-start-note[hidden] { display: none; }
 .track-detail-start-cue[hidden] { display: none; }
 #trackDetailKey { width: 72px; max-width: 72px; }

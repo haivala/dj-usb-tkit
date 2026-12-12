@@ -86,6 +86,8 @@ impl ExternalSource for M3uSource {
     ) -> BackendResult<SourceExtras> {
         Ok(SourceExtras {
             first_beat_ms: None,
+            bpm_min: None,
+            bpm_max: None,
             waveform_path: None,
             sample_rate: t.sample_rate,
             artwork: SourceArtwork::None,

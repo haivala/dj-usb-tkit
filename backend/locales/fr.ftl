@@ -1052,6 +1052,9 @@ migration-merge-usb-tracks = Fusion des morceaux USB en double
 migration-beat-grids = Mise à niveau des beatgrids en cache
 migration-mp3-seek = Ajout des données de recherche MP3
 migration-flac-seek = Ajout des données de recherche FLAC
+migration-bpm-ranges = Lecture des plages de tempo
+migration-file-modified-at = Stockage des dates de modification des fichiers en nombres
+migration-usb-drive-names = Identification des périphériques USB par nom de lecteur
 migration-long-track-waveforms = Nouveau tracé des formes d’onde des longs morceaux
 migration-stratum-v1-analysis = Marquage pour analyse des morceaux dont l’analyse du BPM est ancienne
 migration-forget-removed-usb-drives = Oubli des morceaux des clés USB retirées de la liste
@@ -2256,6 +2259,8 @@ ui-track-detail-bpm = BPM
 ui-track-detail-bpm-double-tooltip = Doubler le BPM (l'analyse a détecté la moitié du tempo)
 ui-track-detail-bpm-half-tooltip = Diviser le BPM par deux (l'analyse a détecté le double du tempo)
 ui-track-detail-bpm-minus-tooltip = -0,01 BPM
+# $min, $max : le BPM le plus bas et le plus haut de la beatgrid.
+ui-track-detail-bpm-range = La beatgrid va de { $min } à { $max } BPM : le tempo change, le BPM ci-dessus est la moyenne
 ui-track-detail-bpm-plus-tooltip = +0,01 BPM
 ui-track-detail-close-aria-label = Fermer
 ui-track-detail-cues = Cues
@@ -2356,6 +2361,8 @@ ui-track-row-analyze-tooltip = Ajouter la forme d'onde, le BPM, la tonalité et 
 ui-track-row-reanalyze-tooltip = Remettre la forme d'onde, le BPM, la tonalité et le premier temps à une nouvelle analyse, en remplaçant les valeurs importées ou modifiées (les cues sont conservés)
 ui-track-row-edit-cues-tooltip = Modifier les points de cue et la beatgrid
 ui-track-row-edit-cues-analyze-first-tooltip = Analysez d'abord ce morceau
+# $min, $max : le BPM le plus bas et le plus haut de la beatgrid.
+ui-track-row-bpm-variable-tooltip = Le tempo change dans ce morceau : sa beatgrid va de { $min } à { $max } BPM, et le BPM conservé pour les exports est la moyenne
 ui-track-row-add-to-tooltip = Ajouter à { $playlist }
 ui-track-row-add-no-playlist-tooltip = Créez et activez d'abord une playlist, puis ajoutez-y des morceaux.
 ui-track-row-remove-from-tooltip = Retirer de { $playlist }

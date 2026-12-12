@@ -388,6 +388,8 @@
         genre: null,
         trackNumber: null,
         bpm: null,
+        bpmMin: null,
+        bpmMax: null,
         bpmAnalyzer: null,
         bpmSourceText: null,
         key: null,

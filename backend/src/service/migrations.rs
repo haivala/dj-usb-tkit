@@ -123,6 +123,38 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         label: tr::migration_split_analysis_engine,
         run: split_analysis_engine_setting,
     },
+    Migration {
+        id: "0.8.0-file-modified-at-integer",
+        phase: Phase::Startup,
+        label: tr::migration_file_modified_at,
+        run: |svc, _| {
+            let conn = svc.db.connect()?;
+            crate::db::store_file_modified_at_as_integer(&conn)?;
+            Ok(Outcome::Done)
+        },
+    },
+    Migration {
+        id: "0.8.0-key-usb-devices-by-name",
+        phase: Phase::Startup,
+        label: tr::migration_usb_drive_names,
+        run: |svc, _| {
+            let conn = svc.db.connect()?;
+            crate::db::key_usb_devices_by_drive_name(&conn)?;
+            // Only meaningful once `name_slug` exists, which the call above
+            // makes sure of.
+            conn.execute_batch(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_usb_devices_unnamed_path
+                   ON usb_devices (root_path_key) WHERE name_slug IS NULL;",
+            )?;
+            Ok(Outcome::Done)
+        },
+    },
+    Migration {
+        id: "0.8.0-bpm-ranges",
+        phase: Phase::Startup,
+        label: tr::migration_bpm_ranges,
+        run: fill_bpm_ranges,
+    },
 ];
 
 impl BackendService {
@@ -555,6 +587,53 @@ fn split_analysis_engine_setting(
     )?;
     tx.commit()?;
     Ok(Outcome::Done)
+}
+
+/// `0.8.0-bpm-ranges`: before the columns existed, a grid that changes tempo
+/// within the track kept only its average BPM. A track that came from
+/// rekordbox and still has its bundle gets the grid's lowest and highest
+/// tempo back from the bundle's `PQTZ`; a grid that can't be read (the bundle
+/// is gone) is left out, and a track analyzed here since keeps `NULL`.
+fn fill_bpm_ranges(
+    svc: &BackendService,
+    _: &mut dyn crate::progress::ProgressFn,
+) -> BackendResult<Outcome> {
+    let conn = svc.db.connect()?;
+    let mut stmt = conn.prepare(
+        "SELECT id, waveform_peaks_path FROM tracks
+         WHERE rekordbox_db_source = 1 AND waveform_peaks_path IS NOT NULL",
+    )?;
+    let rows: Vec<(String, String)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    drop(stmt);
+    let mut filled = 0usize;
+    for (id, path) in rows {
+        let Some((min, max)) = bpm_range_at(Path::new(&path)) else {
+            continue;
+        };
+        conn.execute(
+            "UPDATE tracks SET bpm_min = ?1, bpm_max = ?2 WHERE id = ?3",
+            params![min, max, id],
+        )?;
+        filled += 1;
+    }
+    crate::logging::debug(
+        "migrations",
+        format!(
+            "filled a tempo range for {}",
+            counted(filled, "track", "tracks")
+        ),
+    );
+    Ok(Outcome::Done)
+}
+
+/// The tempo range of the grid at `path`: its `.DAT` (the grid lives there),
+/// else the path itself when that already is one.
+fn bpm_range_at(path: &Path) -> Option<(f64, f64)> {
+    [path.with_extension("DAT"), path.to_path_buf()]
+        .iter()
+        .find_map(|p| crate::anlz::bpm_range_from_anlz(&std::fs::read(p).ok()?))
 }
 
 /// `0.6.7-forget-removed-usb-drives`: up to 0.6.6, removing a drive from the
@@ -1070,5 +1149,82 @@ mod tests {
             vec!["gone", "kept"],
             "a removed drive's path stays known"
         );
+    }
+    /// A `.DAT` whose grid's tempo changes halfway, at `dir/track.ANLZ.DAT`.
+    fn write_variable_grid_dat(dir: &std::path::Path) -> std::path::PathBuf {
+        use crate::anlz::{WaveformData, anlz_chunks, build_anlz_dat_file};
+        let waveform = WaveformData::from_peaks(vec![128; 400]);
+        let mut dat = build_anlz_dat_file(&waveform, "", Some(128.0), 200_000, Some(125), &[]);
+        let range = anlz_chunks(&dat)
+            .find(|chunk| &chunk.tag == b"PQTZ")
+            .expect("PQTZ")
+            .range;
+        let header_len =
+            u32::from_be_bytes(dat[range.start + 4..range.start + 8].try_into().unwrap()) as usize;
+        let body = range.start + header_len;
+        for beat in (range.end - body) / 8 / 2..(range.end - body) / 8 {
+            dat[body + beat * 8 + 2..body + beat * 8 + 4].copy_from_slice(&13_000u16.to_be_bytes());
+        }
+        let path = dir.join("track.ANLZ.DAT");
+        std::fs::write(&path, &dat).unwrap();
+        path
+    }
+
+    fn stored_range(conn: &rusqlite::Connection, id: &str) -> (Option<f64>, Option<f64>) {
+        conn.query_row(
+            "SELECT bpm_min, bpm_max FROM tracks WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_bpm_range_migration_fills_rekordbox_tracks_once() {
+        let (dir, svc) = service();
+        let dat = write_variable_grid_dat(dir.path());
+        // An `.EXT` path, as the import stores: the grid is read from its
+        // `.DAT` sibling.
+        let ext = dat.with_extension("EXT");
+        let conn = svc.db.connect().unwrap();
+        // As before the columns existed: the marker is gone.
+        conn.execute(
+            "DELETE FROM data_migrations WHERE id = '0.8.0-bpm-ranges'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, title, artist, file_path, waveform_peaks_path,
+                                 rekordbox_db_source, created_at, updated_at)
+             VALUES ('rb', 'Song', 'Artist', '/music/a.mp3', ?1, 1, 'now', 'now')",
+            [ext.to_string_lossy()],
+        )
+        .unwrap();
+        // A track the migration has nothing to do with.
+        conn.execute(
+            "INSERT INTO tracks (id, title, artist, file_path, waveform_peaks_path,
+                                 rekordbox_db_source, created_at, updated_at)
+             VALUES ('local', 'Song', 'Artist', '/music/b.mp3', NULL, 0, 'now', 'now')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let ran = run_registry(&svc, MIGRATIONS, Phase::Startup, &mut |_, _, _| {}).unwrap();
+        assert!(ran.ran.iter().any(|id| id == "0.8.0-bpm-ranges"));
+        let conn = svc.db.connect().unwrap();
+        assert_eq!(stored_range(&conn, "rb"), (Some(128.0), Some(130.0)));
+        assert_eq!(stored_range(&conn, "local"), (None, None));
+
+        // Once: with the marker recorded, a second run doesn't read the files
+        // again.
+        conn.execute("UPDATE tracks SET bpm_min = NULL, bpm_max = NULL", [])
+            .unwrap();
+        drop(conn);
+        std::fs::remove_file(&dat).unwrap();
+        let ran = run_registry(&svc, MIGRATIONS, Phase::Startup, &mut |_, _, _| {}).unwrap();
+        assert!(!ran.ran.iter().any(|id| id == "0.8.0-bpm-ranges"));
+        let conn = svc.db.connect().unwrap();
+        assert_eq!(stored_range(&conn, "rb"), (None, None));
     }
 }

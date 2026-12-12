@@ -79,6 +79,10 @@ const TRACK_ANALYSIS_UPDATE_SQL: &str = r#"
                     artwork_path = COALESCE(?4, artwork_path),
                     waveform_peaks_path = COALESCE(?5, waveform_peaks_path),
                     bpm_analyzer = COALESCE(?8, bpm_analyzer),
+                    -- A new BPM comes with a new, constant grid, so the tempo
+                    -- range of the old one goes with it.
+                    bpm_min = CASE WHEN ?1 IS NOT NULL THEN NULL ELSE bpm_min END,
+                    bpm_max = CASE WHEN ?1 IS NOT NULL THEN NULL ELSE bpm_max END,
                     first_beat_ms = COALESCE(?9, first_beat_ms),
                     first_beat_ms_source = CASE
                         WHEN ?9 IS NOT NULL THEN 'estimated'
@@ -2554,6 +2558,8 @@ mod tests {
               title TEXT NOT NULL,
               file_path TEXT NOT NULL,
               bpm REAL,
+              bpm_min REAL,
+              bpm_max REAL,
               bpm_analyzer TEXT,
               tonality TEXT,
               tonality_source TEXT,
@@ -2767,6 +2773,67 @@ mod tests {
         assert_eq!(beat("same"), (250, "estimated".to_string()));
         assert_eq!(beat("imported"), (200, "estimated".to_string()));
         assert_eq!(beat("kept"), (300, "rekordbox".to_string()));
+    }
+
+    #[test]
+    fn an_analyzed_bpm_drops_the_old_grids_tempo_range() {
+        let conn = Connection::open_in_memory().expect("open db");
+        setup_tracks_table(&conn);
+        conn.execute_batch(
+            "INSERT INTO tracks (id, title, file_path, bpm, bpm_min, bpm_max, updated_at)
+             VALUES ('reanalyzed', 'Reanalyzed', '/m/r.mp3', 129.5, 128, 131, '1'),
+                    ('untouched', 'Untouched', '/m/u.mp3', 129.5, 128, 131, '1');",
+        )
+        .expect("insert tracks");
+        // The detected BPM is written, and with it the constant grid the
+        // analysis made: the old grid's range no longer applies. Without a
+        // BPM (a key-only run) the range stays.
+        conn.execute(
+            TRACK_ANALYSIS_UPDATE_SQL,
+            rusqlite::params![
+                120.0,
+                Option::<String>::None,
+                10_000,
+                Option::<String>::None,
+                Option::<String>::None,
+                "2",
+                "reanalyzed",
+                Option::<String>::None,
+                Option::<u32>::None,
+                Option::<String>::None,
+                Option::<f64>::None,
+                Option::<f64>::None,
+            ],
+        )
+        .expect("persist analysis");
+        conn.execute(
+            TRACK_ANALYSIS_UPDATE_SQL,
+            rusqlite::params![
+                Option::<f64>::None,
+                Option::<String>::None,
+                10_000,
+                Option::<String>::None,
+                Option::<String>::None,
+                "2",
+                "untouched",
+                Option::<String>::None,
+                Option::<u32>::None,
+                Option::<String>::None,
+                Option::<f64>::None,
+                Option::<f64>::None,
+            ],
+        )
+        .expect("persist key-only analysis");
+        let range = |id: &str| {
+            conn.query_row(
+                "SELECT bpm_min, bpm_max FROM tracks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get::<_, Option<f64>>(0)?, row.get::<_, Option<f64>>(1)?)),
+            )
+            .expect("read range")
+        };
+        assert_eq!(range("reanalyzed"), (None, None));
+        assert_eq!(range("untouched"), (Some(128.0), Some(131.0)));
     }
 
     #[test]

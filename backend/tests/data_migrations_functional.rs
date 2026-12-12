@@ -144,6 +144,9 @@ fn startup_migrations_are_recorded_when_the_service_opens() {
             "0.6.7-long-track-waveforms",
             "0.6.7-split-analysis-engine",
             "0.6.7-stratum-v1-analysis",
+            "0.8.0-bpm-ranges",
+            "0.8.0-file-modified-at-integer",
+            "0.8.0-key-usb-devices-by-name",
         ]
     );
 }

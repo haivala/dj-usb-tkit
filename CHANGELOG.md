@@ -46,6 +46,7 @@
 
 ## Unreleased
 
+- **New feature:** A track whose beat grid changes tempo keeps that range when it is imported from rekordbox. The library row stacks it in the BPM cell (lowest, the average the track keeps, highest) and the detail view names it beside the field; the tooltip says what the stack means. The average stays the BPM written to the stick, and it is cleared again when the track is re-analyzed or its grid edited here.
 - **New feature:** The cue editor can be driven from the keyboard like a deck: F1–F8 are the deck's pads A–H (a pad with a cue plays it, an empty one sets the cue at the playhead), Alt+←/→ and Alt+↑/↓ move the playhead by 8 and 16 bars, Home and End jump to the track's ends, Delete removes the selected cue, and PageUp/PageDown save the track and open the previous or next one. The hint under the cue list names them.
 - **Improvement:** Cues on a track no longer share a colour: a new hot cue or memory cue takes the first palette colour the track's other cues don't have, and a track opened with cues that have no colour has them filled in the same way. Memory cues used to stay grey; now every cue but the playback-start one carries a colour, and it is written to the stick.
 - **Fix:** A USB track's cue editor no longer closes before the write is through, so a save that fails (the stick pulled, a page the device refuses) leaves the edits on screen instead of losing them. A save whose memory cues the stick doesn't hold afterwards now says which ones are missing and keeps the editor open.

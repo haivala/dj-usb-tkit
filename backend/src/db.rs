@@ -263,14 +263,6 @@ impl Db {
               ON tracks (match_fingerprint);
             "#,
         )?;
-        store_file_modified_at_as_integer(&conn)?;
-        key_usb_devices_by_drive_name(&conn)?;
-        conn.execute_batch(
-            r#"
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_usb_devices_unnamed_path
-              ON usb_devices (root_path_key) WHERE name_slug IS NULL;
-            "#,
-        )?;
         // Counts every change to `tracks`, whichever command makes it: the
         // built library list is reused while it stays the same.
         conn.execute_batch(
@@ -371,6 +363,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("tracks", "cue_source", "TEXT"),
     ("tracks", "loudness_lufs", "REAL"),
     ("tracks", "peak_dbfs", "REAL"),
+    ("tracks", "bpm_min", "REAL"),
+    ("tracks", "bpm_max", "REAL"),
     ("playlists", "last_exported_at", "TEXT"),
     ("playlists", "last_exported_usb_root", "TEXT"),
     ("playlists", "last_exported_track_count", "INTEGER"),
@@ -435,7 +429,7 @@ fn rename_legacy_rekordbox_names(conn: &Connection) -> BackendResult<()> {
 /// Schema Changes"): a copy made from the table's own current definition with
 /// only that column's type changed, so every other column, index and row
 /// stays exactly as it was. A no-op once done, and on a fresh database.
-fn store_file_modified_at_as_integer(conn: &Connection) -> BackendResult<()> {
+pub(crate) fn store_file_modified_at_as_integer(conn: &Connection) -> BackendResult<()> {
     let declared_type: Option<String> = conn
         .prepare("SELECT type FROM pragma_table_info('tracks') WHERE name = 'file_modified_at'")?
         .query_row([], |row| row.get(0))
@@ -639,7 +633,7 @@ const USB_DEVICES_COLUMNS: &str = "(
 /// Every other row is unnamed. Rows removed from the list stay as they were
 /// (their links go in `0.6.7-forget-removed-usb-drives`). A no-op once done,
 /// and on a fresh database.
-fn key_usb_devices_by_drive_name(conn: &Connection) -> BackendResult<()> {
+pub(crate) fn key_usb_devices_by_drive_name(conn: &Connection) -> BackendResult<()> {
     if has_column(conn, "usb_devices", "name_slug")? {
         return Ok(());
     }
@@ -755,7 +749,10 @@ fn set_schema_version(conn: &Connection, version: i64) -> BackendResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CURRENT_SCHEMA_VERSION, Db};
+    use super::{
+        CURRENT_SCHEMA_VERSION, Db, key_usb_devices_by_drive_name,
+        store_file_modified_at_as_integer,
+    };
     use rusqlite::Connection;
 
     #[test]
@@ -982,6 +979,7 @@ mod tests {
 
         let db = Db::new(dir.path()).expect("db reopen");
         let conn = db.connect().expect("db connect");
+        store_file_modified_at_as_integer(&conn).expect("convert the column");
         assert_eq!(column_type(&conn, "tracks", "file_modified_at"), "INTEGER");
         let columns_after: Vec<String> = conn
             .prepare("SELECT name FROM pragma_table_info('tracks')")
@@ -1106,6 +1104,7 @@ mod tests {
         }
 
         let db = Db::new(dir.path()).expect("db reopen");
+        key_usb_devices_by_drive_name(&db.connect().unwrap()).expect("key the devices");
         let s = |v: &str| Some(v.to_string());
         assert_eq!(
             device_rows(&db),
@@ -1171,6 +1170,7 @@ mod tests {
         }
 
         let db = Db::new(dir.path()).expect("db reopen");
+        key_usb_devices_by_drive_name(&db.connect().unwrap()).expect("key the devices");
         let s = |v: &str| Some(v.to_string());
         assert_eq!(
             device_rows(&db),

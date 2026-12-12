@@ -597,6 +597,9 @@ impl ExternalSource for MixxxSource<'_> {
         };
         Ok(SourceExtras {
             first_beat_ms: t.first_beat_ms.map(i64::from),
+            // Mixxx stores one tempo, no grid with a tempo change in it.
+            bpm_min: None,
+            bpm_max: None,
             waveform_path: None,
             sample_rate: t.sample_rate,
             artwork,

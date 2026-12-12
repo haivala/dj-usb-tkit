@@ -986,16 +986,21 @@ fn apply_local_analysis_edits_tx(
     key: Option<&str>,
     now: &str,
 ) -> BackendResult<()> {
+    // The edits are baked into the ANLZ below as one constant grid, so a
+    // grid's tempo range stops applying.
     if let Some(first_beat_ms) = first_beat_ms {
         tx.execute(
-            "UPDATE tracks SET first_beat_ms = ?1, first_beat_ms_source = 'user' WHERE id = ?2",
+            "UPDATE tracks SET first_beat_ms = ?1, first_beat_ms_source = 'user',
+                              bpm_min = NULL, bpm_max = NULL
+             WHERE id = ?2",
             params![i64::from(first_beat_ms), track_id],
         )?;
     }
 
     if let Some(bpm) = bpm {
         tx.execute(
-            "UPDATE tracks SET bpm = ?1, bpm_analyzer = 'user' WHERE id = ?2",
+            "UPDATE tracks SET bpm = ?1, bpm_analyzer = 'user', bpm_min = NULL, bpm_max = NULL
+             WHERE id = ?2",
             params![bpm, track_id],
         )?;
     }
@@ -1693,6 +1698,8 @@ mod tests {
               first_beat_ms INTEGER,
               first_beat_ms_source TEXT,
               bpm REAL,
+              bpm_min REAL,
+              bpm_max REAL,
               bpm_analyzer TEXT,
               tonality TEXT,
               tonality_source TEXT,
@@ -2420,6 +2427,42 @@ mod tests {
             Some("Break")
         );
         assert!(!out.contains_key("track-c"));
+    }
+
+    #[test]
+    fn saving_a_bpm_or_a_first_beat_clears_the_tempo_range() {
+        let mut conn = cue_conn();
+        for id in ["by-bpm", "by-beat", "by-key"] {
+            conn.execute(
+                "INSERT INTO tracks (id, bpm, bpm_min, bpm_max, updated_at)
+                 VALUES (?1, 129.5, 128, 131, 'old')",
+                [id],
+            )
+            .unwrap();
+        }
+        let range = |conn: &Connection, id: &str| {
+            conn.query_row(
+                "SELECT bpm_min, bpm_max FROM tracks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get::<_, Option<f64>>(0)?, row.get::<_, Option<f64>>(1)?)),
+            )
+            .unwrap()
+        };
+
+        let tx = conn.transaction().unwrap();
+        apply_local_analysis_edits_tx(&tx, "by-bpm", None, None, Some(130.0), None, "new").unwrap();
+        tx.commit().unwrap();
+        // A key edit alone leaves the grid, and its range, alone.
+        let tx = conn.transaction().unwrap();
+        apply_local_analysis_edits_tx(&tx, "by-key", None, None, None, Some("Am"), "new").unwrap();
+        tx.commit().unwrap();
+        let tx = conn.transaction().unwrap();
+        apply_local_analysis_edits_tx(&tx, "by-beat", Some(500), None, None, None, "new").unwrap();
+        tx.commit().unwrap();
+
+        assert_eq!(range(&conn, "by-bpm"), (None, None));
+        assert_eq!(range(&conn, "by-beat"), (None, None));
+        assert_eq!(range(&conn, "by-key"), (Some(128.0), Some(131.0)));
     }
 
     #[test]

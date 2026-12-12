@@ -39,3 +39,16 @@ export function formatBpm(value) {
   if (!Number.isFinite(n) || n <= 0) return "";
   return formatDecimal(n, 2);
 }
+
+// A beat grid whose tempo changes within the track (rekordbox's dynamic
+// grids) comes with `bpmMin`/`bpmMax`; `bpm` is the average then. This is the
+// range as the row shows it ("128.00-131.00"), and "" for a constant grid.
+export function formatBpmRange(track) {
+  const min = Number(track?.bpmMin);
+  const max = Number(track?.bpmMax);
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return "";
+  const minText = formatBpm(min);
+  const maxText = formatBpm(max);
+  if (!minText || !maxText || minText === maxText) return "";
+  return `${minText}-${maxText}`;
+}

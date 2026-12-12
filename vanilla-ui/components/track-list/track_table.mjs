@@ -1,4 +1,4 @@
-import { formatBpm, applyAnalyzeButtonState } from "../../track_utils.mjs";
+import { formatBpm, formatBpmRange, applyAnalyzeButtonState } from "../../track_utils.mjs";
 import { cloneTemplate } from "../../ui_utils.mjs";
 import { renderWaveforms } from "../../waveform.mjs";
 import { t } from "../../ui_texts.mjs";
@@ -6,16 +6,42 @@ import { attachCoverFallbackHandlers, coverElement, coverUrl } from "./track_row
 
 // The BPM cell: the formatted value in a pill, with the backend's
 // `bpmSourceText` (where the BPM came from) as its tooltip, or "-" before
-// analysis.
+// analysis. A grid whose tempo changes within the track stacks its range in
+// the same pill -- lowest BPM over the average over the highest, the two ends
+// smaller -- and says so in the tooltip: `bpm` is the average then.
 export function fillBpmCell(cell, track) {
-  const bpmText = formatBpm(track.bpm);
+  const rangeText = formatBpmRange(track);
+  const bpmText = rangeText || formatBpm(track.bpm);
   if (!bpmText) {
     cell.textContent = "-";
     return;
   }
   const pill = cloneTemplate(cell.ownerDocument, "tplBpmPill");
-  pill.textContent = bpmText;
-  if (track.bpmSourceText) pill.dataset.tooltip = track.bpmSourceText;
+  if (!rangeText) {
+    pill.textContent = bpmText;
+    if (track.bpmSourceText) pill.dataset.tooltip = track.bpmSourceText;
+    cell.replaceChildren(pill);
+    return;
+  }
+  pill.classList.add("variable-bpm");
+  pill.dataset.tooltip = t("ui-track-row-bpm-variable-tooltip", {
+    min: formatBpm(track.bpmMin),
+    max: formatBpm(track.bpmMax)
+  });
+  // The stack is read as the average; the tooltip tells the rest, so the two
+  // ends stay out of the cell's text.
+  const line = (className, text, small) => {
+    const span = cell.ownerDocument.createElement("span");
+    span.className = className;
+    span.textContent = text;
+    if (small) span.setAttribute("aria-hidden", "true");
+    return span;
+  };
+  pill.replaceChildren(
+    line("bpm-min", formatBpm(track.bpmMin), true),
+    line("bpm-average", formatBpm(track.bpm)),
+    line("bpm-max", formatBpm(track.bpmMax), true)
+  );
   cell.replaceChildren(pill);
 }
 

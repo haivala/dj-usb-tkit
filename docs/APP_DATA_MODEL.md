@@ -54,6 +54,13 @@ The beat-grid anchor is `tracks.first_beat_ms` (already present). A companion
 edited) tells re-analysis to keep a user-set value instead of overwriting it
 with `estimate_first_beat_ms`.
 
+`tracks.bpm_min` / `tracks.bpm_max` hold a beat grid's lowest and highest
+tempo when the tempo changes within the track (a rekordbox grid, or a stick's
+own ANLZ): `tracks.bpm` is the average then, and stays the value written to
+the stick. Both are `NULL` for a constant grid, and cleared when the track is
+analyzed again or its BPM or first beat is edited here. See
+`docs/EXTERNAL_LIBRARIES.md`.
+
 `tracks.genre` comes from the file's tag on scan. A genre set in the cue editor
 also sets `tracks.genre_source = 'user'`, and then rescans and rekordbox /
 Mixxx imports leave it as it is. `tracks.rating` (0–5 stars) is set only by
@@ -183,6 +190,15 @@ stay in `db.rs` `migrate()` and are versioned by `schema_version`.
   on a known drive's path) that nothing keeps; a library track is never looked at. The
   removed drives' HDD caches stay: removing them didn't say they would go. They come back
   into the recent list (`sync_recent_usbs_at_start`), to forget there.
+  `0.8.0-bpm-ranges` fills `bpm_min` / `bpm_max` for tracks that came from
+  rekordbox and still have their ANLZ bundle, by reading the grid's `PQTZ`; a
+  track already analyzed here or edited in the cue editor keeps `NULL`.
+  `0.8.0-file-modified-at-integer` rebuilds `tracks` with `file_modified_at`
+  as an INTEGER, and `0.8.0-key-usb-devices-by-name` rebuilds `usb_devices`
+  around a `name_slug`, folding the older `usb_drive_names` registry into it
+  and making one row of a drive that was seen at several paths. Those three
+  used to be calls inside `Db::migrate`; they are recorded ids now, so each
+  runs once and no-ops after.
   `0.6.7-split-analysis-engine`: up to 0.6.6 one setting (`ui_analysis_engine_v1`) chose
   the engine for both BPM and key; its value becomes `ui_bpm_engine_v1` and
   `ui_key_engine_v1`, unless one is already set, and the old key goes. A key with an empty

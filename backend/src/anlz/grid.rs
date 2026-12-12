@@ -489,6 +489,26 @@ pub fn read_first_beat_from_anlz(data: &[u8]) -> Option<u32> {
     first_grid_beat(data).map(|(_, time_ms)| time_ms)
 }
 
+/// The lowest and highest tempo (BPM) of an `.EXT`/`.DAT`'s `PQTZ` when the
+/// tempo changes within the track, as rekordbox's dynamic grids have it.
+/// `None` for a constant grid, no grid, or a change too small to show (under
+/// 0.01 BPM), where `bpm` alone describes the track.
+pub fn bpm_range_from_anlz(data: &[u8]) -> Option<(f64, f64)> {
+    let tempos: Vec<f64> = pqtz_beats(data)?
+        .into_iter()
+        .map(|(_, tempo, _)| f64::from(tempo) / 100.0)
+        .filter(|tempo| *tempo > 0.0)
+        .collect();
+    if tempos.len() < 2 {
+        return None;
+    }
+    let (min, max) = (
+        tempos.iter().copied().fold(f64::MAX, f64::min),
+        tempos.iter().copied().fold(f64::MIN, f64::max),
+    );
+    (max - min >= 0.01).then_some((min, max))
+}
+
 /// The first beat's (tempo × 100, time ms) in the file's first `PQTZ` (its
 /// first entry) or `PQT2` (the first beat in its header, chunk offsets
 /// 24..32), whichever has one first.

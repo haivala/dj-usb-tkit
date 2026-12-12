@@ -264,6 +264,31 @@ fn ext_damaged_at_pco2() -> (Vec<u8>, Vec<u8>, usize) {
 }
 
 #[test]
+fn only_a_grid_that_changes_tempo_has_a_bpm_range() {
+    let (constant, _) = bundle_at(128.0, 125);
+    assert_eq!(bpm_range_from_anlz(&constant), None);
+    // A file without a grid at all has no range either.
+    assert_eq!(bpm_range_from_anlz(&build_anlz_file_header()), None);
+
+    // Raise the tempo of the grid's second half to 130.00 BPM.
+    let range = anlz_chunks(&constant)
+        .find(|chunk| &chunk.tag == b"PQTZ")
+        .expect("PQTZ")
+        .range;
+    let body = range.start + read_u32_be_at(&constant, range.start + 4).unwrap() as usize;
+    let beats = (range.end - body) / 8;
+    assert!(beats >= 2);
+    let mut variable = constant;
+    for beat in beats / 2..beats {
+        variable[body + beat * 8 + 2..body + beat * 8 + 4]
+            .copy_from_slice(&13_000u16.to_be_bytes());
+    }
+    assert_eq!(bpm_range_from_anlz(&variable), Some((128.0, 130.0)));
+    // The first beat is still read from the same file.
+    assert_eq!(read_first_beat_from_anlz(&variable), Some(125));
+}
+
+#[test]
 fn a_short_pqt2_header_has_no_first_beat_or_tempo() {
     let file = |header: &[u8]| {
         let mut file = super::build_anlz_file_header();

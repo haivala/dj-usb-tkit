@@ -15,7 +15,7 @@ use super::{
     BackendService, annotate_imported_playlists, rekordbox_db_analysis_file_candidates,
     resolve_rekordbox_db_resource_path,
 };
-use crate::anlz::read_first_beat_from_anlz;
+use crate::anlz::{bpm_range_from_anlz, read_first_beat_from_anlz};
 use crate::edb::table_exists;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
@@ -671,11 +671,13 @@ impl ExternalSource for RekordboxSource<'_> {
     ) -> BackendResult<SourceExtras> {
         let anlz_abs = self.resolve_anlz(t, warnings);
         // rekordbox's tracks aren't analyzed locally, so its own beat grid is
-        // the only source of the cue editor's grid anchor.
-        let first_beat_ms = anlz_abs
+        // the only source of the cue editor's grid anchor -- and of the tempo
+        // range of a grid that changes tempo within the track.
+        let (first_beat_ms, bpm_range) = anlz_abs
             .as_deref()
-            .and_then(read_rekordbox_first_beat)
-            .map(i64::from);
+            .and_then(read_rekordbox_grid)
+            .unwrap_or((None, None));
+        let first_beat_ms = first_beat_ms.map(i64::from);
         let waveform_path = anlz_abs
             .as_deref()
             .and_then(Path::to_str)
@@ -683,6 +685,8 @@ impl ExternalSource for RekordboxSource<'_> {
         let artwork = self.artwork(t, warnings);
         Ok(SourceExtras {
             first_beat_ms,
+            bpm_min: bpm_range.map(|(min, _)| min),
+            bpm_max: bpm_range.map(|(_, max)| max),
             waveform_path,
             sample_rate: None,
             artwork,
@@ -789,13 +793,22 @@ impl BackendService {
     }
 }
 
-/// First beat of rekordbox's beat grid for a resolved ANLZ path. The grid
-/// (`PQTZ`) lives in the `.DAT` file, while the stored path usually points at
-/// the `.EXT` (preferred for its colour waveform), so read the `.DAT` first.
-fn read_rekordbox_first_beat(path: &Path) -> Option<u32> {
+/// A grid read: the first beat, and the tempo range of a grid that changes
+/// tempo within the track.
+type RekordboxGrid = (Option<u32>, Option<(f64, f64)>);
+
+/// First beat and, for a grid that changes tempo within the track, its
+/// lowest and highest tempo, for a resolved ANLZ path. The grid (`PQTZ`) lives
+/// in the `.DAT` file, while the stored path usually points at the `.EXT`
+/// (preferred for its colour waveform), so read the `.DAT` first.
+fn read_rekordbox_grid(path: &Path) -> Option<RekordboxGrid> {
     [path.with_extension("DAT"), path.to_path_buf()]
         .iter()
-        .find_map(|p| read_first_beat_from_anlz(&std::fs::read(p).ok()?))
+        .find_map(|p| {
+            let data = std::fs::read(p).ok()?;
+            let first_beat = read_first_beat_from_anlz(&data)?;
+            Some((Some(first_beat), bpm_range_from_anlz(&data)))
+        })
 }
 
 pub(crate) fn external_rekordbox_db_candidates() -> Vec<PathBuf> {
@@ -847,6 +860,7 @@ pub(crate) fn external_rekordbox_db_candidates() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::sync::{Mutex, OnceLock};
 
     fn rb_node(id: &str, name: &str) -> RbListNode {
@@ -925,6 +939,48 @@ mod tests {
             color_table_index: None,
             comment: None,
         }
+    }
+
+    /// A `.DAT`/`.EXT` pair at `dir`, its grid's tempo changing halfway.
+    fn write_variable_grid_bundle(dir: &Path) -> (PathBuf, PathBuf) {
+        use crate::anlz::{WaveformData, anlz_chunks, build_anlz_dat_file, build_anlz_ext_file};
+        let waveform = WaveformData::from_peaks(vec![128; 400]);
+        let dat = build_anlz_dat_file(&waveform, "", Some(128.0), 200_000, Some(125), &[]);
+        let ext = build_anlz_ext_file(&waveform, "", Some(128.0), 200_000, Some(125), &[]);
+        // Raise the tempo of the grid's second half to 130.00 BPM.
+        let mut dat = dat;
+        let range = anlz_chunks(&dat)
+            .find(|chunk| &chunk.tag == b"PQTZ")
+            .expect("PQTZ")
+            .range;
+        let body = range.start
+            + u32::from_be_bytes(dat[range.start + 4..range.start + 8].try_into().unwrap())
+                as usize;
+        for beat in (range.end - body) / 8 / 2..(range.end - body) / 8 {
+            dat[body + beat * 8 + 2..body + beat * 8 + 4].copy_from_slice(&13_000u16.to_be_bytes());
+        }
+        let ext_path = dir.join("track.ANLZ.EXT");
+        std::fs::write(ext_path.with_extension("DAT"), &dat).unwrap();
+        std::fs::write(&ext_path, &ext).unwrap();
+        (ext_path.with_extension("DAT"), ext_path)
+    }
+
+    #[test]
+    fn a_resolved_anlz_path_gives_its_first_beat_and_a_changing_tempo_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_dat, ext) = write_variable_grid_bundle(dir.path());
+        // The stored path points at the `.EXT`, the grid is in the `.DAT`.
+        assert_eq!(
+            read_rekordbox_grid(&ext),
+            Some((Some(125), Some((128.0, 130.0))))
+        );
+    }
+
+    #[test]
+    fn a_path_without_an_anlz_has_no_grid() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("track.ANLZ.EXT");
+        assert_eq!(read_rekordbox_grid(&missing), None);
     }
 
     #[test]

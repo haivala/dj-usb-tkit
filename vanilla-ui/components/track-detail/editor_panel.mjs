@@ -6,6 +6,7 @@ import { colorCssForId, formatMs, hasOwnColor, byPosition } from "./cue_model.mj
 import { renderRatingStars } from "../shared/track_metadata_edits.mjs";
 import { cloneTemplate } from "../../ui_utils.mjs";
 import { t } from "../../ui_texts.mjs";
+import { formatBpm, formatBpmRange } from "../../track_utils.mjs";
 
 /// `metronome`: the editor's `{ on }` state, read when the tools render.
 export function createEditorPanel({ el, working, model, metronome, prefs }) {
@@ -191,6 +192,21 @@ export function createEditorPanel({ el, working, model, metronome, prefs }) {
     if (input.ownerDocument.activeElement !== input) input.value = working.genre || "";
   }
 
+  // A grid whose tempo changes within the track: the field above holds the
+  // average, this says what the grid really runs at.
+  function renderBpmRange() {
+    const note = el.trackDetailBpmRange;
+    if (!note) return;
+    const range = formatBpmRange(working.track);
+    note.hidden = !range;
+    note.textContent = range
+      ? t("ui-track-detail-bpm-range", {
+          min: formatBpm(working.track.bpmMin),
+          max: formatBpm(working.track.bpmMax),
+        })
+      : "";
+  }
+
   function renderReleaseDate() {
     const input = el.trackDetailReleaseDate;
     // Not under the caret: the field commits on change.
@@ -206,6 +222,7 @@ export function createEditorPanel({ el, working, model, metronome, prefs }) {
     // Two decimals, as in the track list (the ▲/▼ step is 0.01). A number input's value
     // takes `.` only; the field shows it as the system's locale does.
     el.trackDetailBpm.value = working.bpm == null ? "" : working.bpm.toFixed(2);
+    renderBpmRange();
     syncKeySelect();
     renderGenre();
     renderReleaseDate();

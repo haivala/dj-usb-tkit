@@ -1368,6 +1368,9 @@ migration-merge-usb-tracks = Merging duplicate USB tracks
 migration-beat-grids = Upgrading cached beat grids
 migration-mp3-seek = Adding MP3 seek data
 migration-flac-seek = Adding FLAC seek data
+migration-bpm-ranges = Reading tempo ranges
+migration-file-modified-at = Storing file modification times as numbers
+migration-usb-drive-names = Keying USB devices by their drive name
 migration-long-track-waveforms = Redrawing the waveforms of long tracks
 migration-stratum-v1-analysis = Marking tracks with an outdated BPM analysis for analysis
 migration-forget-removed-usb-drives = Forgetting the tracks of USB devices removed from the list
@@ -2995,6 +2998,10 @@ ui-track-detail-bpm = BPM
 ui-track-detail-bpm-double-tooltip = Double the BPM (analysis caught half tempo)
 ui-track-detail-bpm-half-tooltip = Halve the BPM (analysis caught double tempo)
 ui-track-detail-bpm-minus-tooltip = -0.01 BPM
+# The BPM field of a track whose beat grid changes tempo within it: the field
+# holds the average, this says what the grid runs at. $min, $max: its lowest and
+# highest BPM.
+ui-track-detail-bpm-range = Beat grid { $min }-{ $max } BPM: the tempo changes, the BPM above is the average
 ui-track-detail-bpm-plus-tooltip = +0.01 BPM
 ui-track-detail-close-aria-label = Close
 ui-track-detail-cues = Cues
@@ -3120,6 +3127,10 @@ ui-track-row-reanalyze-tooltip = Reset waveform, BPM, key and first beat to a fr
 # The cue editor button's tooltip: enabled, and before the track is analyzed.
 ui-track-row-edit-cues-tooltip = Edit cue points & beat grid
 ui-track-row-edit-cues-analyze-first-tooltip = Analyze this track first
+# The BPM pill of a track whose beat grid changes tempo within it; the pill
+# shows the range and the track's BPM (the average) is what exports carry.
+# $min, $max: the grid's lowest and highest BPM.
+ui-track-row-bpm-variable-tooltip = The tempo changes within this track: its beat grid runs { $min }-{ $max } BPM, and the BPM kept for exports is the average
 # The row's "+" button. $playlist: the active playlist's name.
 ui-track-row-add-to-tooltip = Add to { $playlist }
 ui-track-row-add-no-playlist-tooltip = Create and activate a playlist first, then add tracks to it.

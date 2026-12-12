@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { formatBpm, formatDurationMs } from "../track_utils.mjs";
+import { formatBpm, formatBpmRange, formatDurationMs } from "../track_utils.mjs";
 
 test("formatDurationMs still rolls over to H:MM:SS past an hour (sanity check for reused formatter)", () => {
   assert.equal(formatDurationMs(3661000), "1:01:01");
@@ -20,4 +20,16 @@ test("formatBpm returns an empty string for missing or non-positive values", () 
   assert.equal(formatBpm(undefined), "");
   assert.equal(formatBpm(0), "");
   assert.equal(formatBpm("not a number"), "");
+});
+
+test("formatBpmRange renders a changing-tempo grid's range", () => {
+  assert.equal(formatBpmRange({ bpm: 129.5, bpmMin: 128, bpmMax: 131 }), "128.00-131.00");
+});
+
+test("formatBpmRange is empty for a constant or missing range", () => {
+  assert.equal(formatBpmRange({ bpm: 128 }), "");
+  assert.equal(formatBpmRange({ bpm: 128, bpmMin: null, bpmMax: null }), "");
+  // A range that collapses to one value is no range.
+  assert.equal(formatBpmRange({ bpm: 128, bpmMin: 128, bpmMax: 128 }), "");
+  assert.equal(formatBpmRange(undefined), "");
 });

@@ -247,7 +247,14 @@ for the cue list (`rekordbox`, `mixxx`, `usb` for cues read from a stick,
 `user`); `NULL` is a track whose cues predate it, and an import that finds them
 equal to the library's records that library as their source. `analysis::kept_analysis_values` keeps a value with one of those
 sources when the track has no waveform yet (its first analysis); a track that
-already has one is reanalyzed and gets the detected values. Each library's
+already has one is reanalyzed and gets the detected values. A rekordbox grid whose tempo changes within the track also fills
+`tracks.bpm_min` / `tracks.bpm_max` (the grid's lowest and highest tempo, read
+from the `PQTZ` of the ANLZ bundle beside the track); `tracks.bpm` stays the
+average rekordbox wrote. A grid that doesn't change tempo, or a track without
+an ANLZ bundle, leaves both `NULL`, and re-analysis or a cue-editor BPM or
+first-beat edit clears them.
+
+Each library's
 chip switch is stored by the backend (`set_external_library_enabled`, read
 back through `get_library_sources`); the library commands include a track
 from an imported library when `(rekordboxDbEnabled && rekordboxDbSource) ||

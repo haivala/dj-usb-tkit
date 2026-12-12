@@ -28,7 +28,8 @@ function installTrackDetailMock(page, opts = {}) {
         album: "Album",
         year: 2009,
         filePath: "/music/one.mp3",
-        bpm: 128,
+        bpm: opts.bpm ?? 128,
+        ...(opts.bpmRange ? { bpmMin: opts.bpmRange[0], bpmMax: opts.bpmRange[1] } : {}),
         key: "Am",
         ...(opts.camelot ? { keyDisplay: "8A", keyColor: 7 } : {}),
         durationMs: 180000,
@@ -2349,4 +2350,35 @@ test("in the test language, the cue editor shows only catalog text and data", as
   await expect(page.locator("#libraryTableBody .td-bpm").first()).toHaveText("128,00");
   await expect(page.locator("#trackDetailBpm")).toHaveValue("128.00");
   await expect(page.locator("#trackDetailCueList .cue-row-pos").first()).toHaveText("0:30.000");
+});
+
+test("a track whose grid changes tempo shows its BPM range, and the average in the field", async ({ page }) => {
+  await installTrackDetailMock(page, { bpm: 129.5, bpmRange: [128, 131] });
+  await page.goto("/");
+  // The row stacks the grid's range in the pill: lowest, the average the track
+  // keeps, highest. The ends are hidden from assistive tech; the tooltip says
+  // what the stack means.
+  const pill = page.locator("#libraryTableBody .track-grid-row .td-bpm .bpm-pill");
+  await expect(pill).toHaveClass(/variable-bpm/);
+  await expect(pill.locator(".bpm-min")).toHaveText("128.00");
+  await expect(pill.locator(".bpm-average")).toHaveText("129.50");
+  await expect(pill.locator(".bpm-max")).toHaveText("131.00");
+  await expect(pill.locator(".bpm-min")).toHaveAttribute("aria-hidden", "true");
+  await expect(pill.locator(".bpm-max")).toHaveAttribute("aria-hidden", "true");
+  // The three lines stay inside the row's fixed height.
+  const pillBox = await pill.boundingBox();
+  const rowBox = await page.locator("#libraryTableBody .track-grid-row").first().boundingBox();
+  expect(pillBox.height).toBeLessThan(rowBox.height);
+  await expect(pill).toHaveAttribute(
+    "data-tooltip",
+    "The tempo changes within this track: its beat grid runs 128.00-131.00 BPM, and the BPM kept for exports is the average"
+  );
+
+  await page.locator('#libraryTableBody .waveform-cell [data-action="edit-track-detail"]').first().click();
+  await expect(page.locator("#trackDetailView")).toBeVisible();
+  // The field keeps the average, the note beside it the range.
+  await expect(page.locator("#trackDetailBpm")).toHaveValue("129.50");
+  await expect(page.locator("#trackDetailBpmRange")).toHaveText(
+    "Beat grid 128.00-131.00 BPM: the tempo changes, the BPM above is the average"
+  );
 });

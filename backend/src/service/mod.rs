@@ -152,7 +152,7 @@ pub(crate) const TRACK_COLS: &str = "id, title, artist, album, track_number, bpm
     artwork_path, waveform_peaks_path, bpm_analyzer, created_at, updated_at, \
     COALESCE(rekordbox_db_source, 0) AS rekordbox_db_source, wav_extensible_kind, tonality_source, \
     COALESCE(mixxx_db_source, 0) AS mixxx_db_source, COALESCE(m3u_source, 0) AS m3u_source, \
-    release_year, genre, loudness_lufs, peak_dbfs";
+    release_year, genre, loudness_lufs, peak_dbfs, bpm_min, bpm_max";
 
 fn trimmed_string(value: Option<&str>) -> Option<String> {
     value.and_then(crate::utils::non_blank).map(str::to_string)

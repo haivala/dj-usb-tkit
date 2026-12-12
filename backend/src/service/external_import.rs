@@ -61,6 +61,11 @@ pub(super) enum SourceArtwork {
 /// library track's file).
 pub(super) struct SourceExtras {
     pub first_beat_ms: Option<i64>,
+    /// The grid's lowest and highest tempo, for a grid that changes tempo
+    /// within the track (rekordbox's dynamic grids); `None` for a constant
+    /// one, and from a library without a grid.
+    pub bpm_min: Option<f64>,
+    pub bpm_max: Option<f64>,
     pub waveform_path: Option<String>,
     pub sample_rate: Option<u32>,
     pub artwork: SourceArtwork,
@@ -314,6 +319,9 @@ impl<S: ExternalSource> TrackImporter<S> {
         }
         // A value that conflicts is left out, so the track keeps its own.
         let bpm = t.bpm.filter(|_| !differing.bpm);
+        // The range belongs to that BPM: it comes and goes with it.
+        let bpm_min = extras.bpm_min.filter(|_| bpm.is_some());
+        let bpm_max = extras.bpm_max.filter(|_| bpm.is_some());
         let key = t.key.filter(|_| !differing.key);
         let first_beat_ms = extras.first_beat_ms.filter(|_| !differing.grid);
 
@@ -340,6 +348,12 @@ impl<S: ExternalSource> TrackImporter<S> {
                     bpm = CASE WHEN ?4 IS NOT NULL
                                 AND (?13 OR bpm IS NULL OR bpm_analyzer = ?17)
                                THEN ?4 ELSE bpm END,
+                    bpm_min = CASE WHEN ?4 IS NOT NULL
+                                    AND (?13 OR bpm IS NULL OR bpm_analyzer = ?17)
+                                   THEN ?20 ELSE bpm_min END,
+                    bpm_max = CASE WHEN ?4 IS NOT NULL
+                                    AND (?13 OR bpm IS NULL OR bpm_analyzer = ?17)
+                                   THEN ?21 ELSE bpm_max END,
                     tonality_source = CASE WHEN ?5 IS NOT NULL
                                             AND (?13 OR tonality IS NULL OR tonality_source = ?17)
                                            THEN ?17 ELSE tonality_source END,
@@ -386,6 +400,8 @@ impl<S: ExternalSource> TrackImporter<S> {
                     S::LIBRARY,
                     extras.waveform_path,
                     via_copy,
+                    bpm_min,
+                    bpm_max,
                 ],
             )?;
             self.updated += 1;
@@ -398,11 +414,12 @@ impl<S: ExternalSource> TrackImporter<S> {
                     {flag}, created_at, updated_at,
                     bpm_analyzer, tonality_source, genre,
                     first_beat_ms, first_beat_ms_source, file_size_bytes,
-                    waveform_peaks_path
+                    waveform_peaks_path, bpm_min, bpm_max
                    ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1,?13,?13,
                      CASE WHEN ?5 IS NOT NULL THEN ?17 END,
                      CASE WHEN ?6 IS NOT NULL THEN ?17 END, ?14,
-                     ?15, CASE WHEN ?15 IS NOT NULL THEN ?17 END, ?16, ?18)"#,
+                     ?15, CASE WHEN ?15 IS NOT NULL THEN ?17 END, ?16, ?18,
+                     ?19, ?20)"#,
                     flag = S::SOURCE_FLAG
                 ),
                 params![
@@ -424,6 +441,8 @@ impl<S: ExternalSource> TrackImporter<S> {
                     file_size(&file_path),
                     S::LIBRARY,
                     extras.waveform_path,
+                    extras.bpm_min,
+                    extras.bpm_max,
                 ],
             )?;
             self.existing
@@ -695,4 +714,128 @@ pub(crate) fn flat_playlist_tree(items: &[ExternalPlaylistSummary]) -> Vec<Playl
             playlist_ids: Vec::new(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::BackendService;
+
+    /// One track's worth of library data, with the grid's tempo range.
+    struct FakeTrack {
+        file_path: PathBuf,
+        bpm: Option<f64>,
+        bpm_range: Option<(f64, f64)>,
+    }
+
+    struct FakeSource;
+
+    impl ExternalSource for FakeSource {
+        type Track = FakeTrack;
+        type Id = PathBuf;
+        const LIBRARY: &'static str = "rekordbox";
+        const NAME: &'static str = "rekordbox";
+        const KIND: ExternalLibrary = ExternalLibrary::Rekordbox;
+        const SOURCE_FLAG: &'static str = "rekordbox_db_source";
+        const LOG_SOURCE: &'static str = "scan-rekordbox-db";
+        const CODE_PREFIX: &'static str = "scan.rekordbox-db";
+
+        fn id(t: &FakeTrack) -> PathBuf {
+            t.file_path.clone()
+        }
+
+        fn track(t: &FakeTrack) -> SourceTrack<'_> {
+            SourceTrack {
+                file_path: &t.file_path,
+                title: "Title",
+                artist: "Artist",
+                album: "",
+                genre: None,
+                bpm: t.bpm,
+                key: None,
+                duration_ms: Some(200_000),
+            }
+        }
+
+        fn extras(
+            &mut self,
+            t: &FakeTrack,
+            _warnings: &mut Vec<WarningEntry>,
+        ) -> BackendResult<SourceExtras> {
+            Ok(SourceExtras {
+                first_beat_ms: t.bpm_range.map(|_| 125),
+                bpm_min: t.bpm_range.map(|(min, _)| min),
+                bpm_max: t.bpm_range.map(|(_, max)| max),
+                waveform_path: None,
+                sample_rate: None,
+                artwork: SourceArtwork::None,
+                cues: Vec::new(),
+            })
+        }
+
+        fn cues_imported_note(count: usize) -> Text {
+            tr::scan_note_hot_cues_imported(count)
+        }
+
+        fn artwork_missing_note(count: usize) -> Text {
+            tr::scan_warning_cover_missing(count)
+        }
+
+        fn done_status(indexed: usize, updated: usize, not_found: usize) -> Text {
+            match not_found {
+                0 => tr::library_import_done_mixxx(indexed, updated),
+                count => tr::library_import_done_mixxx_not_found(indexed, updated, count),
+            }
+        }
+
+        fn summary(&self, _artwork_ok: usize, _warnings: &mut Vec<WarningEntry>) {}
+    }
+
+    /// Import `tracks` into `service`'s library, as an external library would.
+    fn import(service: &BackendService, tracks: &[FakeTrack]) {
+        let conn = service.db.connect().unwrap();
+        let mut importer = TrackImporter::new(FakeSource, &conn, &service.db.data_dir()).unwrap();
+        for track in tracks {
+            importer.upsert(&conn, track).unwrap();
+        }
+    }
+
+    fn range(service: &BackendService, id: &str) -> (Option<f64>, Option<f64>) {
+        let conn = service.db.connect().unwrap();
+        conn.query_row(
+            "SELECT bpm_min, bpm_max FROM tracks WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn an_imported_grid_range_is_stored_and_a_constant_grid_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = BackendService::new(dir.path()).unwrap();
+        let file = dir.path().join("track.mp3");
+        std::fs::write(&file, b"audio").unwrap();
+        let track = |bpm, bpm_range| FakeTrack {
+            file_path: file.clone(),
+            bpm: Some(bpm),
+            bpm_range,
+        };
+
+        import(&service, &[track(129.5, Some((128.0, 131.0)))]);
+        let conn = service.db.connect().unwrap();
+        let id: String = conn
+            .query_row(
+                "SELECT id FROM tracks WHERE file_path = ?1",
+                [file.to_string_lossy()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(range(&service, &id), (Some(128.0), Some(131.0)));
+
+        // The library's grid is now constant: the range goes with the BPM it
+        // belonged to.
+        import(&service, &[track(128.0, None)]);
+        assert_eq!(range(&service, &id), (None, None));
+    }
 }

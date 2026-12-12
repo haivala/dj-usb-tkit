@@ -24,6 +24,13 @@ pub struct Track {
     pub genre: Option<String>,
     pub track_number: Option<u32>,
     pub bpm: Option<f64>,
+    /// Lowest and highest tempo of a beat grid whose tempo changes within the
+    /// track (rekordbox's dynamic grids). `bpm` is the average then; both are
+    /// `None` for a constant grid, where `bpm` is the whole story.
+    #[serde(default)]
+    pub bpm_min: Option<f64>,
+    #[serde(default)]
+    pub bpm_max: Option<f64>,
     /// `AnalysisEngine::bpm_analyzer` for a detected value (`"stratum-v4"`,
     /// `"essentia"`; a bare `"stratum"` is from before BPM refinement),
     /// `"user"` after a manual edit.
