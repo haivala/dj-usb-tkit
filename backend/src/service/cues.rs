@@ -520,14 +520,32 @@ fn anlz_cue_color_id(cue: &AnlzCue) -> Option<u8> {
     (cue.color_rgb != (0, 0, 0)).then(|| nearest_palette_color_id(u32::from_be_bytes([0, r, g, b])))
 }
 
-/// A cue list as the cue editor gets it: every hot cue carries a colour (the
-/// default when the ANLZ had none), exactly as a save would store it. Memory
-/// cues keep theirs, or none.
+/// A cue list as the cue editor gets it: every cue that can carry a colour has
+/// one, exactly as a save would store it — a blank fills in with a colour
+/// nothing else on the track uses, so the editor never shows two of a kind.
 fn cues_for_editor(mut cues: Vec<TrackCue>) -> Vec<TrackCue> {
-    for cue in cues.iter_mut().filter(|c| c.is_hot()) {
-        cue.color_id.get_or_insert(DEFAULT_HOTCUE_COLOR_ID);
-    }
+    fill_blank_cue_colours(&mut cues);
     cues
+}
+
+/// Give blank cue colours a palette colour nothing else in `cues` has, so no two
+/// cues of a track share one; with all eight taken (more cues than colours) they
+/// fall back to the default. Hot cues and memory cues both get one — only the
+/// playback-start cue never carries a colour.
+fn fill_blank_cue_colours(cues: &mut [TrackCue]) {
+    let mut claimed: HashSet<u8> = cues.iter().filter_map(|c| c.color_id).collect();
+    for cue in cues
+        .iter_mut()
+        .filter(|c| !c.playback_start && c.color_id.is_none())
+    {
+        cue.color_id = Some(
+            HOTCUE_PALETTE
+                .iter()
+                .map(|entry| entry.id)
+                .find(|id| claimed.insert(*id))
+                .unwrap_or(DEFAULT_HOTCUE_COLOR_ID),
+        );
+    }
 }
 
 fn row_to_track_cue(row: &rusqlite::Row<'_>, base: usize) -> rusqlite::Result<TrackCue> {
@@ -828,13 +846,13 @@ fn normalize_cues(
             });
             continue;
         }
+        // A blank colour is filled at the end, hot cue or memory cue alike.
         let color_id = match input.color_id {
             Some(id) if is_valid_color_id(id) => Some(id),
             Some(id) => {
                 return Err(BackendError::Internal(format!("unknown cue colorId {id}")));
             }
-            None if input.memory => None,
-            None => Some(DEFAULT_HOTCUE_COLOR_ID),
+            None => None,
         };
         out.push(TrackCue {
             id: Uuid::now_v7().to_string(),
@@ -875,6 +893,7 @@ fn normalize_cues(
         .map(|c| c.position_ms)
         .collect();
     out.retain(|c| !c.memory || taken.insert(c.position_ms));
+    fill_blank_cue_colours(&mut out);
     Ok(out)
 }
 
@@ -1714,7 +1733,8 @@ mod tests {
     fn normalize_clamps_position_to_duration() {
         let out = normalize_cues(&[input(999_999, None)], Some(10_000)).expect("ok");
         assert_eq!(out[0].position_ms, 9_999);
-        assert_eq!(out[0].color_id, Some(DEFAULT_HOTCUE_COLOR_ID));
+        // Blank colour on a lone cue: the first palette entry, nothing taken.
+        assert_eq!(out[0].color_id, Some(1));
     }
 
     #[test]
@@ -1750,7 +1770,7 @@ mod tests {
     }
 
     #[test]
-    fn cues_for_editor_gives_uncoloured_hot_cues_the_default_colour_only() {
+    fn blank_cue_colours_fill_with_one_no_other_cue_has() {
         let cue = |color_id, playback_start, memory| TrackCue {
             id: String::new(),
             position_ms: 0,
@@ -1766,10 +1786,36 @@ mod tests {
             cue(None, false, true),
             cue(Some(3), false, true),
         ]);
+        // The blank hot cue takes the first free colour, the blank memory cue
+        // the one after it; the playback-start cue has none either way.
         assert_eq!(
             out.iter().map(|c| c.color_id).collect::<Vec<_>>(),
-            [None, Some(DEFAULT_HOTCUE_COLOR_ID), Some(2), None, Some(3)]
+            [None, Some(1), Some(2), Some(4), Some(3)]
         );
+    }
+
+    #[test]
+    fn blank_cue_colours_fall_back_to_the_default_once_every_colour_is_taken() {
+        let mut cues: Vec<TrackCue> = (1..=8)
+            .map(|id| TrackCue {
+                id: String::new(),
+                position_ms: u32::from(id),
+                color_id: Some(id),
+                name: None,
+                playback_start: false,
+                memory: false,
+            })
+            .collect();
+        cues.push(TrackCue {
+            id: String::new(),
+            position_ms: 9,
+            color_id: None,
+            name: None,
+            playback_start: false,
+            memory: false,
+        });
+        fill_blank_cue_colours(&mut cues);
+        assert_eq!(cues[8].color_id, Some(DEFAULT_HOTCUE_COLOR_ID));
     }
 
     #[test]
@@ -1830,7 +1876,8 @@ mod tests {
         assert_eq!(out[0].position_ms, u32::MAX);
         assert_eq!(out[0].color_id, Some(8));
         assert_eq!(out[0].name.as_deref(), Some("Drop"));
-        assert_eq!(out[1].color_id, Some(DEFAULT_HOTCUE_COLOR_ID));
+        // 8 is taken by the first cue, so the blank one takes the next free.
+        assert_eq!(out[1].color_id, Some(1));
         assert_eq!(out[1].name, None);
     }
 
@@ -2117,22 +2164,28 @@ mod tests {
     }
 
     #[test]
-    fn normalize_caps_hot_cues_only_and_keeps_memory_cues_uncoloured() {
+    fn normalize_caps_hot_cues_and_colours_blanks_around_taken_ones() {
         let mut inputs: Vec<TrackCueInput> = (0..8).map(|i| input(1_000 * (i + 1), None)).collect();
         inputs.extend((0..20).map(|i| memory_input(20_000 + i * 100, None, None)));
         inputs.push(memory_input(50_000, Some(3), Some(" Outro ")));
         let out = normalize_cues(&inputs, None).expect("8 hot + 21 memory is allowed");
         assert_eq!(out.iter().filter(|c| c.memory).count(), 21);
-        assert!(
+        // Eight hot cues fill the palette around the memory cue's 3; with
+        // colour 3 taken the eighth has none left and repeats the default.
+        assert_eq!(
             out.iter()
                 .filter(|c| !c.memory)
-                .all(|c| c.color_id == Some(DEFAULT_HOTCUE_COLOR_ID))
+                .map(|c| c.color_id)
+                .collect::<Vec<_>>(),
+            [1, 2, 4, 5, 6, 7, 8, 5].map(Some)
         );
+        // The palette is exhausted by then, so every blank memory cue repeats
+        // the default too — memory cues are uncapped and can outnumber it.
         assert!(
             out.iter()
                 .filter(|c| c.memory)
                 .take(20)
-                .all(|c| c.color_id.is_none())
+                .all(|c| c.color_id == Some(DEFAULT_HOTCUE_COLOR_ID))
         );
         let outro = out.last().unwrap();
         assert_eq!(

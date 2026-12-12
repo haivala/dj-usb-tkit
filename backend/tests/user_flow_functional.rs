@@ -1136,6 +1136,152 @@ fn export_to_usb_writes_cues_into_anlz_and_edb() {
     assert_eq!(positions, vec![2_000, 6_000]);
 }
 
+/// A memory cue's colour reaches the device like a hot cue's: the ANLZ `.EXT`
+/// carries it, and the eDB's `colorTableIndex` too. A blank hot cue in the same
+/// save gets a colour nothing else on the track has, so no two cues share one.
+#[test]
+fn memory_cue_colours_reach_the_anlz_and_edb_and_blanks_dodge_them() {
+    let root = tempdir().expect("temp root");
+    let data_dir = root.path().join("data");
+    let source = root.path().join("source");
+    let usb = root.path().join("usb");
+    fs::create_dir_all(&source).expect("create source dir");
+    fs::create_dir_all(&usb).expect("create usb dir");
+    write_test_pulsed_key_wav(&source.join("cue_colour.wav"), 128.0, 16_000);
+
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    backend.scan_library(ScanLibraryRequest {
+        source_roots: vec![source.to_string_lossy().to_string()],
+        incremental: true,
+    });
+    library_sources::show_only(
+        &backend,
+        vec![source.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let track_id = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: String::new(),
+            limit: 10,
+            ..Default::default()
+        })
+        .data
+        .expect("search")
+        .items[0]
+        .id
+        .clone();
+    backend.analyze_new_tracks(AnalyzeNewTracksRequest {
+        track_ids: vec![track_id.clone()],
+        ..Default::default()
+    });
+
+    let save = backend.save_track_analysis_edits(SaveTrackAnalysisEditsRequest {
+        track_id: track_id.clone(),
+        first_beat_ms: Some(180),
+        bpm: None,
+        key: None,
+        cues: Some(vec![
+            // A coloured memory cue, and a hot cue left blank on purpose.
+            TrackCueInput {
+                position_ms: 6_000,
+                color_id: Some(6),
+                name: Some("Break".to_string()),
+                playback_start: false,
+                memory: true,
+            },
+            TrackCueInput {
+                position_ms: 2_000,
+                color_id: None,
+                name: Some("Intro".to_string()),
+                playback_start: false,
+                memory: false,
+            },
+        ]),
+    });
+    assert!(save.ok, "save failed: {save:?}");
+
+    backend.initialize_usb(InitializeUsbRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+    });
+    let playlist_id = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: "Cue Colour".to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist")
+        .data
+        .playlist_id;
+    library_sources::show_only(
+        &backend,
+        vec![source.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
+        track_ids: vec![track_id.clone()],
+        ..Default::default()
+    });
+
+    let export = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
+    assert!(export.ok, "export failed: {export:?}");
+
+    let mut ext_files = Vec::new();
+    find_files_named(
+        &usb.join("PIONEER").join("USBANLZ"),
+        "ANLZ0000.EXT",
+        &mut ext_files,
+    );
+    assert_eq!(ext_files.len(), 1, "expected one exported .EXT");
+    let cues = read_cues_from_anlz(&fs::read(&ext_files[0]).unwrap());
+    let memory = cues
+        .iter()
+        .find(|c| c.hot_cue == 0 && c.position_ms == 6_000)
+        .expect("the memory point");
+    assert_eq!(
+        (memory.position_ms, memory.color_id, memory.comment.as_str()),
+        (6_000, 6, "Break")
+    );
+    let hot = cues.iter().find(|c| c.hot_cue == 1).expect("the hot point");
+    assert_eq!(
+        hot.color_id, 1,
+        "the blank hot cue takes the first free colour"
+    );
+    assert_ne!(hot.color_id, memory.color_id, "no two cues share a colour");
+
+    // The eDB carries the same: the memory row is colour 6, the hot row 1.
+    let edb_path = usb
+        .join("PIONEER")
+        .join("rekordbox")
+        .join("exportLibrary.db");
+    let conn = backend::edb::open_edb_rw_at(&edb_path).expect("open edb");
+    let rows: Vec<(i64, i64)> = conn
+        .prepare("SELECT kind, colorTableIndex FROM cue ORDER BY inUsec")
+        .expect("prepare")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("collect");
+    // A hot cue writes its hot row plus a bare memory row (no colour, -1); the
+    // memory cue writes its one row with the colour it was given.
+    assert_eq!(rows, vec![(0, -1), (1, 1), (0, 6)]);
+}
+
 /// A USB-only track that is added to a local playlist *without ever being
 /// page-viewed* (so it has no `localTrackId`) must still be materialized on
 /// demand -- created/linked and its ANLZ cues + beat grid imported -- via
@@ -2840,14 +2986,16 @@ fn usb_track_detail_reads_rekordbox_memory_cues_as_memory_cues() {
             // The leading unnamed, uncoloured memory point is the start cue.
             (1_000, 'S', None, None),
             (2_000, 'M', Some(3), some("Section 1")),
-            (3_000, 'M', None, some("Note 2")),
-            (4_000, 'M', None, None),
+            // Blank colours fill in with the first free ones, so the editor
+            // never shows two cues of a colour; 3 is already taken twice.
+            (3_000, 'M', Some(1), some("Note 2")),
+            (4_000, 'M', Some(2), None),
             (5_000, 'M', Some(3), some("Section 4")),
-            (6_000, 'M', None, some("Note 5")),
-            (7_000, 'M', None, None),
+            (6_000, 'M', Some(4), some("Note 5")),
+            (7_000, 'M', Some(6), None),
             (8_000, 'M', Some(3), some("Section 7")),
-            (9_000, 'M', None, some("Note 8")),
-            (10_000, 'M', None, None),
+            (9_000, 'M', Some(7), some("Note 8")),
+            (10_000, 'M', Some(8), None),
             // The memory point on the hot cue is the hot cue's own.
             (12_500, 'H', Some(5), some("Drop")),
         ]
@@ -2929,14 +3077,16 @@ fn usb_memory_cue_edits_reach_the_stick_the_library_and_a_re_export() {
     let expected_memory = vec![
         (1_000, 0, s("")), // the start cue
         (2_000, 3, s("Intro")),
+        // The blank memory cues take the colours nothing else uses, 1 and 2
+        // included; with all eight taken the rest repeat the default.
         (3_000, 6, s("Note 2")),
         (5_000, 3, s("Section 4")),
-        (6_000, 0, s("Note 5")),
-        (7_000, 0, s("")),
+        (6_000, 4, s("Note 5")),
+        (7_000, 6, s("")),
         (8_000, 3, s("Section 7")),
-        (9_000, 0, s("Note 8")),
-        (10_000, 0, s("")),
-        (14_000, 0, s("Outro")),
+        (9_000, 7, s("Note 8")),
+        (10_000, 8, s("")),
+        (14_000, 1, s("Outro")),
     ];
     // Both analysis files on the stick: lone memory points with their colour
     // and name (the .DAT's PCOB has neither, only positions).
@@ -3007,7 +3157,8 @@ fn usb_memory_cue_edits_reach_the_stick_the_library_and_a_re_export() {
     assert_eq!(local[0], (1_000, true, false, None, None));
     assert_eq!(local[1], (2_000, false, true, Some(3), Some(s("Intro"))));
     assert_eq!(local[9], (12_500, false, false, Some(5), Some(s("Drop"))));
-    assert_eq!(local[10], (14_000, false, true, None, Some(s("Outro"))));
+    // Blank memory cues are stored coloured too, here the last free colour.
+    assert_eq!(local[10], (14_000, false, true, Some(1), Some(s("Outro"))));
 
     // A re-export to a fresh stick carries them over.
     let usb2 = root.path().join("usb2");

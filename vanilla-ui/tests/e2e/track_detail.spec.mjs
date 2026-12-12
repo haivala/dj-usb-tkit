@@ -1113,8 +1113,10 @@ test("memory cues", async ({ page }) => {
     );
     expect(saveCall.request.cues).toEqual([
       { positionMs: 2000, colorId: 3, name: "Intro", playbackStart: false, memory: true },
-      { positionMs: 40000, colorId: null, name: null, playbackStart: false, memory: true },
-      { positionMs: 90000, colorId: null, name: "Outro", playbackStart: false, memory: true },
+      // Blank colours on load fill in with the first free ones, so a save
+      // never leaves two cues of one colour.
+      { positionMs: 40000, colorId: 1, name: null, playbackStart: false, memory: true },
+      { positionMs: 90000, colorId: 2, name: "Outro", playbackStart: false, memory: true },
     ]);
   }
 
@@ -1165,9 +1167,11 @@ test("memory cues", async ({ page }) => {
       window.__calls.find((c) => c.command === "save_track_analysis_edits")
     );
     expect(saveCall.request.cues.filter((c) => c.memory)).toEqual([
-      { positionMs: 0, colorId: null, name: null, playbackStart: false, memory: true },
+      // The new one takes the first colour the others left free (1, 2, 3 and
+      // the hot cue's 5 are taken).
+      { positionMs: 0, colorId: 4, name: null, playbackStart: false, memory: true },
       { positionMs: 40000, colorId: 6, name: "Break", playbackStart: false, memory: true },
-      { positionMs: 90000, colorId: null, name: "Outro", playbackStart: false, memory: true },
+      { positionMs: 90000, colorId: 2, name: "Outro", playbackStart: false, memory: true },
     ]);
   }
 });

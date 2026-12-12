@@ -44,7 +44,7 @@ use super::*;
 //   abs 17-19: reserved (0x0003E8, observed constant)
 //   abs 20-23: time (ms)
 //   abs 24-27: loop_time (0xFFFFFFFF)
-//   abs 28   : color_id (palette index; 0 for memory)
+//   abs 28   : color_id (palette index; 0 when uncoloured)
 //   abs 29   : reserved (observed constant `1` on every real sample, all
 //              with color_id 0; not cross-checked against a non-zero color)
 //   abs 30-35: padding

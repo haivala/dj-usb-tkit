@@ -21,7 +21,14 @@ import {
   toggledRating,
 } from "../shared/track_metadata_edits.mjs";
 import { t } from "../../ui_texts.mjs";
-import { HOTCUE_PALETTE, createCueModel, hasOwnColor, newTempId, byPosition } from "./cue_model.mjs";
+import {
+  nextColorId,
+  fillBlankColors,
+  createCueModel,
+  hasOwnColor,
+  newTempId,
+  byPosition,
+} from "./cue_model.mjs";
 import { createUndoHistory } from "./undo_history.mjs";
 import { createEditorView, DEFAULT_SPAN_MS } from "./editor_view.mjs";
 import { createEditorPanel } from "./editor_panel.mjs";
@@ -349,9 +356,9 @@ export function createTrackDetailController(el, prefs = {}) {
     /// Add a cue. With an explicit `positionMs` it lands there (double-click on
     /// the waveform); with no argument it lands at the current playhead ("+ Hot cue"),
     /// or where playback was paused.
-    /// Name and colour default to "Cue N" / the Nth palette colour (N = 1-based
-    /// add order) — assigned once at creation, never renumbered later, and
-    /// always user-editable afterward.
+    /// Name and colour default to "Cue N" / a palette colour no other cue on the
+    /// track has (see `nextColorId`) — assigned once at creation, never
+    /// renumbered later, and always user-editable afterward.
     /// The first cue on a track also applies the remembered "Start the
     /// playback on first beat" setting.
     /// With Quantize on it lands on the nearest beat; `free` (Shift) inverts that.
@@ -363,7 +370,7 @@ export function createTrackDetailController(el, prefs = {}) {
       const cue = {
         tempId: newTempId(),
         positionMs: placementMs(positionMs, free),
-        colorId: HOTCUE_PALETTE[ordinal % HOTCUE_PALETTE.length].id,
+        colorId: nextColorId(working.cues),
         name: `Cue ${ordinal + 1}`,
         playbackStart: false,
         memory: false,
@@ -384,16 +391,16 @@ export function createTrackDetailController(el, prefs = {}) {
       return cue;
     },
 
-    /// Add a memory cue at `positionMs`, or at the playhead ("+" or M),
-    /// unnamed and uncoloured, and select it. The first one also adds the
-    /// playback-start cue on the first beat. With Quantize on it lands on the
-    /// nearest beat; `free` (Shift) inverts that. Null when another cue already
-    /// sits exactly there.
-    addMemoryCue(positionMs, { free = false } = {}) {
+    /// Add a memory cue at `positionMs`, or at the playhead ("+" or M), unnamed
+    /// and coloured like a hot cue unless `colorId` says otherwise, and select
+    /// it. The first one also adds the playback-start cue on the first beat.
+    /// With Quantize on it lands on the nearest beat; `free` (Shift) inverts
+    /// that. Null when another cue already sits exactly there.
+    addMemoryCue(positionMs, { free = false, colorId = null } = {}) {
       const cue = {
         tempId: newTempId(),
         positionMs: placementMs(positionMs, free),
-        colorId: null,
+        colorId: colorId ?? nextColorId(working.cues),
         name: "",
         playbackStart: false,
         memory: true,
@@ -696,15 +703,18 @@ export function createTrackDetailController(el, prefs = {}) {
       metronome.on = false;
       // The backend sends the cues already valid (capped, coloured, the
       // start cue first and never after a hot cue); only the editor's own
-      // fields are added here.
-      working.cues = cues.map((c) => ({
-        tempId: newTempId(),
-        positionMs: c.positionMs,
-        colorId: c.colorId,
-        name: c.name || "",
-        playbackStart: c.playbackStart,
-        memory: c.memory,
-      }));
+      // fields are added here. Blank colours still fill in, in case a
+      // backend or fixture leaves one, so the list never shows two of a kind.
+      working.cues = fillBlankColors(
+        cues.map((c) => ({
+          tempId: newTempId(),
+          positionMs: c.positionMs,
+          colorId: c.colorId,
+          name: c.name || "",
+          playbackStart: c.playbackStart,
+          memory: c.memory,
+        })),
+      );
       const start = startCue();
       if (start) start.followsFirstBeat = start.positionMs === working.firstBeatMs;
       view.start();

@@ -48,6 +48,7 @@
 
 - **Fix:** A USB track's cue editor no longer closes before the write is through, so a save that fails (the stick pulled, a page the device refuses) leaves the edits on screen instead of losing them. A save whose memory cues the stick doesn't hold afterwards now says which ones are missing and keeps the editor open.
 - **Fix:** When a scan finds two identical files, the track now keeps the one whose file name carries more of its tags (title, track number, artist, album) instead of whichever path came first. The exported USB file is named after that file, so a track added as a badly named copy is no longer exported under the copy's name.
+- **Improvement:** Cues on a track no longer share a colour: a new hot cue or memory cue takes the first palette colour the track's other cues don't have, and a track opened with cues that have no colour has them filled in the same way. Memory cues used to stay grey; now every cue but the playback-start one carries a colour, and it is written to the stick.
 
 ## 0.8.0
 

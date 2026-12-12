@@ -20,6 +20,41 @@ export function colorCssForId(colorId) {
   return HOTCUE_PALETTE.find((c) => c.id === colorId)?.css || "#8892a0";
 }
 
+/// Mirrors the backend's `DEFAULT_HOTCUE_COLOR_ID`: the colour a hot cue without
+/// one is written as, so the picker below must count it as taken.
+export const DEFAULT_HOTCUE_COLOR_ID = 5;
+
+/// The colour to give the next cue on a track: the first palette entry no other
+/// cue already has, so two cues never share one until the palette is exhausted
+/// (memory cues are uncapped and can outnumber it). Then it cycles by the
+/// track's cue count. The playback-start cue carries no colour, so it doesn't
+/// count as taken.
+export function nextColorId(cues) {
+  const used = new Set(
+    cues.filter(hasOwnColor).map((cue) => cue.colorId ?? DEFAULT_HOTCUE_COLOR_ID),
+  );
+  const free = HOTCUE_PALETTE.find((entry) => !used.has(entry.id));
+  return (free || HOTCUE_PALETTE[cues.length % HOTCUE_PALETTE.length]).id;
+}
+
+/// Give every blank cue colour one nothing else in `cues` has, so a loaded
+/// track shows — and saves — no two cues of one colour; with all eight taken
+/// they fall back to the default. The backend does this on read as well; doing
+/// it here too keeps the editor's own view (and the e2e mock standing in for
+/// the backend) the same as the real thing.
+export function fillBlankColors(cues) {
+  const claimed = new Set(
+    cues.filter(hasOwnColor).map((cue) => cue.colorId ?? DEFAULT_HOTCUE_COLOR_ID),
+  );
+  for (const cue of cues) {
+    if (cue.playbackStart || cue.colorId != null) continue;
+    cue.colorId =
+      HOTCUE_PALETTE.find((entry) => !claimed.has(entry.id))?.id ?? DEFAULT_HOTCUE_COLOR_ID;
+    claimed.add(cue.colorId);
+  }
+  return cues;
+}
+
 /// Whether a cue is drawn in its own colour: a hot cue always (the default
 /// when unset), the playback-start cue never, a memory cue only when it has
 /// one (otherwise it stays grey).
