@@ -85,3 +85,87 @@ test("openTrackDetail bails when the track has no analysis waveform", async () =
   assert.equal(opened, false);
   assert.match(emitted.join(" "), /Analyze this track first/);
 });
+
+// A settled microtask turn: the save runs over several `await`s.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const USB_TRACK = {
+  origin: "usb",
+  title: "USB track",
+  artist: "USB artist",
+  durationMs: 100000,
+  usbMediaPath: "/Contents/USB Artist/USB Album/track.mp3",
+  usbAnalysisPathRaw: "/PIONEER/USBANLZ/P001/0000A1B2/ANLZ0000.DAT",
+};
+
+// The app on a USB track that carries one memory cue. `failSave`: the first
+// analysis save throws (a stick pulled mid-edit). `cueWarning`: the backend's
+// warning that the device came back without a cue.
+function usbCtx({ failSave = false, cueWarning = null } = {}) {
+  const emitted = [];
+  let saves = 0;
+  const ctx = makeTestCtx({
+    command: async (name, args) => {
+      if (name === "get_usb_track_detail") {
+        return {
+          firstBeatMs: 100,
+          cues: [{ id: "c1", positionMs: 5000, memory: true }],
+          detailWaveform: pwv5Base64(200),
+          keyOptions: [],
+          maxHotCues: 8,
+          genre: null,
+          rating: 0,
+          releaseDate: null,
+          genreOptions: [],
+        };
+      }
+      if (name === "save_usb_track_analysis_edits") {
+        saves += 1;
+        if (failSave && saves === 1) throw new Error("USB disconnected mid-edit");
+        const sent = args.cues || [];
+        return {
+          track: null,
+          localTrack: null,
+          cues: sent,
+          cueWarning,
+          statusText: `Saved ${sent.length} cues to USB`,
+        };
+      }
+      return {};
+    },
+    emitStatus: (text) => emitted.push(text),
+    showTrackRow: () => {},
+  });
+  global.window = ctx.dom.window;
+  global.document = ctx.document;
+  ctx.state.usbRoot = "/Volumes/USB-TEST";
+  ctx.state.usbRootValid = true;
+  return { ctx, emitted };
+}
+
+test("a failed USB save keeps the editor open with the edits", async () => {
+  const { ctx, emitted } = usbCtx({ failSave: true });
+  void openTrackDetail(ctx, USB_TRACK);
+  await settle();
+  assert.equal(ctx.trackDetailDialog.isOpen(), true);
+  ctx.trackDetailDialog.getWorking().cues[0].name = "Intro";
+
+  await ctx.trackDetailDialog.save();
+  assert.equal(ctx.trackDetailDialog.isOpen(), true, "stays open on the failure");
+  assert.equal(ctx.trackDetailDialog.getWorking().cues[0].name, "Intro", "edits kept");
+  assert.match(emitted.join(" "), /USB disconnected mid-edit/);
+
+  await ctx.trackDetailDialog.save();
+  assert.equal(ctx.trackDetailDialog.isOpen(), false, "a successful retry closes it");
+});
+
+test("a USB save whose memory cue is not on the device afterwards keeps the editor open", async () => {
+  const { ctx, emitted } = usbCtx({ cueWarning: "Saved, but 1 memory cue is not on the device afterwards (0:05.000)." });
+  void openTrackDetail(ctx, USB_TRACK);
+  await settle();
+  ctx.trackDetailDialog.getWorking().cues[0].name = "Intro";
+
+  await ctx.trackDetailDialog.save();
+  assert.equal(ctx.trackDetailDialog.isOpen(), true);
+  assert.match(emitted.join(" "), /not on the device afterwards \(0:05\.000\)/);
+});

@@ -101,6 +101,12 @@ export function createTrackDetailController(el, prefs = {}) {
 
   let dragSeq = 0;
   let nudgeSeq = 0;
+  // The caller's save writer, and whether one is running: the dialog closes on
+  // its success, never before it, so a failed write keeps the edits on screen.
+  let saveHandler = null;
+  let saving = false;
+  // Bumped by every open, so a save that finishes late can't close a newer one.
+  let openSeq = 0;
   // Metronome: off on every open (a sound should never start by surprise).
   const metronome = { on: false, sent: "" };
 
@@ -606,6 +612,10 @@ export function createTrackDetailController(el, prefs = {}) {
     close(result) {
       if (!open) return;
       open = false;
+      saving = false;
+      saveHandler = null;
+      el.trackDetailSaveBtn.disabled = false;
+      el.trackDetailSaveBtn.removeAttribute("aria-busy");
       metronome.on = false;
       syncMetronome();
       el.trackDetailView.hidden = true;
@@ -617,6 +627,31 @@ export function createTrackDetailController(el, prefs = {}) {
       const resolver = resolveFn;
       resolveFn = null;
       if (resolver) resolver(result || null);
+    },
+
+    /// Save through the caller's writer and close only when it reports
+    /// success. A failed write (a pulled stick, a page the device refuses)
+    /// leaves the editor and its edits as they are, to retry or copy.
+    async save() {
+      if (!open || saving || !saveHandler) return;
+      const seq = openSeq;
+      saving = true;
+      const button = el.trackDetailSaveBtn;
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+      let saved = false;
+      try {
+        saved = await saveHandler(api.savePayload());
+      } catch {
+        // The writer reports its own failures on the status line; a throw
+        // still must not close the editor or escape as a rejection.
+        saved = false;
+      } finally {
+        saving = false;
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+      }
+      if (saved && open && seq === openSeq) api.close(null);
     },
 
     open({
@@ -634,9 +669,12 @@ export function createTrackDetailController(el, prefs = {}) {
       genreOptions,
       coverSrc,
       rowKey,
+      onSave = null,
     }) {
       if (open) api.close(null);
       open = true;
+      openSeq += 1;
+      saveHandler = onSave;
       openedRowKey = rowKey;
       // The backend's `TrackDetail`, read as typed: `None` fields arrive as null.
       working.track = track;
@@ -765,6 +803,19 @@ export function createTrackDetailController(el, prefs = {}) {
           playbackStart: c.playbackStart,
           memory: c.memory,
         })),
+      };
+    },
+
+    /// The save payload with which fields changed, so the writer sends only
+    /// those (see `cuesEdited` and the rest).
+    savePayload() {
+      return {
+        ...api.toSavePayload(),
+        cuesEdited: api.cuesEdited(),
+        keyEdited: api.keyEdited(),
+        gridEdited: api.gridEdited(),
+        analysisEdited: api.analysisEdited(),
+        metadataEdits: api.metadataEdits(),
       };
     },
   };

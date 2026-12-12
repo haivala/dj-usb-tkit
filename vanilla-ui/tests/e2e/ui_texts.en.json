@@ -492,6 +492,10 @@
     "ui-track-detail-title": "Cue Points",
     "ui-track-detail-undo": "Undo",
     "ui-track-detail-undo-tooltip": "Undo (Ctrl+Z)",
+    "ui-track-detail-usb-cue-verification-failed": {
+      "one": "Saved, but {count} memory cue is not on the device afterwards ({positions}). The editor stays open: Save again, or copy the cues off before closing.",
+      "other": "Saved, but {count} memory cues are not on the device afterwards ({positions}). The editor stays open: Save again, or copy the cues off before closing."
+    },
     "ui-track-detail-waiting-for-usb-job": "Waiting for the running USB job to finish before saving cues...",
     "ui-track-detail-whole-track": "Whole track",
     "ui-track-detail-zoom-fit": "Fit",

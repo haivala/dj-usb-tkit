@@ -84,14 +84,9 @@ export function bindTrackDetailEvents(ctx) {
 
   el.trackDetailSaveBtn.addEventListener("click", () => {
     stopIfOwned();
-    trackDetailDialog.close({
-      ...trackDetailDialog.toSavePayload(),
-      cuesEdited: trackDetailDialog.cuesEdited(),
-      keyEdited: trackDetailDialog.keyEdited(),
-      gridEdited: trackDetailDialog.gridEdited(),
-      analysisEdited: trackDetailDialog.analysisEdited(),
-      metadataEdits: trackDetailDialog.metadataEdits(),
-    });
+    // The editor closes itself once the write reports success, so a failed
+    // save (a pulled stick, a refused page) leaves the edits on screen.
+    void trackDetailDialog.save();
   });
 
   // A drag (pan, cue marker, overview) must never select text, whichever

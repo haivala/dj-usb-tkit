@@ -332,6 +332,9 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
             // library track itself, not only the hint).
             track: backend.track(usbTrack),
             localTrack: backend.track(localTrack),
+            // The cue list as the device read back after the write, which the
+            // editor checks its memory cues against.
+            cues,
             statusText: `Saved ${cues.length} ${cues.length === 1 ? "cue" : "cues"} to USB`,
           });
         }
@@ -2134,7 +2137,8 @@ test("cue editor on USB rows", async ({ page }) => {
     expect(saveCall.request.key).toBeNull();
     await expect(row.locator(".td-key .key-pill")).toHaveText("Dm");
   }
-  // A save that fails on the device is surfaced, not silently dropped.
+  // A save that fails on the device is surfaced, not silently dropped, and
+  // the editor stays open on the edits.
   {
     await page.locator('#usbPlaylistTracks .track-grid-row [data-action="edit-track-detail"]').click();
     await expect(page.locator("#trackDetailView")).toBeVisible();
@@ -2142,9 +2146,18 @@ test("cue editor on USB rows", async ({ page }) => {
     // USB yanked between open and save: the command errors.
     await page.evaluate(() => { window.__usbSaveFails = true; });
     await page.locator("#trackDetailAddCue").click();
+    const cuesBefore = await page.locator("#trackDetailCueList .cue-row").count();
     await page.locator("#trackDetailSaveBtn").click();
 
     await expect(page.locator("#statusText")).toContainText("USB disconnected mid-edit");
+    await expect(page.locator("#trackDetailView")).toBeVisible();
+    await expect(page.locator("#trackDetailCueList .cue-row")).toHaveCount(cuesBefore);
+    await expect(page.locator("#trackDetailSaveBtn")).toBeEnabled();
+
+    // The retry goes through and closes the editor.
+    await page.evaluate(() => { window.__usbSaveFails = false; });
+    await page.locator("#trackDetailSaveBtn").click();
+    await expect(page.locator("#trackDetailView")).toBeHidden();
   }
 });
 test("cue editor edits BPM from a USB playlist row, saves it through the USB commands, and every view updates", async ({ page }) => {
@@ -2203,18 +2216,21 @@ test("USB save as a job", async ({ page }) => {
   await page.locator("#trackDetailBpm").fill("128.5");
   await page.locator("#trackDetailBpm").dispatchEvent("change");
   await page.locator("#trackDetailSaveBtn").click();
-  await expect(page.locator("#trackDetailView")).toBeHidden();
 
-  // While the stick is being written, the footer shows the backend's step.
+  // While the stick is being written, the footer shows the backend's step,
+  // and the editor stays open until the write comes back.
   await expect(page.locator("#progressFooter")).toHaveClass(/active/);
   await expect(page.locator("#progressText")).toContainText("USB: Writing PDB");
+  await expect(page.locator("#trackDetailView")).toBeVisible();
+
+  await page.evaluate(() => window.__releaseUsbSave());
+  await expect(page.locator("#trackDetailView")).toBeHidden();
+  await expect(row.locator(".td-bpm .bpm-pill")).toHaveText("128.50");
+  await expect(page.locator("#progressFooter")).not.toHaveClass(/active/, { timeout: 3000 });
+
   // ... and the UI still responds (switch to USB history and back).
   await page.locator('.nav-item[data-view="usb-history"]').click();
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
-
-  await page.evaluate(() => window.__releaseUsbSave());
-  await expect(row.locator(".td-bpm .bpm-pill")).toHaveText("128.50");
-  await expect(page.locator("#progressFooter")).not.toHaveClass(/active/, { timeout: 3000 });
 
   // A second save, while an export runs.
   await page.evaluate(() => { window.__calls.length = 0; });

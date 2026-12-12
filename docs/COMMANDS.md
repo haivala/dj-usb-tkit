@@ -243,7 +243,11 @@ aren't lost.
   track matched; `localTrackId` is the library track the backend resolved, which
   the UI refreshes), plus the whole rows: `track` (the file's stick row, absent
   when no playlist or history lists it) and `localTrack` (`localTrackId`'s
-  library row), and `statusText` ("Saved 3 cues to USB"). Runs as a background `usb_write` job
+  library row), and `statusText` ("Saved 3 cues to USB"). `cues` is the cue
+  list read back off the written bundle, and `cueWarning` (absent when every
+  requested cue landed) the whole status line when some of the requested
+  memory cues are not on the device afterwards: the UI shows it and keeps the
+  editor open instead of closing on a save that lost a point. Runs as a background `usb_write` job
   (`run_usb_job_with_progress`), so the window never freezes: `job:event`
   progress reports each write (checking, ANLZ, `export.pdb`, library,
   `exportLibrary.db`) to the footer bar. Saves are serialized by

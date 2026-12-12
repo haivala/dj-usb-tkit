@@ -8,8 +8,8 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use backend::anlz::{
-    AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz, read_beatgrid_tempo_from_anlz,
-    read_cues_from_anlz, read_first_beat_from_anlz,
+    AnlzAnalysisEdits, AnlzCue, anlz_chunk_payload, apply_analysis_edits_to_anlz,
+    read_beatgrid_tempo_from_anlz, read_cues_from_anlz, read_first_beat_from_anlz,
 };
 use backend::commands::BackendCommands;
 use backend::models::{
@@ -1998,6 +1998,131 @@ fn save_usb_track_analysis_edits_bpm_and_key_keep_pdb_edb_anlz_and_library_in_sy
     assert_eq!(anlz_tempo, Some(13_725));
     assert_eq!(local_bpm, 137.25);
     assert_eq!(local_key, "G#m");
+}
+
+/// A cue-only edit from a USB view (the deck's memory points) leaves the
+/// stick's beat grid, tempo, key and PDB exactly as they were: the save sends
+/// no BPM, key or first beat, so nothing rebuilds the grid or rewrites the
+/// database. The response carries the cue list read back off the device, so a
+/// caller can verify the write, and the device has the memory cue.
+#[test]
+fn steam_deck_memory_cue_only_save_preserves_device_grid_and_key() {
+    let root = tempdir().expect("temp root");
+    let (backend, data_dir, usb, track_id, _playlist_id) = export_one_track_with_cues(
+        root.path(),
+        vec![TrackCueInput {
+            position_ms: 2_000,
+            color_id: Some(2),
+            name: Some("A".into()),
+            playback_start: false,
+            memory: false,
+        }],
+    );
+    let usb_track = first_usb_playlist_track(&backend, &usb);
+    let media_raw = usb_track.usb_media_path.clone().expect("usb media path");
+    let ext = only_exported_ext(&usb);
+    let dat = ext.with_extension("DAT");
+    let pdb_before = fs::read(pdb_path(&usb)).expect("read pdb");
+    let dat_before = fs::read(&dat).expect("read dat");
+    let ext_before = fs::read(&ext).expect("read ext");
+    let edb_before: (i64, String) = open_usb_edb(&usb)
+        .query_row(
+            r#"SELECT c.bpmx100, k.name FROM content c JOIN "key" k ON k.key_id = c.key_id
+               WHERE c.path = ?1"#,
+            [&media_raw],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("edb bpm/key before");
+    let local_db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+    let local_before: (f64, String) = local_db
+        .query_row(
+            "SELECT bpm, tonality FROM tracks WHERE id = ?1",
+            [&track_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("local track before");
+
+    let saved = backend
+        .save_usb_track_analysis_edits_with_progress(
+            SaveUsbTrackAnalysisEditsRequest {
+                usb_root: usb.to_string_lossy().to_string(),
+                usb_analysis_path_raw: usb_track
+                    .usb_analysis_path_raw
+                    .clone()
+                    .expect("usb analysis path raw"),
+                usb_media_path_raw: media_raw.clone(),
+                bpm: None,
+                key: None,
+                duration_ms: usb_track.duration_ms,
+                first_beat_ms: None,
+                cues: Some(vec![TrackCueInput {
+                    position_ms: 12_000,
+                    color_id: None,
+                    name: None,
+                    playback_start: false,
+                    memory: true,
+                }]),
+                local_track_id: usb_track.local_track_id.clone(),
+                title: Some(usb_track.title.clone()),
+                artist: Some(usb_track.artist.clone()),
+                album: usb_track.album.clone(),
+            },
+            |_, _, _| {},
+        )
+        .data
+        .expect("usb save");
+
+    // The save reports no lost cue: what was sent is on the device.
+    assert_eq!(saved.cue_warning, None, "{saved:?}");
+    assert_eq!(saved.cues.len(), 1);
+    assert!(saved.cues[0].memory);
+    assert_eq!(saved.cues[0].position_ms, 12_000);
+
+    // The device has it, as a memory point (no hot-cue pad).
+    let device_cues = read_cues_from_anlz(&fs::read(&ext).expect("read ext after"));
+    assert_eq!(device_cues.len(), 1);
+    assert_eq!(device_cues[0].hot_cue, 0);
+    assert_eq!(device_cues[0].position_ms, 12_000);
+
+    // Both beat-grid chunks are byte for byte what they were.
+    let dat_after = fs::read(&dat).expect("read dat after");
+    let ext_after = fs::read(&ext).expect("read ext after");
+    assert_eq!(
+        anlz_chunk_payload(&dat_after, b"PQTZ"),
+        anlz_chunk_payload(&dat_before, b"PQTZ")
+    );
+    assert_eq!(
+        anlz_chunk_payload(&ext_after, b"PQT2"),
+        anlz_chunk_payload(&ext_before, b"PQT2")
+    );
+    assert_eq!(
+        read_beatgrid_tempo_from_anlz(&ext_after),
+        read_beatgrid_tempo_from_anlz(&ext_before)
+    );
+
+    // The PDB is untouched, and the tempo / key of the eDB and the library
+    // are as they were.
+    assert_eq!(
+        fs::read(pdb_path(&usb)).expect("read pdb after"),
+        pdb_before
+    );
+    let edb_after: (i64, String) = open_usb_edb(&usb)
+        .query_row(
+            r#"SELECT c.bpmx100, k.name FROM content c JOIN "key" k ON k.key_id = c.key_id
+               WHERE c.path = ?1"#,
+            [&media_raw],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("edb bpm/key after");
+    assert_eq!(edb_after, edb_before);
+    let local_after: (f64, String) = local_db
+        .query_row(
+            "SELECT bpm, tonality FROM tracks WHERE id = ?1",
+            [&track_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("local track after");
+    assert_eq!(local_after, local_before);
 }
 
 /// A genre / rating / release date edit made from a USB view reaches the PDB,

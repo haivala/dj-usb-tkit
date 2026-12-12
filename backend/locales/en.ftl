@@ -3083,6 +3083,12 @@ ui-track-detail-analyze-first = Analyze this track first to edit its cues.
 ui-track-detail-open-failed = Could not open cue editor: { $error }
 # The status line while a USB save waits for another USB job.
 ui-track-detail-waiting-for-usb-job = Waiting for the running USB job to finish before saving cues...
+# The save wrote, but the device's cue list read back without these memory cues.
+# $count: how many are missing; $positions: where, m:ss.mmm, comma separated.
+ui-track-detail-usb-cue-verification-failed = Saved, but { $count ->
+    [one] { $count } memory cue is
+   *[other] { $count } memory cues are
+} not on the device afterwards ({ $positions }). The editor stays open: Save again, or copy the cues off before closing.
 # Status lines when a cue can't be added: all hot cue pads are taken, or a cue is at that spot.
 ui-track-detail-max-cues = Maximum 8 cue points.
 ui-track-detail-cue-already-there = A cue is already there.

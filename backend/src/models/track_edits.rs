@@ -219,6 +219,15 @@ pub struct SaveUsbTrackAnalysisEditsData {
     /// track matched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_track: Option<Track>,
+    /// The cue list read back from the device's ANLZ bundle after the write,
+    /// so the caller can verify that the requested cues (the memory points a
+    /// deck edit is for) really landed instead of trusting the write.
+    pub cues: Vec<TrackCue>,
+    /// Set when the save wrote but the device's cue list read back without
+    /// some of the requested memory cues: the whole status line saying which
+    /// are missing, for the editor to show while it stays open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cue_warning: Option<String>,
     /// "Saved 3 cues to USB".
     pub status_text: String,
 }

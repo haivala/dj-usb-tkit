@@ -917,6 +917,41 @@ fn validate_analysis_edits(
     })
 }
 
+/// The requested memory-cue positions the device's cue list came back without,
+/// in position order. Only memory cues are checked: they are what a deck edit
+/// adds, and the device's own list is what is compared. `requested` is already
+/// normalised (clamped to the track end by [`normalize_cues`]); a position
+/// requested twice needs a written cue of its own.
+fn missing_memory_cues(requested: &[TrackCue], written: &[TrackCue]) -> Vec<u32> {
+    let mut wanted: Vec<u32> = requested
+        .iter()
+        .filter(|c| c.memory)
+        .map(|c| c.position_ms)
+        .collect();
+    for cue in written.iter().filter(|c| c.memory) {
+        if let Some(at) = wanted.iter().position(|p| *p == cue.position_ms) {
+            wanted.remove(at);
+        }
+    }
+    wanted.sort_unstable();
+    wanted
+}
+
+/// The status line for a save that came back without some of its memory cues,
+/// else `None` (the save sent no cues, or the device has them all).
+fn cue_warning(requested: Option<&[TrackCue]>, written: &[TrackCue]) -> Option<String> {
+    let missing = missing_memory_cues(requested?, written);
+    if missing.is_empty() {
+        return None;
+    }
+    let positions = missing
+        .iter()
+        .map(|ms| crate::utils::elapsed_text(u64::from(*ms)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(tr::ui_track_detail_usb_cue_verification_failed(missing.len(), &positions).render())
+}
+
 /// Apply a first-beat / cue-list / bpm / key edit to the local master in
 /// `tx`: write `tracks.first_beat_ms` and/or `tracks.bpm` and/or
 /// `tracks.tonality` and/or replace `track_cues`, and — when any of these
@@ -1424,8 +1459,14 @@ impl BackendService {
             USB_SAVE_STEPS,
             &tr::job_save_usb_track_analysis_edits_completed().render(),
         );
-        // 8. The edited rows, read back for the response.
-        let cue_count = collapse_anlz_cues(&read_bundle_cue_bytes(dat_path)).len();
+        // 8. The edited rows, read back for the response, and the cue list as
+        // it landed on the device: a write can succeed and still lose a cue
+        // (a page the device refuses, a point it rounds away), so the memory
+        // cues the edit sent are checked against what the device holds and a
+        // loss is reported instead of a save that claims success.
+        let written_cues = collapse_anlz_cues(&read_bundle_cue_bytes(dat_path));
+        let cue_count = written_cues.len();
+        let cue_warning = cue_warning(edits.cues.as_deref(), &written_cues);
         let track = self
             .usb_track_rows(&usb_root, std::slice::from_ref(&req.usb_media_path_raw))?
             .pop()
@@ -1439,6 +1480,8 @@ impl BackendService {
         Ok(SaveUsbTrackAnalysisEditsData {
             track,
             local_track,
+            cues: written_cues,
+            cue_warning,
             status_text: tr::track_detail_cues_saved_usb(cue_count).render(),
         })
     }
@@ -2029,6 +2072,27 @@ mod tests {
             memory: true,
             ..cue(&format!("m{pos}"), pos, color)
         }
+    }
+
+    #[test]
+    fn missing_memory_cues_counts_only_memory_cues_at_the_written_positions() {
+        let requested = [
+            memory_cue(1_000, None, None),
+            memory_cue(2_000, None, None),
+            memory_cue(2_000, None, None),
+            cue("h", 3_000, Some(2)), // a hot cue: not checked
+        ];
+        let written = [memory_cue(1_000, None, None), memory_cue(2_000, None, None)];
+        // A cue requested twice needs a written cue of its own; the hot cue
+        // is not checked at all.
+        assert_eq!(missing_memory_cues(&requested, &written), vec![2_000]);
+        assert!(missing_memory_cues(&requested, &requested).is_empty());
+        assert!(missing_memory_cues(&[], &written).is_empty());
+        // The warning names where, in the editor's own position format.
+        let warning = cue_warning(Some(&requested), &written).expect("warning");
+        assert!(warning.contains("0:02.000"), "{warning}");
+        assert!(cue_warning(None, &written).is_none());
+        assert!(cue_warning(Some(&requested), &requested).is_none());
     }
 
     /// ANLZ `.EXT` bytes carrying `cues`, as an export writes them.

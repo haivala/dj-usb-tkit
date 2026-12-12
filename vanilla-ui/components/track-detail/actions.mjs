@@ -79,8 +79,9 @@ async function fetchTrackDetail(ctx, commandName, args) {
 }
 
 /// Open the editor on `shown` (the track the view shows) with the backend's
-/// `detail`. Resolves to the edits to save, or null when cancelled.
-function openTrackDetailDialog(ctx, shown, detail, { coverSrc, rowKey }) {
+/// `detail`. Resolves when the dialog closes: through `onSave`, which writes
+/// the edits and reports whether they landed.
+function openTrackDetailDialog(ctx, shown, detail, { coverSrc, rowKey, onSave }) {
   return ctx.trackDetailDialog.open({
     track: { ...shown, detailWaveform: detail.detailWaveform },
     firstBeatMs: detail.firstBeatMs,
@@ -96,28 +97,37 @@ function openTrackDetailDialog(ctx, shown, detail, { coverSrc, rowKey }) {
     genreOptions: detail.genreOptions,
     coverSrc,
     rowKey,
+    onSave,
   });
 }
 
 /// Save the editor's `payload`: the cue / beat-grid / BPM / key part with
 /// `analysisCommand`, the genre / rating / release-date part with
 /// `saveMetadata`. A metadata-only edit leaves the analysis alone; a failed
-/// analysis save stops there.
+/// analysis save stops there. True when everything requested was written: a
+/// false keeps the editor open on the edits, so nothing is lost to a write the
+/// device refused. A USB save's response can carry `cueWarning` (the device
+/// came back without some of the memory cues): shown instead of the status,
+/// and the save counts as failed so the editor stays open.
 async function saveTrackDetailEdits(ctx, payload, { analysisCommand, analysisArgs, saveMetadata }) {
   const { emitStatus } = ctx;
   const metadataEdited = Object.keys(payload.metadataEdits || {}).length > 0;
   if (payload.analysisEdited || !metadataEdited) {
     try {
       const saved = await ctx.command(analysisCommand, analysisArgs);
-      emitStatus(saved.statusText);
       // The edited track's rows, and on a USB save the library track the
       // backend also wrote (it resolves that one itself) with the app
       // playlists holding it.
       ctx.showTrackRow(saved.track);
       ctx.showTrackRow(saved.localTrack);
+      if (saved.cueWarning) {
+        emitStatus(saved.cueWarning);
+        return false;
+      }
+      emitStatus(saved.statusText);
     } catch (err) {
       emitStatus(errorText(err));
-      return;
+      return false;
     }
   }
   if (metadataEdited) {
@@ -126,8 +136,10 @@ async function saveTrackDetailEdits(ctx, payload, { analysisCommand, analysisArg
       if (!payload.analysisEdited) emitStatus(saved.statusText);
     } catch (err) {
       emitStatus(errorText(err));
+      return false;
     }
   }
+  return true;
 }
 
 /// Open the editor for a track from a USB view (playlists or history): fetch the
@@ -153,30 +165,37 @@ async function openUsbTrackDetail(ctx, track, { rowKey = null } = {}) {
     usbMediaPathRaw: track.usbMediaPath || null,
   });
   if (!detail) return;
-  const payload = await openTrackDetailDialog(ctx, track, detail, { coverSrc: coverUrl(track), rowKey });
-  if (!payload) return;
+  // The root as opened: the editor can stay open while another stick is
+  // selected, and the save must still go to this one.
+  const usbRoot = state.usbRoot;
 
-  // A running job blocks USB changes (an export, diagnostics, another save):
-  // wait for it instead of dropping the edits.
-  if (ctx.actionBlockedReason("usb")) {
-    emitStatus(t("ui-track-detail-waiting-for-usb-job"));
-    await ctx.whenActionUnblocked("usb");
-  }
-
-  await saveTrackDetailEdits(ctx, payload, {
-    analysisCommand: "save_usb_track_analysis_edits",
-    analysisArgs: {
-      usbRoot: state.usbRoot,
-      usbAnalysisPathRaw,
-      usbMediaPathRaw: track.usbMediaPath,
-      bpm: payload.gridEdited ? payload.bpm : null,
-      key: payload.keyEdited ? payload.key : null,
-      durationMs: track.durationMs,
-      firstBeatMs: payload.gridEdited ? payload.firstBeatMs : null,
-      cues: payload.cuesEdited ? payload.cues : null,
-      localTrackId: track.localTrackId,
-    },
-    saveMetadata: (edits) => saveUsbMetadataEdits(ctx, [track], edits),
+  const onSave = async (payload) => {
+    // A running job blocks USB changes (an export, diagnostics, another
+    // save): wait for it instead of dropping the edits.
+    if (ctx.actionBlockedReason("usb")) {
+      emitStatus(t("ui-track-detail-waiting-for-usb-job"));
+      await ctx.whenActionUnblocked("usb");
+    }
+    return saveTrackDetailEdits(ctx, payload, {
+      analysisCommand: "save_usb_track_analysis_edits",
+      analysisArgs: {
+        usbRoot,
+        usbAnalysisPathRaw,
+        usbMediaPathRaw: track.usbMediaPath,
+        bpm: payload.gridEdited ? payload.bpm : null,
+        key: payload.keyEdited ? payload.key : null,
+        durationMs: track.durationMs,
+        firstBeatMs: payload.gridEdited ? payload.firstBeatMs : null,
+        cues: payload.cuesEdited ? payload.cues : null,
+        localTrackId: track.localTrackId,
+      },
+      saveMetadata: (edits) => saveUsbMetadataEdits(ctx, [track], edits),
+    });
+  };
+  await openTrackDetailDialog(ctx, track, detail, {
+    coverSrc: coverUrl(track),
+    rowKey,
+    onSave,
   });
 }
 
@@ -200,21 +219,20 @@ export async function openTrackDetail(ctx, track, opts = {}) {
 
   const detail = await fetchTrackDetail(ctx, "get_track_detail", { trackId: localId });
   if (!detail) return;
-  const payload = await openTrackDetailDialog(ctx, detail.track, detail, {
+  await openTrackDetailDialog(ctx, detail.track, detail, {
     coverSrc: coverUrl(track),
     rowKey: opts.rowKey || null,
-  });
-  if (!payload) return;
-
-  await saveTrackDetailEdits(ctx, payload, {
-    analysisCommand: "save_track_analysis_edits",
-    analysisArgs: {
-      trackId: localId,
-      firstBeatMs: payload.gridEdited ? payload.firstBeatMs : null,
-      bpm: payload.gridEdited ? payload.bpm : null,
-      key: payload.keyEdited ? payload.key : null,
-      cues: payload.cues,
-    },
-    saveMetadata: (edits) => saveLibraryMetadataEdits(ctx, [localId], edits),
+    onSave: (payload) =>
+      saveTrackDetailEdits(ctx, payload, {
+        analysisCommand: "save_track_analysis_edits",
+        analysisArgs: {
+          trackId: localId,
+          firstBeatMs: payload.gridEdited ? payload.firstBeatMs : null,
+          bpm: payload.gridEdited ? payload.bpm : null,
+          key: payload.keyEdited ? payload.key : null,
+          cues: payload.cues,
+        },
+        saveMetadata: (edits) => saveLibraryMetadataEdits(ctx, [localId], edits),
+      }),
   });
 }

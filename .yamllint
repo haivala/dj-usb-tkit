@@ -1,0 +1,17 @@
+# yamllint, for `.github/workflows/`: a workflow line is often one long
+# command, and the 80-column default would wrap script lines that read better
+# whole. Comments are allowed to run on.
+extends: default
+
+rules:
+  line-length:
+    max: 160
+    allow-non-breakable-words: true
+    allow-non-breakable-inline-mappings: true
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: false
+  document-start: disable
+  truthy:
+    # `on:` is a GitHub Actions key, not a YAML boolean to avoid.
+    check-keys: false

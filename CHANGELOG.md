@@ -46,6 +46,7 @@
 
 ## Unreleased
 
+- **Fix:** A USB track's cue editor no longer closes before the write is through, so a save that fails (the stick pulled, a page the device refuses) leaves the edits on screen instead of losing them. A save whose memory cues the stick doesn't hold afterwards now says which ones are missing and keeps the editor open.
 - **Fix:** When a scan finds two identical files, the track now keeps the one whose file name carries more of its tags (title, track number, artist, album) instead of whichever path came first. The exported USB file is named after that file, so a track added as a badly named copy is no longer exported under the copy's name.
 
 ## 0.8.0

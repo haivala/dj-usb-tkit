@@ -199,7 +199,12 @@ undo). Space never presses the focused button (Save has focus on open).
   key, first beat, the playback-start choice, and every cue change. A typed name
   is one step, and so is one drag. Zoom, pan and the Beat grid slider are views,
   not edits, and are not undone.
-- **Save** writes everything; **Cancel** or × discards.
+- **Save** writes everything; **Cancel** or × discards. The editor closes
+  only once the save went through, so a write that fails (the USB pulled, a
+  page the device refuses, a memory cue it dropped) leaves the edits on
+  screen to retry or copy. On a USB save the backend answers with the cue list
+  it read back off the stick, and a memory cue missing from it is reported
+  instead of the save being called done.
 - A click outside the editor or Escape closes it only when nothing is unsaved.
   With unsaved changes the editor stays open and Save pulses. Undoing every edit
   counts as nothing unsaved.
