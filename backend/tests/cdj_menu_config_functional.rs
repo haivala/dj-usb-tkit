@@ -510,6 +510,7 @@ fn repair_fixes_the_menu_pages_earlier_versions_wrote() {
             RepairUsbDiagnosticsRequest {
                 usb_root: usb_root_text,
                 unindexed_playlist_name: None,
+                db_only: false,
             },
             |_, _, _| {},
         )

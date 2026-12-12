@@ -3872,6 +3872,7 @@ fn usb_diagnostics_emits_stage_progress_messages() {
     let result = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         move |_current, _total, message| {
             progress_ref
@@ -3997,6 +3998,7 @@ fn repair_usb_diagnostics_apply_removes_missing_audio_references_from_db_and_pdb
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );

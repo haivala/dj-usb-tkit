@@ -545,6 +545,7 @@ fn parity_detail_for_playlist(
     let parity = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb_root.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -801,6 +802,7 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -843,6 +845,7 @@ fn diagnostics_parity_and_import_counts_stay_consistent_after_repeated_exports()
     let parity = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -885,6 +888,7 @@ fn clean_export_fixture_reaches_full_strict_parity_pass() {
     let parity = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1002,6 +1006,7 @@ fn diagnostics_and_repair_pdb_header_compatibility_without_previous_snapshot() {
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1047,6 +1052,7 @@ fn diagnostics_and_repair_pdb_header_compatibility_without_previous_snapshot() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1101,6 +1107,7 @@ fn diagnostics_and_repair_pdb_header_compatibility_ignores_backup_snapshot_drift
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1148,6 +1155,7 @@ fn rekordbox_pdb_header_compatibility_value_4_never_warns_and_rides_along_with_a
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1200,6 +1208,7 @@ fn rekordbox_pdb_header_compatibility_value_4_never_warns_and_rides_along_with_a
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1241,6 +1250,7 @@ fn strict_repair_preview_and_apply_repopulate_edb_for_exported_playlist_gap_case
     let parity_before = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1261,6 +1271,7 @@ fn strict_repair_preview_and_apply_repopulate_edb_for_exported_playlist_gap_case
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1283,6 +1294,7 @@ fn strict_repair_preview_and_apply_repopulate_edb_for_exported_playlist_gap_case
     let parity_after = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1332,6 +1344,7 @@ fn strict_repair_replaces_placeholder_edb_dates_with_the_pdb_date() {
         let parity = backend.run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: usb_root.clone(),
+                db_only: false,
             },
             |_, _, _| {},
         );
@@ -1367,6 +1380,7 @@ fn strict_repair_replaces_placeholder_edb_dates_with_the_pdb_date() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: usb_root.clone(),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1397,6 +1411,7 @@ fn strict_repair_leaves_unrelated_playlists_unchanged() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1443,6 +1458,7 @@ fn strict_repair_leaves_unrelated_playlists_unchanged() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1523,6 +1539,7 @@ fn strict_repair_syncs_all_edb_sort_orders_to_pdb() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1580,6 +1597,7 @@ fn strict_repair_is_idempotent_after_successful_upgrade() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1598,6 +1616,7 @@ fn strict_repair_is_idempotent_after_successful_upgrade() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1685,6 +1704,7 @@ fn strict_repair_pdb_primary_repopulates_thin_edb_and_restores_strict_parity() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1755,6 +1775,7 @@ fn strict_repair_carries_the_edb_rating_and_colour_into_the_pdb() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1845,6 +1866,7 @@ fn assert_one_database_diagnostics(backend: &BackendCommands, usb: &Path, file_n
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -1943,6 +1965,7 @@ fn assert_strict_repair_rebuilds_missing(file_name: &str, applied_line: &str) {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2012,6 +2035,7 @@ fn strict_repair_rebuilds_a_missing_pdb_in_one_pass_with_placeholder_dates_and_m
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2082,6 +2106,7 @@ fn repair_removes_an_empty_duplicate_pdb_playlist_before_strict_parity() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2100,6 +2125,7 @@ fn repair_removes_an_empty_duplicate_pdb_playlist_before_strict_parity() {
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2127,6 +2153,7 @@ fn repair_removes_an_empty_duplicate_pdb_playlist_before_strict_parity() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2175,6 +2202,7 @@ fn strict_repair_keeps_a_zero_bit_depth_when_rebuilding_the_edb() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2232,6 +2260,7 @@ fn apply_strict_repair(
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2553,6 +2582,7 @@ fn strict_repair_avoids_playlist_id_collisions_with_existing_pdb_folders() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2678,6 +2708,7 @@ fn strict_repair_preserves_existing_pdb_playlist_ids_for_matched_playlists() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2748,6 +2779,7 @@ fn operational_diagnostics_do_not_walk_usbanlz_files() {
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2843,6 +2875,7 @@ fn strict_repair_chooses_richer_side_when_membership_matches_but_metadata_differ
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb_pdb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2884,6 +2917,7 @@ fn strict_repair_chooses_richer_side_when_membership_matches_but_metadata_differ
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb_edb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2941,6 +2975,7 @@ fn strict_repair_copies_exact_source_artwork_paths_where_one_side_lacks_artwork(
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb_pdb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -2989,6 +3024,7 @@ fn strict_repair_copies_exact_source_artwork_paths_where_one_side_lacks_artwork(
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb_edb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3013,6 +3049,7 @@ fn strict_repair_copies_exact_source_artwork_paths_where_one_side_lacks_artwork(
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb_edb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3090,6 +3127,7 @@ fn strict_repair_restores_path_only_pdb_mismatch_from_edb() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3153,6 +3191,7 @@ fn strict_repair_retains_small_and_medium_artwork_variants_together() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3201,6 +3240,7 @@ fn strict_repair_restores_unresolved_pdb_dictionary_ids_from_edb() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3237,6 +3277,7 @@ fn strict_repair_preserves_sharp_keys_from_edb() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3281,6 +3322,7 @@ fn strict_repair_source_selection_matrix_uses_supported_deltas() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb_edb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3338,6 +3380,7 @@ fn strict_repair_source_selection_matrix_uses_supported_deltas() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb_pdb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3406,6 +3449,7 @@ fn strict_repair_source_selection_matrix_uses_supported_deltas() {
         backend::models::RepairUsbDiagnosticsRequest {
             usb_root: Some(usb_none.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3537,6 +3581,7 @@ fn parity_report_overall_status_and_required_summary_use_strict_player_wording()
     let parity = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3667,6 +3712,7 @@ fn parity_report_fails_when_membership_exists_only_in_pdb() {
     let parity = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -3880,6 +3926,7 @@ fn playlist_resolution_stays_passable_for_partial_cross_source_match() {
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4033,6 +4080,7 @@ fn playlist_resolution_warns_for_partially_resolved_playlist() {
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4201,6 +4249,7 @@ fn parity_report_flags_player_quality_metadata_gaps_and_required_section() {
     let parity = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4409,6 +4458,7 @@ fn apply_fix_and_assert_applied(backend: &BackendCommands, usb: &Path, fix_id: &
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4570,6 +4620,7 @@ fn repair_fix_empty_analysis_files_regenerates_from_source_audio() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4617,6 +4668,7 @@ fn repair_fix_empty_analysis_files_skips_unmapped_stray_bundle() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4650,6 +4702,7 @@ fn bpm_key_check_status(backend: &BackendCommands, usb: &Path) -> backend::model
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4727,6 +4780,7 @@ fn repair_fix_bpm_key_mismatch_aligns_rows_to_the_newest_version_in_one_pass() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4821,6 +4875,7 @@ fn repair_fix_beat_grid_rewrites_pre_0_3_7_grids_once() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4933,6 +4988,7 @@ fn diagnostics_flag_outdated_beat_grids_only_on_tracks_last_exported_by_older_ve
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -4999,6 +5055,7 @@ fn diagnostics_warnings(backend: &BackendCommands, usb: &Path) -> Vec<String> {
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -5041,6 +5098,7 @@ fn repair_update_app_analysis_files_fills_an_empty_pvbr_once() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |current, _, message| progress.push((current, message.to_string())),
     );
@@ -5200,6 +5258,7 @@ fn repair_remove_missing_audio_references_deletes_dangling_track_refs() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -5292,6 +5351,7 @@ fn repair_relinks_a_renamed_audio_file_instead_of_removing_it() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -5389,6 +5449,7 @@ fn repair_removes_missing_and_adds_unrelated_unindexed_audio_in_one_pass() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: Some("Unindexed".to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -5512,6 +5573,7 @@ fn repair_deletes_unindexed_copy_of_an_indexed_audio_file() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -5625,6 +5687,7 @@ fn assert_one_repair_pass_clears_parity(backend: &BackendCommands, usb: &Path) {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: Some("Unindexed".to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6173,6 +6236,7 @@ fn repair_lists_mp3_whose_seek_data_cant_be_built_once_the_apply_skipped_it() {
             RepairUsbDiagnosticsRequest {
                 usb_root: usb_root.clone(),
                 unindexed_playlist_name: None,
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -6280,6 +6344,7 @@ fn repair_detects_unindexed_audio_under_contents() {
             RepairUsbDiagnosticsRequest {
                 usb_root: Some(usb.to_string_lossy().to_string()),
                 unindexed_playlist_name: None,
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -6317,6 +6382,7 @@ fn repair_adds_unindexed_audio_to_usb_playlist_in_one_pass() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: Some("Unindexed".to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6455,6 +6521,7 @@ fn repair_adds_unindexed_audio_to_the_playlist_name_typed_for_it() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: Some("Found On Stick".to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6531,6 +6598,7 @@ fn repair_unindexed_audio_playlist_reuses_the_files_analysis_bundle() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: Some("Unindexed".to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6626,6 +6694,7 @@ fn repair_apply_reports_failure_when_pdb_is_read_only() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6685,6 +6754,7 @@ fn strict_repair_picks_up_pdb_only_playlist_with_no_edb_counterpart() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6737,6 +6807,7 @@ fn strict_repair_skips_orphaned_playlist_tree_entry_without_erroring() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6791,6 +6862,7 @@ fn strict_repair_reports_failure_when_pdb_rewrite_cannot_be_written() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6907,6 +6979,7 @@ fn damaged_track_rows_without_a_twin_are_rebuilt_even_when_not_selected() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6960,6 +7033,7 @@ fn damaged_track_rows_are_rebuilt_on_a_usb_without_an_edb() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -7047,6 +7121,7 @@ fn apply_and_read_twins(
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -7246,6 +7321,7 @@ fn apply_default_repair(backend: &BackendCommands, usb: &Path) {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -7427,6 +7503,7 @@ fn a_damaged_track_row_whose_file_is_gone_is_removed_even_when_missing_audio_is_
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -7549,6 +7626,7 @@ fn apply_app_analysis_fix(backend: &BackendCommands, usb: &Path) -> Vec<String> 
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -7789,6 +7867,7 @@ fn a_long_track_is_redrawn_on_a_usb_with_only_an_edb() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -7962,6 +8041,7 @@ fn repair_syncs_play_history_both_ways() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -8017,6 +8097,7 @@ fn repair_syncs_play_history_both_ways() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -8065,6 +8146,7 @@ fn assert_rebuild_copies_history(file_name: &str) {
             RepairUsbDiagnosticsRequest {
                 usb_root: Some(usb.to_string_lossy().to_string()),
                 unindexed_playlist_name: None,
+                db_only: false,
             },
             |_, _, _| {},
         );
@@ -8079,6 +8161,7 @@ fn assert_rebuild_copies_history(file_name: &str) {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -8126,6 +8209,7 @@ fn repair_all(backend: &BackendCommands, usb: &Path) -> RunUsbDiagnosticsData {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -8140,6 +8224,7 @@ fn path_agreement(backend: &BackendCommands, usb: &Path) -> backend::models::Dia
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -8463,4 +8548,90 @@ fn assert_copied_played_track_fixed_in_one_pass(
         after.detected_issues
     );
     preview
+}
+
+/// A database-only job carries no audio, so the repair must neither report
+/// the audio as missing nor stop applying the database fixes.
+#[test]
+fn database_only_repair_skips_the_audio_detectors() {
+    let (_root, backend, usb, _playlist_name) = setup_clean_strict_parity_fixture();
+    let pdb_path = vendor_db_dir(&usb).join("export.pdb");
+    let _ = fs::remove_dir_all(vendor_db_dir(&usb).join("backups"));
+    write_pdb_header_compatibility_value(&pdb_path, 7);
+    let usb_root = usb.to_string_lossy().to_string();
+
+    let diagnostics = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb_root.clone()),
+            db_only: true,
+        },
+        |_, _, _| {},
+    );
+    assert!(diagnostics.ok, "diagnostics failed: {diagnostics:?}");
+    let diagnostics_data = diagnostics.data.expect("diagnostics data");
+    assert!(
+        !diagnostics_data
+            .data
+            .section_groups
+            .iter()
+            .any(|group| group.title == "Partitions & filesystem"),
+        "a database-only job has no drive to check: {:?}",
+        diagnostics_data.data.section_groups
+    );
+    // The database checks are untouched.
+    assert!(
+        diagnostics_data
+            .data
+            .pdb_integrity
+            .checks
+            .iter()
+            .any(|c| c.label == "PDB header compatibility"),
+        "the database checks still run"
+    );
+
+    let repair = backend.repair_usb_diagnostics_with_progress(
+        RepairUsbDiagnosticsRequest {
+            usb_root: Some(usb_root.clone()),
+            unindexed_playlist_name: None,
+            db_only: true,
+        },
+        |_, _, _| {},
+    );
+    assert!(repair.ok, "repair failed: {repair:?}");
+    let repair_data = repair.data.expect("repair data");
+    assert!(
+        repair_data
+            .data
+            .applied_fixes
+            .iter()
+            .any(|line| line.contains("Repair PDB Header Compatibility Field")),
+        "the database fix still applies: {repair_data:?}"
+    );
+    let audio_entries = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|line| line.to_lowercase().contains("audio"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        audio_entries(&repair_data.data.detected_issues).is_empty(),
+        "no audio issues in a database-only job: {:?}",
+        repair_data.data.detected_issues
+    );
+    assert!(
+        repair_data.data.unsupported_items.is_empty(),
+        "nothing to hand back in a database-only job: {:?}",
+        repair_data.data.unsupported_items
+    );
+    let after = repair_data.data.diagnostics.expect("post-check");
+    assert!(
+        !after
+            .summary
+            .attention
+            .iter()
+            .any(|line| line.to_lowercase().contains("audio")),
+        "no audio attention: {:?}",
+        after.summary.attention
+    );
 }

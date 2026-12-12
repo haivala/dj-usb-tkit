@@ -4155,6 +4155,7 @@ fn assert_one_database_stick_reads_and_edits(keep: OnlyDb) {
         .run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.clone()),
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -4210,6 +4211,7 @@ fn assert_export_onto_one_database_stick_writes_both(keep: OnlyDb) {
         .run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root),
+                db_only: false,
             },
             |_, _, _| {},
         )

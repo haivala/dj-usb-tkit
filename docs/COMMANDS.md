@@ -649,6 +649,10 @@ databases change the playlists' USB marks.
 - `check_usb_files` — the check plus what reading `Contents/` and `USBANLZ` finds. Writes nothing.
 - `repair_usb_diagnostics` — `{ usbRoot, unindexedPlaylistName? }`: backs up, runs every fix the
   files check finds, then checks again.
+- Both `run_usb_diagnostics` and `repair_usb_diagnostics` take `dbOnly` (default false) for a
+  snapshot of the two databases alone, with no audio, analysis files or drive under them. The
+  detectors that read those are skipped, so their warnings never appear and the check claims
+  nothing unchecked (`filesChecked`), while every database fix still runs.
 
 `add_track_candidates_to_playlists` accepts frontend row candidates, resolves/materializes safe
 local source rows server-side, preserves the USB-origin no-fuzzy-match rule, and then delegates

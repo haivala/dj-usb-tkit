@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 pub struct RunUsbDiagnosticsRequest {
     #[serde(default)]
     pub usb_root: Option<String>,
+    /// The job carries only the databases, so the checks that read the stick's
+    /// own filesystem (its partitions and filesystem) are skipped.
+    #[serde(default)]
+    pub db_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -329,6 +333,12 @@ pub struct RepairUsbDiagnosticsRequest {
     /// the result's `name_needed` asks for it; blank uses the default.
     #[serde(default)]
     pub unindexed_playlist_name: Option<String>,
+    /// The stick carries only the two databases, no audio or analysis files:
+    /// skip every detector that reads them, so a database-only snapshot does
+    /// not report missing audio as a fault (and does not ask for a name for
+    /// audio that is not there).
+    #[serde(default)]
+    pub db_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

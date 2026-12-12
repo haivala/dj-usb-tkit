@@ -113,6 +113,7 @@ fn main() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb_root.clone()),
             unindexed_playlist_name: name,
+            db_only: false,
         },
         on_progress,
     );

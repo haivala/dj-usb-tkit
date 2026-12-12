@@ -5221,6 +5221,7 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
             .run_usb_diagnostics_with_progress(
                 RunUsbDiagnosticsRequest {
                     usb_root: usb_root.clone(),
+                    db_only: false,
                 },
                 |_, _, _| {},
             )
@@ -5725,6 +5726,7 @@ fn check_usb(backend: &BackendCommands, usb: &Path) {
     let check = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6232,6 +6234,7 @@ fn usb_order_edit_persists_order_and_keeps_parity() {
     let parity = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -6739,6 +6742,7 @@ fn export_to_usb_additive_growth_then_mirror_after_reorder_and_removal_keeps_dbs
     let parity = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -8251,6 +8255,7 @@ fn usb_playlist_names_in_order(backend: &BackendCommands, usb: &Path) -> Vec<Str
     let parity = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -9247,6 +9252,7 @@ fn export_puts_library_folders_on_the_stick_and_keeps_same_named_playlists_apart
     let diagnostics = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -9420,6 +9426,7 @@ fn edit_order_moves_folders_and_playlists_in_both_databases() {
         let diagnostics = backend.run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: usb_root.clone(),
+                db_only: false,
             },
             |_, _, _| {},
         );
@@ -9767,6 +9774,7 @@ fn export_keeps_a_sticks_hidden_vendor_folder() {
         .run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_text.clone()),
+                db_only: false,
             },
             |_, _, _| {},
         )

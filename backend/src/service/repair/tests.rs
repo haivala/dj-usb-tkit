@@ -522,6 +522,7 @@ fn repair_apply_batches_local_writes_and_flushes_pdb_to_usb_once() {
             RepairUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
                 unindexed_playlist_name: None,
+                db_only: false,
             },
             |current, _, message| progress_messages.push((current, message.to_string())),
         )
@@ -1187,6 +1188,7 @@ fn diagnostics_fail_misaligned_long_ascii_until_the_user_repairs() {
         .run_usb_diagnostics_with_progress(
             crate::models::RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -2299,6 +2301,7 @@ fn apply_strict_parity(service: &BackendService, usb_root: &Path) {
             RepairUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
                 unindexed_playlist_name: None,
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -3123,6 +3126,7 @@ fn check_symptoms(service: &BackendService, usb_root: &Path) -> Vec<String> {
         .run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
+                db_only: false,
             },
             |_, _, _| {},
         )

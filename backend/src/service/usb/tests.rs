@@ -910,6 +910,7 @@ fn selecting_a_usb_its_diagnostics_and_playlists_share_one_pdb_parse_and_edb_rea
         .run_usb_diagnostics_with_progress(
             crate::models::RunUsbDiagnosticsRequest {
                 usb_root: Some(root_text.clone()),
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -931,6 +932,7 @@ fn selecting_a_usb_its_diagnostics_and_playlists_share_one_pdb_parse_and_edb_rea
         .run_usb_diagnostics_with_progress(
             crate::models::RunUsbDiagnosticsRequest {
                 usb_root: Some(root_text),
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -2481,6 +2483,7 @@ fn begin_order_edit(service: &crate::service::BackendService, usb_root: &Path) {
         .run_usb_diagnostics_with_progress(
             crate::models::RunUsbDiagnosticsRequest {
                 usb_root: root_text(usb_root),
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -2651,6 +2654,7 @@ fn usb_order_edit_writes_one_playlist_order_to_both_databases() {
         .run_usb_diagnostics_with_progress(
             crate::models::RunUsbDiagnosticsRequest {
                 usb_root: root.clone(),
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -2928,6 +2932,7 @@ fn usb_order_edit_that_comes_out_different_in_the_two_databases_is_not_saved() {
         .run_usb_diagnostics_with_progress(
             crate::models::RunUsbDiagnosticsRequest {
                 usb_root: root_text(&usb_root),
+                db_only: false,
             },
             |_, _, _| {},
         )

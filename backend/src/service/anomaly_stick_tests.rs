@@ -646,6 +646,7 @@ fn repair_usb_diagnostics_strict_upgrade_rewrites_pdb_from_edb() {
         RepairUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
             unindexed_playlist_name: None,
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -666,6 +667,7 @@ fn repair_usb_diagnostics_strict_upgrade_rewrites_pdb_from_edb() {
     let parity_response = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {},
     );

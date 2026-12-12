@@ -28,6 +28,7 @@ fn main() {
     let response = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(usb_root),
+            db_only: false,
         },
         |_, _, _| {},
     );

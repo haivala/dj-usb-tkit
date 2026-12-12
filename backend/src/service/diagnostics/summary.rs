@@ -441,15 +441,19 @@ fn status_for(findings: &Findings, sections_status: DiagStatus) -> DiagStatus {
     }
 }
 
+/// `files_checked`: whether the check's own file detectors ran, which puts the
+/// "haven't been checked" block up when false. A database-only snapshot has no
+/// files to run them on and passes true, so it claims nothing unchecked.
 pub(super) fn usb_check_data(
     parts: UsbCheckParts,
     sections_status: DiagStatus,
     findings: &Findings,
+    files_checked: bool,
     duration_ms: u64,
 ) -> RunUsbDiagnosticsData {
     let data = RunUsbDiagnosticsData {
         overall_status: sections_status,
-        summary: usb_health_summary(findings, false, None),
+        summary: usb_health_summary(findings, files_checked, None),
         section_groups: parts.section_groups,
         pdb_integrity: parts.pdb_integrity,
         edb_access: parts.edb_access,
@@ -470,7 +474,7 @@ pub(super) fn usb_check_data(
         health_text: String::new(),
         order_edit_blocked_text: None,
     };
-    with_findings(data, findings, false, None, None)
+    with_findings(data, findings, files_checked, None, None)
 }
 
 /// `data` with its summary, status and badge texts for `findings` (Check

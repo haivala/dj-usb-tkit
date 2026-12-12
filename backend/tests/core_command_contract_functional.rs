@@ -500,6 +500,7 @@ fn run_usb_diagnostics_with_progress_returns_api_failure_for_missing_root() {
     let response = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: Some(missing_usb.to_string_lossy().to_string()),
+            db_only: false,
         },
         |_, _, _| {
             progress_events += 1;
@@ -816,6 +817,7 @@ fn usb_order_edit_moves_need_an_edit_and_ids_on_the_usb() {
     let check = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: usb.clone(),
+            db_only: false,
         },
         |_, _, _| {},
     );

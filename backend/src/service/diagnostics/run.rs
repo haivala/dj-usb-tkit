@@ -442,7 +442,10 @@ impl BackendService {
         note_stage("compare playlists");
 
         let engine_library_section = Some(self.engine_library_section(&usb_root));
-        let drive_section = drive_layout_section(&usb_root, &mut raw_warnings);
+        // The stick's own partitions: a database-only job has no stick.
+        let drive_section = (!req.db_only)
+            .then(|| drive_layout_section(&usb_root, &mut raw_warnings))
+            .flatten();
 
         let cdj_counter_snapshot = parsed_pdb.and_then(|parsed| {
             compute_player_counter_snapshot(
@@ -525,6 +528,7 @@ impl BackendService {
             },
             sections_status,
             &findings,
+            req.db_only,
             start.elapsed().as_millis() as u64,
         );
         data.order_edit_blocked_text = self.usb_order_edit_blocked_text(&usb_root);

@@ -763,7 +763,8 @@ impl BackendService {
         let start = std::time::Instant::now();
         let _usb_write_guard = self.lock_usb_writes();
         let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
-        let detection = self.detect_usb_repairs(&usb_root, DETECT_RANGE, &mut on_progress)?;
+        let detection =
+            self.detect_usb_repairs(&usb_root, DETECT_RANGE, req.db_only, &mut on_progress)?;
         let Detection {
             check,
             findings: before,
@@ -847,7 +848,12 @@ impl BackendService {
 
         // The check again, Check files included: what it no longer finds is
         // what the repair fixed.
-        let after = match self.detect_usb_repairs(&usb_root, RECHECK_RANGE, &mut on_progress) {
+        let after = match self.detect_usb_repairs(
+            &usb_root,
+            RECHECK_RANGE,
+            req.db_only,
+            &mut on_progress,
+        ) {
             Ok(after) => Some(after),
             Err(err) => {
                 logging::debug(
@@ -912,7 +918,7 @@ impl BackendService {
     {
         let _usb_write_guard = self.lock_usb_writes();
         let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
-        let detection = self.detect_usb_repairs(&usb_root, (2, 98), &mut on_progress)?;
+        let detection = self.detect_usb_repairs(&usb_root, (2, 98), false, &mut on_progress)?;
         on_progress(100, 100, &tr::job_check_usb_files_completed().render());
         let mut data = files_check_data(
             detection.check,
@@ -927,11 +933,14 @@ impl BackendService {
     }
 
     /// Every detector, the check's and Check files', on the USB as it is.
-    /// `range`: the progress span (percent) it reports in.
+    /// `range`: the progress span (percent) it reports in. `db_only`: skip the
+    /// detectors that read the stick's audio and analysis files, for a
+    /// database-only snapshot.
     fn detect_usb_repairs<F>(
         &self,
         usb_root: &Path,
         range: (usize, usize),
+        db_only: bool,
         on_progress: &mut F,
     ) -> BackendResult<Detection>
     where
@@ -964,6 +973,7 @@ impl BackendService {
         let (check, check_findings) = self.run_usb_diagnostics_with_progress_impl(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
+                db_only: false,
             },
             edb_conn.as_ref(),
             staged_pdb_path.as_deref(),
@@ -985,9 +995,15 @@ impl BackendService {
         };
         p.warnings.append(&mut edb_open_warnings);
 
-        let empty_analysis_paths = detect_analysis_folder(&usb_root, &mut p);
+        let empty_analysis_paths = if db_only {
+            Vec::new()
+        } else {
+            detect_analysis_folder(&usb_root, &mut p)
+        };
         note_stage("scan analysis folder");
-        detect_drive_layout(&usb_root, &mut p);
+        if !db_only {
+            detect_drive_layout(&usb_root, &mut p);
+        }
 
         // The parse the diagnostics and parity baselines above read
         // (`parsed_staged_pdb`): the staged PDB hasn't changed since.
@@ -1030,55 +1046,74 @@ impl BackendService {
             _ => parsed_pdb.clone(),
         };
         let app_master_db_id = self.app_master_db_id();
-        let bpm_key_mismatches = detect_bpm_key(
-            &usb_root,
-            parsed_pdb.as_deref(),
-            edb_conn.as_ref(),
-            app_master_db_id,
-            &mut p,
-        );
+        let bpm_key_mismatches = if db_only {
+            Vec::new()
+        } else {
+            detect_bpm_key(
+                &usb_root,
+                parsed_pdb.as_deref(),
+                edb_conn.as_ref(),
+                app_master_db_id,
+                &mut p,
+            )
+        };
         note_stage("BPM/key check with analysis files");
-        let analysis_ownership = detect_shared_analysis(
-            &usb_root,
-            pdb_after_sync.as_deref(),
-            app_master_db_id,
-            &mut p,
-        );
+        let analysis_ownership = if db_only {
+            AnalysisOwnership::default()
+        } else {
+            detect_shared_analysis(
+                &usb_root,
+                pdb_after_sync.as_deref(),
+                app_master_db_id,
+                &mut p,
+            )
+        };
         note_stage("analysis ownership check");
         // App-written beat grids in the pre-0.3.7 format: one of the things
         // `update_app_analysis_files` updates.
-        let outdated_grids: Vec<std::path::PathBuf> = pdb_after_sync
-            .as_ref()
-            .map(|parsed| match staged_pdb_path.as_deref() {
-                // Cached per staged PDB: only while no copied track is added.
-                Some(path) if unshared_played.edb.is_empty() => {
-                    self.outdated_beat_grids(&usb_root, path, parsed)
-                }
-                _ => std::sync::Arc::new(crate::service::diagnostics::detect_outdated_beat_grids(
-                    &usb_root, parsed,
-                )),
-            })
-            .as_deref()
-            .and_then(|found| found.as_deref())
-            .unwrap_or_default()
-            .iter()
-            .map(|grid| grid.dat.clone())
-            .collect();
+        let outdated_grids: Vec<std::path::PathBuf> = if db_only {
+            Vec::new()
+        } else {
+            pdb_after_sync
+                .as_ref()
+                .map(|parsed| match staged_pdb_path.as_deref() {
+                    // Cached per staged PDB: only while no copied track is added.
+                    Some(path) if unshared_played.edb.is_empty() => {
+                        self.outdated_beat_grids(&usb_root, path, parsed)
+                    }
+                    _ => std::sync::Arc::new(
+                        crate::service::diagnostics::detect_outdated_beat_grids(&usb_root, parsed),
+                    ),
+                })
+                .as_deref()
+                .and_then(|found| found.as_deref())
+                .unwrap_or_default()
+                .iter()
+                .map(|grid| grid.dat.clone())
+                .collect()
+        };
         note_stage("beat grid check");
-        let (mp3_missing_seek, missing_seek_data) =
-            self.detect_seek_data(&usb_root, pdb_after_sync.as_deref(), &mut p);
+        let (mp3_missing_seek, missing_seek_data) = if db_only {
+            (Vec::new(), Vec::new())
+        } else {
+            self.detect_seek_data(&usb_root, pdb_after_sync.as_deref(), &mut p)
+        };
         note_stage("seek data check");
-        let app_bundle_updates = self.detect_app_bundles(
-            &usb_root,
-            pdb_after_sync.as_deref(),
-            app_master_db_id,
-            &AppBundleFindings {
-                ownership: &analysis_ownership,
-                outdated_grids: &outdated_grids,
-                mp3_missing_seek: &mp3_missing_seek,
-            },
-            &mut p,
-        );
+        let app_bundle_updates = if db_only {
+            Vec::new()
+        } else {
+            self.detect_app_bundles(
+                &usb_root,
+                pdb_after_sync.as_deref(),
+                app_master_db_id,
+                &AppBundleFindings {
+                    ownership: &analysis_ownership,
+                    outdated_grids: &outdated_grids,
+                    mp3_missing_seek: &mp3_missing_seek,
+                },
+                &mut p,
+            )
+        };
         note_stage("app analysis files check");
         let pages = self.detect_pdb_pages(
             &usb_root,
@@ -1088,7 +1123,11 @@ impl BackendService {
             &mut p,
         );
         note_stage("PDB checks");
-        let audio = detect_audio(&usb_root, parsed_pdb.as_deref(), edb_conn.as_ref(), &mut p);
+        let audio = if db_only {
+            AudioFindings::default()
+        } else {
+            detect_audio(&usb_root, parsed_pdb.as_deref(), edb_conn.as_ref(), &mut p)
+        };
         let (history_sync, unshared_played_tracks) =
             detect_history_sync(both_databases, unshared_played.len(), &mut p);
         let parity = detect_strict_parity(

@@ -305,6 +305,7 @@ fn diagnostics_report_follows_the_language() {
         let response = backend.run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb.to_string_lossy().to_string()),
+                db_only: false,
             },
             |_, _, _| {},
         );
@@ -389,6 +390,7 @@ fn playlist_table_follows_the_language() {
         let response = backend.run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb.to_string_lossy().to_string()),
+                db_only: false,
             },
             |_, _, _| {},
         );

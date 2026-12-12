@@ -329,6 +329,7 @@ fn run_every_write(rekordbox_shaped: bool) {
     let check = backend.run_usb_diagnostics_with_progress(
         RunUsbDiagnosticsRequest {
             usb_root: root.clone(),
+            db_only: false,
         },
         |_, _, _| {},
     );
@@ -425,6 +426,7 @@ fn apply_every_fix(stick: &Stick) {
             RepairUsbDiagnosticsRequest {
                 usb_root: stick.root(),
                 unindexed_playlist_name: None,
+                db_only: false,
             },
             |_, _, _| {},
         )

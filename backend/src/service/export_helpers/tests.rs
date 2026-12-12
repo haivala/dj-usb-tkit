@@ -3977,6 +3977,7 @@ fn strict_parity_report_has_no_dictionary_id_issues_for_thin_manifest_fallback()
         .run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -4131,6 +4132,7 @@ fn strict_parity_report_has_no_dictionary_id_issues_when_edb_is_thin_but_manifes
         .run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
+                db_only: false,
             },
             |_, _, _| {},
         )
@@ -4262,6 +4264,7 @@ fn strict_parity_additive_write_keeps_dictionary_ids_resolved_with_thin_manifest
         .run_usb_diagnostics_with_progress(
             RunUsbDiagnosticsRequest {
                 usb_root: Some(usb_root.to_string_lossy().to_string()),
+                db_only: false,
             },
             |_, _, _| {},
         )
