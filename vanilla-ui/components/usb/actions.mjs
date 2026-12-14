@@ -585,27 +585,33 @@ export function refreshUsb(ctx) {
 }
 
 async function readUsbPlaylists(ctx, isCurrent) {
-  const { state, el, setProgress, startProgressHeartbeat, stopProgressHeartbeat, emitStatus } = ctx;
+  const { state, el, setProgress, startProgressHeartbeat, stopProgressHeartbeat, emitStatus, progressBarBusy } = ctx;
+  // A running job keeps the bar: the read then only reports in the status line.
+  const showProgress = () => !progressBarBusy();
   emitStatus(t("ui-usb-playlists-loading"));
-  setProgress(true, 5, t("ui-usb-playlists-reading"));
-  startProgressHeartbeat();
+  if (showProgress()) {
+    setProgress(true, 5, t("ui-usb-playlists-reading"));
+    startProgressHeartbeat();
+  }
   let data;
   try {
     data = await ctx.command("fetch_usb_playlists", {
       usbRoot: state.usbRoot
     });
   } catch (err) {
-    stopProgressHeartbeat();
-    if (!isCurrent()) {
-      ctx.scheduleProgressIdle(0);
-      return;
+    if (showProgress()) {
+      stopProgressHeartbeat();
+      if (!isCurrent()) {
+        ctx.scheduleProgressIdle(0);
+        return;
+      }
+      setProgress(true, 100, t("ui-usb-playlists-read-failed"), { error: true, dismissable: true });
     }
-    setProgress(true, 100, t("ui-usb-playlists-read-failed"), { error: true, dismissable: true });
     throw err;
   }
-  stopProgressHeartbeat();
+  if (showProgress()) stopProgressHeartbeat();
   if (!isCurrent()) {
-    ctx.scheduleProgressIdle(0);
+    if (showProgress()) ctx.scheduleProgressIdle(0);
     return;
   }
 
@@ -625,9 +631,11 @@ async function readUsbPlaylists(ctx, isCurrent) {
   keepOpenUsbPlaylist(ctx);
   // The freshly scanned status may flip an open local playlist's reorder lock.
   await ctx.renderCurrentPlaylistTracksFromState();
-  setProgress(true, 100, data.doneText);
+  if (showProgress()) {
+    setProgress(true, 100, data.doneText);
+    ctx.scheduleProgressIdle(1200);
+  }
   emitStatus(data.statusText, { warningText: data.warningText });
-  ctx.scheduleProgressIdle(1200);
 }
 
 // After a read, the open playlist stays open if it still exists. Its table loads

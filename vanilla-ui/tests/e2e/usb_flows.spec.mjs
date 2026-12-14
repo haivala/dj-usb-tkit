@@ -2723,3 +2723,66 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   await expect(run).toHaveText("Export 3 playlists to TEST STICK");
   await expect(run).not.toHaveAttribute("data-danger");
 });
+
+// A running export owns the progress bar: leaving its page for the USB lists
+// re-reads them, and that read must neither take the bar's text nor hide it
+// while the export still runs.
+test("a USB list read leaves a running export's progress bar alone", async ({ page }) => {
+  await installTauriMock(page, "valid");
+  await listenForBackendEvents(page);
+  await page.addInitScript(() => {
+    const backend = window.__e2eBackend;
+    backend.override(async (command) => {
+      if (command === "get_batch_export_overview") {
+        return backend.ok({
+          rows: [{
+            playlistId: "pl-a", name: "Alpha", trackCount: 3, durationText: "12:00",
+            sizeText: "30 MB", copyText: "3 tracks · 30 MB", lastExportedText: "Never",
+            status: "new", statusText: "Not on USB yet", disabledReason: null
+          }],
+          usbName: "TEST STICK", forceTrackOrderAvailable: true
+        });
+      }
+      if (command === "get_playlists_export_space") {
+        return backend.ok({ exportSpace: { summaryText: "1 playlists to copy", fits: true } });
+      }
+      if (command === "export_playlists_to_usb") {
+        const job = { jobId: "job-export", jobType: "export", stage: "export_playlists_to_usb" };
+        window.__exportJob = job;
+        setTimeout(() => window.__emitJobEvent({
+          ...job, event: "job.started", message: "Exporting playlists"
+        }), 0);
+        // Never settles here: the test ends the job itself.
+        return new Promise(() => {});
+      }
+    });
+  });
+  await page.goto("/");
+  await openUsb(page);
+  await page.locator("#exportPlaylistsBtn").click();
+  const progress = page.locator("#progressFooter");
+  await page.locator("#exportPlaylistsRunBtn").click();
+  await expect(progress).toHaveClass(/active/);
+  await expect(page.locator("#progressText")).toHaveText("Exporting playlists");
+
+  const readsBefore = (await sentRequests(page, "fetch_usb_playlists")).length;
+  await page.locator('.nav-item[data-view="usb-playlists"]').click();
+  await expect.poll(async () => (await sentRequests(page, "fetch_usb_playlists")).length).toBe(readsBefore + 1);
+  // The read's own "read" text never takes over, and its idle hide never
+  // blanks the bar.
+  await expect(page.locator("#progressText")).toHaveText("Exporting playlists");
+  await page.waitForTimeout(1600);
+  await expect(progress).toHaveClass(/active/);
+  await expect(page.locator("#progressText")).toHaveText("Exporting playlists");
+
+  // The job's own events still reach the bar, and ending it still hides it.
+  await page.evaluate(() => window.__emitJobEvent({
+    ...window.__exportJob, event: "job.progress", current: 1, total: 2, percent: 50, message: "Copying 1 of 2"
+  }));
+  await expect(page.locator("#progressText")).toHaveText("Copying 1 of 2");
+  await expect(page.locator("#progressFill")).toHaveCSS("width", /[0-9.]+px/);
+  await page.evaluate(() => window.__emitJobEvent({
+    ...window.__exportJob, event: "job.completed", current: 2, total: 2, percent: 100, message: "Export complete"
+  }));
+  await expect(progress).not.toHaveClass(/active/, { timeout: 3000 });
+});

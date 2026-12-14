@@ -78,7 +78,7 @@ export function createAppContext(env) {
   bindActions(eventLog, `storeEventLogEntry renderEventLog renderEventLogBadge markEventLogLinkedDetails clearEventLogBadge setupConsoleFileLogging openEventLogFile
     setupRuntimeErrorLogging logToFile`);
   bindActions(backupsUi, "renderBackups restoreUsbBackup deleteUsbBackup");
-  bindActions(jobMgr, `setProgress dismissProgress startProgressHeartbeat stopProgressHeartbeat
+  bindActions(jobMgr, `setProgress dismissProgress startProgressHeartbeat stopProgressHeartbeat progressBarBusy
     withProgress handleJobEvent toggleAnalysisPause cancelAnalysis cancelTranscode scheduleProgressIdle`);
   bindActions(actionBlocks, "initActionBlocks applyBlockedActions loadBlockedActions actionBlockedReason whenActionUnblocked");
   bindActions(uiCtrl, `updateModeText updateActivePlaylistIndicators updateAddToPlaylistButtons

@@ -36,6 +36,15 @@ export function dismissProgress(ctx) {
   setProgress(ctx, false, 0, t("ui-common-idle"));
 }
 
+// Whether the bar is a running job's (an export, an analysis). A caller with
+// progress of its own that isn't a job -- a USB list read, a settings download --
+// leaves the bar alone then: the job's own events keep it up to date and hide it,
+// so the caller's would otherwise overwrite the job's text and blank it while the
+// job still runs.
+export function progressBarBusy(ctx) {
+  return !!ctx.state.activeJobId;
+}
+
 // Hide the footer `delayMs` after a job finished, so its final text stays
 // readable. Only one hide is ever pending; a new job cancels it.
 export function scheduleProgressIdle(ctx, delayMs) {

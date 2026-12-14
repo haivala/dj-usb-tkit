@@ -46,11 +46,16 @@
 
 ## Unreleased
 
+## 0.8.1
+
+**Severity:** feature
+
 - **New feature:** Finnish language.
 - **New feature:** The USB check and repair accept a database-only snapshot: `dbOnly` on `run_usb_diagnostics` and `repair_usb_diagnostics` makes them judge PDB and eDB alone. The detectors that read the stick's audio, analysis files and partitions are skipped, so a job carrying just the two databases reports no missing files, while every database fix (parity, headers, footers, history) still runs. The check then claims nothing unchecked (`filesChecked`) and the skipped detectors raise no warnings.
 - **New feature:** A track whose beat grid changes tempo keeps that range when it is imported from rekordbox. The library row stacks it in the BPM cell (lowest, the average the track keeps, highest) and the detail view names it beside the field; the tooltip says what the stack means. The average stays the BPM written to the stick, and it is cleared again when the track is re-analyzed or its grid edited here.
 - **New feature:** The cue editor can be driven from the keyboard like a deck: F1–F8 are the deck's pads A–H (a pad with a cue plays it, an empty one sets the cue at the playhead), Alt+←/→ and Alt+↑/↓ move the playhead by 8 and 16 bars, Home and End jump to the track's ends, Delete removes the selected cue, and PageUp/PageDown save the track and open the previous or next one. The hint under the cue list names them.
 - **Improvement:** Cues on a track no longer share a colour: a new hot cue or memory cue takes the first palette colour the track's other cues don't have, and a track opened with cues that have no colour has them filled in the same way. Memory cues used to stay grey; now every cue but the playback-start one carries a colour, and it is written to the stick.
+- **Fix:** A running export's progress bar stays up while you leave its page: opening the USB playlists or play history used to take the bar over with its own reading message and then blank it, hiding that the export was still going.
 - **Fix:** A USB track's cue editor no longer closes before the write is through, so a save that fails (the stick pulled, a page the device refuses) leaves the edits on screen instead of losing them. A save whose memory cues the stick doesn't hold afterwards now says which ones are missing and keeps the editor open.
 - **Fix:** When a scan finds two identical files, the track now keeps the one whose file name carries more of its tags (title, track number, artist, album) instead of whichever path came first. The exported USB file is named after that file, so a track added as a badly named copy is no longer exported under the copy's name.
 

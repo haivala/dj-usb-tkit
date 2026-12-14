@@ -19,6 +19,8 @@ const backendMockPath = path.join(__dirname, "backend_mock.js");
 const uiTextsEn = readFileSync(path.join(__dirname, "ui_texts.en.json"), "utf8");
 // The same texts in the test language (`[Ŝéééţţîîñĝš]`), for `uiTextCheck`.
 const uiTextsTestLanguage = readFileSync(path.join(__dirname, "ui_texts.en-XA.json"), "utf8");
+// The language list `get_ui_texts` carries, each named in itself, in list order.
+export const uiTextLanguageNames = JSON.parse(uiTextsEn).languages.map((language) => language.name);
 
 export const test = base.extend({
   page: async ({ page }, use) => {
