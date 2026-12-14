@@ -770,6 +770,134 @@ fn import_external_playlists_totals_imports_and_keeps_going_after_a_failure() {
     );
 }
 
+/// The sidebar as "  name" lines, two spaces per folder level, folders
+/// ending in "/".
+fn sidebar_lines(backend: &BackendCommands) -> Vec<String> {
+    let listed = backend.list_playlists().data.expect("playlists");
+    listed
+        .sidebar
+        .iter()
+        .map(|row| {
+            let name = match row.kind {
+                backend::models::PlaylistTreeKind::Folder => {
+                    let folder = listed
+                        .folders
+                        .iter()
+                        .find(|folder| folder.id == row.id)
+                        .expect("folder");
+                    format!("{}/", folder.name)
+                }
+                backend::models::PlaylistTreeKind::Playlist => listed
+                    .playlists
+                    .iter()
+                    .find(|playlist| playlist.id == row.id)
+                    .expect("playlist")
+                    .name
+                    .clone(),
+            };
+            format!("{}{name}", "  ".repeat(row.depth))
+        })
+        .collect()
+}
+
+/// Lists picked together keep the checklist's order and their folders in the
+/// sidebar: a new playlist or folder goes in front of its level, so the
+/// rekordbox batch is run backwards to cancel that out.
+#[test]
+fn import_external_playlists_keeps_the_checklist_order_in_the_sidebar() {
+    let (_app_dir, _data_dir, backend) = app();
+    let library = RekordboxLibrary::new();
+    let path = library.path();
+    let master = open_rekordbox_db(&library.master);
+    // Two more folders after the fixture's lists, one holding two lists.
+    master
+        .execute_batch(
+            "INSERT INTO djmdPlaylist VALUES
+               ('20', 6, 'Warmup', 1, 'root', NULL, 0),
+               ('21', 6, 'Warm', 0, '20', NULL, 0),
+               ('22', 7, 'Cooldown', 0, '20', NULL, 0),
+               ('30', 8, 'Peak', 1, 'root', NULL, 0),
+               ('31', 8, 'Peak time', 0, '30', NULL, 0);
+             INSERT INTO djmdSongPlaylist VALUES
+               ('k', '21', '102', 1, 0),
+               ('l', '22', '101', 1, 0),
+               ('m', '31', '103', 1, 0);",
+        )
+        .expect("add playlists");
+    drop(master);
+
+    // The checklist's order: the listing's tree order, without the list whose
+    // only track is missing.
+    let listing = backend
+        .list_rekordbox_playlists(ListExternalPlaylistsRequest { path: path.clone() })
+        .data
+        .expect("list");
+    let picked: Vec<&backend::models::ExternalPlaylistSummary> = listing
+        .items
+        .iter()
+        .filter(|p| p.kind == ExternalPlaylistKind::Playlist && p.id != "15")
+        .collect();
+    let order: Vec<&str> = picked.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(order, vec!["11", "13", "21", "22", "31"]);
+    let items = picked
+        .iter()
+        .map(|p| {
+            import_item(
+                ExternalLibrary::Rekordbox,
+                &path,
+                ExternalPlaylistKind::Playlist,
+                &p.id,
+            )
+        })
+        .collect();
+
+    let data = import_lists(&backend, items);
+    assert_eq!((data.imported, data.failed), (5, 0));
+    // The outcomes stay at their request index.
+    let names: Vec<&str> = data
+        .results
+        .iter()
+        .map(|outcome| outcome.playlist.as_ref().expect("imported").name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["Friday", "Openers", "Warm", "Cooldown", "Peak time"]
+    );
+
+    // The sidebar shows the batch as the checklist did, folders and all.
+    assert_eq!(
+        sidebar_lines(&backend),
+        vec![
+            "Sets/",
+            "  Friday",
+            "Openers",
+            "Warmup/",
+            "  Warm",
+            "  Cooldown",
+            "Peak/",
+            "  Peak time",
+        ]
+    );
+    let folder_paths: Vec<(String, Option<String>)> = backend
+        .list_playlists()
+        .data
+        .expect("playlists")
+        .playlists
+        .into_iter()
+        .map(|playlist| (playlist.name, playlist.folder_path))
+        .collect();
+    assert_eq!(
+        folder_paths,
+        vec![
+            ("Friday".to_string(), Some("Sets".to_string())),
+            ("Openers".to_string(), None),
+            ("Warm".to_string(), Some("Warmup".to_string())),
+            ("Cooldown".to_string(), Some("Warmup".to_string())),
+            ("Peak time".to_string(), Some("Peak".to_string())),
+        ]
+    );
+}
+
 // --- rekordbox library scan --------------------------------------------
 
 /// A `master.db` with integer ids at `<root>/rekordbox/master.db`: one row

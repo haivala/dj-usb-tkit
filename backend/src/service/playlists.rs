@@ -323,54 +323,90 @@ impl BackendService {
             [only] => Some(only.library),
             _ => None,
         };
+        // A new playlist and a new folder both go before what is already in
+        // their sidebar level, so importing a rekordbox batch in its checklist
+        // order would leave the sidebar reversed. Rekordbox's picks (already in
+        // `master.db` tree order) run backwards to cancel that out; the other
+        // libraries keep their order. Each outcome stays at its request index,
+        // so results and counts are still built in checklist order.
+        // (outcome, the list's name) at each request index.
+        type Done = Option<(ImportExternalPlaylistOutcome, String)>;
+        let mut done: Vec<Done> = req.items.iter().map(|_| None).collect();
+        for rekordbox in [false, true] {
+            let mut indices: Vec<usize> = (0..req.items.len())
+                .filter(|i| (req.items[*i].library == ExternalLibrary::Rekordbox) == rekordbox)
+                .collect();
+            if rekordbox {
+                indices.reverse();
+            }
+            for index in indices {
+                let item = &req.items[index];
+                let name = item.name.clone();
+                let result = match item.library {
+                    ExternalLibrary::Rekordbox => {
+                        self.import_rekordbox_playlist(item.request.clone())
+                    }
+                    ExternalLibrary::Mixxx => self.import_mixxx_playlist(item.request.clone()),
+                    // M3U files have their own command (`import_m3u_playlists`).
+                    ExternalLibrary::M3u => Err(crate::error::BackendError::Internal(
+                        "M3U playlists are imported by import_m3u_playlists".into(),
+                    )),
+                };
+                let outcome = match result {
+                    Ok(playlist) => ImportExternalPlaylistOutcome {
+                        playlist: Some(playlist),
+                        error: None,
+                    },
+                    Err(err) => {
+                        let error = err.render();
+                        // The Event Log keeps each failed list's reason; the
+                        // status line names them.
+                        logging::log_text(
+                            Level::Error,
+                            "playlist-import",
+                            "playlist_import.failed",
+                            &tr::playlist_import_item_failed(
+                                external_library_label(item.library),
+                                &name,
+                                error.clone(),
+                            ),
+                        );
+                        ImportExternalPlaylistOutcome {
+                            playlist: None,
+                            error: Some(error),
+                        }
+                    }
+                };
+                done[index] = Some((outcome, name));
+            }
+        }
+
         let mut failed_names = Vec::new();
         let mut first_error = None;
         let mut conflicts = Vec::new();
-        for item in req.items {
-            let name = item.name.clone();
-            let library = item.library;
-            let result = match item.library {
-                ExternalLibrary::Rekordbox => self.import_rekordbox_playlist(item.request),
-                ExternalLibrary::Mixxx => self.import_mixxx_playlist(item.request),
-                // M3U files have their own command (`import_m3u_playlists`).
-                ExternalLibrary::M3u => Err(crate::error::BackendError::Internal(
-                    "M3U playlists are imported by import_m3u_playlists".into(),
-                )),
-            };
-            out.results.push(match result {
-                Ok(mut playlist) => {
+        for (outcome, name) in done.into_iter().flatten() {
+            match outcome.playlist {
+                Some(mut playlist) => {
                     conflicts.extend(playlist.conflicts.take());
                     out.imported += 1;
                     out.added += playlist.added;
                     out.skipped += playlist.skipped;
-                    ImportExternalPlaylistOutcome {
+                    out.results.push(ImportExternalPlaylistOutcome {
                         playlist: Some(playlist),
                         error: None,
-                    }
+                    });
                 }
-                Err(err) => {
+                None => {
                     out.failed += 1;
-                    let error = err.render();
-                    // The Event Log keeps each failed list's reason; the status
-                    // line names them.
-                    logging::log_text(
-                        Level::Error,
-                        "playlist-import",
-                        "playlist_import.failed",
-                        &tr::playlist_import_item_failed(
-                            external_library_label(library),
-                            &name,
-                            error.clone(),
-                        ),
-                    );
+                    let error = outcome.error.unwrap_or_default();
                     failed_names.push(name);
                     first_error.get_or_insert_with(|| error.clone());
-                    ImportExternalPlaylistOutcome {
+                    out.results.push(ImportExternalPlaylistOutcome {
                         playlist: None,
                         error: Some(error),
-                    }
+                    });
                 }
-            });
+            }
         }
         out.conflicts = merge_import_conflicts(conflicts);
         out.status_text = match first_error {

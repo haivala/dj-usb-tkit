@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+- **Fix:** Playlists imported together from rekordbox keep the order they had there, and their folders with them, instead of appearing in the sidebar reversed.
+
 ## 0.8.1
 
 **Severity:** feature
