@@ -46,7 +46,7 @@
 
 ## Unreleased
 
-- **New feature:** Finnish. The app, the check's health card and the repair report read in Finnish (`fi`), from `backend/locales/fi.ftl`. The report subset is translated first: headlines, consequences, symptom lines, fix titles and the repair summary. The diagnostics' technical detail and the fix descriptions follow later and fall back to English meanwhile.
+- **New feature:** Finnish language.
 - **New feature:** The USB check and repair accept a database-only snapshot: `dbOnly` on `run_usb_diagnostics` and `repair_usb_diagnostics` makes them judge PDB and eDB alone. The detectors that read the stick's audio, analysis files and partitions are skipped, so a job carrying just the two databases reports no missing files, while every database fix (parity, headers, footers, history) still runs. The check then claims nothing unchecked (`filesChecked`) and the skipped detectors raise no warnings.
 - **New feature:** A track whose beat grid changes tempo keeps that range when it is imported from rekordbox. The library row stacks it in the BPM cell (lowest, the average the track keeps, highest) and the detail view names it beside the field; the tooltip says what the stack means. The average stays the BPM written to the stick, and it is cleared again when the track is re-analyzed or its grid edited here.
 - **New feature:** The cue editor can be driven from the keyboard like a deck: F1–F8 are the deck's pads A–H (a pad with a cue plays it, an empty one sets the cue at the playhead), Alt+←/→ and Alt+↑/↓ move the playhead by 8 and 16 bars, Home and End jump to the track's ends, Delete removes the selected cue, and PageUp/PageDown save the track and open the previous or next one. The hint under the cue list names them.
