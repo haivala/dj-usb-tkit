@@ -173,6 +173,37 @@ fn assert_clean(usb: &Path, step: &str) {
     let bytes = fs::read(pdb_path(usb)).expect("read PDB");
     let problems = pdb_shape_problems(&bytes);
     assert!(problems.is_empty(), "after {step}: {problems:#?}");
+    assert_stamped(usb, step);
+}
+
+/// The app version the stick's marker says last wrote to it.
+fn stamped_version(usb: &Path) -> Option<String> {
+    let bytes = fs::read(usb.join(".dj-usb-tkit/drive.json")).ok()?;
+    let marker: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    marker["app_version"].as_str().map(str::to_string)
+}
+
+/// The marker says this build wrote the stick last: every successful write
+/// stamps it, whatever else the write was for.
+fn assert_stamped(usb: &Path, step: &str) {
+    assert_eq!(
+        stamped_version(usb).as_deref(),
+        Some(env!("CARGO_PKG_VERSION")),
+        "after {step}"
+    );
+}
+
+/// Puts `version` in the marker as the version that wrote the stick last,
+/// keeping its other fields: what an older app leaves behind.
+fn set_stamp(usb: &Path, version: &str) {
+    let path = usb.join(".dj-usb-tkit/drive.json");
+    let mut marker: serde_json::Value = fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    marker["app_version"] = serde_json::Value::String(version.to_string());
+    fs::create_dir_all(path.parent().expect("marker folder")).unwrap();
+    fs::write(&path, serde_json::to_vec(&marker).unwrap()).unwrap();
 }
 
 /// Reshapes the data pages the way rekordbox leaves them: on a page with two
@@ -401,6 +432,32 @@ fn run_every_write(rekordbox_shaped: bool) {
     fs::remove_file(pdb_path(&usb)).expect("remove PDB");
     apply_every_fix(&stick);
     assert_clean(&usb, "PDB rebuilt by repair");
+
+    // A write that fails leaves the stamp of the version before it, and the
+    // next one that succeeds sets this version again.
+    set_stamp(&usb, "0.1.0");
+    let refused = backend.move_usb_playlist(MoveUsbPlaylistRequest {
+        usb_root: root.clone(),
+        playlist_id: "no-such-playlist".to_string(),
+        before_playlist_id: None,
+        after_playlist_id: None,
+        into_folder_id: None,
+    });
+    assert!(!refused.ok, "a missing playlist: {refused:?}");
+    assert_eq!(
+        stamped_version(&usb).as_deref(),
+        Some("0.1.0"),
+        "a failed write leaves the stamp alone"
+    );
+    let colored = backend.set_usb_background_color(SetUsbBackgroundColorRequest {
+        usb_root: root.clone(),
+        color: 7,
+    });
+    assert!(
+        colored.ok,
+        "background colour after the failure: {colored:?}"
+    );
+    assert_clean(&usb, "a write after a failed one");
 }
 
 /// Applies every fix the repair offers.

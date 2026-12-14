@@ -219,6 +219,9 @@ usb-audio-formats-save-failed = Échec de l'enregistrement des formats audio USB
 usb-engine-library-hint = Reconstruite chaque fois que l'application modifie cette clé USB, pour que ces lecteurs utilisent ses beatgrids, cues et playlists sans analyser à nouveau
 usb-engine-library-error-read-only = La clé USB est en lecture seule, son réglage de bibliothèque Engine DJ ne peut donc pas être modifié
 usb-engine-library-save-failed = Échec de l'enregistrement du réglage de bibliothèque Engine DJ : { $error }
+# The warning when the stick was written but its app-version stamp couldn't be, so the next
+# version can't tell which app last wrote it. $error: why it failed.
+usb-app-version-stamp-failed = La clé USB a été écrite, mais la version de l'application qui l'a écrite n'a pas pu être enregistrée : { $error }
 
 ## backups
 

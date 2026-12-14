@@ -297,7 +297,7 @@ pub fn parse_semver(tag: &str) -> Option<[u32; 3]> {
 }
 
 /// `"0.3.7-rc.1"` is a prerelease of `0.3.7`; build metadata (`+...`) isn't.
-fn is_prerelease(version: &str) -> bool {
+pub(crate) fn is_prerelease(version: &str) -> bool {
     version.split('+').next().unwrap_or_default().contains('-')
 }
 

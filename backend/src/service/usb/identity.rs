@@ -17,6 +17,7 @@
 //! audio formats export puts on it, so they travel with the stick too.
 
 use super::root::resolve_usb_root;
+use crate::atomic_write::atomic_write_bytes;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::service::{BackendService, now};
@@ -44,6 +45,10 @@ struct DriveMarker {
     /// changes it (see [`read_usb_engine_library`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     engine_library: Option<bool>,
+    /// The app version that last wrote to the stick, set by every write (see
+    /// [`super::app_version`]). Empty on a stick no app version stamped.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    app_version: String,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
 }
@@ -299,14 +304,30 @@ fn read_marker(root: &Path) -> Option<DriveMarker> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// The app version that last wrote to the stick, if it carries a stamp. 1.0.0's
+/// write gate reads it; until then only the tests do.
+#[allow(dead_code)]
+pub(crate) fn read_app_version(root: &Path) -> Option<String> {
+    let version = read_marker(root)?.app_version;
+    (!version.trim().is_empty()).then_some(version)
+}
+
+/// Changes nothing but the stamp: how a write that keeps no marker field of
+/// its own records itself (see [`super::app_version`]).
+pub(super) fn touch_marker(root: &Path) -> std::io::Result<()> {
+    update_marker(root, |_| {})
+}
+
 /// Change one field of `drive.json`, keeping the rest (a missing or corrupt
-/// file starts empty).
+/// file starts empty). Every write stamps the app version, so a marker write
+/// is itself an app write.
 fn update_marker(root: &Path, change: impl FnOnce(&mut DriveMarker)) -> std::io::Result<()> {
     let mut marker = read_marker(root).unwrap_or_default();
     change(&mut marker);
+    marker.app_version = super::app_version::current().to_string();
     std::fs::create_dir_all(app_marker_dir(root))?;
     let bytes = serde_json::to_vec_pretty(&marker)?;
-    std::fs::write(marker_path(root), bytes)
+    atomic_write_bytes(&marker_path(root), &bytes)
 }
 
 /// Filesystem/cache-key-safe slug: lowercase ascii alphanumerics with runs of

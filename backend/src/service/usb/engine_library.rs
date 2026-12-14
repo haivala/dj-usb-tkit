@@ -63,6 +63,14 @@ impl BackendService {
         let text =
             tr::export_engine_written(summary.tracks, summary.analyzed_tracks, summary.playlists);
         let mut warnings = summary.warnings;
+        if let Err(err) = super::app_version::record_app_write(&usb_root) {
+            warnings.push(logging::log_text(
+                Level::Warn,
+                "engine-export",
+                "engine.app-version-stamp-failed",
+                &tr::usb_app_version_stamp_failed(err.to_string()),
+            ));
+        }
         warnings.push(logging::log_text(
             Level::Info,
             "engine-export",

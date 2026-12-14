@@ -306,6 +306,9 @@ usb-engine-library-hint = Luodaan uudelleen aina, kun sovellus muuttaa USB-tikku
 usb-engine-library-error-read-only = USB-tikku on kirjoitussuojattu, joten sen Engine DJ -kirjaston asetusta ei voi muuttaa
 # The status line when the setting can't be saved. $error: why it failed.
 usb-engine-library-save-failed = Engine DJ -kirjaston asetuksen tallennus epäonnistui: { $error }
+# The warning when the stick was written but its app-version stamp couldn't be, so the next
+# version can't tell which app last wrote it. $error: why it failed.
+usb-app-version-stamp-failed = USB-tikku kirjoitettiin, mutta siihen ei voitu merkitä kirjoittanutta sovellusversiota: { $error }
 
 ## backups
 

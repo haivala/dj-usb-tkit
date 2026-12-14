@@ -330,6 +330,9 @@ usb-engine-library-hint = Rebuilt whenever this app changes this USB, so these p
 usb-engine-library-error-read-only = The USB is read-only, so its Engine DJ library setting can't be changed
 # The status line when the setting can't be saved. $error: why it failed.
 usb-engine-library-save-failed = Save the Engine DJ library setting failed: { $error }
+# The warning when the stick was written but its app-version stamp couldn't be, so the next
+# version can't tell which app last wrote it. $error: why it failed.
+usb-app-version-stamp-failed = The USB was written, but the app version that wrote it couldn't be recorded: { $error }
 
 ## backups
 

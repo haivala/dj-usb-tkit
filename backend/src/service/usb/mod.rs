@@ -2,6 +2,7 @@
 //! timing log its reads share. The modules below read, cache, edit and back up
 //! what is on it.
 
+pub(crate) mod app_version;
 pub(crate) mod audio_formats;
 pub mod backups;
 pub(crate) mod cache;

@@ -1142,6 +1142,9 @@ pub struct UsbWriteSession<'s> {
     /// The PDB is a backup put back as it was, not something a writer made:
     /// the shape check doesn't apply.
     pdb_restored: bool,
+    /// This commit stamps the app version (off for a backup restore, which
+    /// puts back what an earlier version wrote, see [`Self::skip_stamp`]).
+    stamp_app_version: bool,
     done: bool,
 }
 
@@ -1273,8 +1276,16 @@ impl<'s> UsbWriteSession<'s> {
             pdb_original: None,
             direct_snapshots: [None, None],
             pdb_restored: false,
+            stamp_app_version: true,
             done: false,
         }
+    }
+
+    /// The commit leaves the stick's app-version stamp alone: a restore puts
+    /// back what an earlier version wrote, so the stamp must not claim this
+    /// one wrote it.
+    pub(crate) fn skip_stamp(&mut self) {
+        self.stamp_app_version = false;
     }
 
     pub(crate) fn usb_root(&self) -> &Path {
@@ -1470,6 +1481,19 @@ impl<'s> UsbWriteSession<'s> {
         Ok(())
     }
 
+    /// Records the write in the stick's app-version stamp. A failure is a
+    /// warning, not a failed write: the databases are on the stick either
+    /// way, and the next successful write sets the stamp again.
+    fn stamp_app_version(&self) {
+        if let Err(err) = crate::service::usb::app_version::record_app_write(&self.usb_root) {
+            crate::logging::emit(
+                crate::logging::Level::Warn,
+                "usb-staging",
+                &format!("the USB was written, but its app-version stamp could not be: {err}"),
+            );
+        }
+    }
+
     /// Fails when this session's PDB has something rekordbox or the players
     /// can't read that the PDB before it didn't (`pdb_write_problems`). The
     /// caller then drops the session, which writes nothing to the USB.
@@ -1527,6 +1551,9 @@ impl<'s> UsbWriteSession<'s> {
             original.as_ref().map(|original| original.as_deref()),
             self.touched,
         );
+        if result.is_ok() && self.stamp_app_version && self.touched.iter().any(|touched| *touched) {
+            self.stamp_app_version();
+        }
         self.done = true;
         if let Some(service) = self.service {
             service.invalidate_usb_parse_cache();
@@ -2016,6 +2043,82 @@ mod session_tests {
         session.commit().unwrap();
         assert_eq!(std::fs::read(pdb).unwrap(), b"edited pdb");
         assert_eq!(std::fs::read(edb).unwrap(), b"original edb");
+    }
+
+    #[test]
+    fn a_commit_stamps_the_app_version() {
+        let usb = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let _override = set_cache_root_for_test(Some(cache.path().to_path_buf()));
+        let pdb = vendor_path(usb.path(), DbKind::Pdb);
+        std::fs::create_dir_all(pdb.parent().unwrap()).unwrap();
+        std::fs::write(&pdb, b"original pdb").unwrap();
+        let mut session = UsbWriteSession::without_service(usb.path());
+        session.write_pdb(b"edited pdb").unwrap();
+        assert!(
+            crate::service::usb::app_version::read(usb.path()).is_none(),
+            "nothing stamps before the commit"
+        );
+        session.commit().unwrap();
+        assert_eq!(
+            crate::service::usb::app_version::read(usb.path()).as_deref(),
+            Some(crate::service::usb::app_version::current())
+        );
+    }
+
+    #[test]
+    fn a_skipped_stamp_leaves_the_marker_alone() {
+        let usb = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let _override = set_cache_root_for_test(Some(cache.path().to_path_buf()));
+        let pdb = vendor_path(usb.path(), DbKind::Pdb);
+        std::fs::create_dir_all(pdb.parent().unwrap()).unwrap();
+        std::fs::write(&pdb, b"original pdb").unwrap();
+        let marker = usb.path().join(".dj-usb-tkit/drive.json");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, r#"{"app_version":"0.6.4"}"#).unwrap();
+
+        let mut session = UsbWriteSession::without_service(usb.path());
+        session.skip_stamp();
+        session.write_pdb(b"restored pdb").unwrap();
+        session.commit().unwrap();
+        assert_eq!(std::fs::read(pdb).unwrap(), b"restored pdb");
+        assert_eq!(
+            crate::service::usb::app_version::read(usb.path()).as_deref(),
+            Some("0.6.4"),
+            "a restore puts back what the old version wrote"
+        );
+    }
+
+    #[test]
+    fn a_session_that_touched_nothing_does_not_stamp() {
+        let usb = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let _override = set_cache_root_for_test(Some(cache.path().to_path_buf()));
+        UsbWriteSession::without_service(usb.path())
+            .commit()
+            .unwrap();
+        assert!(crate::service::usb::app_version::read(usb.path()).is_none());
+    }
+
+    #[test]
+    fn a_stamp_that_cannot_be_written_still_commits_the_write() {
+        let usb = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let _override = set_cache_root_for_test(Some(cache.path().to_path_buf()));
+        let pdb = vendor_path(usb.path(), DbKind::Pdb);
+        std::fs::create_dir_all(pdb.parent().unwrap()).unwrap();
+        std::fs::write(&pdb, b"original pdb").unwrap();
+        // A folder where the marker file belongs: the rename onto it fails.
+        std::fs::create_dir_all(usb.path().join(".dj-usb-tkit/drive.json")).unwrap();
+
+        let mut session = UsbWriteSession::without_service(usb.path());
+        session.write_pdb(b"edited pdb").unwrap();
+        session
+            .commit()
+            .expect("a stamp failure is a warning, not a failed write");
+        assert_eq!(std::fs::read(pdb).unwrap(), b"edited pdb");
+        assert!(crate::service::usb::app_version::read(usb.path()).is_none());
     }
 
     #[test]

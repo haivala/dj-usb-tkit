@@ -700,6 +700,10 @@ impl BackendService {
             SessionBackup::None,
             &mut Vec::new(),
         );
+        // The backup holds what an earlier version wrote: the stamp stays as
+        // that version left it, so a stick restored to its pre-upgrade state
+        // is upgraded again.
+        session.skip_stamp();
         for (kind, snapshot) in &files {
             session.replace_database(*kind, snapshot)?;
         }
@@ -1274,6 +1278,41 @@ mod tests {
                 .unwrap_or(false)),
             "restore must back up the current live eDB before overwriting it"
         );
+    }
+
+    /// The backup holds what an earlier version wrote, so the restore must
+    /// leave the app-version stamp as it was: a stick restored to its
+    /// pre-upgrade state gets upgraded again.
+    #[test]
+    fn restore_usb_backup_leaves_the_app_version_stamp_alone() {
+        let (_dir, service) = test_service();
+        let usb = tempdir().unwrap();
+        let usb_root = usb.path();
+        let live_pdb = vendor_pdb_path(usb_root);
+        std::fs::create_dir_all(live_pdb.parent().unwrap()).unwrap();
+        std::fs::write(&live_pdb, b"pdb-live").unwrap();
+        let marker = usb_root.join(".dj-usb-tkit/drive.json");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, r#"{"app_version":"0.6.4"}"#).unwrap();
+
+        touch_backup(
+            &usb_backups_dir(usb_root),
+            "export",
+            "pdb",
+            "2020-01-01_00-00-00",
+            b"pdb-before-the-upgrade",
+        );
+
+        service
+            .restore_usb_backup(RestoreUsbBackupRequest {
+                usb_root: usb_root.to_string_lossy().to_string(),
+                timestamp: "2020-01-01_00-00-00".to_string(),
+            })
+            .expect("restore");
+        assert_eq!(std::fs::read(&live_pdb).unwrap(), b"pdb-before-the-upgrade");
+        let stamped: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
+        assert_eq!(stamped["app_version"], "0.6.4");
     }
 
     /// Regression test: `restore_usb_backup` used to write straight to the

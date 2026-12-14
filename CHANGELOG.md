@@ -46,6 +46,7 @@
 
 ## Unreleased
 
+- **Improvement:** Every write to a USB stick records the app version that made it in the stick's own settings file (`.dj-usb-tkit/drive.json`, the file that also holds its name), so a later version can tell which data on a stick an older app wrote and repair just that. A write that fails leaves the previous version in place, a backup restore keeps it as the restored backup's version, and a stamp that can't be written is a warning rather than a failed write.
 - **Fix:** Playlists imported together from rekordbox keep the order they had there, and their folders with them, instead of appearing in the sidebar reversed.
 
 ## 0.8.1
