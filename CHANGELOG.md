@@ -46,6 +46,10 @@
 
 ## Unreleased
 
+## 0.8.2
+
+**Severity:** feature
+
 - **New feature:** The app now detects USB drives being plugged in and pulled out, keeps the Recent USBs list current, and reconnects the selected drive automatically when it returns (by name, or by folder when unnamed, even at a different mount path). A newly connected drive never silently replaces the selected one; with no saved selection, a single eligible drive is selected automatically, and multiple drives wait for you to choose. Unplugging the selected drive keeps it shown as disconnected until it returns.
 - **Improvement:** The currently connected USB drive is highlighted in the Recent USBs list with the app's accent colour.
 - **Improvement:** Every write to a USB stick records the app version that made it in the stick's own settings file (`.dj-usb-tkit/drive.json`, the file that also holds its name), so a later version can tell which data on a stick an older app wrote and repair just that. A write that fails leaves the previous version in place, a backup restore keeps it as the restored backup's version, and a stamp that can't be written is a warning rather than a failed write.
