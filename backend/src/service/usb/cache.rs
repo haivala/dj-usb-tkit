@@ -106,7 +106,7 @@ pub(crate) struct UsbParseCacheKey {
 /// normalized USB path the track's file sits at. `NewFile` is an app track
 /// the export would write as a new file (a conversion), so it never matches
 /// a track already on the stick.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum PlaylistTrackKey {
     Fingerprint(ContentFingerprint),
     Path(String),

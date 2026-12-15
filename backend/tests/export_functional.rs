@@ -8698,7 +8698,21 @@ fn batch_export_overview_status_compares_playlist_content_not_last_export() {
     assert_eq!(status("Batch A"), BatchExportStatus::OnStickChanged);
     assert_eq!(status("Batch B"), BatchExportStatus::OnStick);
 
-    // Removing a track changes B too.
+    // Reordering alone says nothing about removed tracks.
+    let row = |name: &str| {
+        backend
+            .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
+            .data
+            .expect("overview data")
+            .rows
+            .into_iter()
+            .find(|row| row.name == name)
+            .expect("row")
+    };
+    assert_eq!(row("Batch A").status_text, "On USB, differs");
+
+    // Removing a track changes B too, and says how many a mirror export
+    // would remove from the USB playlist.
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: ids["Batch B"].clone(),
         entry_ids: Vec::new(),
@@ -8706,6 +8720,21 @@ fn batch_export_overview_status_compares_playlist_content_not_last_export() {
     });
     assert!(removed.ok, "remove failed: {removed:?}");
     assert_eq!(status("Batch B"), BatchExportStatus::OnStickChanged);
+    assert_eq!(
+        row("Batch B").status_text,
+        "On USB, differs · 1 track would be removed on mirror export"
+    );
+
+    let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
+        playlist_id: ids["Batch B"].clone(),
+        entry_ids: Vec::new(),
+        track_ids: vec![tracks["One"].clone()],
+    });
+    assert!(removed.ok, "remove second failed: {removed:?}");
+    assert_eq!(
+        row("Batch B").status_text,
+        "On USB, differs · 2 tracks would be removed on mirror export"
+    );
 }
 
 #[test]

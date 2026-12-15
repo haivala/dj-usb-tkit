@@ -1811,6 +1811,12 @@ batch-export-last-exported-no-drive = { $date }
 batch-export-status-new = Not on USB yet
 batch-export-status-on-stick = On USB, matches
 batch-export-status-changed = On USB, differs
+# A changed playlist whose USB copy still has tracks the app playlist no longer
+# has. $count: tracks a mirror export would remove from the USB playlist.
+batch-export-status-changed-removed = { $count ->
+    [one] On USB, differs · { $count } track would be removed on mirror export
+   *[other] On USB, differs · { $count } tracks would be removed on mirror export
+}
 # A folder's status when only some of its playlists are on the USB. $count: those on it.
 # $total: all its playlists.
 batch-export-folder-status-partly = { $count } of { $total } on USB

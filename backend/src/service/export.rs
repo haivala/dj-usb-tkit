@@ -508,6 +508,28 @@ fn app_playlist_content_keys(
         .collect()
 }
 
+/// How many entries of the USB playlist a mirror export would remove: USB
+/// track keys not matched by the app playlist, counting duplicates.
+fn usb_tracks_removed_on_mirror_export(
+    app_keys: &[PlaylistTrackKey],
+    usb_keys: &[PlaylistTrackKey],
+) -> usize {
+    let mut remaining = HashMap::<&PlaylistTrackKey, usize>::new();
+    for key in app_keys {
+        *remaining.entry(key).or_default() += 1;
+    }
+    usb_keys
+        .iter()
+        .filter(|key| match remaining.get_mut(*key) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .count()
+}
+
 fn app_track_content_key(
     track: &ExportTrackData,
     usb_root: &Path,
@@ -2047,13 +2069,25 @@ impl BackendService {
             let (disabled_reason, needs_analysis, plan) =
                 Self::batch_export_disabled_reason(&conn, usb_root, &mut data, &formats)?;
             let app_keys = app_playlist_content_keys(&data.tracks, &plan, usb_root);
-            let status =
-                match usb_playlist_contents.get(&playlist.name, playlist.folder_path.as_deref()) {
-                    None => BatchExportStatus::New,
-                    Some(usb_keys) if usb_keys == app_keys.as_slice() => BatchExportStatus::OnStick,
-                    Some(_) => BatchExportStatus::OnStickChanged,
-                };
-            let status_text = batch_export_status_text(status).render();
+            let usb_keys =
+                usb_playlist_contents.get(&playlist.name, playlist.folder_path.as_deref());
+            let status = match usb_keys {
+                None => BatchExportStatus::New,
+                Some(usb_keys) if usb_keys == app_keys.as_slice() => BatchExportStatus::OnStick,
+                Some(_) => BatchExportStatus::OnStickChanged,
+            };
+            let status_text = match usb_keys {
+                Some(usb_keys) if status == BatchExportStatus::OnStickChanged => {
+                    let removed = usb_tracks_removed_on_mirror_export(&app_keys, usb_keys);
+                    if removed > 0 {
+                        tr::batch_export_status_changed_removed(removed)
+                    } else {
+                        batch_export_status_text(status)
+                    }
+                }
+                _ => batch_export_status_text(status),
+            }
+            .render();
             // What exporting it alone would copy: its playable tracks the
             // stick lacks.
             let copy = estimate_playlist_copy(usb_root, &data, &on_usb);
@@ -3437,8 +3471,8 @@ mod tests {
         normalize_playlist_name_for_compare, playlist_locks_reorder_on_export,
         refused_formats_error, resolve_collision_free_media_target, usb_drive_label,
         usb_playlist_names_for_export_compare, usb_root_last_segment,
-        validate_export_manifest_after_prune, validate_export_manifest_before_db_write,
-        verify_exported_files,
+        usb_tracks_removed_on_mirror_export, validate_export_manifest_after_prune,
+        validate_export_manifest_before_db_write, verify_exported_files,
     };
     use crate::error::BackendError;
     use crate::models::{CreatePlaylistRequest, ExportToUsbOptions, ExportToUsbRequest, Playlist};
@@ -3447,6 +3481,7 @@ mod tests {
         ExportManifest, ExportManifestTrack, ExportPlaylistData, ExportTrackData,
         exported_media_target_path,
     };
+    use crate::service::usb::cache::PlaylistTrackKey;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use tempfile::tempdir;
@@ -5120,6 +5155,33 @@ mod tests {
         let status = &state.playlist_usb_export_status[0];
         assert!(!status.same_name_exists_on_usb);
         assert!(!status.locks_reorder);
+    }
+
+    #[test]
+    fn mirror_export_removed_count_matches_entries_not_in_app_playlist() {
+        let key =
+            |n: u32| PlaylistTrackKey::Fingerprint((n, format!("title {n}"), "artist".to_string()));
+        assert_eq!(
+            usb_tracks_removed_on_mirror_export(&[key(1), key(2)], &[key(1), key(2)]),
+            0
+        );
+        assert_eq!(
+            usb_tracks_removed_on_mirror_export(&[key(2)], &[key(1), key(2)]),
+            1
+        );
+        assert_eq!(
+            usb_tracks_removed_on_mirror_export(&[], &[key(1), key(2)]),
+            2
+        );
+        // Duplicates count per entry.
+        assert_eq!(
+            usb_tracks_removed_on_mirror_export(&[key(1)], &[key(1), key(1)]),
+            1
+        );
+        assert_eq!(
+            usb_tracks_removed_on_mirror_export(&[key(1), key(1)], &[key(1)]),
+            0
+        );
     }
 
     #[test]

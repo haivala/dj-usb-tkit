@@ -1613,6 +1613,10 @@ batch-export-last-exported-no-drive = { $date }
 batch-export-status-new = Ei vielä USB-tikulla
 batch-export-status-on-stick = USB-tikulla, sama sisältö
 batch-export-status-changed = USB-tikulla, eri sisältö
+batch-export-status-changed-removed = { $count ->
+    [one] USB-tikulla, eri sisältö · { $count } kappale poistettaisiin peilaavassa viennissä
+   *[other] USB-tikulla, eri sisältö · { $count } kappaletta poistettaisiin peilaavassa viennissä
+}
 # A folder's status when only some of its playlists are on the USB. $count: those on it.
 # $total: all its playlists.
 batch-export-folder-status-partly = { $count }/{ $total } USB-tikulla
