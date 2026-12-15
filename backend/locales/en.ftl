@@ -1800,7 +1800,6 @@ batch-export-copy = { $count ->
     [one] { $count } track · { $size }
    *[other] { $count } tracks · { $size }
 }
-batch-export-copy-none = Nothing new
 # A playlist never exported, in the page's Last exported column.
 batch-export-never = Never
 # When and where a playlist was last exported, in that column. $date: when. $drive: the
@@ -1813,10 +1812,16 @@ batch-export-status-on-stick = On USB, matches
 batch-export-status-changed = On USB, differs
 # A changed playlist whose USB copy still has tracks the app playlist no longer
 # has. $count: tracks a mirror export would remove from the USB playlist.
-batch-export-status-changed-removed = { $count ->
-    [one] On USB, differs · { $count } track would be removed on mirror export
-   *[other] On USB, differs · { $count } tracks would be removed on mirror export
+batch-export-removed-on-mirror = { $count ->
+    [one] { $count } track would be removed on mirror export
+   *[other] { $count } tracks would be removed on mirror export
 }
+# The compressed status labels shown in the table; the full text above is the
+# cell's tooltip.
+batch-export-status-new-short = Not on USB
+batch-export-status-on-stick-short = Same
+batch-export-status-changed-short = Differs
+batch-export-removed-short = −{ $count }
 # A folder's status when only some of its playlists are on the USB. $count: those on it.
 # $total: all its playlists.
 batch-export-folder-status-partly = { $count } of { $total } on USB
@@ -2713,12 +2718,17 @@ ui-export-playlists-select-all = Select all playlists
 ui-export-playlists-select-changed = New and changed
 ui-export-playlists-select-changed-tooltip = Select only the playlists the USB doesn't have yet or whose tracks differ from the USB's
 ui-export-playlists-table-aria-label = Playlists to export
-# The table's column headings.
+# The table's column headings. The compressed labels are shown; the tooltips
+# carry the full wording.
 ui-export-playlists-col-tracks = Tracks
+ui-export-playlists-col-tracks-tooltip = Number of tracks in the playlist
 ui-export-playlists-col-size = Size
-ui-export-playlists-col-copy = To copy
-ui-export-playlists-col-status = USB status
-ui-export-playlists-col-last-exported = Last exported
+ui-export-playlists-col-copy = Copy
+ui-export-playlists-col-copy-tooltip = What exporting would copy to the USB
+ui-export-playlists-col-status = USB state
+ui-export-playlists-col-status-tooltip = Playlist's state on the connected USB
+ui-export-playlists-col-last-exported = Last
+ui-export-playlists-col-last-exported-tooltip = When the playlist was last exported
 ui-export-playlists-empty = No playlists to export. Connect a USB and make a playlist first.
 # How many are chosen. $count: the chosen playlists. $total: those that can be chosen.
 ui-export-playlists-count = { $count } of { $total } selected

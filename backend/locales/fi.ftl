@@ -1602,7 +1602,6 @@ batch-export-copy = { $count ->
     [one] { $count } kappale
    *[other] { $count } kappaletta
 } · { $size }
-batch-export-copy-none = Ei uutta kopioitavaa
 # A playlist never exported, in the page's Last exported column.
 batch-export-never = Ei koskaan
 # When and where a playlist was last exported, in that column. $date: when. $drive: the
@@ -1613,10 +1612,16 @@ batch-export-last-exported-no-drive = { $date }
 batch-export-status-new = Ei vielä USB-tikulla
 batch-export-status-on-stick = USB-tikulla, sama sisältö
 batch-export-status-changed = USB-tikulla, eri sisältö
-batch-export-status-changed-removed = { $count ->
-    [one] USB-tikulla, eri sisältö · { $count } kappale poistettaisiin peilaavassa viennissä
-   *[other] USB-tikulla, eri sisältö · { $count } kappaletta poistettaisiin peilaavassa viennissä
+batch-export-removed-on-mirror = { $count ->
+    [one] { $count } kappale poistettaisiin peilaavassa viennissä
+   *[other] { $count } kappaletta poistettaisiin peilaavassa viennissä
 }
+# The compressed status labels shown in the table; the full text above is the
+# cell's tooltip.
+batch-export-status-new-short = Ei tikulla
+batch-export-status-on-stick-short = Sama
+batch-export-status-changed-short = Eri sisältö
+batch-export-removed-short = −{ $count }
 # A folder's status when only some of its playlists are on the USB. $count: those on it.
 # $total: all its playlists.
 batch-export-folder-status-partly = { $count }/{ $total } USB-tikulla
@@ -2218,7 +2223,7 @@ track-detail-cues-error-not-in-usb-database = tämä kappale ei ole USB-tikun so
 # $path: the track's file on the USB. $database: "PDB" or "eDB".
 usb-warning-track-missing-from-database = { $path } puuttuu USB-tikun tietokannasta { $database }, joten muutos tallennettiin vain toiseen tietokantaan. Korjaa USB kohdassa Tarkistus ja korjaus lisää sen.
 # $key: the key as typed.
-track-detail-cues-error-unknown-key = tuntematon sävellaji: { $key }
+track-detail-cues-error-unknown-key = tuntematon sävel: { $key }
 # $max: the most cue points a track can have (8).
 track-detail-cues-error-too-many = cue-pisteitä saa olla enintään { $max }
 track-detail-cues-error-bpm-range = BPM:n on oltava suurempi kuin 0 ja enintään 999
@@ -2444,12 +2449,17 @@ ui-export-playlists-select-all = Valitse kaikki soittolistat
 ui-export-playlists-select-changed = Uudet ja muuttuneet
 ui-export-playlists-select-changed-tooltip = Valitse vain soittolistat, joita tikulla ei vielä ole tai joiden sisältö eroaa tikulla olevasta
 ui-export-playlists-table-aria-label = Tikulle kopioitavat soittolistat
-# The table's column headings.
-ui-export-playlists-col-tracks = Kappaleita
+# The table's column headings. The compressed labels are shown; the tooltips
+# carry the full wording.
+ui-export-playlists-col-tracks = Kpl
+ui-export-playlists-col-tracks-tooltip = Soittolistan kappalemäärä
 ui-export-playlists-col-size = Koko
-ui-export-playlists-col-copy = Kopioitavaa
-ui-export-playlists-col-status = Tila USB-tikulla
-ui-export-playlists-col-last-exported = Kopioitu viimeksi
+ui-export-playlists-col-copy = Kopioitava
+ui-export-playlists-col-copy-tooltip = Mitä kopiointi lisäisi USB-tikulle
+ui-export-playlists-col-status = USB-tila
+ui-export-playlists-col-status-tooltip = Soittolistan tila USB-tikulla
+ui-export-playlists-col-last-exported = Viimeksi
+ui-export-playlists-col-last-exported-tooltip = Milloin soittolista on viimeksi kopioitu
 ui-export-playlists-empty = Ei kopioitavia soittolistoja. Kytke ensin USB-tikku ja luo soittolista.
 # How many are chosen. $count: the chosen playlists. $total: those that can be chosen.
 ui-export-playlists-count = { $count }/{ $total } valittu
@@ -2665,7 +2675,7 @@ import-conflicts-use = Käytä kirjaston { $library } tietoja
 # What differs, listed after each track's name.
 import-conflicts-field-cues = cue-pisteet
 import-conflicts-field-bpm = BPM
-import-conflicts-field-key = sävellaji
+import-conflicts-field-key = sävel
 import-conflicts-field-grid = beatgrid
 # The status line after "Use …". $count: tracks replaced. $library: rekordbox or Mixxx.
 import-conflicts-applied = Otettu { $count } kappaleen cue-pisteet, BPM, sävellaji ja beatgrid kirjastosta { $library }
@@ -2915,9 +2925,9 @@ ui-track-detail-hint-shift-key = Shift
 ui-track-detail-hint-tooltip = Aaltomuoto: siirrä toistokohtaa klikkaamalla, kuuntele raahaamalla toistokohtaa, lisää cue-piste kaksoisklikkaamalla, zoomaa vierittämällä ja siirrä näkymää raahaamalla. Cue-merkit: siirrä raahaamalla, toista cue-pisteestä klikkaamalla. Kun Q on päällä, cue-pisteet kohdistuvat iskuihin. Pidä Shift pohjassa sijoittaaksesi vapaasti. Näppäimet: välilyönti toista/tauko · C lisää cue-piste · M lisää memory cue · F1–F8 siirry hot cue -pisteeseen (tyhjä painike luo uuden) · 1–8 siirry cue-pisteeseen · ←/→ siirrä valittua cue-pistettä yhden iskun verran (Shift: 10 ms) · Alt+←/→ siirrä toistokohtaa 8 tai 16 tahtia · Home/End siirry alkuun tai loppuun · PageUp/PageDown tallenna ja avaa edellinen tai seuraava kappale · Delete poista valittu cue-piste · Ctrl+S tallenna · Ctrl+Z kumoa · Ctrl+Shift+Z tee uudelleen.
 ui-track-detail-hint-waveform = Aaltomuoto
 ui-track-detail-hint-waveform-text = siirrä toistokohtaa klikkaamalla · kuuntele raahaamalla toistokohtaa · lisää cue-piste kaksoisklikkaamalla · zoomaa vierittämällä · siirrä näkymää raahaamalla
-ui-track-detail-key = Sävellaji
-ui-track-detail-key-minus-tooltip = Edellinen sävellaji
-ui-track-detail-key-plus-tooltip = Seuraava sävellaji
+ui-track-detail-key = Sävel
+ui-track-detail-key-minus-tooltip = Edellinen sävel
+ui-track-detail-key-plus-tooltip = Seuraava sävel
 ui-track-detail-memory-cue-badge = memory cue
 ui-track-detail-memory-cue-colour-aria-label = Memory cuen väri
 ui-track-detail-memory-cue-only-tooltip = Vain memory cue (ei hot cueta)
@@ -3032,7 +3042,7 @@ ui-track-table-album = Albumi
 ui-track-table-bpm = BPM
 ui-track-table-fmt = Muoto
 ui-track-table-genre = Genre
-ui-track-table-key = Sävellaji
+ui-track-table-key = Sävel
 ui-track-table-length = Kesto
 ui-track-table-library-tracks-aria-label = Kirjaston kappaleet
 ui-track-table-playlist-tracks-aria-label = Soittolistan kappaleet

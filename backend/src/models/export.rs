@@ -168,7 +168,10 @@ pub enum BatchExportFolderStatus {
 pub struct BatchExportFolderRow {
     pub folder_id: String,
     pub status: BatchExportFolderStatus,
+    /// The full status text, for the cell's tooltip.
     pub status_text: String,
+    /// The compressed status shown in the cell.
+    pub status_label: String,
 }
 
 /// One playlist of the Export playlists page.
@@ -185,12 +188,13 @@ pub struct BatchExportRow {
     pub duration_text: String,
     /// Its tracks' audio size.
     pub size_text: String,
-    /// What exporting it would copy to this USB ("12 tracks · 340 MB", "Nothing new").
-    pub copy_text: String,
     /// When and to which USB it was last exported ("2026-04-07 13:00 · MY USB"), or "Never".
     pub last_exported_text: String,
     pub status: BatchExportStatus,
+    /// The full status text, for the cell's tooltip.
     pub status_text: String,
+    /// The compressed status shown in the cell.
+    pub status_label: String,
     /// Why it can't be exported now; `None` when it can.
     #[serde(default)]
     pub disabled_reason: Option<String>,

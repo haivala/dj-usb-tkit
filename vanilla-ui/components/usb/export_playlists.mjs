@@ -83,6 +83,27 @@ export async function analyzeExportPlaylistsMissing(ctx) {
   await ctx.analyzeTrackIds([], { playlistIds });
 }
 
+function statusIcon(document, status, blocked = false) {
+  const template = blocked
+    ? "tplExportPlaylistsStatusIconBlocked"
+    : status === "onStick"
+      ? "tplExportPlaylistsStatusIconSame"
+      : status === "onStickChanged" || status === "partly"
+        ? "tplExportPlaylistsStatusIconDiffers"
+        : "tplExportPlaylistsStatusIconNew";
+  return cloneTemplate(document, template);
+}
+
+function renderStatusCell(document, cell, status, label, tooltip, blocked = false) {
+  cell.replaceChildren(statusIcon(document, status, blocked));
+  const text = document.createElement("span");
+  text.className = "export-playlists-status-label";
+  text.textContent = label;
+  cell.append(text);
+  if (tooltip) cell.dataset.tooltip = tooltip;
+  else delete cell.dataset.tooltip;
+}
+
 function renderExportPlaylistsPage(ctx) {
   const { el, document } = ctx;
   const { overview, selected, loading } = page(ctx);
@@ -111,8 +132,18 @@ function renderExportPlaylistsPage(ctx) {
       heading.querySelector(".export-playlists-folder-label").textContent = entry.name;
       // Whether the stick has its playlists: all, some or none (the backend's `folders`).
       const folder = folderById.get(entry.id);
-      if (folder) heading.dataset.status = folder.status;
-      heading.querySelector(".export-playlists-status").textContent = folder?.statusText || "";
+      if (folder) {
+        heading.dataset.status = folder.status;
+        renderStatusCell(
+          document,
+          heading.querySelector(".export-playlists-status"),
+          folder.status,
+          folder.statusLabel || folder.statusText || "",
+          folder.statusText || ""
+        );
+      } else {
+        heading.querySelector(".export-playlists-status").textContent = "";
+      }
       const toggle = heading.querySelector(".export-playlists-folder-check");
       toggle.dataset.playlistIds = JSON.stringify(entry.playlistIds);
       toggle.setAttribute("aria-label", t("ui-playlist-import-group-select-all", { group: entry.name }));
@@ -136,11 +167,17 @@ function renderExportPlaylistsPage(ctx) {
       ".export-playlists-tracks": String(row.trackCount),
       ".export-playlists-length": row.durationText,
       ".export-playlists-size": row.sizeText,
-      ".export-playlists-copy": row.copyText,
-      ".export-playlists-status": row.disabledReason || row.statusText,
       ".export-playlists-last": row.lastExportedText,
     };
     for (const [selector, text] of Object.entries(cells)) item.querySelector(selector).textContent = text;
+    renderStatusCell(
+      document,
+      item.querySelector(".export-playlists-status"),
+      row.status,
+      row.disabledReason || row.statusLabel || row.statusText,
+      row.disabledReason || row.statusText,
+      !!row.disabledReason && !row.needsAnalysis
+    );
     item.querySelector(".export-playlists-name").dataset.tooltip = row.name;
     if (row.disabledReason) item.dataset.tooltip = row.disabledReason;
     items.push(item);

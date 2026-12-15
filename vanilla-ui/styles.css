@@ -3243,9 +3243,9 @@ ul[data-loaded]:empty::before {
    (the same row look, header and select-all box), in the app's order. The table fills the page like a playlist's track table, so the
    Export button sits where a playlist's own does. */
 .export-playlists-grid {
-  /* USB status fits its longest text ("On USB, matches") and To copy a
-     big playlist's ("3764 tracks · 49.6 GB") without cutting them. */
-  --track-grid-cols: 44px minmax(140px, 1.6fr) 7ch 10ch 9ch minmax(160px, 1fr) minmax(170px, 0.8fr) minmax(220px, 1.6fr);
+  /* USB status fits its longest text ("Not on USB · 3764 tracks · 49.6 GB")
+     without cutting it. */
+  --track-grid-cols: 44px minmax(140px, 1.6fr) 7ch 10ch 9ch minmax(260px, 1.6fr) minmax(180px, 1.2fr);
 }
 
 .export-playlists-body {
@@ -3294,7 +3294,7 @@ ul[data-loaded]:empty::before {
 /* A folder's name spans the columns up to Status; its status sits in that
    column, like a playlist's. */
 .export-playlists-folder-name {
-  grid-column: 2 / 7;
+  grid-column: 2 / 6;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3333,27 +3333,41 @@ ul[data-loaded]:empty::before {
   text-align: right;
 }
 
-.export-playlists-copy,
 .export-playlists-last {
   color: var(--ink-secondary);
 }
 
+.export-playlists-usb-start {
+  border-left: 1px solid var(--line);
+  padding-left: 14px;
+}
+
 .export-playlists-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   font-size: 12px;
-  color: var(--muted);
+  color: var(--ink-secondary);
 }
 
-[data-status="onStick"] > .export-playlists-status {
-  color: var(--success);
+.export-playlists-status-icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
-[data-status="onStickChanged"] > .export-playlists-status,
-[data-status="partly"] > .export-playlists-status {
-  color: var(--diag-warn);
+.export-playlists-status-icon svg {
+  width: 100%;
+  height: 100%;
 }
 
-.export-playlists-row.is-disabled .export-playlists-status {
-  color: var(--danger);
+.export-playlists-status-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* "New and changed", as the playlist column's heading: a small outlined

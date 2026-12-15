@@ -8583,6 +8583,18 @@ fn batch_export_overview_shows_each_playlists_place_and_state_on_the_stick() {
             ("Batch Empty", BatchExportStatus::New, true),
         ]
     );
+    let labels = overview
+        .rows
+        .iter()
+        .map(|row| row.status_label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(labels[0], "Same");
+    assert!(labels[1].starts_with("Differs · 1 track · "), "{labels:?}");
+    assert!(
+        labels[2].starts_with("Not on USB · 1 track · "),
+        "{labels:?}"
+    );
+    assert_eq!(labels[3], "Not on USB");
     let usb_label = usb.file_name().unwrap().to_string_lossy().to_string();
     assert!(
         overview.rows[0]
@@ -8710,9 +8722,23 @@ fn batch_export_overview_status_compares_playlist_content_not_last_export() {
             .expect("row")
     };
     assert_eq!(row("Batch A").status_text, "On USB, differs");
+    assert_eq!(row("Batch A").status_label, "Differs");
 
-    // Removing a track changes B too, and says how many a mirror export
-    // would remove from the USB playlist.
+    // B gains a track the stick lacks, so its status also says what export
+    // would copy, then removing tracks adds how many a mirror export would
+    // remove from the USB playlist.
+    library_sources::show_only(
+        &backend,
+        vec![root.path().join("media").to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![ids["Batch B"].clone()],
+        track_ids: vec![tracks["Three"].clone()],
+        ..Default::default()
+    });
+    assert!(added.ok, "add failed: {added:?}");
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
         playlist_id: ids["Batch B"].clone(),
         entry_ids: Vec::new(),
@@ -8720,9 +8746,30 @@ fn batch_export_overview_status_compares_playlist_content_not_last_export() {
     });
     assert!(removed.ok, "remove failed: {removed:?}");
     assert_eq!(status("Batch B"), BatchExportStatus::OnStickChanged);
-    assert_eq!(
-        row("Batch B").status_text,
-        "On USB, differs · 1 track would be removed on mirror export"
+    let batch_b = row("Batch B");
+    assert!(
+        batch_b
+            .status_text
+            .starts_with("On USB, differs · 1 track · "),
+        "{}",
+        batch_b.status_text
+    );
+    assert!(
+        batch_b
+            .status_text
+            .ends_with(" · 1 track would be removed on mirror export"),
+        "{}",
+        batch_b.status_text
+    );
+    assert!(
+        batch_b.status_label.starts_with("Differs · 1 track · "),
+        "{}",
+        batch_b.status_label
+    );
+    assert!(
+        batch_b.status_label.ends_with(" · −1"),
+        "{}",
+        batch_b.status_label
     );
 
     let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
@@ -8731,10 +8778,44 @@ fn batch_export_overview_status_compares_playlist_content_not_last_export() {
         track_ids: vec![tracks["One"].clone()],
     });
     assert!(removed.ok, "remove second failed: {removed:?}");
+    let batch_b = row("Batch B");
+    assert!(
+        batch_b
+            .status_text
+            .starts_with("On USB, differs · 1 track · "),
+        "{}",
+        batch_b.status_text
+    );
+    assert!(
+        batch_b
+            .status_text
+            .ends_with(" · 2 tracks would be removed on mirror export"),
+        "{}",
+        batch_b.status_text
+    );
+    assert!(
+        batch_b.status_label.starts_with("Differs · 1 track · "),
+        "{}",
+        batch_b.status_label
+    );
+    assert!(
+        batch_b.status_label.ends_with(" · −2"),
+        "{}",
+        batch_b.status_label
+    );
+
+    // With nothing new to copy, only the mirror removals remain.
+    let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
+        playlist_id: ids["Batch B"].clone(),
+        entry_ids: Vec::new(),
+        track_ids: vec![tracks["Three"].clone()],
+    });
+    assert!(removed.ok, "remove third failed: {removed:?}");
     assert_eq!(
         row("Batch B").status_text,
         "On USB, differs · 2 tracks would be removed on mirror export"
     );
+    assert_eq!(row("Batch B").status_label, "Differs · −2");
 }
 
 #[test]

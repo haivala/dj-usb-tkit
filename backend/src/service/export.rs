@@ -1863,12 +1863,22 @@ pub(crate) fn compute_playlist_usb_export_status(
         .collect()
 }
 
-/// The Export playlists page's word for a playlist's status.
+/// The Export playlists page's full word for a playlist's status, shown as
+/// the cell's tooltip.
 fn batch_export_status_text(status: BatchExportStatus) -> Text {
     match status {
         BatchExportStatus::New => tr::batch_export_status_new(),
         BatchExportStatus::OnStick => tr::batch_export_status_on_stick(),
         BatchExportStatus::OnStickChanged => tr::batch_export_status_changed(),
+    }
+}
+
+/// The Export playlists page's compressed word for a playlist's status.
+fn batch_export_status_label(status: BatchExportStatus) -> Text {
+    match status {
+        BatchExportStatus::New => tr::batch_export_status_new_short(),
+        BatchExportStatus::OnStick => tr::batch_export_status_on_stick_short(),
+        BatchExportStatus::OnStickChanged => tr::batch_export_status_changed_short(),
     }
 }
 
@@ -1941,27 +1951,35 @@ fn batch_export_folder_rows(
                 .filter_map(|id| by_id.get(id.as_str()).copied())
                 .collect();
             let status = batch_export_folder_status(statuses.iter().copied());
-            let status_text = match status {
-                BatchExportFolderStatus::New => batch_export_status_text(BatchExportStatus::New),
-                BatchExportFolderStatus::OnStick => {
-                    batch_export_status_text(BatchExportStatus::OnStick)
-                }
-                BatchExportFolderStatus::OnStickChanged => {
-                    batch_export_status_text(BatchExportStatus::OnStickChanged)
-                }
-                BatchExportFolderStatus::Partly => tr::batch_export_folder_status_partly(
-                    statuses
-                        .iter()
-                        .filter(|status| **status != BatchExportStatus::New)
-                        .count(),
-                    statuses.len(),
+            let (status_text, status_label) = match status {
+                BatchExportFolderStatus::New => (
+                    batch_export_status_text(BatchExportStatus::New),
+                    batch_export_status_label(BatchExportStatus::New),
                 ),
-            }
-            .render();
+                BatchExportFolderStatus::OnStick => (
+                    batch_export_status_text(BatchExportStatus::OnStick),
+                    batch_export_status_label(BatchExportStatus::OnStick),
+                ),
+                BatchExportFolderStatus::OnStickChanged => (
+                    batch_export_status_text(BatchExportStatus::OnStickChanged),
+                    batch_export_status_label(BatchExportStatus::OnStickChanged),
+                ),
+                BatchExportFolderStatus::Partly => {
+                    let text = tr::batch_export_folder_status_partly(
+                        statuses
+                            .iter()
+                            .filter(|status| **status != BatchExportStatus::New)
+                            .count(),
+                        statuses.len(),
+                    );
+                    (text.clone(), text)
+                }
+            };
             BatchExportFolderRow {
                 folder_id: folder.id.clone(),
                 status,
-                status_text,
+                status_text: status_text.render(),
+                status_label: status_label.render(),
             }
         })
         .collect()
@@ -2076,27 +2094,34 @@ impl BackendService {
                 Some(usb_keys) if usb_keys == app_keys.as_slice() => BatchExportStatus::OnStick,
                 Some(_) => BatchExportStatus::OnStickChanged,
             };
-            let status_text = match usb_keys {
+            let removed = match usb_keys {
                 Some(usb_keys) if status == BatchExportStatus::OnStickChanged => {
-                    let removed = usb_tracks_removed_on_mirror_export(&app_keys, usb_keys);
-                    if removed > 0 {
-                        tr::batch_export_status_changed_removed(removed)
-                    } else {
-                        batch_export_status_text(status)
-                    }
+                    usb_tracks_removed_on_mirror_export(&app_keys, usb_keys)
                 }
-                _ => batch_export_status_text(status),
-            }
-            .render();
+                _ => 0,
+            };
             // What exporting it alone would copy: its playable tracks the
             // stick lacks.
             let copy = estimate_playlist_copy(usb_root, &data, &on_usb);
-            let copy_text = if copy.tracks == 0 {
-                tr::batch_export_copy_none()
-            } else {
-                tr::batch_export_copy(copy.tracks, byte_size(copy.bytes))
+            let copy_text = (copy.tracks > 0)
+                .then(|| tr::batch_export_copy(copy.tracks, byte_size(copy.bytes)).render());
+            let with_copy = |mut text: String| {
+                if status != BatchExportStatus::OnStick
+                    && let Some(copy_text) = &copy_text
+                {
+                    text.push_str(" · ");
+                    text.push_str(copy_text);
+                }
+                text
+            };
+            let mut status_text = with_copy(batch_export_status_text(status).render());
+            let mut status_label = with_copy(batch_export_status_label(status).render());
+            if removed > 0 {
+                status_text.push_str(" · ");
+                status_text.push_str(&tr::batch_export_removed_on_mirror(removed).render());
+                status_label.push_str(" · ");
+                status_label.push_str(&tr::batch_export_removed_short(removed).render());
             }
-            .render();
             rows.push(BatchExportRow {
                 needs_analysis,
                 playlist_id: playlist.id.clone(),
@@ -2108,10 +2133,10 @@ impl BackendService {
                     String::new()
                 },
                 size_text: byte_size(size_bytes).render(),
-                copy_text,
                 last_exported_text,
                 status,
                 status_text,
+                status_label,
                 disabled_reason,
             });
         }

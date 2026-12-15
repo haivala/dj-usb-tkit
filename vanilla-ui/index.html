@@ -432,12 +432,11 @@
                 <div class="track-grid-cell td-select" role="columnheader"><input type="checkbox" id="exportPlaylistsSelectAll" data-text-aria-label="ui-export-playlists-select-all" data-text-tooltip="ui-export-playlists-select-all" /></div>
                 <!-- The playlist column's heading is the "New and changed" quick choice, beside the select-all box. -->
                 <div class="track-grid-cell" role="columnheader"><button type="button" class="export-playlists-head-btn" id="exportPlaylistsSelectChangedBtn" data-text="ui-export-playlists-select-changed" data-text-tooltip="ui-export-playlists-select-changed-tooltip"></button></div>
-                <div class="track-grid-cell export-playlists-num" role="columnheader" data-text="ui-export-playlists-col-tracks"></div>
+                <div class="track-grid-cell export-playlists-num" role="columnheader" data-text="ui-export-playlists-col-tracks" data-text-tooltip="ui-export-playlists-col-tracks-tooltip"></div>
                 <div class="track-grid-cell export-playlists-num" role="columnheader" data-text="ui-track-table-length"></div>
                 <div class="track-grid-cell export-playlists-num" role="columnheader" data-text="ui-export-playlists-col-size"></div>
-                <div class="track-grid-cell" role="columnheader" data-text="ui-export-playlists-col-copy"></div>
-                <div class="track-grid-cell" role="columnheader" data-text="ui-export-playlists-col-status"></div>
-                <div class="track-grid-cell" role="columnheader" data-text="ui-export-playlists-col-last-exported"></div>
+                <div class="track-grid-cell export-playlists-usb-start" role="columnheader" data-text="ui-export-playlists-col-status" data-text-tooltip="ui-export-playlists-col-status-tooltip"></div>
+                <div class="track-grid-cell" role="columnheader" data-text="ui-export-playlists-col-last-exported" data-text-tooltip="ui-export-playlists-col-last-exported-tooltip"></div>
               </div>
             </div>
             <div class="track-grid-body export-playlists-body" id="exportPlaylistsList" role="rowgroup"></div>
@@ -1156,16 +1155,19 @@
       <div class="track-grid-cell export-playlists-num export-playlists-tracks" role="cell"></div>
       <div class="track-grid-cell export-playlists-num export-playlists-length" role="cell"></div>
       <div class="track-grid-cell export-playlists-num export-playlists-size" role="cell"></div>
-      <div class="track-grid-cell export-playlists-copy" role="cell"></div>
-      <div class="track-grid-cell export-playlists-status" role="cell"></div>
+      <div class="track-grid-cell export-playlists-status export-playlists-usb-start" role="cell"></div>
       <div class="track-grid-cell export-playlists-last" role="cell"></div>
     </div>
   </template>
+  <template id="tplExportPlaylistsStatusIconNew"><span class="export-playlists-status-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 5v6M5 8h6"/></svg></span></template>
+  <template id="tplExportPlaylistsStatusIconSame"><span class="export-playlists-status-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M5.3 8.2l1.8 1.8 3.6-3.8"/></svg></span></template>
+  <template id="tplExportPlaylistsStatusIconDiffers"><span class="export-playlists-status-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.3l5.8 10.2H2.2L8 2.3z"/><path d="M8 6v3.2M8 11.2v.2"/></svg></span></template>
+  <template id="tplExportPlaylistsStatusIconBlocked"><span class="export-playlists-status-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M5 11l6-6"/></svg></span></template>
   <template id="tplExportPlaylistsFolderRow">
     <div class="track-grid-row export-playlists-folder" role="row">
       <div class="track-grid-cell td-select" role="cell"><input type="checkbox" class="export-playlists-folder-check"></div>
       <div class="track-grid-cell export-playlists-folder-name list-tree-indent" role="cell"><span class="nav-folder-toggle is-open" aria-hidden="true"></span><span class="export-playlists-folder-label"></span></div>
-      <div class="track-grid-cell export-playlists-status" role="cell"></div>
+      <div class="track-grid-cell export-playlists-status export-playlists-usb-start" role="cell"></div>
     </div>
   </template>
   <template id="tplHistoryItem"><li><button><span class="playlist-label"></span><span class="history-date muted"></span></button></li></template>

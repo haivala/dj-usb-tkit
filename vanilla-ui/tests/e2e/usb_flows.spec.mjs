@@ -2419,7 +2419,7 @@ for (const outcome of ["success", "empty", "failure", "reopened"]) {
               usbName: result,
               rows: result === "empty" ? [] : [{
                 playlistId: "pl-loaded", name: result, trackCount: 2,
-                durationText: "8:00", sizeText: "20 MB", copyText: "20 MB",
+                durationText: "8:00", sizeText: "20 MB",
                 status: "new", statusText: "Not on USB yet", lastExportedText: "Never",
               }],
               forceTrackOrderAvailable: true,
@@ -2481,7 +2481,7 @@ test("export playlists page: Analyze Missing Tracks makes the waiting playlists 
     backend.useTauriRuntime();
     let analyzed = false;
     const row = (playlistId, name, disabledReason = null) => ({
-      playlistId, name, trackCount: 2, durationText: "8:00", sizeText: "20 MB", copyText: "2 tracks · 20 MB",
+      playlistId, name, trackCount: 2, durationText: "8:00", sizeText: "20 MB",
       lastExportedText: "Never", status: "new", statusText: "Not on USB yet", disabledReason, needsAnalysis: !!disabledReason
     });
     backend.override(async (command, request, payload) => {
@@ -2560,12 +2560,13 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   await page.addInitScript(() => {
     window.__batchExports = [];
     const backend = window.__e2eBackend;
+    const shortStatus = { onStick: "Same", onStickChanged: "Differs", new: "Not on USB" };
     const row = (playlistId, name, status, statusText, disabledReason = null) =>
       ({
         playlistId, name, trackCount: 3, durationText: "12:00", sizeText: "30 MB",
-        copyText: status === "onStick" ? "Nothing new" : "3 tracks · 30 MB",
         lastExportedText: status === "new" ? "Never" : "2026-11-01 20:00 · TEST STICK",
-        status, statusText, disabledReason
+        status, statusText, disabledReason,
+        statusLabel: status === "onStick" ? shortStatus[status] : `${shortStatus[status]} · 3 tracks · 30 MB`
       });
     // Charlie and Delta are in the library folder Sets.
     const playlist = (id, depth = 0) => ({ kind: "playlist", id, depth, name: "", playlistIds: [] });
@@ -2584,7 +2585,7 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
             row("pl-d", "Delta", "new", "Not on USB yet", "no tracks"),
           ],
           tree,
-          folders: [{ folderId: "pf-sets", status: "new", statusText: "Not on USB yet" }],
+          folders: [{ folderId: "pf-sets", status: "new", statusText: "Not on USB yet", statusLabel: "Not on USB" }],
           usbName: "TEST STICK",
           forceTrackOrderAvailable: false,
           forceTrackOrderTooltip: "Mirror export always writes the app's track order.",
@@ -2616,9 +2617,11 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   await expect(rows.locator(".export-playlists-name")).toHaveText(["Alpha", "Bravo", "Charlie", "Delta"]);
   await expect(rows.first().locator(".export-playlists-last")).toHaveText("2026-11-01 20:00 · TEST STICK");
   await expect(rows.locator(".export-playlists-status")).toHaveText([
-    "On USB, matches", "On USB, differs", "Not on USB yet", "no tracks"
+    "Same", "Differs · 3 tracks · 30 MB", "Not on USB · 3 tracks · 30 MB", "no tracks"
   ]);
-  await expect(rows.first().locator(".export-playlists-copy")).toHaveText("Nothing new");
+  await expect(rows.first().locator(".export-playlists-status")).toHaveAttribute("data-tooltip", "On USB, matches");
+  await expect(rows.nth(1).locator(".export-playlists-status")).toHaveAttribute("data-tooltip", "On USB, differs");
+  await expect(rows.locator(".export-playlists-status-icon svg")).toHaveCount(4);
   await expect(rows.first().locator(".export-playlists-length")).toHaveText("12:00");
   const check = (name) => rows.filter({ hasText: name }).locator(".export-playlists-check");
   for (const name of ["Alpha", "Bravo", "Charlie"]) await expect(check(name)).toBeChecked();
@@ -2644,7 +2647,8 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   await expect(folder.locator(".export-playlists-folder-label")).toHaveText("Sets");
   await expect(page.locator("#exportPlaylistsList > *")).toHaveText([/Alpha/, /Bravo/, /Sets/, /Charlie/, /Delta/]);
   // Its status, from its playlists (the backend's), in the Status column.
-  await expect(folder.locator(".export-playlists-status")).toHaveText("Not on USB yet");
+  await expect(folder.locator(".export-playlists-status")).toHaveText("Not on USB");
+  await expect(folder.locator(".export-playlists-status")).toHaveAttribute("data-tooltip", "Not on USB yet");
   await expect(folder).toHaveAttribute("data-status", "new");
   expect(await page.locator("#exportPlaylistsList > *").evaluateAll((rows) =>
     rows.map((row) => row.style.getPropertyValue("--list-depth")))).toEqual(["0", "0", "0", "1", "1"]);
@@ -2737,7 +2741,7 @@ test("a USB list read leaves a running export's progress bar alone", async ({ pa
         return backend.ok({
           rows: [{
             playlistId: "pl-a", name: "Alpha", trackCount: 3, durationText: "12:00",
-            sizeText: "30 MB", copyText: "3 tracks · 30 MB", lastExportedText: "Never",
+            sizeText: "30 MB", lastExportedText: "Never",
             status: "new", statusText: "Not on USB yet", disabledReason: null
           }],
           usbName: "TEST STICK", forceTrackOrderAvailable: true

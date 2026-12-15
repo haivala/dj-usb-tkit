@@ -1244,17 +1244,22 @@ batch-export-copy = { $count ->
     [one] { $count } morceau · { $size }
    *[other] { $count } morceaux · { $size }
 }
-batch-export-copy-none = Rien de nouveau
 batch-export-never = Jamais
 batch-export-last-exported = { $date } · { $drive }
 batch-export-last-exported-no-drive = { $date }
 batch-export-status-new = Pas encore sur la clé
 batch-export-status-on-stick = Sur la clé, identique
 batch-export-status-changed = Sur la clé, différent
-batch-export-status-changed-removed = { $count ->
-    [one] Sur la clé, différent · { $count } morceau serait retiré lors d'un export miroir
-   *[other] Sur la clé, différent · { $count } morceaux seraient retirés lors d'un export miroir
+batch-export-removed-on-mirror = { $count ->
+    [one] { $count } morceau serait retiré lors d'un export miroir
+   *[other] { $count } morceaux seraient retirés lors d'un export miroir
 }
+# The compressed status labels shown in the table; the full text above is the
+# cell's tooltip.
+batch-export-status-new-short = Pas sur la clé
+batch-export-status-on-stick-short = Identique
+batch-export-status-changed-short = Différent
+batch-export-removed-short = −{ $count }
 batch-export-folder-status-partly = Sur la clé : { $count } sur { $total }
 batch-export-force-track-order-tooltip = Les playlists déjà sur la clé USB reçoivent les morceaux de l'application dans l'ordre de l'application. Les morceaux présents seulement sur la clé quittent ces playlists ; leurs fichiers restent. Sans cette option, les nouveaux morceaux vont à la fin et les autres gardent leur ordre.
 batch-export-force-track-order-mirror-tooltip = L'export miroir écrit toujours l'ordre des morceaux de l'application.
@@ -1885,11 +1890,16 @@ ui-export-playlists-select-all = Sélectionner toutes les playlists
 ui-export-playlists-select-changed = Nouvelles et modifiées
 ui-export-playlists-select-changed-tooltip = Sélectionner seulement les playlists que la clé USB n'a pas encore ou dont le contenu diffère de celui de la clé
 ui-export-playlists-table-aria-label = Playlists à exporter
-ui-export-playlists-col-tracks = Morceaux
+# The compressed labels are shown; the tooltips carry the full wording.
+ui-export-playlists-col-tracks = Titres
+ui-export-playlists-col-tracks-tooltip = Nombre de morceaux de la playlist
 ui-export-playlists-col-size = Taille
-ui-export-playlists-col-copy = À copier
-ui-export-playlists-col-status = État sur la clé
-ui-export-playlists-col-last-exported = Dernier export
+ui-export-playlists-col-copy = Copier
+ui-export-playlists-col-copy-tooltip = Ce que l'export copierait sur la clé
+ui-export-playlists-col-status = État USB
+ui-export-playlists-col-status-tooltip = État de la playlist sur la clé USB
+ui-export-playlists-col-last-exported = Dernier
+ui-export-playlists-col-last-exported-tooltip = Date du dernier export de la playlist
 ui-export-playlists-empty = Aucune playlist à exporter. Branchez une clé USB et créez d'abord une playlist.
 ui-export-playlists-count = { $count } sur { $total } sélectionnées
 ui-export-playlists-force-order = Utiliser l'ordre des playlists de l'application

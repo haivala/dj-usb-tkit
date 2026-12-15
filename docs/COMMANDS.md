@@ -410,8 +410,10 @@ applies them as they come and never asks for the list again after a change.
   backend's selected USB (`select_usb`), or fails when none is selected. `rows` has every
   playlist with `status` (`new`, `onStick`, `onStickChanged`) from its content — the same tracks
   in the same order, including tracks export will transcode — against the connected USB's staged
-  playlist content, independent of `lastExportedText`; also `copyText`, `disabledReason`,
-  `needsAnalysis`, and the page's `folders`, `usbName`, `forceTrackOrderAvailable`,
+  playlist content, independent of `lastExportedText`; `statusText` (the cell's tooltip) and
+  `statusLabel` (the cell) also say what export would copy and, for a changed playlist, how
+  many tracks a mirror export would remove; also `disabledReason`, `needsAnalysis`, and the
+  page's `folders`, `usbName`, `forceTrackOrderAvailable`,
   `forceTrackOrderTooltip`, `unanalyzedCount`, `analyzeMissingLabel`, `analyzeMissingTooltip`.
   `tree` is the playlist tree above.
 - `add_library_selection_to_playlists` / `add_track_candidates_to_playlists` — the library
