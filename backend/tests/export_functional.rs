@@ -8605,6 +8605,13 @@ fn batch_export_overview_shows_each_playlists_place_and_state_on_the_stick() {
     );
     assert_eq!(overview.rows[2].last_exported_text, "Never");
     assert!(
+        overview.rows[1]
+            .last_exported_text
+            .ends_with(&format!(" · {usb_label}")),
+        "editing B keeps its last export: {}",
+        overview.rows[1].last_exported_text
+    );
+    assert!(
         !overview.force_track_order_available,
         "mirror, the default, writes the app's order anyway"
     );

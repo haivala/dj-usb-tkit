@@ -65,9 +65,10 @@ Export playlists… under the sidebar's playlists (while a USB is connected) ope
 playlist in the app's order: its tracks, length and size, whether the connected USB has it, what
 exporting it would copy, and when and to which USB it was last exported. The status compares the
 app playlist's content with the connected USB's staged playlist content — the same tracks in the
-same order — and is independent of the "Last exported" column. The status cell combines that
-state with what export would copy and, when the USB playlist still has tracks the app playlist no
-longer has, how many a mirror export would remove.
+same order — and is independent of the "Last exported" column, which stays as the last successful
+export record even after the playlist is edited. The status cell combines that state with what
+export would copy and, when the USB playlist still has tracks the app playlist no longer has,
+how many a mirror export would remove.
 The connected USB is identified by its drive name/identity rather than its mount path. Playlists waiting for analysis can be selected.
 If any selected playlist needs analysis,
 Analyze Missing Tracks replaces Export and analyzes missing tracks only in the selected playlists.

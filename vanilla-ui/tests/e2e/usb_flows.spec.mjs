@@ -7,7 +7,7 @@ function countPlaylistFetches(page) {
     window.__playlistFetches = 0;
     window.__trackFetches = 0;
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, _next) => {
       if (command === "fetch_usb_playlists") window.__playlistFetches += 1;
       if (command === "fetch_usb_playlist_tracks" || command === "fetch_usb_history_tracks") window.__trackFetches += 1;
     });
@@ -19,7 +19,7 @@ function holdEmptyLists(page) {
   return page.addInitScript(() => {
     const released = new Promise((resolve) => { window.__releaseLists = resolve; });
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, _next) => {
       if (command === "fetch_usb_playlists") {
         await released;
         return backend.ok(backend.usbPlaylists());
@@ -191,7 +191,7 @@ function installTauriMock(page, mode) {
       ? "Some players show this USB's playlists differently, so a new order can't be saved. Run Repair USB in Health & Diagnostics first."
       : null);
 
-    backend.install(async (command, request, payload) => {
+    backend.install(async (command, _request, payload) => {
       if (command === "pick_usb_folder" && mode === "toggle-usb") {
         state.pickCount += 1;
         return state.pickCount % 2 === 1 ? "/Volumes/USB-TEST" : "/Volumes/USB-INVALID";
@@ -836,7 +836,7 @@ test("USB lists read after leaving their pages open the first item on return, an
   await page.addInitScript(() => {
     const released = new Promise((resolve) => { window.__releaseReads = resolve; });
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, _next) => {
       if (command === "fetch_usb_playlists") await released;
       if (command === "fetch_usb_histories") {
         await released;
@@ -887,7 +887,7 @@ test("removing the open USB playlist", async ({ page }) => {
   await countPlaylistFetches(page);
   await page.addInitScript(() => {
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, _next) => {
       if (command === "fetch_usb_playlist_tracks") await window.__tracksGate;
     });
   });
@@ -944,7 +944,7 @@ test("a failed USB list read retries when the page is opened again", async ({ pa
   await page.addInitScript(() => {
     let fetches = 0;
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, _next) => {
       if (command === "fetch_usb_playlists") {
         fetches += 1;
         if (fetches === 1) return { ok: false, error: { code: "IO", message: "read failed" } };
@@ -995,7 +995,7 @@ test("Rediagnose USB opens Health & Diagnostics whatever the result", async ({ p
   // A passing check, which the automatic run on USB select leaves collapsed.
   await page.addInitScript(() => {
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, next) => {
       const result = await next();
       if (command === "run_usb_diagnostics") result.data = { ...result.data, overallStatus: "PASS", statusLabel: "PASS", healthText: "USB health: good" };
       return result;
@@ -1075,7 +1075,7 @@ test("a repair whose check re-run failed still applies the export status it retu
     window.__playlistLoads = 0;
     const backend = window.__e2eBackend;
     backend.seed({ playlists: [{ id: "pl-1", name: "Local Set" }] });
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, _next) => {
       if (command === "list_playlists") window.__playlistLoads += 1;
       if (command === "run_usb_diagnostics") {
         return backend.ok(backend.usbDiagnostics({
@@ -1620,7 +1620,7 @@ test("USB toggle race ends in deterministic final state, with nothing left of th
   await page.addInitScript(() => {
     const backend = window.__e2eBackend;
     backend.seed({ playlists: [{ id: "pl-1", name: "Local Set" }] });
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, next) => {
       const playlistUsbExportStatus = [{ playlistId: "pl-1", playlistName: "Local Set", usbSelected: true, sameNameExistsOnUsb: true, markLabel: "On this USB" }];
       if (command === "fetch_usb_playlists") {
         const backend = window.__e2eBackend;
@@ -1674,7 +1674,7 @@ test("a USB list read overtaken by a USB change drops its late response", async 
     const playlist = (name) => ({ id: name, name, source: "mock-tauri", tracks: [] });
     const released = new Promise((resolve) => { window.__releaseFirstRead = resolve; });
     let fetches = 0;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, next) => {
       if (command !== "fetch_usb_playlists") return next();
       fetches += 1;
       if (fetches > 1) return backend.ok(backend.usbPlaylists({ items: [playlist("Fresh")] }));
@@ -1788,7 +1788,7 @@ test("a running job blocks its action groups", async ({ page }) => {
     window.__validates = 0;
     const backend = window.__e2eBackend;
     backend.seed({ playlists: [{ id: "pl-1", name: "Local Set" }] });
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, next) => {
       if (command === "pick_usb_folder") window.__picks += 1;
       if (command === "select_usb") {
         window.__validates += 1;
@@ -1900,7 +1900,7 @@ test("stored USB before validation", async ({ page }) => {
     window.localStorage.setItem("djusbtkit.usbRoot", "/Volumes/USB-TEST");
     window.__validates = 0;
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, _next) => {
       if (command === "select_usb") window.__validates += 1;
     });
   });
@@ -1934,7 +1934,7 @@ test("restoring a backup", async ({ page }) => {
     const backups = (summaryText) => ({ summaryText, emptyText: "none", items: [backup] });
     const backend = window.__e2eBackend;
     backend.seed({ playlists: [{ id: "pl-1", name: "Local Set" }] });
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, payload, next) => {
       if (command === "list_usb_backups") {
         window.__backupLists += 1;
         return { ok: true, data: backups("the summary") };
@@ -2154,7 +2154,7 @@ test("background colour", async ({ page }) => {
     window.__colorCalls = [];
     window.__colorUpdated = false;
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, payload, _next) => {
       if (command === "get_usb_background_color") {
         if (window.__colorFails) return backend.fail("Failed to read the background colour: colour read failed", "IO");
         return backend.ok(window.__color);
@@ -2228,7 +2228,7 @@ test("when the UI's texts can't be loaded, the page shows one line and the windo
   await page.addInitScript(() => {
     window.__showWindowCalls = 0;
     const backend = window.__e2eBackend;
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, _next) => {
       if (command === "get_ui_texts") return { ok: false, error: { code: "INTERNAL_ERROR", message: "catalog missing" } };
       if (command === "show_window") window.__showWindowCalls += 1;
     });
@@ -2245,7 +2245,7 @@ test("in the test language, the USB pages, Backups, Event Log and Settings show 
   await page.addInitScript(() => {
     const backend = window.__e2eBackend;
     const historyTracks = [backend.track({ title: "Session Opener", artist: "Made-up Artist", durationMs: 200000, usbMediaPath: "/Contents/session-opener.mp3" })];
-    backend.override(async (command, request, payload, next) => {
+    backend.override(async (command, _request, _payload, _next) => {
       if (command === "browse_source_files") return backend.ok({ total: 0, items: [] });
       if (command === "get_transcode_folder") return backend.ok({ path: "/data/transcodes", isDefault: true });
       if (command === "fetch_usb_histories") {
@@ -2484,7 +2484,7 @@ test("export playlists page: Analyze Missing Tracks makes the waiting playlists 
       playlistId, name, trackCount: 2, durationText: "8:00", sizeText: "20 MB",
       lastExportedText: "Never", status: "new", statusText: "Not on USB yet", disabledReason, needsAnalysis: !!disabledReason
     });
-    backend.override(async (command, request, payload) => {
+    backend.override(async (command, _request, payload) => {
       if (command === "get_batch_export_overview") {
         const waiting = analyzed ? null : "some tracks aren't analyzed yet";
         return backend.ok({
@@ -2575,7 +2575,7 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
       { kind: "folder", id: "pf-sets", depth: 0, name: "Sets", playlistIds: ["pl-c", "pl-d"] },
       playlist("pl-c", 1), playlist("pl-d", 1),
     ];
-    backend.override(async (command, request, payload) => {
+    backend.override(async (command, _request, payload) => {
       if (command === "get_batch_export_overview") {
         return backend.ok({
           rows: [

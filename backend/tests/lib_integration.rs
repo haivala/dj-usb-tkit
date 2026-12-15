@@ -963,16 +963,18 @@ fn export_to_usb_writes_canonical_outputs() {
         .find(|p| p.id == playlist_id)
         .expect("edited playlist");
     assert!(
-        edited_playlist.last_exported_at.is_none(),
-        "expected export status to clear after playlist edit"
+        edited_playlist.last_exported_at.is_some(),
+        "expected last export to stay after playlist edit"
     );
-    assert!(
-        edited_playlist.last_exported_track_count.is_none(),
-        "expected exported track count to clear after playlist edit"
+    assert_eq!(
+        edited_playlist.last_exported_track_count,
+        Some(1),
+        "expected exported track count to stay after playlist edit"
     );
-    assert!(
-        edited_playlist.last_exported_usb_name.is_none(),
-        "expected exported drive name to clear after playlist edit"
+    assert_eq!(
+        edited_playlist.last_exported_usb_name.as_deref(),
+        Some("Club Stick"),
+        "expected exported drive name to stay after playlist edit"
     );
 }
 

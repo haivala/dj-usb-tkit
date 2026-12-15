@@ -3015,8 +3015,8 @@ impl BackendService {
         // The drive's name is kept as it is now: the mount path can later
         // belong to another stick, so looking the name up by path when
         // the line is shown could name a drive that never got this export.
-        // A playlist edited since the export read it keeps the cleared mark:
-        // the stick doesn't have that edit.
+        // A playlist edited since the export read it keeps its previous
+        // mark: the stick doesn't have that edit.
         local_conn.execute(
             "UPDATE playlists SET last_exported_at = ?1, last_exported_usb_root = ?2, last_exported_track_count = ?3, last_exported_usb_name = ?4 WHERE id = ?5 AND updated_at IS ?6",
             params![

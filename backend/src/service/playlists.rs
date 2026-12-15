@@ -140,15 +140,15 @@ fn append_playlist_tracks(
     Ok(())
 }
 
-/// A playlist whose tracks, order or name changed: no longer as last
-/// exported to a USB.
-fn mark_playlist_changed(
+/// A playlist whose tracks, order or name changed. Its last-export record
+/// stays as history; the batch export status compares the content instead.
+fn mark_playlist_updated(
     conn: &rusqlite::Connection,
     playlist_id: &str,
     now: &str,
 ) -> BackendResult<()> {
     conn.execute(
-            "UPDATE playlists SET updated_at = ?1, last_exported_at = NULL, last_exported_usb_root = NULL, last_exported_track_count = NULL, last_exported_usb_name = NULL WHERE id = ?2",
+        "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
         params![now, playlist_id],
     )?;
     Ok(())
@@ -223,8 +223,8 @@ pub(crate) fn annotate_imported_playlists(
 }
 
 /// Save an imported list's tracks: into the playlist an earlier import of
-/// `key` made (its tracks and order replaced, its name and place kept, its
-/// USB export status cleared), or into a new playlist named `name` in the
+/// `key` made (its tracks and order replaced, its name and place kept), or
+/// into a new playlist named `name` in the
 /// library folders `folders` (outermost first, found by name or made; none:
 /// the top level). Returns the playlist, and whether it was an existing one.
 pub(crate) fn save_imported_playlist(
@@ -241,7 +241,7 @@ pub(crate) fn save_imported_playlist(
         )?;
         let now = now();
         append_playlist_tracks(conn, &existing.id, track_ids, 1, &now)?;
-        mark_playlist_changed(conn, &existing.id, &now)?;
+        mark_playlist_updated(conn, &existing.id, &now)?;
         return Ok((existing, true));
     }
     let folder = super::playlist_tree::ensure_folder_path(conn, folders)?;
@@ -558,7 +558,7 @@ impl BackendService {
             "UPDATE playlists SET name = ?1 WHERE id = ?2",
             params![name, req.playlist_id],
         )?;
-        mark_playlist_changed(&conn, &req.playlist_id, &now)?;
+        mark_playlist_updated(&conn, &req.playlist_id, &now)?;
 
         Ok(RenamePlaylistData {
             playlist_id: req.playlist_id,
@@ -833,7 +833,7 @@ impl BackendService {
         }
         append_playlist_tracks(&tx, &req.playlist_id, &to_add, next_position, &now)?;
         let added = to_add.len();
-        mark_playlist_changed(&tx, &req.playlist_id, &now)?;
+        mark_playlist_updated(&tx, &req.playlist_id, &now)?;
 
         let status_text = tracks_added_status(&tx, &req.playlist_id, added, unplayable)?;
         tx.commit()?;
@@ -1278,7 +1278,7 @@ impl BackendService {
             )?;
         }
 
-        mark_playlist_changed(&tx, &req.playlist_id, &now())?;
+        mark_playlist_updated(&tx, &req.playlist_id, &now())?;
 
         let status_text =
             tr::playlist_tracks_removed(removed, playlist_name(&tx, &req.playlist_id)?).render();
@@ -1471,7 +1471,7 @@ impl BackendService {
             )?;
         }
 
-        mark_playlist_changed(&tx, &req.playlist_id, &now())?;
+        mark_playlist_updated(&tx, &req.playlist_id, &now())?;
 
         tx.commit()?;
         Ok(ReorderPlaylistTracksData {
