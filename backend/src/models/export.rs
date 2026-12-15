@@ -130,22 +130,20 @@ pub struct ExportPlaylistsToUsbData {
     pub warning_text: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GetBatchExportOverviewRequest {
-    #[serde(default)]
-    pub usb_root: Option<String>,
-}
+pub struct GetBatchExportOverviewRequest {}
 
-/// Whether the stick already has a playlist (by name), and whether it changed since.
+/// Whether the connected USB has the playlist, by its content (tracks and
+/// their order); independent of when it was last exported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BatchExportStatus {
     /// Not on the stick.
     New,
-    /// On the stick, exported there last and unchanged since.
+    /// On the stick with the same tracks in the same order.
     OnStick,
-    /// On the stick, but changed since (or last exported elsewhere).
+    /// On the stick, but its tracks or their order differ.
     OnStickChanged,
 }
 
@@ -156,9 +154,9 @@ pub enum BatchExportStatus {
 pub enum BatchExportFolderStatus {
     /// None of its playlists is on the stick.
     New,
-    /// All of them are, up to date.
+    /// All of them are, with identical content.
     OnStick,
-    /// All of them are, some changed since.
+    /// All of them are, some with different content.
     OnStickChanged,
     /// Some of them are.
     Partly,

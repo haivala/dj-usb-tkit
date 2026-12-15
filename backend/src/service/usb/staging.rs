@@ -55,7 +55,7 @@ fn mark_verified_this_connect(cache_key: &str) {
 /// `cache_key_for_root` would compute.
 static RESOLVED_CACHE_KEYS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-fn resolve_cache_key(usb_root: &Path) -> String {
+pub(crate) fn resolve_cache_key(usb_root: &Path) -> String {
     let root_key = normalize_source_root_for_matching(&usb_root.to_string_lossy());
     if let Some((_, cache_key)) = RESOLVED_CACHE_KEYS
         .lock()

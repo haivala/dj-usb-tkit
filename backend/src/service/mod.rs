@@ -210,6 +210,7 @@ pub struct BackendService {
     /// `fetch_usb_playlist_tracks` / `fetch_usb_history_tracks` skip a full
     /// re-parse on every page. Shared across `.clone()`s of the service.
     pub(crate) usb_playlists_cache: Arc<usb::cache::UsbPlaylistsCache>,
+    pub(crate) usb_playlist_contents_cache: Arc<usb::cache::UsbPlaylistContentsCache>,
     pub(crate) usb_histories_cache: Arc<usb::cache::UsbHistoriesCache>,
     /// The staged PDB's track files and sizes, for the playlist heading's
     /// export estimate. Shared across `.clone()`s of the service.
@@ -280,6 +281,7 @@ impl BackendService {
             analysis_coordinator: Arc::default(),
             transcode_cancelled: Arc::new(AtomicBool::new(false)),
             usb_playlists_cache: Arc::default(),
+            usb_playlist_contents_cache: Arc::default(),
             usb_histories_cache: Arc::default(),
             usb_track_sizes_cache: Arc::default(),
             beat_grid_cache: Arc::default(),

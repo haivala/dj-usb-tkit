@@ -8462,6 +8462,15 @@ fn batch_export_forces_the_apps_track_order_onto_a_playlist_already_on_the_stick
     assert_eq!(pdb_playlist_files(&usb, "Batch A").0, reversed);
 }
 
+fn select_usb_for_overview(backend: &BackendCommands, usb: &std::path::Path) {
+    let selected = backend.select_usb(SelectUsbRequest {
+        path: usb.to_string_lossy().to_string(),
+        device_id: None,
+    });
+    assert!(selected.ok, "select failed: {selected:?}");
+    assert!(selected.data.expect("select data").data.usb.valid);
+}
+
 #[test]
 fn playlist_edited_during_its_export_is_not_marked_exported() {
     use backend::models::BatchExportStatus;
@@ -8503,11 +8512,10 @@ fn playlist_edited_during_its_export_is_not_marked_exported() {
     assert!(exported.ok, "export failed: {exported:?}");
     let added = added.expect("the export copied a track");
     assert!(added.ok, "add failed: {added:?}");
+    select_usb_for_overview(&backend, &usb);
 
-    let overview =
-        backend.get_batch_export_overview(backend::models::GetBatchExportOverviewRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        });
+    let overview = backend
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default());
     assert!(overview.ok, "overview failed: {overview:?}");
     let rows = overview.data.expect("overview data").rows;
     assert_eq!(rows[0].name, "Batch A");
@@ -8519,10 +8527,8 @@ fn playlist_edited_during_its_export_is_not_marked_exported() {
 
     // Exporting it again with nothing changing marks it.
     export_one(&backend, &usb, &ids["Batch A"]);
-    let overview =
-        backend.get_batch_export_overview(backend::models::GetBatchExportOverviewRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        });
+    let overview = backend
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default());
     let rows = overview.data.expect("overview data").rows;
     assert_eq!(rows[0].status, BatchExportStatus::OnStick);
 }
@@ -8557,11 +8563,10 @@ fn batch_export_overview_shows_each_playlists_place_and_state_on_the_stick() {
         ..Default::default()
     });
     assert!(added.ok, "add failed: {added:?}");
+    select_usb_for_overview(&backend, &usb);
 
-    let overview =
-        backend.get_batch_export_overview(backend::models::GetBatchExportOverviewRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        });
+    let overview = backend
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default());
     assert!(overview.ok, "overview failed: {overview:?}");
     let overview = overview.data.expect("overview data");
     let rows = overview
@@ -8598,9 +8603,7 @@ fn batch_export_overview_shows_each_playlists_place_and_state_on_the_stick() {
     });
     assert!(additive.ok, "set sync mode failed: {additive:?}");
     let overview = backend
-        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
         .data
         .expect("overview data");
     assert!(overview.force_track_order_available);
@@ -8619,6 +8622,124 @@ fn batch_export_overview_shows_each_playlists_place_and_state_on_the_stick() {
         space.tracks_to_copy, 1,
         "Three is in both, counted once; Two is on the stick"
     );
+}
+
+#[test]
+fn batch_export_overview_status_compares_playlist_content_not_last_export() {
+    use backend::models::BatchExportStatus;
+    let root = tempdir().expect("temp root");
+    let usb = root.path().join("usb");
+    let (backend, ids, tracks) = batch_export_setup(
+        root.path(),
+        &usb,
+        &[("Batch A", &["One", "Two"]), ("Batch B", &["One", "Two"])],
+    );
+    select_usb_for_overview(&backend, &usb);
+    for id in ids.values() {
+        export_one(&backend, &usb, id);
+    }
+    let overview = backend
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
+        .data
+        .expect("overview data");
+    assert!(
+        overview
+            .rows
+            .iter()
+            .all(|row| row.status == BatchExportStatus::OnStick),
+        "{:?}",
+        overview.rows
+    );
+
+    // Forget the last-export record: the content still matches the stick.
+    let conn = rusqlite::Connection::open(root.path().join("data").join("backend.db"))
+        .expect("open backend db");
+    conn.execute(
+        "UPDATE playlists SET last_exported_at = NULL, last_exported_usb_root = NULL, \
+         last_exported_track_count = NULL, last_exported_usb_name = NULL",
+        [],
+    )
+    .expect("clear last export records");
+    let overview = backend
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
+        .data
+        .expect("overview data");
+    assert!(
+        overview
+            .rows
+            .iter()
+            .all(|row| row.status == BatchExportStatus::OnStick),
+        "{:?}",
+        overview.rows
+    );
+
+    // Reordering A changes its content; B stays on the stick.
+    let reordered = backend.reorder_playlist_tracks(ReorderPlaylistTracksRequest {
+        playlist_id: ids["Batch A"].clone(),
+        sort_by: None,
+        sort_dir: None,
+        move_entry_id: None,
+        before_entry_id: None,
+        move_track_id: Some(tracks["Two"].clone()),
+        before_track_id: Some(tracks["One"].clone()),
+    });
+    assert!(reordered.ok, "reorder failed: {reordered:?}");
+    let status = |name: &str| {
+        backend
+            .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
+            .data
+            .expect("overview data")
+            .rows
+            .into_iter()
+            .find(|row| row.name == name)
+            .expect("row")
+            .status
+    };
+    assert_eq!(status("Batch A"), BatchExportStatus::OnStickChanged);
+    assert_eq!(status("Batch B"), BatchExportStatus::OnStick);
+
+    // Removing a track changes B too.
+    let removed = backend.remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
+        playlist_id: ids["Batch B"].clone(),
+        entry_ids: Vec::new(),
+        track_ids: vec![tracks["Two"].clone()],
+    });
+    assert!(removed.ok, "remove failed: {removed:?}");
+    assert_eq!(status("Batch B"), BatchExportStatus::OnStickChanged);
+}
+
+#[test]
+fn batch_export_overview_follows_selected_usb_identity() {
+    use backend::models::BatchExportStatus;
+    let root = tempdir().expect("temp root");
+    let usb_a = root.path().join("usb_a");
+    let usb_b = root.path().join("usb_b");
+    let (backend, ids, _) = batch_export_setup(root.path(), &usb_a, &[("Batch A", &["One"])]);
+    fs::create_dir_all(&usb_b).expect("create second usb");
+    let initialized = backend.initialize_usb(InitializeUsbRequest {
+        usb_root: usb_b.to_string_lossy().to_string(),
+    });
+    assert!(
+        initialized.ok,
+        "initialize second usb failed: {initialized:?}"
+    );
+    export_one(&backend, &usb_a, &ids["Batch A"]);
+
+    let status = |usb: &Path| {
+        select_usb_for_overview(&backend, usb);
+        backend
+            .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
+            .data
+            .expect("overview data")
+            .rows
+            .into_iter()
+            .find(|row| row.name == "Batch A")
+            .expect("row")
+            .status
+    };
+    assert_eq!(status(&usb_a), BatchExportStatus::OnStick);
+    assert_eq!(status(&usb_b), BatchExportStatus::New);
+    assert_eq!(status(&usb_a), BatchExportStatus::OnStick);
 }
 
 #[test]
@@ -8643,11 +8764,10 @@ fn batch_export_overview_offers_analysis_for_the_playlists_waiting_for_it() {
         )
         .expect("mark track unanalyzed");
     }
+    select_usb_for_overview(&backend, &usb);
     let overview = |backend: &BackendCommands| {
         backend
-            .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest {
-                usb_root: Some(usb.to_string_lossy().to_string()),
-            })
+            .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
             .data
             .expect("overview data")
     };
@@ -9163,10 +9283,9 @@ fn export_puts_library_folders_on_the_stick_and_keeps_same_named_playlists_apart
             .collect::<Vec<_>>()
     };
     let expected = ["Other (1)", "  Warm", "Sets (2)", "  Warm", "  Peak", "Top"];
+    select_usb_for_overview(&backend, &usb);
     let overview = backend
-        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
         .data
         .expect("overview data");
     let name_of = |id: &str| {
@@ -9224,9 +9343,7 @@ fn export_puts_library_folders_on_the_stick_and_keeps_same_named_playlists_apart
     let exported = export_batch(&backend, &usb, all, true, false);
     assert!(exported.ok, "batch export failed: {exported:?}");
     let overview = backend
-        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest {
-            usb_root: Some(usb.to_string_lossy().to_string()),
-        })
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
         .data
         .expect("overview data");
     assert_eq!(

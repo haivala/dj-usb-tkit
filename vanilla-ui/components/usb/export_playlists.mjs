@@ -57,7 +57,7 @@ async function loadExportPlaylistsPage(ctx, preserveSelection) {
 
   const isCurrent = () => seq === current.loadSeq && usbRoot === state.usbRoot && hasUsb(state);
   try {
-    const overview = await ctx.command("get_batch_export_overview", { usbRoot });
+    const overview = await ctx.command("get_batch_export_overview", {});
     if (!isCurrent()) return;
     current.overview = overview;
     current.selected = new Set(selectableRows(overview)

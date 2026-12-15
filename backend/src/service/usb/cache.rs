@@ -5,13 +5,17 @@
 use super::staging::{UsbDatabases, UsbDatabasesExt};
 use crate::error::{BackendError, BackendResult};
 use crate::models::{
-    FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest, UsbPlaylist, WarningEntry,
+    FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest, PlaylistTreeKind, UsbPlaylist, UsbTrack,
+    WarningEntry,
 };
 use crate::pdb::reader::{ParsedPdb, parse_pdb};
 use crate::service::BackendService;
-use crate::service::diagnostics::{OutdatedBeatGrid, detect_outdated_beat_grids};
-use crate::service::track_matching::ContentFingerprint;
-use crate::service::usb::staging::open_edb_from_usb_root;
+use crate::service::diagnostics::{OutdatedBeatGrid, detect_outdated_beat_grids, usb_path_key};
+use crate::service::export::normalize_playlist_name_for_compare;
+use crate::service::track_matching::{ContentFingerprint, content_fingerprint_key};
+use crate::service::usb::playlist_tree::UsbTreeNode;
+use crate::service::usb::staging::{open_edb, resolve_cache_key};
+use crate::usb_playlist_path::{PATH_SEPARATOR, PlaylistPath};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -88,12 +92,122 @@ impl<K: PartialEq, V> OneEntryCache<K, V> {
 /// from it.
 type StagedFileKey = (std::path::PathBuf, StagedFileSig);
 
-/// Cache key for one parsed + resolved USB stick.
+/// Cache key for one parsed + resolved USB stick, identified by the drive's
+/// identity (its name, or the unnamed-root key) rather than its mount path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UsbParseCacheKey {
-    usb_root: std::path::PathBuf,
+    usb_identity: String,
     pdb: Option<StagedFileSig>,
     edb: Option<StagedFileSig>,
+}
+
+/// One track of a USB playlist, as the export status compares it: the
+/// content fingerprint when the database records a size and title, else the
+/// normalized USB path the track's file sits at. `NewFile` is an app track
+/// the export would write as a new file (a conversion), so it never matches
+/// a track already on the stick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PlaylistTrackKey {
+    Fingerprint(ContentFingerprint),
+    Path(String),
+    NewFile,
+}
+
+/// The connected USB's playlists with their ordered track keys, for the
+/// export status comparison. Matches library playlists the same way the
+/// export does: a top-level playlist by bare name in any USB folder, a
+/// foldered one by its whole folder path.
+#[derive(Debug, Default)]
+pub(crate) struct UsbPlaylistContents {
+    by_name: HashMap<String, Vec<PlaylistTrackKey>>,
+    by_path: HashMap<String, Vec<PlaylistTrackKey>>,
+}
+
+impl UsbPlaylistContents {
+    /// The ordered track keys of the USB playlist matching the library
+    /// playlist `name` in `folder_path`; `None` when the stick lacks it.
+    pub(crate) fn get(&self, name: &str, folder_path: Option<&str>) -> Option<&[PlaylistTrackKey]> {
+        match folder_path.filter(|path| !path.is_empty()) {
+            None => self
+                .by_name
+                .get(&normalize_playlist_name_for_compare(name))
+                .map(Vec::as_slice),
+            Some(path) => self
+                .by_path
+                .get(&normalize_playlist_name_for_compare(&format!(
+                    "{path}{PATH_SEPARATOR}{name}"
+                )))
+                .map(Vec::as_slice),
+        }
+    }
+
+    fn from_cached(cached: &CachedUsbPlaylists) -> Self {
+        let mut contents = Self::default();
+        for item in &cached.items {
+            let Some(path) = cached
+                .tree
+                .iter()
+                .find(|node| node.kind == PlaylistTreeKind::Playlist && node.id == item.id)
+                .map(|node| playlist_path_from_node(&cached.tree, node))
+                .or_else(|| playlist_path_from_display(&item.name))
+            else {
+                continue;
+            };
+            let keys: Vec<PlaylistTrackKey> =
+                item.tracks.iter().map(usb_track_content_key).collect();
+            contents
+                .by_name
+                .entry(normalize_playlist_name_for_compare(&path.name))
+                .or_insert_with(|| keys.clone());
+            contents
+                .by_path
+                .entry(normalize_playlist_name_for_compare(&path.display()))
+                .or_insert(keys);
+        }
+        contents
+    }
+}
+
+fn playlist_path_from_node(tree: &[UsbTreeNode], node: &UsbTreeNode) -> PlaylistPath {
+    let mut folders = Vec::new();
+    let mut parent = node.parent.as_str();
+    while !parent.is_empty() {
+        let Some(folder) = tree
+            .iter()
+            .find(|candidate| candidate.kind == PlaylistTreeKind::Folder && candidate.id == parent)
+        else {
+            break;
+        };
+        folders.push(folder.name.clone());
+        parent = folder.parent.as_str();
+    }
+    folders.reverse();
+    PlaylistPath {
+        folders,
+        name: node.name.clone(),
+    }
+}
+
+fn playlist_path_from_display(display: &str) -> Option<PlaylistPath> {
+    let mut parts: Vec<&str> = display.split(PATH_SEPARATOR).collect();
+    let name = parts.pop()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(PlaylistPath {
+        folders: parts
+            .into_iter()
+            .map(|part| part.trim().to_string())
+            .collect(),
+        name: name.to_string(),
+    })
+}
+
+fn usb_track_content_key(track: &UsbTrack) -> PlaylistTrackKey {
+    match content_fingerprint_key(track.file_size_bytes, &track.title, &track.artist) {
+        Some(fingerprint) => PlaylistTrackKey::Fingerprint(fingerprint),
+        None => PlaylistTrackKey::Path(usb_path_key(track.identity_path())),
+    }
 }
 
 /// The resolved-but-not-yet-materialized output of a USB playlist import:
@@ -175,14 +289,13 @@ impl UsbTrackSizes {
 /// `UsbTrackSizes`, keyed by the stick and both staged databases'
 /// signatures, so the playlist heading's export estimate doesn't re-read
 /// them on every page load.
-pub(crate) type UsbTrackSizesCache = OneEntryCache<
-    (
-        std::path::PathBuf,
-        Option<StagedFileSig>,
-        Option<StagedFileSig>,
-    ),
-    UsbTrackSizes,
->;
+pub(crate) type UsbTrackSizesCache =
+    OneEntryCache<(String, Option<StagedFileSig>, Option<StagedFileSig>), UsbTrackSizes>;
+
+/// The connected USB's playlist contents, keyed by the drive's identity and
+/// both staged databases' signatures.
+pub(crate) type UsbPlaylistContentsCache =
+    OneEntryCache<(String, Option<StagedFileSig>, Option<StagedFileSig>), UsbPlaylistContents>;
 
 /// `detect_outdated_beat_grids`, keyed by the staged
 /// PDB's path and signature and the export log's signature (which tracks are
@@ -199,14 +312,7 @@ impl BackendService {
     /// staging copies to be in sync, so the subsequent `stage_pdb` /
     /// `open_edb_from_usb_root` calls in the resolve are no-ops.
     pub(crate) fn usb_parse_cache_key(&self, usb_root: &Path) -> UsbParseCacheKey {
-        let databases = UsbDatabases::present(usb_root).ok().flatten();
-        let pdb = databases.pdb().and_then(StagedFileSig::of);
-        let edb = databases.edb().and_then(StagedFileSig::of);
-        UsbParseCacheKey {
-            usb_root: usb_root.to_path_buf(),
-            pdb,
-            edb,
-        }
+        usb_parse_cache_key_for_root(usb_root)
     }
 
     /// Drop the cached USB parse. Called by every command that writes back to
@@ -215,6 +321,7 @@ impl BackendService {
     pub(crate) fn invalidate_usb_parse_cache(&self) {
         self.beat_grid_cache.clear();
         self.usb_playlists_cache.clear();
+        self.usb_playlist_contents_cache.clear();
         self.usb_histories_cache.clear();
         self.usb_track_sizes_cache.clear();
         self.edb_library_cache.clear();
@@ -262,6 +369,31 @@ impl BackendService {
         )
     }
 
+    /// The connected USB's playlist contents, from the staged databases only
+    /// (a USB that can't be read yields no playlists, so statuses stay `New`).
+    pub(crate) fn usb_playlist_contents(
+        &self,
+        usb_root: &Path,
+        usb_identity: &str,
+    ) -> Arc<UsbPlaylistContents> {
+        let databases = UsbDatabases::present(usb_root).ok().flatten();
+        let key = (
+            usb_identity.to_string(),
+            databases.pdb().and_then(StagedFileSig::of),
+            databases.edb().and_then(StagedFileSig::of),
+        );
+        if let Some(contents) = self.usb_playlist_contents_cache.get(&key) {
+            return contents;
+        }
+        let contents = Arc::new(
+            self.usb_playlists_resolved(usb_root)
+                .map(|resolved| UsbPlaylistContents::from_cached(&resolved))
+                .unwrap_or_default(),
+        );
+        self.usb_playlist_contents_cache.put(key, &contents);
+        contents
+    }
+
     /// The staged eDB's tracks and playlists (`EdbRead::ALL`, paths as stored), from the
     /// cache while the file is unchanged; else read, through `conn` when the caller has it
     /// open (opening it adds its warnings to `warnings`). `None` without a readable eDB.
@@ -279,7 +411,7 @@ impl BackendService {
             .edb()?
             .to_path_buf();
         let sig = StagedFileSig::of(&edb_path)?;
-        let key = (edb_path, sig);
+        let key = (edb_path.clone(), sig);
         if let Some(library) = self.edb_library_cache.get(&key) {
             return Some(library);
         }
@@ -287,7 +419,7 @@ impl BackendService {
         let conn = match conn {
             Some(conn) => conn,
             None => {
-                owned_conn = open_edb_from_usb_root(usb_root, warnings)?;
+                owned_conn = open_edb(&edb_path, warnings)?;
                 &owned_conn
             }
         };
@@ -332,7 +464,7 @@ impl BackendService {
     pub(crate) fn usb_track_sizes(&self, usb_root: &Path) -> BackendResult<Arc<UsbTrackSizes>> {
         let databases = UsbDatabases::of(usb_root)?;
         let key = (
-            usb_root.to_path_buf(),
+            resolve_cache_key(usb_root),
             databases.pdb().and_then(StagedFileSig::of),
             databases.edb().and_then(StagedFileSig::of),
         );
@@ -416,6 +548,17 @@ impl BackendService {
     }
 }
 
+fn usb_parse_cache_key_for_root(usb_root: &Path) -> UsbParseCacheKey {
+    let databases = UsbDatabases::present(usb_root).ok().flatten();
+    let pdb = databases.pdb().and_then(StagedFileSig::of);
+    let edb = databases.edb().and_then(StagedFileSig::of);
+    UsbParseCacheKey {
+        usb_identity: resolve_cache_key(usb_root),
+        pdb,
+        edb,
+    }
+}
+
 /// Parse `export.pdb` through the local HDD staging layer instead of
 /// reading it fresh off the USB mount every call. Falls back to reading the
 /// USB path directly when staging hasn't been initialized (CLI tools,
@@ -424,4 +567,25 @@ pub(crate) fn parse_staged_pdb(usb_root: &Path) -> BackendResult<crate::pdb::rea
     Ok(parse_pdb(
         crate::service::usb::staging::UsbDatabases::of(usb_root)?.require_pdb()?,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn parse_cache_key_uses_drive_identity_not_mount_path() {
+        let first = tempdir().unwrap();
+        let second = tempdir().unwrap();
+        crate::service::usb::identity::write_drive_name(first.path(), "Club Stick").unwrap();
+        crate::service::usb::identity::write_drive_name(second.path(), "Club Stick").unwrap();
+        let first_key = usb_parse_cache_key_for_root(first.path());
+        let second_key = usb_parse_cache_key_for_root(second.path());
+        assert_eq!(first_key, second_key);
+        crate::service::usb::identity::write_drive_name(second.path(), "Other Stick").unwrap();
+        crate::service::usb::staging::forget_cache_key_for_root(second.path());
+        let other_key = usb_parse_cache_key_for_root(second.path());
+        assert_ne!(first_key, other_key);
+    }
 }

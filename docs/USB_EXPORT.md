@@ -63,8 +63,11 @@ Export is intentionally tied to a quick prep loop:
 
 Export playlists… under the sidebar's playlists (while a USB is connected) opens a page with every
 playlist in the app's order: its tracks, length and size, what exporting it would copy, whether
-the USB already has it (up to date, or changed since), and when and to which USB it was last
-exported. Playlists waiting for analysis can be selected. If any selected playlist needs analysis,
+the connected USB has it, and when and to which USB it was last exported. The status compares the
+app playlist's content with the connected USB's staged playlist content — the same tracks in the
+same order — and is independent of the "Last exported" column. The connected USB is identified by
+its drive name/identity rather than its mount path. Playlists waiting for analysis can be selected.
+If any selected playlist needs analysis,
 Analyze Missing Tracks replaces Export and analyzes missing tracks only in the selected playlists.
 Once analysis finishes, the selection is kept and Export returns. Other blocked playlists are
 greyed out with the reason. Every selectable playlist is chosen to start with; "New and

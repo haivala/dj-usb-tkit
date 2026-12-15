@@ -20,7 +20,7 @@ use super::transcode_export::{
     ExportFile, SourceFacts, estimated_transcode_bytes, goes_as_transcode_only, plan_export_files,
     prepare_transcode_bundle, use_transcode,
 };
-use super::usb::cache::UsbTrackSizes;
+use super::usb::cache::{PlaylistTrackKey, UsbTrackSizes};
 use super::usb::staging;
 use super::usb::track_facts::{UsbTrackFact, UsbTrackFacts, UsbTrackIdentity};
 use super::usb::vendor_compat::{USB_CONTENTS_DIR, USB_CONTENTS_PREFIX, VendorDir};
@@ -482,6 +482,63 @@ struct PlaylistCopyEstimate {
 /// Whether `track` (`size` bytes as recorded) is already on the USB, from the
 /// staged PDB's track list: by its content fingerprint wherever its file
 /// landed, or, without one, by the plain target path an export would pick.
+/// The connected drive's identity: its `usb_devices` row id when it has one,
+/// else the staging cache key (the drive's name, or the unnamed-root key).
+fn usb_identity_for_root(conn: &rusqlite::Connection, usb_root: &Path) -> BackendResult<String> {
+    Ok(
+        super::usb::identity::usb_device_id_for_root(conn, usb_root)?
+            .unwrap_or_else(|| staging::resolve_cache_key(usb_root)),
+    )
+}
+
+/// The ordered track keys of the app playlist as the export would write it.
+fn app_playlist_content_keys(
+    tracks: &[ExportTrackData],
+    plan: &[ExportFile],
+    usb_root: &Path,
+) -> Vec<PlaylistTrackKey> {
+    let media_root = usb_root.join(USB_CONTENTS_DIR);
+    tracks
+        .iter()
+        .enumerate()
+        .map(|(index, track)| match plan.get(index) {
+            Some(ExportFile::Transcode(file)) => {
+                let mut transcoded = track.clone();
+                use_transcode(&mut transcoded, file);
+                app_track_content_key(&transcoded, usb_root, &media_root)
+            }
+            Some(ExportFile::Make(_)) => PlaylistTrackKey::NewFile,
+            Some(ExportFile::Source) | Some(ExportFile::Refused(_)) | None => {
+                app_track_content_key(track, usb_root, &media_root)
+            }
+        })
+        .collect()
+}
+
+fn app_track_content_key(
+    track: &ExportTrackData,
+    usb_root: &Path,
+    media_root: &Path,
+) -> PlaylistTrackKey {
+    if let Some(fingerprint) =
+        content_fingerprint_key(track.file_size_bytes, &track.title, &track.artist)
+    {
+        return PlaylistTrackKey::Fingerprint(fingerprint);
+    }
+    let source = Path::new(&track.file_path);
+    let extension = export_extension(source);
+    let target = exported_media_target_path(
+        media_root,
+        source,
+        &track.artist,
+        track.album.as_deref(),
+        &track.title,
+        &extension,
+    );
+    let rel = target.strip_prefix(usb_root).unwrap_or(&target);
+    PlaylistTrackKey::Path(usb_path_key(&rel.to_string_lossy()))
+}
+
 fn track_on_usb(
     usb_root: &Path,
     media_root: &Path,
@@ -1931,11 +1988,14 @@ impl BackendService {
     /// whether the stick has it and why it can't be exported, if it can't.
     pub fn get_batch_export_overview(
         &self,
-        req: crate::models::GetBatchExportOverviewRequest,
+        _req: crate::models::GetBatchExportOverviewRequest,
     ) -> BackendResult<BatchExportOverviewData> {
-        let usb_root = export_target_usb_root(req.usb_root.as_deref())?;
-        let rows = self.batch_export_rows(&usb_root)?;
+        let usb_root = self
+            .selected_usb_root()
+            .ok_or_else(|| BackendError::Validation(tr::error_usb_root_none()))?;
         let conn = self.db.connect()?;
+        let usb_identity = usb_identity_for_root(&conn, &usb_root)?;
+        let rows = self.batch_export_rows(&usb_root, &usb_identity)?;
         let prune_stale = export_prune_stale_setting(&conn)?;
         let playlist_ids: Vec<&str> = rows.iter().map(|row| row.playlist_id.as_str()).collect();
         let unanalyzed_count = self
@@ -1961,10 +2021,13 @@ impl BackendService {
         })
     }
 
-    pub(crate) fn batch_export_rows(&self, usb_root: &Path) -> BackendResult<Vec<BatchExportRow>> {
+    pub(crate) fn batch_export_rows(
+        &self,
+        usb_root: &Path,
+        usb_identity: &str,
+    ) -> BackendResult<Vec<BatchExportRow>> {
         let playlists = self.list_playlists()?.items;
-        let usb_playlist_names = self.usb_playlist_names(usb_root);
-        let usb_root_text = usb_root.to_string_lossy().to_string();
+        let usb_playlist_contents = self.usb_playlist_contents(usb_root, usb_identity);
         let formats = super::usb::identity::read_usb_audio_formats(usb_root);
         // A USB without a PDB yet holds no tracks.
         let on_usb = self.usb_track_sizes(usb_root).unwrap_or_default();
@@ -1985,20 +2048,16 @@ impl BackendService {
                 .map(|bytes| u64::try_from(bytes).unwrap_or(0))
                 .sum::<u64>();
             let last_exported_text = batch_export_last_exported_text(playlist);
-            let on_stick =
-                usb_playlist_names.contains(&playlist.name, playlist.folder_path.as_deref());
-            let status = if !on_stick {
-                BatchExportStatus::New
-            } else if playlist.last_exported_at.is_some()
-                && playlist.last_exported_usb_root.as_deref() == Some(usb_root_text.as_str())
-            {
-                BatchExportStatus::OnStick
-            } else {
-                BatchExportStatus::OnStickChanged
-            };
-            let status_text = batch_export_status_text(status).render();
-            let (disabled_reason, needs_analysis) =
+            let (disabled_reason, needs_analysis, plan) =
                 Self::batch_export_disabled_reason(&conn, usb_root, &mut data, &formats)?;
+            let app_keys = app_playlist_content_keys(&data.tracks, &plan, usb_root);
+            let status =
+                match usb_playlist_contents.get(&playlist.name, playlist.folder_path.as_deref()) {
+                    None => BatchExportStatus::New,
+                    Some(usb_keys) if usb_keys == app_keys.as_slice() => BatchExportStatus::OnStick,
+                    Some(_) => BatchExportStatus::OnStickChanged,
+                };
+            let status_text = batch_export_status_text(status).render();
             // What exporting it alone would copy: its playable tracks the
             // stick lacks.
             let copy = estimate_playlist_copy(usb_root, &data, &on_usb);
@@ -2037,29 +2096,31 @@ impl BackendService {
         usb_root: &Path,
         data: &mut ExportPlaylistData,
         formats: &super::usb::identity::UsbAudioFormats,
-    ) -> BackendResult<(Option<String>, bool)> {
-        let reason = |text: Text, needs_analysis| Ok((Some(text.render()), needs_analysis));
+    ) -> BackendResult<(Option<String>, bool, Vec<ExportFile>)> {
+        let reason =
+            |text: Text, needs_analysis, plan| Ok((Some(text.render()), needs_analysis, plan));
         if data.tracks.is_empty() {
-            return reason(tr::batch_export_reason_empty(), false);
+            return reason(tr::batch_export_reason_empty(), false, Vec::new());
         }
         split_off_unplayable_tracks(data, formats);
         if data.tracks.is_empty() {
-            return reason(tr::batch_export_reason_none_playable(), false);
+            return reason(tr::batch_export_reason_none_playable(), false, Vec::new());
         }
+        let plan = plan_export_files(conn, &data.tracks, formats, SourceFacts::Recorded)?;
         let paths = data.tracks.iter().map(|track| track.file_path.as_str());
         if !super::export_blocking_missing_source_roots(conn, paths)?.is_empty() {
-            return reason(tr::batch_export_reason_source_missing(), false);
+            return reason(tr::batch_export_reason_source_missing(), false, plan);
         }
         if ensure_playlist_tracks_analysis_ready(usb_root, data).is_err() {
-            return reason(tr::batch_export_reason_not_analyzed(), true);
+            return reason(tr::batch_export_reason_not_analyzed(), true, plan);
         }
-        if plan_export_files(conn, &data.tracks, formats, SourceFacts::Recorded)?
+        if plan
             .iter()
             .any(|file| matches!(file, ExportFile::Refused(_)))
         {
-            return reason(tr::batch_export_reason_formats(), false);
+            return reason(tr::batch_export_reason_formats(), false, plan);
         }
-        Ok((None, false))
+        Ok((None, false, plan))
     }
 
     /// The playlist heading's export estimate (see `estimate_playlist_copy`)
@@ -2272,7 +2333,9 @@ impl BackendService {
             .iter()
             .map(|id| id.trim())
             .collect::<HashSet<_>>();
-        let rows = self.batch_export_rows(&usb_root)?;
+        let conn = self.db.connect()?;
+        let usb_identity = usb_identity_for_root(&conn, &usb_root)?;
+        let rows = self.batch_export_rows(&usb_root, &usb_identity)?;
         // In the app's order, whatever order they were asked in.
         let selected = rows
             .iter()
