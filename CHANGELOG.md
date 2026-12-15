@@ -46,11 +46,15 @@
 
 ## Unreleased
 
+- **Improvement:** On macOS and Windows, the app now watches USB drives being plugged in and pulled out instead of waiting for the window to gain focus.
+- **Improvement:** On Linux, unmounting or ejecting a drive without unplugging it is detected, and unrelated hardware events no longer trigger USB refreshes.
+- **Improvement:** The connected USB drive in the Recent USBs list is announced to screen readers.
+
 ## 0.8.2
 
 **Severity:** feature
 
-- **New feature:** The app now detects USB drives being plugged in and pulled out, keeps the Recent USBs list current, and reconnects the selected drive automatically when it returns (by name, or by folder when unnamed, even at a different mount path). A newly connected drive never silently replaces the selected one; with no saved selection, a single eligible drive is selected automatically, and multiple drives wait for you to choose. Unplugging the selected drive keeps it shown as disconnected until it returns.
+- **New feature:** On Linux, the app now detects USB drives being plugged in and pulled out, keeps the Recent USBs list current, and reconnects the selected drive automatically when it returns (by name, or by folder when unnamed, even at a different mount path). A newly connected drive never silently replaces the selected one; with no saved selection, a single eligible drive is selected automatically, and multiple drives wait for you to choose. Unplugging the selected drive keeps it shown as disconnected until it returns.
 - **Improvement:** The currently connected USB drive is highlighted in the Recent USBs list with the app's accent colour.
 - **Improvement:** Every write to a USB stick records the app version that made it in the stick's own settings file (`.dj-usb-tkit/drive.json`, the file that also holds its name), so a later version can tell which data on a stick an older app wrote and repair just that. A write that fails leaves the previous version in place, a backup restore keeps it as the restored backup's version, and a stamp that can't be written is a warning rather than a failed write.
 - **Improvement:** The Export playlists page combines what export would copy and how many tracks a mirror export would remove into the status column, replacing the separate Copy column.

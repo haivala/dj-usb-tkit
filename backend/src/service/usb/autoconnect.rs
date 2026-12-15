@@ -537,18 +537,25 @@ impl BackendService {
     }
 
     fn spawn_usb_event_source(&self) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             use std::sync::mpsc;
             let service = self.clone();
+            let (tx, rx) = mpsc::channel::<()>();
+            #[cfg(target_os = "linux")]
+            {
+                spawn_linux_uevent_thread(tx.clone());
+                spawn_udisks_thread(tx);
+            }
+            #[cfg(target_os = "macos")]
+            spawn_macos_mount_observer(tx);
+            #[cfg(target_os = "windows")]
+            spawn_windows_device_watcher(tx);
             std::thread::Builder::new()
                 .name("usb-autoconnect-watcher".to_string())
                 .spawn(move || {
-                    let (tx, rx) = mpsc::channel::<()>();
-                    spawn_linux_uevent_thread(tx.clone());
-                    spawn_udisks_thread(tx);
-                    // Coalesce a burst of uevents/UDisks signals into one
-                    // snapshot, 200 ms after the last event.
+                    // Coalesce a burst of OS events into one snapshot, 200 ms
+                    // after the last event.
                     while rx.recv().is_ok() {
                         while rx.try_recv().is_ok() {}
                         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -723,7 +730,7 @@ impl BackendService {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.startup_done = true;
         }
-        self.usb_autoconnect_wake.notify_all();
+        self.notify_usb_autoconnect();
     }
 
     fn selection_data_with_playlists(
@@ -779,6 +786,12 @@ impl BackendService {
 
     /// Wakes the autoconnect worker when a job or order edit released the USB.
     pub(crate) fn notify_usb_autoconnect(&self) {
+        // Hold the state lock while notifying so a notification cannot slip
+        // between the worker requeueing an action and entering `wait`.
+        let _state = self
+            .usb_autoconnect
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.usb_autoconnect_wake.notify_all();
     }
 
@@ -840,7 +853,7 @@ impl BackendService {
             selection_data,
         };
         if reconcile {
-            self.usb_autoconnect_wake.notify_all();
+            self.notify_usb_autoconnect();
         }
         if emit {
             self.emit_usb_drives_changed(&payload);
@@ -1126,6 +1139,7 @@ fn spawn_linux_uevent_thread(tx: std::sync::mpsc::Sender<()>) {
                 if (text.contains("ACTION=add")
                     || text.contains("ACTION=remove")
                     || text.contains("ACTION=change"))
+                    && text.contains("SUBSYSTEM=block")
                     && tx.send(()).is_err()
                 {
                     break;
@@ -1138,20 +1152,38 @@ fn spawn_linux_uevent_thread(tx: std::sync::mpsc::Sender<()>) {
 
 #[cfg(target_os = "linux")]
 fn spawn_udisks_thread(tx: std::sync::mpsc::Sender<()>) {
+    // ObjectManager signals cover both InterfacesAdded (mount) and
+    // InterfacesRemoved (unmount/eject without unplugging).
+    let Ok(rule) = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.freedesktop.DBus.ObjectManager")
+        .and_then(|builder| builder.path_namespace("/org/freedesktop/UDisks2"))
+    else {
+        return;
+    };
+    spawn_udisks_rule(tx.clone(), rule.build());
+
+    // Filesystem PropertiesChanged catches MountPoints updates that do not
+    // add or remove the interface.
+    let Ok(rule) = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.freedesktop.DBus.Properties")
+        .and_then(|builder| builder.member("PropertiesChanged"))
+        .and_then(|builder| builder.path_namespace("/org/freedesktop/UDisks2/block_devices"))
+    else {
+        return;
+    };
+    spawn_udisks_rule(tx, rule.build());
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_udisks_rule(tx: std::sync::mpsc::Sender<()>, rule: zbus::MatchRule<'static>) {
     std::thread::Builder::new()
         .name("usb-udisks".to_string())
         .spawn(move || {
             let Ok(conn) = zbus::blocking::Connection::system() else {
                 return;
             };
-            let Ok(rule) = zbus::MatchRule::builder()
-                .msg_type(zbus::message::Type::Signal)
-                .interface("org.freedesktop.DBus.ObjectManager")
-                .and_then(|builder| builder.member("InterfacesAdded"))
-            else {
-                return;
-            };
-            let rule = rule.build();
             let Ok(iterator) =
                 zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(8))
             else {
@@ -1161,6 +1193,153 @@ fn spawn_udisks_thread(tx: std::sync::mpsc::Sender<()>) {
                 if message.is_ok() && tx.send(()).is_err() {
                     break;
                 }
+            }
+        })
+        .ok();
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_macos_mount_observer(tx: std::sync::mpsc::Sender<()>) {
+    use block2::RcBlock;
+    use objc2_app_kit::{
+        NSWorkspace, NSWorkspaceDidMountNotification, NSWorkspaceDidUnmountNotification,
+    };
+    use objc2_foundation::{NSNotification, NSOperationQueue};
+    use std::ptr::NonNull;
+
+    // AppKit notifications are observed on the main queue. Registering there
+    // also makes this safe when start_usb_autoconnect runs off the main thread.
+    let register = RcBlock::new(move || {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let center = workspace.notificationCenter();
+        let queue = NSOperationQueue::mainQueue();
+        for name in unsafe {
+            [
+                NSWorkspaceDidMountNotification,
+                NSWorkspaceDidUnmountNotification,
+            ]
+        } {
+            let tx = tx.clone();
+            let observer = RcBlock::new(move |_note: NonNull<NSNotification>| {
+                let _ = tx.send(());
+            });
+            let token = unsafe {
+                center.addObserverForName_object_queue_usingBlock(
+                    Some(name),
+                    None,
+                    Some(&queue),
+                    &observer,
+                )
+            };
+            // The observer stays registered for the life of the process.
+            std::mem::forget(token);
+        }
+    });
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&register) };
+}
+
+#[cfg(target_os = "windows")]
+static WINDOWS_USB_WATCHER_TX: std::sync::OnceLock<std::sync::mpsc::Sender<()>> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn windows_usb_wnd_proc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows_sys::Win32::Foundation::WPARAM,
+    lparam: windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE, DefWindowProcW, WM_DEVICECHANGE,
+    };
+    unsafe {
+        if msg == WM_DEVICECHANGE {
+            let event = wparam as u32;
+            if (event == DBT_DEVICEARRIVAL || event == DBT_DEVICEREMOVECOMPLETE)
+                && let Some(tx) = WINDOWS_USB_WATCHER_TX.get()
+            {
+                let _ = tx.send(());
+            }
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_windows_device_watcher(tx: std::sync::mpsc::Sender<()>) {
+    use windows_sys::Win32::System::Ioctl::{GUID_DEVINTERFACE_DISK, GUID_DEVINTERFACE_VOLUME};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DBT_DEVTYP_DEVICEINTERFACE, DEV_BROADCAST_DEVICEINTERFACE_W,
+        DEVICE_NOTIFY_WINDOW_HANDLE, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
+        RegisterClassExW, RegisterDeviceNotificationW, TranslateMessage,
+        UnregisterDeviceNotification, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    };
+    let _ = WINDOWS_USB_WATCHER_TX.set(tx);
+    std::thread::Builder::new()
+        .name("usb-device-watcher".to_string())
+        .spawn(move || unsafe {
+            let hinstance = GetModuleHandleW(std::ptr::null());
+            let class_name: Vec<u16> = "dj_usb_tkit_device_watcher\0".encode_utf16().collect();
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: 0,
+                lpfnWndProc: Some(windows_usb_wnd_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinstance,
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: std::ptr::null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class_name.as_ptr(),
+                hIconSm: std::ptr::null_mut(),
+            };
+            if RegisterClassExW(&wc) == 0 {
+                return;
+            }
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class_name.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                hinstance,
+                std::ptr::null(),
+            );
+            if hwnd.is_null() {
+                return;
+            }
+            let mut notifications = Vec::new();
+            for guid in [GUID_DEVINTERFACE_VOLUME, GUID_DEVINTERFACE_DISK] {
+                let filter = DEV_BROADCAST_DEVICEINTERFACE_W {
+                    dbcc_size: std::mem::size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>() as u32,
+                    dbcc_devicetype: DBT_DEVTYP_DEVICEINTERFACE,
+                    dbcc_reserved: 0,
+                    dbcc_classguid: guid,
+                    dbcc_name: [0],
+                };
+                let handle = RegisterDeviceNotificationW(
+                    hwnd,
+                    (&filter as *const DEV_BROADCAST_DEVICEINTERFACE_W).cast(),
+                    DEVICE_NOTIFY_WINDOW_HANDLE,
+                );
+                if !handle.is_null() {
+                    notifications.push(handle);
+                }
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            for handle in notifications {
+                UnregisterDeviceNotification(handle);
             }
         })
         .ok();

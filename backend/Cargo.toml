@@ -72,11 +72,19 @@ libc = "0.2"
 
 zbus = "5"
 
+# Mount/unmount notifications for removable volumes (see service/usb/autoconnect.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSWorkspace"] }
+objc2-foundation = { version = "0.3", features = ["NSNotification", "NSObject", "NSOperation", "NSString", "block2"] }
+
 # The allocator on Windows (see src/process_memory.rs). v2: it gives kept
 # memory back on request, which v3 did not when measured.
 [target.'cfg(windows)'.dependencies]
 mimalloc = { version = "0.1", features = ["v2"] }
 libmimalloc-sys = { version = "0.1", features = ["v2", "extended"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Ioctl", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 fluent-syntax = "0.12"

@@ -1324,10 +1324,9 @@ export function renderUsbRecentRoots(ctx) {
     if (device.canForget === false) pruneBtn.classList.add("hidden");
     row.classList.toggle("usb-cfg-recent-mounted", !!device.mounted);
     // The drive the app is currently connected to wears the app's accent.
-    row.classList.toggle(
-      "usb-cfg-recent-connected",
-      !!state.usbRootConnected && sameUsbRoot(device.rootPath, state.usbRoot)
-    );
+    const connected = !!state.usbRootConnected && sameUsbRoot(device.rootPath, state.usbRoot);
+    row.classList.toggle("usb-cfg-recent-connected", connected);
+    if (connected) btn.setAttribute("aria-current", "true");
     el.usbRecentList.appendChild(row);
   });
 }

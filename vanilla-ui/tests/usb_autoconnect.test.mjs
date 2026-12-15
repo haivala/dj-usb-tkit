@@ -57,7 +57,9 @@ test("the connected drive in the recent list gets the app accent class", () => {
   });
   const rows = () => [...ctx.el.usbRecentList.querySelectorAll(".usb-cfg-recent-item")];
   assert.ok(rows()[0].classList.contains("usb-cfg-recent-connected"));
+  assert.equal(rows()[0].querySelector(".usb-cfg-recent-btn").getAttribute("aria-current"), "true");
   assert.ok(!rows()[1].classList.contains("usb-cfg-recent-connected"));
+  assert.equal(rows()[1].querySelector(".usb-cfg-recent-btn").getAttribute("aria-current"), null);
 
   // A selection-only refresh moves the accent without resending the drive list.
   applyUsbAutoconnectState(ctx, {
@@ -65,7 +67,9 @@ test("the connected drive in the recent list gets the app accent class", () => {
     selection: { rootPath: "/Volumes/B", name: "B", connected: true, valid: true },
   });
   assert.ok(!rows()[0].classList.contains("usb-cfg-recent-connected"));
+  assert.equal(rows()[0].querySelector(".usb-cfg-recent-btn").getAttribute("aria-current"), null);
   assert.ok(rows()[1].classList.contains("usb-cfg-recent-connected"));
+  assert.equal(rows()[1].querySelector(".usb-cfg-recent-btn").getAttribute("aria-current"), "true");
 });
 
 test("connected state refresh without selectionData keeps the diagnostics view", () => {
