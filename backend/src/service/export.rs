@@ -2102,12 +2102,14 @@ impl BackendService {
         if data.tracks.is_empty() {
             return reason(tr::batch_export_reason_none_playable(), false, Vec::new());
         }
-        let plan = plan_export_files(conn, &data.tracks, formats, SourceFacts::Recorded)?;
         let paths = data.tracks.iter().map(|track| track.file_path.as_str());
-        if !super::export_blocking_missing_source_roots(conn, paths)?.is_empty() {
+        let missing_sources = !super::export_blocking_missing_source_roots(conn, paths)?.is_empty();
+        let needs_analysis = ensure_playlist_tracks_analysis_ready(usb_root, data).is_err();
+        let plan = plan_export_files(conn, &data.tracks, formats, SourceFacts::Recorded)?;
+        if missing_sources {
             return reason(tr::batch_export_reason_source_missing(), false, plan);
         }
-        if ensure_playlist_tracks_analysis_ready(usb_root, data).is_err() {
+        if needs_analysis {
             return reason(tr::batch_export_reason_not_analyzed(), true, plan);
         }
         if plan
