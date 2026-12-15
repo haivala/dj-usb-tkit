@@ -8604,6 +8604,10 @@ fn batch_export_overview_shows_each_playlists_place_and_state_on_the_stick() {
         overview.rows[0].last_exported_text
     );
     assert_eq!(overview.rows[2].last_exported_text, "Never");
+    assert!(overview.rows[0].last_exported_time_text.len() >= 16);
+    assert_eq!(overview.rows[0].last_exported_drive_text, usb_label);
+    assert!(overview.rows[2].last_exported_time_text.is_empty());
+    assert!(overview.rows[2].last_exported_drive_text.is_empty());
     assert!(
         overview.rows[1]
             .last_exported_text
@@ -8611,6 +8615,7 @@ fn batch_export_overview_shows_each_playlists_place_and_state_on_the_stick() {
         "editing B keeps its last export: {}",
         overview.rows[1].last_exported_text
     );
+    assert_eq!(overview.rows[1].last_exported_drive_text, usb_label);
     assert!(
         !overview.force_track_order_available,
         "mirror, the default, writes the app's order anyway"

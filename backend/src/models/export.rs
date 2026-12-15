@@ -190,6 +190,10 @@ pub struct BatchExportRow {
     pub size_text: String,
     /// When and to which USB it was last exported ("2026-04-07 13:00 · MY USB"), or "Never".
     pub last_exported_text: String,
+    /// The last export's date/time, for the clock icon's tooltip; empty when never exported.
+    pub last_exported_time_text: String,
+    /// The USB drive name from the last export, shown beside the clock icon; empty when unknown.
+    pub last_exported_drive_text: String,
     pub status: BatchExportStatus,
     /// The full status text, for the cell's tooltip.
     pub status_text: String,

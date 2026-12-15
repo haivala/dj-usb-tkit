@@ -94,6 +94,22 @@ function statusIcon(document, status, blocked = false) {
   return cloneTemplate(document, template);
 }
 
+function renderLastExportCell(document, cell, row) {
+  const text = document.createElement("span");
+  text.className = "export-playlists-last-drive";
+  if (!row.lastExportedTimeText) {
+    text.textContent = row.lastExportedText;
+    cell.replaceChildren(text);
+    return;
+  }
+  const icon = cloneTemplate(document, "tplExportPlaylistsLastIcon");
+  icon.dataset.tooltip = row.lastExportedTimeText;
+  icon.setAttribute("aria-label", row.lastExportedText);
+  text.textContent = row.lastExportedDriveText || row.lastExportedTimeText;
+  if (row.lastExportedDriveText) text.dataset.tooltip = row.lastExportedDriveText;
+  cell.replaceChildren(icon, text);
+}
+
 function renderStatusCell(document, cell, status, label, tooltip, blocked = false) {
   cell.replaceChildren(statusIcon(document, status, blocked));
   const text = document.createElement("span");
@@ -167,9 +183,9 @@ function renderExportPlaylistsPage(ctx) {
       ".export-playlists-tracks": String(row.trackCount),
       ".export-playlists-length": row.durationText,
       ".export-playlists-size": row.sizeText,
-      ".export-playlists-last": row.lastExportedText,
     };
     for (const [selector, text] of Object.entries(cells)) item.querySelector(selector).textContent = text;
+    renderLastExportCell(document, item.querySelector(".export-playlists-last"), row);
     renderStatusCell(
       document,
       item.querySelector(".export-playlists-status"),

@@ -2565,6 +2565,8 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
       ({
         playlistId, name, trackCount: 3, durationText: "12:00", sizeText: "30 MB",
         lastExportedText: status === "new" ? "Never" : "2026-11-01 20:00 · TEST STICK",
+        lastExportedTimeText: status === "new" ? "" : "2026-11-01 20:00",
+        lastExportedDriveText: status === "new" ? "" : "TEST STICK",
         status, statusText, disabledReason,
         statusLabel: status === "onStick" ? shortStatus[status] : `${shortStatus[status]} · 3 tracks · 30 MB`
       });
@@ -2615,7 +2617,11 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   const rows = page.locator("#exportPlaylistsList .export-playlists-row");
   await expect(rows).toHaveCount(4);
   await expect(rows.locator(".export-playlists-name")).toHaveText(["Alpha", "Bravo", "Charlie", "Delta"]);
-  await expect(rows.first().locator(".export-playlists-last")).toHaveText("2026-11-01 20:00 · TEST STICK");
+  await expect(rows.first().locator(".export-playlists-last")).toHaveText("TEST STICK");
+  await expect(rows.first().locator(".export-playlists-last-icon")).toHaveAttribute("data-tooltip", "2026-11-01 20:00");
+  await expect(rows.first().locator(".export-playlists-last-drive")).toHaveAttribute("data-tooltip", "TEST STICK");
+  await expect(rows.nth(2).locator(".export-playlists-last")).toHaveText("Never");
+  await expect(rows.locator(".export-playlists-last-icon")).toHaveCount(2);
   await expect(rows.locator(".export-playlists-status")).toHaveText([
     "Same", "Differs · 3 tracks · 30 MB", "Not on USB · 3 tracks · 30 MB", "no tracks"
   ]);

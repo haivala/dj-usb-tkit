@@ -1903,34 +1903,53 @@ fn batch_export_folder_status(
     }
 }
 
-/// The Export playlists page's line about a playlist's last export: when,
-/// and to which drive (its name then, else its folder's).
-fn batch_export_last_exported_text(playlist: &Playlist) -> String {
-    match playlist
+/// The Export playlists page's last-export details: the full line for
+/// tooltips, the date/time for the clock icon, and the drive name shown
+/// beside it (its name then, else its folder's).
+struct BatchExportLastExport {
+    text: String,
+    time_text: String,
+    drive_text: String,
+}
+
+fn batch_export_last_export(playlist: &Playlist) -> BatchExportLastExport {
+    let Some(at) = playlist
         .last_exported_at
         .as_deref()
         .filter(|at| !at.trim().is_empty())
-    {
-        None => tr::batch_export_never(),
-        Some(at) => {
-            let date = crate::utils::local_date_time(at);
-            let drive = playlist
-                .last_exported_usb_name
-                .clone()
-                .filter(|name| !name.trim().is_empty())
-                .or_else(|| {
-                    playlist
-                        .last_exported_usb_root
-                        .as_deref()
-                        .and_then(usb_drive_label)
-                });
-            match drive {
-                Some(drive) => tr::batch_export_last_exported(date, drive),
-                None => tr::batch_export_last_exported_no_drive(date),
-            }
-        }
+    else {
+        return BatchExportLastExport {
+            text: tr::batch_export_never().render(),
+            time_text: String::new(),
+            drive_text: String::new(),
+        };
+    };
+    let date = crate::utils::local_date_time(at);
+    let drive = playlist
+        .last_exported_usb_name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            playlist
+                .last_exported_usb_root
+                .as_deref()
+                .and_then(usb_drive_label)
+        });
+    let (text, drive_text) = match drive {
+        Some(drive) => (
+            tr::batch_export_last_exported(date.clone(), drive.clone()).render(),
+            drive,
+        ),
+        None => (
+            tr::batch_export_last_exported_no_drive(date.clone()).render(),
+            String::new(),
+        ),
+    };
+    BatchExportLastExport {
+        text,
+        time_text: date,
+        drive_text,
     }
-    .render()
 }
 
 /// The status of each folder row of the Export playlists page's `tree`.
@@ -2083,7 +2102,7 @@ impl BackendService {
                 .filter_map(|t| t.file_size_bytes)
                 .map(|bytes| u64::try_from(bytes).unwrap_or(0))
                 .sum::<u64>();
-            let last_exported_text = batch_export_last_exported_text(playlist);
+            let last_export = batch_export_last_export(playlist);
             let (disabled_reason, needs_analysis, plan) =
                 Self::batch_export_disabled_reason(&conn, usb_root, &mut data, &formats)?;
             let app_keys = app_playlist_content_keys(&data.tracks, &plan, usb_root);
@@ -2133,7 +2152,9 @@ impl BackendService {
                     String::new()
                 },
                 size_text: byte_size(size_bytes).render(),
-                last_exported_text,
+                last_exported_text: last_export.text,
+                last_exported_time_text: last_export.time_text,
+                last_exported_drive_text: last_export.drive_text,
                 status,
                 status_text,
                 status_label,
