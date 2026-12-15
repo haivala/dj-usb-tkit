@@ -8743,6 +8743,70 @@ fn batch_export_overview_follows_selected_usb_identity() {
 }
 
 #[test]
+fn batch_export_overview_status_matches_converted_tracks() {
+    use backend::models::BatchExportStatus;
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    for (fixture, name) in [
+        ("track_format_ogg.ogg", "Artist 1 - Vorbis.ogg"),
+        ("track_format_ogg_opus.ogg", "Artist 1 - Opus.ogg"),
+    ] {
+        fs::copy(format_fixture(fixture), media.join(name)).expect("copy ogg fixture");
+    }
+    let (backend, data_dir, usb, tracks) = backend_with_scanned_media(root.path());
+    let track_ids: Vec<String> = tracks.into_iter().map(|(id, _)| id).collect();
+    assert_eq!(track_ids.len(), 2);
+    seed_tracks_as_analyzed(&data_dir, &track_ids);
+    let (playlist_id, added) =
+        playlist_with_tracks(&backend, "Converted", vec![track_ids[0].clone()]);
+    assert_eq!((added.added, added.unplayable), (1, 0));
+    select_usb_for_overview(&backend, &usb);
+
+    let status = || {
+        backend
+            .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
+            .data
+            .expect("overview data")
+            .rows
+            .into_iter()
+            .find(|row| row.playlist_id == playlist_id)
+            .expect("row")
+            .status
+    };
+    let export = || {
+        let exported = backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+                playlist_id: playlist_id.clone(),
+                options: additive_options(),
+                sort: None,
+            },
+            |_, _, _| {},
+        );
+        assert!(exported.ok, "export failed: {exported:?}");
+    };
+    assert_eq!(status(), BatchExportStatus::New);
+    export();
+    assert_eq!(
+        status(),
+        BatchExportStatus::OnStick,
+        "the exported transcode matches the planned track"
+    );
+
+    // A second OGG has no transcode yet (`Make`), so it can't match anything on the stick.
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
+        track_ids: vec![track_ids[1].clone()],
+        ..Default::default()
+    });
+    assert!(added.ok, "add failed: {added:?}");
+    assert_eq!(status(), BatchExportStatus::OnStickChanged);
+    export();
+    assert_eq!(status(), BatchExportStatus::OnStick);
+}
+
+#[test]
 fn batch_export_overview_offers_analysis_for_the_playlists_waiting_for_it() {
     let root = tempdir().expect("temp root");
     let usb = root.path().join("usb");

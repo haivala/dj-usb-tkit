@@ -3243,7 +3243,7 @@ ul[data-loaded]:empty::before {
    (the same row look, header and select-all box), in the app's order. The table fills the page like a playlist's track table, so the
    Export button sits where a playlist's own does. */
 .export-playlists-grid {
-  /* USB status fits its longest text ("On USB, changed since") and To copy a
+  /* USB status fits its longest text ("On USB, matches") and To copy a
      big playlist's ("3764 tracks · 49.6 GB") without cutting them. */
   --track-grid-cols: 44px minmax(140px, 1.6fr) 7ch 10ch 9ch minmax(160px, 1fr) minmax(170px, 0.8fr) minmax(220px, 1.6fr);
 }

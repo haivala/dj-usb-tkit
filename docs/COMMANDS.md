@@ -406,6 +406,14 @@ applies them as they come and never asks for the list again after a change.
   don't allow; see `docs/TRANSCODES.md`), or `null`, and `formatNoticeBlocks` (a track is
   refused, so the export is blocked). `null` when it can't be made. The frontend asks
   for it after the track list is shown, so it never holds the list up
+- `get_batch_export_overview` — no request fields; answers the Export playlists page for the
+  backend's selected USB (`select_usb`), or fails when none is selected. `rows` has every
+  playlist with `status` (`new`, `onStick`, `onStickChanged`) from its content — the same tracks
+  in the same order, including tracks export will transcode — against the connected USB's staged
+  playlist content, independent of `lastExportedText`; also `copyText`, `disabledReason`,
+  `needsAnalysis`, and the page's `folders`, `usbName`, `forceTrackOrderAvailable`,
+  `forceTrackOrderTooltip`, `unanalyzedCount`, `analyzeMissingLabel`, `analyzeMissingTooltip`.
+  `tree` is the playlist tree above.
 - `add_library_selection_to_playlists` / `add_track_candidates_to_playlists` — the library
   selection (`trackIds`, or with `allMatching` every row matching `query`) or the row
   candidates, resolved once and added to every playlist in `playlistIds` (one for the open

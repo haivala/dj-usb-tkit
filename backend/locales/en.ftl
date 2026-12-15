@@ -1809,8 +1809,8 @@ batch-export-last-exported = { $date } · { $drive }
 batch-export-last-exported-no-drive = { $date }
 # A playlist's status on the Export playlists page.
 batch-export-status-new = Not on USB yet
-batch-export-status-on-stick = On USB, up to date
-batch-export-status-changed = On USB, changed since
+batch-export-status-on-stick = On USB, matches
+batch-export-status-changed = On USB, differs
 # A folder's status when only some of its playlists are on the USB. $count: those on it.
 # $total: all its playlists.
 batch-export-folder-status-partly = { $count } of { $total } on USB
@@ -2705,7 +2705,7 @@ ui-export-playlists-title = Export playlists to USB
 ui-export-playlists-title-usb = Export playlists to { $name }
 ui-export-playlists-select-all = Select all playlists
 ui-export-playlists-select-changed = New and changed
-ui-export-playlists-select-changed-tooltip = Select only the playlists the USB doesn't have yet or that changed since their last export
+ui-export-playlists-select-changed-tooltip = Select only the playlists the USB doesn't have yet or whose tracks differ from the USB's
 ui-export-playlists-table-aria-label = Playlists to export
 # The table's column headings.
 ui-export-playlists-col-tracks = Tracks

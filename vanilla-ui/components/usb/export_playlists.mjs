@@ -259,7 +259,7 @@ function setSelection(ctx, playlistIds) {
 }
 
 // The header box: everything, or (with everything already chosen) nothing.
-// "changed": the playlists the stick doesn't have up to date.
+// "changed": the playlists the stick doesn't have matching.
 export function selectExportPlaylists(ctx, which) {
   const rows = selectableRows(page(ctx).overview);
   if (which === "all") setSelection(ctx, allSelected(ctx) ? [] : rows.map((row) => row.playlistId));

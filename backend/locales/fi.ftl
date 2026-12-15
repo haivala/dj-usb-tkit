@@ -1611,8 +1611,8 @@ batch-export-last-exported = { $date } · { $drive }
 batch-export-last-exported-no-drive = { $date }
 # A playlist's status on the Export playlists page.
 batch-export-status-new = Ei vielä USB-tikulla
-batch-export-status-on-stick = USB-tikulla, ajan tasalla
-batch-export-status-changed = USB-tikulla, muuttunut kopioinnin jälkeen
+batch-export-status-on-stick = USB-tikulla, sama sisältö
+batch-export-status-changed = USB-tikulla, eri sisältö
 # A folder's status when only some of its playlists are on the USB. $count: those on it.
 # $total: all its playlists.
 batch-export-folder-status-partly = { $count }/{ $total } USB-tikulla
@@ -2438,7 +2438,7 @@ ui-export-playlists-title = Kopioi soittolistat USB-tikulle
 ui-export-playlists-title-usb = Kopioi soittolistat tikulle { $name }
 ui-export-playlists-select-all = Valitse kaikki soittolistat
 ui-export-playlists-select-changed = Uudet ja muuttuneet
-ui-export-playlists-select-changed-tooltip = Valitse vain soittolistat, joita tikulla ei vielä ole tai jotka ovat muuttuneet edellisen kopioinnin jälkeen
+ui-export-playlists-select-changed-tooltip = Valitse vain soittolistat, joita tikulla ei vielä ole tai joiden sisältö eroaa tikulla olevasta
 ui-export-playlists-table-aria-label = Tikulle kopioitavat soittolistat
 # The table's column headings.
 ui-export-playlists-col-tracks = Kappaleita

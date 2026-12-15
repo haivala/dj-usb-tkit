@@ -2578,8 +2578,8 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
       if (command === "get_batch_export_overview") {
         return backend.ok({
           rows: [
-            row("pl-a", "Alpha", "onStick", "On USB, up to date"),
-            row("pl-b", "Bravo", "onStickChanged", "On USB, changed since"),
+            row("pl-a", "Alpha", "onStick", "On USB, matches"),
+            row("pl-b", "Bravo", "onStickChanged", "On USB, differs"),
             row("pl-c", "Charlie", "new", "Not on USB yet"),
             row("pl-d", "Delta", "new", "Not on USB yet", "no tracks"),
           ],
@@ -2616,7 +2616,7 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   await expect(rows.locator(".export-playlists-name")).toHaveText(["Alpha", "Bravo", "Charlie", "Delta"]);
   await expect(rows.first().locator(".export-playlists-last")).toHaveText("2026-11-01 20:00 · TEST STICK");
   await expect(rows.locator(".export-playlists-status")).toHaveText([
-    "On USB, up to date", "On USB, changed since", "Not on USB yet", "no tracks"
+    "On USB, matches", "On USB, differs", "Not on USB yet", "no tracks"
   ]);
   await expect(rows.first().locator(".export-playlists-copy")).toHaveText("Nothing new");
   await expect(rows.first().locator(".export-playlists-length")).toHaveText("12:00");

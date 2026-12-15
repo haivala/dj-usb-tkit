@@ -479,16 +479,9 @@ struct PlaylistCopyEstimate {
     tracks: usize,
 }
 
-/// Whether `track` (`size` bytes as recorded) is already on the USB, from the
-/// staged PDB's track list: by its content fingerprint wherever its file
-/// landed, or, without one, by the plain target path an export would pick.
-/// The connected drive's identity: its `usb_devices` row id when it has one,
-/// else the staging cache key (the drive's name, or the unnamed-root key).
-fn usb_identity_for_root(conn: &rusqlite::Connection, usb_root: &Path) -> BackendResult<String> {
-    Ok(
-        super::usb::identity::usb_device_id_for_root(conn, usb_root)?
-            .unwrap_or_else(|| staging::resolve_cache_key(usb_root)),
-    )
+/// The connected drive's staging identity: its name, or the unnamed-root key.
+fn usb_identity_for_root(usb_root: &Path) -> String {
+    staging::resolve_cache_key(usb_root)
 }
 
 /// The ordered track keys of the app playlist as the export would write it.
@@ -539,6 +532,9 @@ fn app_track_content_key(
     PlaylistTrackKey::Path(usb_path_key(&rel.to_string_lossy()))
 }
 
+/// Whether `track` (`size` bytes as recorded) is already on the USB, from the
+/// staged PDB's track list: by its content fingerprint wherever its file
+/// landed, or, without one, by the plain target path an export would pick.
 fn track_on_usb(
     usb_root: &Path,
     media_root: &Path,
@@ -1994,7 +1990,7 @@ impl BackendService {
             .selected_usb_root()
             .ok_or_else(|| BackendError::Validation(tr::error_usb_root_none()))?;
         let conn = self.db.connect()?;
-        let usb_identity = usb_identity_for_root(&conn, &usb_root)?;
+        let usb_identity = usb_identity_for_root(&usb_root);
         let rows = self.batch_export_rows(&usb_root, &usb_identity)?;
         let prune_stale = export_prune_stale_setting(&conn)?;
         let playlist_ids: Vec<&str> = rows.iter().map(|row| row.playlist_id.as_str()).collect();
@@ -2333,8 +2329,7 @@ impl BackendService {
             .iter()
             .map(|id| id.trim())
             .collect::<HashSet<_>>();
-        let conn = self.db.connect()?;
-        let usb_identity = usb_identity_for_root(&conn, &usb_root)?;
+        let usb_identity = usb_identity_for_root(&usb_root);
         let rows = self.batch_export_rows(&usb_root, &usb_identity)?;
         // In the app's order, whatever order they were asked in.
         let selected = rows

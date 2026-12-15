@@ -385,11 +385,10 @@ impl BackendService {
         if let Some(contents) = self.usb_playlist_contents_cache.get(&key) {
             return contents;
         }
-        let contents = Arc::new(
-            self.usb_playlists_resolved(usb_root)
-                .map(|resolved| UsbPlaylistContents::from_cached(&resolved))
-                .unwrap_or_default(),
-        );
+        let contents = match self.usb_playlists_resolved(usb_root) {
+            Ok(resolved) => Arc::new(UsbPlaylistContents::from_cached(&resolved)),
+            Err(_) => return Arc::new(UsbPlaylistContents::default()),
+        };
         self.usb_playlist_contents_cache.put(key, &contents);
         contents
     }

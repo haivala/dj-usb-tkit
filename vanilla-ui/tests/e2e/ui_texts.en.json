@@ -132,7 +132,7 @@
     },
     "ui-export-playlists-select-all": "Select all playlists",
     "ui-export-playlists-select-changed": "New and changed",
-    "ui-export-playlists-select-changed-tooltip": "Select only the playlists the USB doesn't have yet or that changed since their last export",
+    "ui-export-playlists-select-changed-tooltip": "Select only the playlists the USB doesn't have yet or whose tracks differ from the USB's",
     "ui-export-playlists-table-aria-label": "Playlists to export",
     "ui-export-playlists-title": "Export playlists to USB",
     "ui-export-playlists-title-usb": "Export playlists to {name}",
