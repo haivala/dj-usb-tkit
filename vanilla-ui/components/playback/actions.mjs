@@ -504,12 +504,13 @@ export function handlePlaybackEvent(ctx, payload) {
 export async function unregisterBackendJobEvents(ctx) {
   const { state } = ctx;
   const unlistenFns = [state.unlistenJobEvent, state.unlistenJobsBlocked, state.unlistenPlaybackEvent,
-    state.unlistenBackendLogEvent, state.unlistenListingChanged].filter((fn) => typeof fn === "function");
+    state.unlistenBackendLogEvent, state.unlistenListingChanged, state.unlistenUsbDrivesChanged].filter((fn) => typeof fn === "function");
   state.unlistenJobEvent = null;
   state.unlistenJobsBlocked = null;
   state.unlistenPlaybackEvent = null;
   state.unlistenBackendLogEvent = null;
   state.unlistenListingChanged = null;
+  state.unlistenUsbDrivesChanged = null;
   for (const fn of unlistenFns) {
     try {
       await Promise.resolve(fn());

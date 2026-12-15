@@ -3983,6 +3983,12 @@ td button[data-action]:disabled,
   color: var(--diag-pass);
 }
 
+.usb-path-badge.usb-path-disconnected {
+  border-color: var(--danger, #d9534f);
+  color: var(--danger, #d9534f);
+  opacity: 0.85;
+}
+
 .usb-path-badge.usb-path-invalid {
   border-color: var(--diag-warn);
   color: var(--diag-warn);
@@ -3999,8 +4005,21 @@ td button[data-action]:disabled,
   border-left: 3px solid var(--diag-warn);
 }
 
-/* As far from USB settings as USB settings is from the health card (its
-   margin plus the card's padding). */
+.usb-cfg-recent-mounted .usb-cfg-recent-btn {
+  font-weight: 600;
+}
+
+/* The drive the app is connected to wears the app accent. */
+.usb-cfg-recent-connected {
+  border-color: var(--accent);
+  background: var(--accent-glow);
+}
+
+.usb-cfg-recent-connected .usb-cfg-recent-btn {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .usb-cfg-recent-bar {
   margin-top: 4px;
   margin-bottom: 20px;

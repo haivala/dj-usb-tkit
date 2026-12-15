@@ -3176,3 +3176,9 @@ ui-usb-playlists-read-failed = USB-tikun lukeminen epäonnistui
 ui-usb-playlists-reading = Luetaan USB-tikun tietokantaa...
 ui-usb-playlists-remove-title = Poista USB-tikun soittolista
 ui-usb-playlists-search-placeholder = Hae USB-tikun soittolistan kappaleista
+
+## USB autoconnect
+ui-usb-disconnected = Irrotettu
+usb-autoconnect-other-drive = Toinen USB-levy yhdistettiin.
+usb-autoconnect-failed = Valittua USB-levyä ei voitu yhdistää.
+usb-autoconnect-disconnected = Valittu USB-levy irrotettiin.

@@ -299,7 +299,7 @@ function refreshExportStatusInBackground(ctx) {
 }
 
 // A USB was selected, re-selected or cleared: nothing on screen applies any more.
-function usbSelectionChanged(ctx) {
+export function usbSelectionChanged(ctx) {
   ctx.state.usbDeviceName = null;
   ctx.state.usbNameTakenBy = null;
   ctx.updateUsbNameBadge();
@@ -316,7 +316,7 @@ function usbSelectionChanged(ctx) {
 export async function pickSourceFolders(ctx) {
   return ctx.invoke("pick_source_folders");
 }
-function updateUsbConfigControlsVisibility(ctx) {
+export function updateUsbConfigControlsVisibility(ctx) {
   const { state, el } = ctx;
   const hasValidRoot = !!state.usbRoot && !!state.usbRootValid;
   el.usbSelectedControls.classList.toggle("hidden", !hasValidRoot);
@@ -411,7 +411,7 @@ async function openDriveNameDialog(ctx, initial) {
 // `deviceId`: the Recent USBs entry clicked; the backend selects that drive
 // where it's plugged in now when it moved to another folder.
 export async function validateAndSetUsbRoot(ctx, path, deviceId = null) {
-  const { state, el, command, emitStatus } = ctx;
+  const { state, command, emitStatus } = ctx;
 
   const blocked = ctx.actionBlockedReason("switch-usb");
   if (blocked) {
@@ -420,6 +420,8 @@ export async function validateAndSetUsbRoot(ctx, path, deviceId = null) {
   }
 
   const input = path || "";
+  // A manual selection wins over any autoconnect snapshot already in flight.
+  state.usbSelectionEpoch = (state.usbSelectionEpoch || 0) + 1;
   const previousRoot = state.usbRoot;
   if (input && previousRoot && input !== previousRoot) {
     hideUsbDiagnostics(ctx);
@@ -428,25 +430,48 @@ export async function validateAndSetUsbRoot(ctx, path, deviceId = null) {
   // Checks the folder, makes it the backend's selected USB (none for an empty
   // path) and saves it as the folder the app reopens with.
   const data = await command("select_usb", { path: input, deviceId });
-  const { valid, canInitialize } = data;
+  return applyUsbSelectionData(ctx, data, { interactive: true, input });
+}
+
+// Applies the view work after `select_usb` (manual) or the backend's
+// `selectionData` (automatic reconnect). The backend owns the selection; this
+// only mirrors its answer into the rendered state.
+export async function applyUsbSelectionData(ctx, data, { interactive = true, input = "" } = {}) {
+  const { state, el, emitStatus } = ctx;
+  const valid = !!data?.valid;
   state.usbRootValid = valid;
-  state.usbRoot = input ? data.normalizedRoot || input : null;
+  state.usbRootConnected = valid;
+  if (interactive) {
+    state.usbRoot = input ? data.normalizedRoot || input : null;
+  } else if (data?.normalizedRoot) {
+    state.usbRoot = data.normalizedRoot;
+  }
   updateUsbRootText(ctx, state.usbRoot, valid);
-  el.usbInitRow.classList.toggle("hidden", !canInitialize);
-  el.usbInitHint.textContent = data.initHintText;
-  el.initializeUsbBtn.disabled = !canInitialize;
+  el.usbInitRow.classList.toggle("hidden", !data?.canInitialize);
+  el.usbInitHint.textContent = data?.initHintText || "";
+  el.initializeUsbBtn.disabled = !data?.canInitialize;
   // Also when it's the same USB: selecting it again is how changes made on a
   // player show up (the backend just re-staged its databases).
   usbSelectionChanged(ctx);
-  ctx.applyPlaylistsState(data);
-  applyUsbDevices(ctx, data.devices);
-  ctx.applyUsbAudioFormats(data.audioFormats);
-  ctx.applyUsbEngineLibrary(data.engineLibrary);
+  if (!interactive) {
+    state.usbDeviceName = data?.deviceName?.name || state.usbDeviceName;
+    state.usbNameTakenBy = data?.deviceName?.nameTakenBy || null;
+    ctx.updateUsbNameBadge();
+  }
+  if (Array.isArray(data?.playlists)) ctx.applyPlaylistsState(data);
+  const devices = Array.isArray(data?.drives) && data.drives.length
+    ? data.drives
+    : Array.isArray(data?.devices)
+      ? data.devices
+      : data?.drives;
+  if (Array.isArray(devices)) applyUsbDevices(ctx, devices);
+  ctx.applyUsbAudioFormats(data?.audioFormats);
+  ctx.applyUsbEngineLibrary(data?.engineLibrary);
   updateUsbConfigControlsVisibility(ctx);
   ctx.updateUsbSubNavDisabledState();
   ctx.updatePlaylistExportButtons();
-  if (valid) await promptDriveNameIfUnset(ctx, data.deviceName);
-  emitStatus(data.statusText);
+  if (valid && interactive) await promptDriveNameIfUnset(ctx, data.deviceName);
+  if (data?.statusText) emitStatus(data.statusText);
   if (valid) {
     el.usbHealthCard.removeAttribute("open");
     el.usbHealthCard.classList.add("is-loading");
@@ -458,10 +483,12 @@ export async function validateAndSetUsbRoot(ctx, path, deviceId = null) {
       });
     });
   }
-  // The recent list is for picking a drive: close it once one is selected
-  // (its header reopens it), open it when none is.
-  if (valid) el.usbRecentRow.classList.add("collapsed");
-  if (!input) el.usbRecentRow.classList.remove("collapsed");
+  if (interactive) {
+    // The recent list is for picking a drive: close it once one is selected
+    // (its header reopens it), open it when none is.
+    if (valid) el.usbRecentRow.classList.add("collapsed");
+    if (!input) el.usbRecentRow.classList.remove("collapsed");
+  }
   return valid;
 }
 
@@ -1240,9 +1267,10 @@ export async function loadUsbDevices(ctx) {
 }
 
 // The known drives, for the recent list.
-function applyUsbDevices(ctx, devices) {
+export function applyUsbDevices(ctx, devices) {
   const { state } = ctx;
   state.usbDevices = devices;
+  state.usbDrives = devices;
   renderUsbRecentRoots(ctx);
 }
 
@@ -1266,7 +1294,13 @@ export async function pruneUsbDevice(ctx, id) {
   }
 }
 
-function renderUsbRecentRoots(ctx) {
+function sameUsbRoot(a, b) {
+  if (!a || !b) return false;
+  const normalize = (path) => String(path).replace(/[\\/]+$/, "");
+  return normalize(a) === normalize(b);
+}
+
+export function renderUsbRecentRoots(ctx) {
   const { state, el, document } = ctx;
   el.usbRecentList.replaceChildren();
   const devices = state.usbDevices;
@@ -1287,6 +1321,13 @@ function renderUsbRecentRoots(ctx) {
     const pruneBtn = row.querySelector(".usb-cfg-recent-prune-btn");
     pruneBtn.dataset.usbPruneDeviceId = device.id;
     pruneBtn.setAttribute("aria-label", t("ui-usb-forget-path-aria-label", { path }));
+    if (device.canForget === false) pruneBtn.classList.add("hidden");
+    row.classList.toggle("usb-cfg-recent-mounted", !!device.mounted);
+    // The drive the app is currently connected to wears the app's accent.
+    row.classList.toggle(
+      "usb-cfg-recent-connected",
+      !!state.usbRootConnected && sameUsbRoot(device.rootPath, state.usbRoot)
+    );
     el.usbRecentList.appendChild(row);
   });
 }
@@ -1295,8 +1336,18 @@ export function updateUsbRootText(ctx, path, valid = false) {
   const { el } = ctx;
   el.usbConnectionBar.classList.remove("hidden");
   if (!valid) {
+    if (path) {
+      // Keep the saved selection visible while disconnected; the path/name
+      // stays in the badge with the disconnected style.
+      el.usbRootPathText.textContent = ctx.state.usbDeviceName || path;
+      el.usbRootPathText.dataset.tooltip = `${path} — ${t("ui-usb-disconnected")}`;
+      el.usbRootPathText.classList.add("usb-path-disconnected");
+      el.usbRootPathText.classList.remove("usb-path-valid");
+      el.usbRootPathText.classList.add("usb-path-invalid");
+      return;
+    }
     el.usbRootPathText.textContent = t("ui-usb-root-path");
-    el.usbRootPathText.classList.remove("usb-path-valid", "usb-path-invalid");
+    el.usbRootPathText.classList.remove("usb-path-valid", "usb-path-invalid", "usb-path-disconnected");
     delete el.usbRootPathText.dataset.tooltip;
     return;
   }
@@ -1305,5 +1356,5 @@ export function updateUsbRootText(ctx, path, valid = false) {
   el.usbRootPathText.textContent = ctx.state.usbDeviceName || path;
   el.usbRootPathText.dataset.tooltip = path;
   el.usbRootPathText.classList.add("usb-path-valid");
-  el.usbRootPathText.classList.remove("usb-path-invalid");
+  el.usbRootPathText.classList.remove("usb-path-invalid", "usb-path-disconnected");
 }

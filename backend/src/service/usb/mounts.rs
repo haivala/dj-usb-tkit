@@ -4,7 +4,6 @@
 //! `/dev/disk` links; Windows and macOS ask `sysinfo`.
 
 use std::path::Path;
-#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
 /// Best-effort guess at a name for `usb_root`, drawn from the OS's own
@@ -53,6 +52,69 @@ pub(crate) fn suggest_drive_name(usb_root: &Path) -> Option<String> {
     }
     let name = disk.name().to_string_lossy().trim().to_string();
     if name.is_empty() { None } else { Some(name) }
+}
+
+/// All removable USB mount points currently mounted, as root paths. Linux
+/// reads `/proc/mounts` and checks `/dev/disk/by-id`; Windows/macOS use
+/// `sysinfo`'s removable disk list.
+#[cfg(target_os = "linux")]
+pub(crate) fn mounted_removable_roots() -> Vec<PathBuf> {
+    let Ok(content) = std::fs::read_to_string("/proc/mounts") else {
+        return Vec::new();
+    };
+    let mut roots = Vec::new();
+    for line in content.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(fs_spec), Some(fs_file)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        let source = PathBuf::from(linux_unescape_mount_field(fs_spec));
+        if !linux_device_is_usb(&source) {
+            continue;
+        }
+        let mount_point = PathBuf::from(linux_unescape_mount_field(fs_file));
+        if mount_point.is_dir() && !roots.contains(&mount_point) {
+            roots.push(mount_point);
+        }
+    }
+    roots
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn mounted_removable_roots() -> Vec<PathBuf> {
+    let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() else {
+        return Vec::new();
+    };
+    let mut roots: Vec<PathBuf> = disks
+        .iter()
+        .filter(|disk| disk.is_removable())
+        .map(|disk| disk.mount_point().to_path_buf())
+        .collect();
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
+/// Whether `root` is on a removable USB device right now.
+pub(crate) fn drive_is_removable(root: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux_mount_for_path(root).is_some_and(|mount| linux_device_is_usb(&mount.source))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let Ok(canon) = std::fs::canonicalize(root) else {
+            return false;
+        };
+        let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() else {
+            return false;
+        };
+        disks
+            .iter()
+            .filter(|disk| disk.is_removable() && canon.starts_with(disk.mount_point()))
+            .max_by_key(|disk| disk.mount_point().as_os_str().len())
+            .is_some()
+    }
 }
 
 #[cfg(target_os = "linux")]

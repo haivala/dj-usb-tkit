@@ -281,6 +281,7 @@ export async function initApp(ctx) {
 
   try {
     await ctx.registerBackendJobEvents();
+    await ctx.registerUsbAutoconnectEvents();
     try {
       const startupLogs = await invoke("get_backend_log_buffer");
       for (const item of startupLogs) handleBackendLogEvent(ctx, item);
@@ -295,7 +296,6 @@ export async function initApp(ctx) {
     });
   }
 
-  ctx.updateUsbRootText(null, false);
   runDeferredInitialLoad(ctx);
 }
 

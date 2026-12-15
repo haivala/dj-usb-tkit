@@ -65,3 +65,40 @@ test("beforeunload handler triggers backend unlisten cleanup", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(unregisterCalls, 1);
 });
+
+test("registerUsbAutoconnectEvents stores the usb event listener and unregisters it", async () => {
+  const { registerUsbAutoconnectEvents, unregisterUsbAutoconnectEvents } = await import("../components/usb/autoconnect.mjs");
+  let unlistenCalls = 0;
+  let snapshotCalls = 0;
+  const state = { unlistenUsbDrivesChanged: () => { unlistenCalls += 1; } };
+  const ctx = {
+    state,
+    isTauriRuntime: () => true,
+    getTauriEventListen: async () => async (eventName) => {
+      assert.equal(eventName, "usb:drives-changed");
+      return () => { unlistenCalls += 1; };
+    },
+    command: async (name) => {
+      assert.equal(name, "usb_autoconnect_snapshot");
+      snapshotCalls += 1;
+      return null;
+    },
+    emitStatus: () => {},
+    updateUsbNameBadge: () => {},
+    updateUsbSubNavDisabledState: () => {},
+    updatePlaylistExportButtons: () => {},
+    applyPlaylistsState: () => {},
+    applyUsbAudioFormats: () => {},
+    applyUsbEngineLibrary: () => {},
+    requestAnimationFrameFn: () => {},
+    warn: () => {},
+    state: { ...state, usbAutoconnectGeneration: -1, usbRoot: null, usbRootValid: false, usbRootConnected: false, usbDeviceName: null, usbNameTakenBy: null },
+  };
+  await registerUsbAutoconnectEvents(ctx);
+  assert.equal(unlistenCalls, 1);
+  assert.equal(snapshotCalls, 1);
+  assert.equal(typeof ctx.state.unlistenUsbDrivesChanged, "function");
+  await unregisterUsbAutoconnectEvents(ctx);
+  assert.equal(unlistenCalls, 2);
+  assert.equal(ctx.state.unlistenUsbDrivesChanged, null);
+});

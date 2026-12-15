@@ -183,7 +183,7 @@ fn marker_path(root: &Path) -> PathBuf {
 /// every connect, so it only lives for this process.
 static NAME_CONFLICTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn root_key(root: &Path) -> String {
+pub(crate) fn root_key(root: &Path) -> String {
     crate::service::normalize_source_root_for_matching(&root.to_string_lossy())
 }
 
@@ -458,6 +458,50 @@ fn unnamed_device_id(conn: &rusqlite::Connection, root_key: &str) -> BackendResu
         .optional()?)
 }
 
+/// Whether `root`'s marker name belongs to another drive, without touching
+/// the conflict cache, the `usb_devices` rows or the staging cache. Shared by
+/// `check_drive_identity` and the read-only autoconnect probe.
+pub(crate) fn marker_name_conflict(
+    conn: &rusqlite::Connection,
+    usb_root: &Path,
+    marker: Option<&str>,
+) -> BackendResult<bool> {
+    let registered = match marker {
+        Some(name) => find_registered_drive(conn, name)?,
+        None => None,
+    };
+    let total_bytes = fs4::total_space(usb_root).ok();
+    Ok(registered.as_ref().is_some_and(|drive| {
+        let size_differs =
+            matches!((drive.total_bytes, total_bytes), (Some(known), Some(now)) if known != now);
+        let export_missing = drive.last_export_at.as_deref().is_some_and(|exported_at| {
+            crate::service::export_log::has_export_log_record(usb_root, exported_at) == Some(false)
+        });
+        size_differs || export_missing
+    }))
+}
+
+/// Read-only identity lookup for the autoconnect probe: the marker name,
+/// whether it conflicts with another drive, and the matching `usb_devices`
+/// row id (if any). Does not register, stage or write anything.
+pub(crate) fn probe_drive_identity(
+    conn: &rusqlite::Connection,
+    usb_root: &Path,
+) -> BackendResult<(Option<String>, bool, Option<String>)> {
+    let marker = read_drive_name(usb_root);
+    let conflict = marker_name_conflict(conn, usb_root, marker.as_deref())?;
+    let id = if marker.is_some() && !conflict {
+        match marker.as_deref() {
+            Some(name) => named_device_id(conn, name)?,
+            None => None,
+        }
+    } else {
+        let key = root_key(usb_root);
+        unnamed_device_id(conn, &key)?
+    };
+    Ok((marker, conflict, id))
+}
+
 impl BackendService {
     /// The recent list, each drive with whether this computer keeps a cache
     /// of it (`missing` when it keeps none). Without a cache root (only tests
@@ -627,15 +671,7 @@ impl BackendService {
             None => None,
         };
         let total_bytes = fs4::total_space(usb_root).ok();
-        let conflict = registered.as_ref().is_some_and(|drive| {
-            let size_differs =
-                matches!((drive.total_bytes, total_bytes), (Some(known), Some(now)) if known != now);
-            // An unreadable log proves nothing either way.
-            let export_missing = drive.last_export_at.as_deref().is_some_and(|exported_at| {
-                crate::service::export_log::has_export_log_record(usb_root, exported_at) == Some(false)
-            });
-            size_differs || export_missing
-        });
+        let conflict = marker_name_conflict(conn, usb_root, marker.as_deref())?;
 
         if has_name_conflict(usb_root) != conflict {
             set_name_conflict(usb_root, conflict);
@@ -744,12 +780,10 @@ impl BackendService {
 /// The `usb_devices` row of the drive at `root`, made if this computer
 /// doesn't know the drive yet: a named drive's (`register_drive`), else the
 /// mount path's unnamed row. Any touch brings a forgotten path's row back.
-/// `mark_mounted=true` additionally makes this the ONLY mounted device --
-/// every other row is unmounted in the same call (`validate_usb_root`'s
-/// success path is the sole caller that passes `true`). `mark_mounted=false`
-/// only bumps `last_seen_at`, leaving mounted state untouched everywhere
-/// else (the USB browse/materialize and export paths must not imply "just
-/// mounted" or silently unmount whatever the user actually has selected).
+/// `mark_mounted=true` marks this row mounted without touching other rows:
+/// several USB sticks can be mounted at once, and the OS snapshot
+/// (`autoconnect::sync_usb_devices_mounted`) reconciles the full set.
+/// `mark_mounted=false` only bumps `last_seen_at`.
 pub(crate) fn upsert_usb_device(
     conn: &rusqlite::Connection,
     root: &Path,
@@ -762,10 +796,6 @@ pub(crate) fn upsert_usb_device(
     };
 
     if mark_mounted {
-        conn.execute(
-            "UPDATE usb_devices SET mounted = 0, updated_at = ?1 WHERE mounted != 0 AND id != ?2",
-            rusqlite::params![now_ts, id],
-        )?;
         conn.execute(
             "UPDATE usb_devices SET mounted = 1, updated_at = ?1 WHERE id = ?2",
             rusqlite::params![now_ts, id],
@@ -1341,7 +1371,7 @@ mod tests {
     }
 
     #[test]
-    fn upsert_usb_device_mark_mounted_unmounts_every_other_device() {
+    fn upsert_usb_device_mark_mounted_keeps_every_other_device_mounted() {
         let (_dir, db) = test_db();
         let conn = db.connect().expect("connect");
         let id_a = upsert_usb_device(&conn, Path::new("/mnt/usbA"), true, "2026-01-01T00:00:00Z")
@@ -1372,8 +1402,8 @@ mod tests {
             )
             .expect("mounted B");
         assert_eq!(
-            mounted_a_after, 0,
-            "A should be unmounted once B is mounted"
+            mounted_a_after, 1,
+            "A should stay mounted when B is mounted"
         );
         assert_eq!(mounted_b, 1);
     }

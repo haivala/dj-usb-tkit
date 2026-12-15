@@ -473,7 +473,9 @@
       window.__TAURI__.core.invoke = async (command, payload = {}) => {
         const next = () => inner(command, payload);
         const answer = await handle(command, payload?.request ?? payload ?? {}, payload, next);
-        return answer === undefined ? next() : answer;
+        const result = answer === undefined ? await next() : answer;
+        recordSelectResult(command, result);
+        return result;
       };
     },
 
@@ -559,6 +561,28 @@
         audioFormats: valid ? backend.usbAudioFormats() : null,
         deviceName: null,
         devices: [],
+        drives: [],
+        ...overrides
+      };
+    },
+
+    // `UsbDrivesChangedPayload` (usb_autoconnect_snapshot / refresh_usb_drives):
+    // a saved selection is kept disconnected until a drive is selected.
+    usbAutoconnectSnapshot(overrides = {}) {
+      let rootPath = null;
+      try {
+        rootPath = window.localStorage.getItem("djusbtkit.usbRoot");
+      } catch {}
+      const connected = !!rootPath && window.__e2eLastSelectValid === true;
+      return {
+        generation: 0,
+        added: [],
+        removed: [],
+        mounted: [],
+        drives: window.__e2eLastSelectDevices || window.__e2eLastListDevices || [],
+        selection: { rootPath, name: null, connected, valid: connected },
+        statusNote: null,
+        selectionData: null,
         ...overrides
       };
     },
@@ -706,6 +730,9 @@
         case "get_library_sources": return ok(backend.librarySources());
         case "set_frontend_setting": return ok({ saved: true });
         case "list_usb_devices": return ok({ items: [] });
+        case "usb_autoconnect_snapshot":
+        case "refresh_usb_drives":
+          return ok(backend.usbAutoconnectSnapshot());
         case "get_blocked_actions": return ok({ blockedActions: {} });
         case "fetch_usb_playlists": return ok(backend.usbPlaylists());
         case "fetch_usb_histories": return ok(backend.usbHistories());
@@ -880,6 +907,21 @@
     return { ...raw, data: { ...data, [FILLED]: true } };
   }
 
+  function recordSelectResult(command, result) {
+    if (!result?.ok || !result.data) return;
+    if (command === "list_usb_devices") {
+      window.__e2eLastListDevices = result.data.items || [];
+    }
+    if (command === "select_usb") {
+      window.__e2eLastSelectDevices = result.data.devices || [];
+      window.__e2eLastSelectValid = result.data.valid === true;
+    }
+    if (command === "prune_usb_device" && Array.isArray(result.data.devices)) {
+      window.__e2eLastListDevices = result.data.devices;
+      if (window.__e2eLastSelectDevices) window.__e2eLastSelectDevices = result.data.devices;
+    }
+  }
+
   function shaped(invoke) {
     return async (command, payload) => {
       const raw = await withPlaylists(invoke, command, await invoke(command, payload));
@@ -887,6 +929,7 @@
       const result = !shape || !raw?.ok || !raw.data || typeof raw.data !== "object"
         ? raw
         : { ...raw, data: shape(raw.data) };
+      recordSelectResult(command, result);
       if (command !== "get_ui_texts") recordStrings(result);
       return result;
     };

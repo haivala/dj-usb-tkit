@@ -224,6 +224,13 @@ pub struct BackendService {
     /// The last staged PDB's parse (`parsed_staged_pdb`), shared by the commands that read
     /// it, so selecting a USB, its diagnostics and its playlists parse it once.
     pub(crate) parsed_pdb_cache: Arc<usb::cache::ParsedPdbCache>,
+    /// Serializes manual and automatic USB selection so the backend-owned
+    /// selection can never be decided by two callers at once.
+    pub(crate) usb_selection_lock: Arc<std::sync::Mutex<()>>,
+    /// Backend-owned USB autoconnect state (see `usb::autoconnect`).
+    pub(crate) usb_autoconnect: Arc<std::sync::Mutex<usb::autoconnect::UsbAutoconnectState>>,
+    /// Wakes the single autoconnect worker when a snapshot or action is ready.
+    pub(crate) usb_autoconnect_wake: Arc<std::sync::Condvar>,
     /// The USB the window has selected: the root `select_usb` last found valid,
     /// or none. The playlists' export status is against it.
     pub(crate) selected_usb_root: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>,
@@ -287,6 +294,11 @@ impl BackendService {
             beat_grid_cache: Arc::default(),
             edb_library_cache: Arc::default(),
             parsed_pdb_cache: Arc::default(),
+            usb_selection_lock: Arc::new(std::sync::Mutex::new(())),
+            usb_autoconnect: Arc::new(std::sync::Mutex::new(
+                usb::autoconnect::UsbAutoconnectState::default(),
+            )),
+            usb_autoconnect_wake: Arc::new(std::sync::Condvar::new()),
             selected_usb_root: Arc::new(std::sync::Mutex::new(None)),
             usb_write_lock: Arc::new(std::sync::Mutex::new(())),
             usb_order_edit: Arc::new(std::sync::Mutex::new(None)),

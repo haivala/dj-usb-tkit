@@ -3,8 +3,10 @@
 Everything the app does with a USB starts from the one you've selected. This page covers how to
 select one, what happens when you do, and what changes in the app while one is selected.
 
-The app doesn't notice a stick being plugged in or pulled out. A USB counts as connected once
-you've selected it, and stays connected until you select another one or quit the app.
+The app watches USB drives as they are plugged in and pulled out. A newly connected drive never
+silently replaces the selected one; the selected drive reconnects by its name (or by its folder
+when unnamed) when it returns, even at a different mount path. If the selected drive is unplugged,
+the app keeps it as the saved selection and shows it disconnected until it returns.
 
 ## Selecting a USB
 
@@ -28,8 +30,10 @@ database copies or backups are still here comes back into it, under the name of 
 the app's `usb_cache` when its own name isn't known. An entry is red when the list knows the USB but this computer keeps no copy
 of its databases or backups; it's deleted the same way. A USB that's only unplugged isn't red.
 
-The app remembers the last USB between sessions, but doesn't connect to it by itself on start:
-select it again, from **Recent USBs**, once it's plugged in.
+The app remembers the last USB between sessions and reconnects it automatically on start when it
+is plugged in. With no saved selection, a single eligible USB plugged in is selected
+automatically; if several drives are present, pick one from **Recent USBs**. Clicking a drive in
+**Recent USBs** selects it again, picking up its current mount path and contents.
 
 A named USB is found wherever it's plugged in. If it comes back at another folder (another drive
 letter on Windows, or `/Volumes/NAME 1` on a Mac), clicking it in **Recent USBs** selects it there,
@@ -69,8 +73,8 @@ per connect. Music, analysis and artwork files are still read and written on the
   stick's file is replaced in one step, so pulling the stick or a crash in the middle never leaves
   a half-written database on it. Still wait for the footer to say the export has finished before
   pulling the stick: the music files are copied straight to the stick.
-- **Changes made elsewhere need a reconnect.** While a USB is selected, the app doesn't look at
-  the stick's databases again, and it doesn't notice the stick being pulled out. So when you take
+- **Changes made elsewhere need a reconnect.** The app notices the stick being pulled out, but it
+  doesn't re-read the stick's databases while the same selection stays connected. So when you take
   the stick to a player (which records history on it), or change it with rekordbox or the app on
   another computer, select it again in **Recent USBs** once it's back. If you don't, the app's
   next write is refused instead of overwriting those changes, with an error asking you to re-open

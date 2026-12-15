@@ -257,7 +257,7 @@ pub struct PlaylistsState {
 
 /// The response of a command that changed the playlists: its own `data`, and the playlists
 /// as they now are, so the window redraws from them instead of asking again.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WithPlaylists<T> {
     #[serde(flatten)]
     pub data: T,

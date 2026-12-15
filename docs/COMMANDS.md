@@ -441,12 +441,28 @@ applies them as they come and never asks for the list again after a change.
   the one the app shows at startup (`ui_usb_root_v1`, which `set_frontend_setting` refuses). For a
   valid USB it also answers `audioFormats` (below) and `deviceName` (`{ name, suggestedName,
   nameTakenBy }`), each `null` when it can't be read (an Event Log warning says why); `devices`
-  is the known drives, as `list_usb_devices` lists them. Plus the playlist state (see Playlists)
+  is the known drives, as `list_usb_devices` lists them, and `drives` is the combined known +
+  mounted drive chooser list (`UsbDriveListItem`). Plus the playlist state (see Playlists)
+- `usb_autoconnect_snapshot` → `UsbDrivesChangedPayload`: the backend-owned autoconnect state
+  for startup. `generation` orders updates; `added`/`removed` are the diff from the previous
+  drive snapshot; `mounted` is the current removable-drive snapshot; `drives` is the chooser
+  list; `selection` is `{ rootPath, deviceId, connected, valid, name }`; `statusNote` is an
+  optional status line. `selectionData`, when present, is the one-shot `select_usb`-shaped
+  answer for an automatic selection (including playlists), consumed by the first snapshot,
+  refresh or event that delivers it.
+- `refresh_usb_drives` → the same `UsbDrivesChangedPayload`: rescans the mounted drives now and
+  returns the updated state. The backend calls it when the window regains focus.
 - `list_usb_devices` — `{ items: [{ id, rootPath, label, mounted, firstSeenAt, lastSeenAt,
   missing, tooltipText }] }`: the recent list. `missing`: this computer keeps no HDD cache of the
   drive. `rootPath` is empty for a drive back from the cache with no
   known folder (`sync_recent_usbs_at_start` in `docs/APP_DATA_MODEL.md`). `tooltipText` is the folder,
   saying so when nothing of the drive is kept, or that its folder isn't known.
+
+The backend emits `usb:drives-changed` with `UsbDrivesChangedPayload` when a drive is plugged in
+or pulled out and after an automatic selection. The frontend listens for it and mirrors the
+backend-owned selection; it never decides the selected USB itself. A newly connected drive never
+silently replaces the selected one, a returning selected drive reconnects by name (or by folder
+when unnamed), and with no saved selection a single eligible drive is selected automatically.
 - `preview_prune_usb_device` — `{ id }` → `{ titleText, messageText }`: the confirmation before
   `prune_usb_device`, counting what it deletes: the tracks only the drive's links keep (worked
   out by forgetting it in a transaction that's rolled back), and the size of its HDD caches with

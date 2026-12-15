@@ -744,6 +744,7 @@ fn main() {
                 commands.refresh_source_folder_listings(move || {
                     let _ = app.emit("library:listing-changed", ());
                 });
+                let _ = commands.refresh_usb_drives();
             }
         })
         .setup(|app| {
@@ -842,6 +843,13 @@ fn main() {
                 &commands,
             );
             app.manage(commands);
+            {
+                let handle = app.handle().clone();
+                app.state::<BackendCommands>()
+                    .start_usb_autoconnect(move |payload| {
+                        let _ = handle.emit("usb:drives-changed", payload);
+                    });
+            }
             app.manage(backend::tauri_commands::essentia::EssentiaDownloadCancel(
                 std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             ));
@@ -951,6 +959,8 @@ fn main() {
             backend::tauri_commands::usb::set_export_sync_mode,
             backend::tauri_commands::usb::select_usb,
             backend::tauri_commands::usb::list_usb_devices,
+            backend::tauri_commands::usb::usb_autoconnect_snapshot,
+            backend::tauri_commands::usb::refresh_usb_drives,
             backend::tauri_commands::usb::preview_prune_usb_device,
             backend::tauri_commands::usb::prune_usb_device,
             backend::tauri_commands::usb::set_usb_device_name,

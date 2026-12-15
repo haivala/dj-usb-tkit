@@ -133,6 +133,9 @@ pub struct SelectUsbData {
     pub engine_library: Option<UsbEngineLibraryData>,
     pub device_name: Option<GetUsbDeviceNameData>,
     pub devices: Vec<UsbDeviceSummary>,
+    /// The combined known + mounted drives for the USB chooser.
+    #[serde(default)]
+    pub drives: Vec<UsbDriveListItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -973,4 +976,86 @@ pub struct UsbBackgroundColorChip {
     pub label: String,
     /// Both databases hold this color.
     pub selected: bool,
+}
+
+/// A drive as the backend's autoconnect state sees it: a mounted removable
+/// drive, or a known drive that isn't plugged in right now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbDrive {
+    pub root_path: String,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub known: bool,
+    #[serde(default)]
+    pub has_dj_layout: bool,
+    #[serde(default)]
+    pub is_removable: bool,
+    /// Set when the drive carries a name that belongs to another drive.
+    #[serde(default)]
+    pub conflict: bool,
+}
+
+/// The backend-owned answer to "which USB is selected", sent in the snapshot
+/// and in `usb:drives-changed`. `rootPath` is the path the UI shows; the UI
+/// never changes this state on its own.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbAutoconnectSelection {
+    #[serde(default)]
+    pub root_path: Option<String>,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(default)]
+    pub connected: bool,
+    #[serde(default)]
+    pub valid: bool,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Payload of the backend `usb:drives-changed` event. `mounted` is the current
+/// snapshot, `added`/`removed` are the diff against the previous snapshot.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbDrivesChangedPayload {
+    pub generation: u64,
+    #[serde(default)]
+    pub added: Vec<UsbDrive>,
+    #[serde(default)]
+    pub removed: Vec<UsbDrive>,
+    #[serde(default)]
+    pub mounted: Vec<UsbDrive>,
+    #[serde(default)]
+    pub drives: Vec<UsbDriveListItem>,
+    #[serde(default)]
+    pub selection: UsbAutoconnectSelection,
+    #[serde(default)]
+    pub status_note: Option<String>,
+    #[serde(default)]
+    pub selection_data: Option<WithPlaylists<SelectUsbData>>,
+}
+
+/// A row of the USB chooser: either a known drive from `usb_devices` or a
+/// removable drive that is mounted but not registered yet.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbDriveListItem {
+    pub id: String,
+    pub root_path: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub mounted: bool,
+    pub known: bool,
+    #[serde(default)]
+    pub can_forget: bool,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+    #[serde(default)]
+    pub missing: bool,
+    #[serde(default)]
+    pub tooltip_text: String,
 }

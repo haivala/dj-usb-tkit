@@ -202,6 +202,11 @@ pub(super) fn emit_job_payload<R: tauri::Runtime>(
         // Before the job's own event, so its controls are off by the time it shows.
         send_blocked_actions(app, blocked);
     }
+    if matches!(event_name, "job.completed" | "job.failed")
+        && let Some(state) = app.try_state::<BackendCommands>()
+    {
+        state.notify_usb_autoconnect();
+    }
     let direct_event_name = event_name.replace('.', ":");
     let _ = app.emit(&direct_event_name, payload.clone());
     let _ = app.emit(JOB_EVENT_CHANNEL, payload);

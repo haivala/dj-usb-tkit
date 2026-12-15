@@ -548,6 +548,25 @@ impl BackendCommands {
         wrap(self.service.list_usb_devices())
     }
 
+    pub fn usb_autoconnect_snapshot(&self) -> ApiResponse<crate::models::UsbDrivesChangedPayload> {
+        wrap(self.service.usb_autoconnect_snapshot())
+    }
+
+    pub fn refresh_usb_drives(&self) -> ApiResponse<crate::models::UsbDrivesChangedPayload> {
+        wrap(self.service.refresh_usb_drives())
+    }
+
+    pub fn start_usb_autoconnect(
+        &self,
+        emitter: impl Fn(crate::models::UsbDrivesChangedPayload) + Send + Sync + 'static,
+    ) {
+        self.service.start_usb_autoconnect(emitter);
+    }
+
+    pub fn notify_usb_autoconnect(&self) {
+        self.service.notify_usb_autoconnect();
+    }
+
     pub fn preview_prune_usb_device(
         &self,
         req: PruneUsbDeviceRequest,
@@ -727,7 +746,9 @@ impl BackendCommands {
         &self,
         req: crate::models::UsbOrderEditRequest,
     ) -> ApiResponse<crate::models::UsbOrderEditData> {
-        wrap(self.service.begin_usb_order_edit(req))
+        let response = wrap(self.service.begin_usb_order_edit(req));
+        self.notify_usb_autoconnect();
+        response
     }
 
     pub fn move_usb_playlist(
@@ -755,7 +776,9 @@ impl BackendCommands {
         &self,
         req: crate::models::UsbOrderEditRequest,
     ) -> ApiResponse<crate::models::UsbOrderEditData> {
-        wrap(self.service.cancel_usb_order_edit(req))
+        let response = wrap(self.service.cancel_usb_order_edit(req));
+        self.notify_usb_autoconnect();
+        response
     }
 
     pub fn commit_usb_order_edit_with_progress<F>(
@@ -766,11 +789,13 @@ impl BackendCommands {
     where
         F: crate::progress::ProgressFn,
     {
-        wrap_failed(
+        let response = wrap_failed(
             self.service
                 .commit_usb_order_edit_with_progress(req, on_progress),
             tr::usb_order_edit_save_failed,
-        )
+        );
+        self.notify_usb_autoconnect();
+        response
     }
 
     pub fn inspect_usb_track(

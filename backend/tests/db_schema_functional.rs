@@ -199,7 +199,7 @@ fn validate_usb_root_marks_device_mounted() {
 }
 
 #[test]
-fn validate_usb_root_unmounts_previously_mounted_device() {
+fn validate_usb_root_keeps_previously_mounted_device_mounted() {
     let root = tempdir().expect("temp root");
     let data_dir = root.path().join("data");
     std::fs::create_dir_all(&data_dir).expect("create data dir");
@@ -236,7 +236,10 @@ fn validate_usb_root_unmounts_previously_mounted_device() {
             |row| row.get(0),
         )
         .expect("mounted b");
-    assert_eq!(mounted_a, 0, "validating B should unmount A");
+    assert_eq!(
+        mounted_a, 1,
+        "validating B keeps A mounted: several USB sticks can be mounted at once"
+    );
     assert_eq!(mounted_b, 1);
 }
 

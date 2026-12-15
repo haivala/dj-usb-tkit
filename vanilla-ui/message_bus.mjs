@@ -93,7 +93,7 @@ export function emitStatus(ctx, text, meta = {}) {
     ? {
       text: statusText,
       details: meta.details ?? null,
-      coalesceKey: meta.coalesceKey ?? (startupPhase ? "startup.status" : null)
+      coalesceKey: meta.coalesceKey ?? null
     }
     : null;
   emitMessage(ctx, {

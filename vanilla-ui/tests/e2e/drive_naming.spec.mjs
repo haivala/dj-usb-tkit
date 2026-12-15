@@ -109,6 +109,11 @@ test("naming a drive from its recent pill", async ({ page }) => {
   await page.locator("#usbRecentHeader").click();
   await expect(page.locator("#usbRecentRow")).not.toHaveClass(/collapsed/);
   await expect(page.locator('#usbRecentList button[data-usb-recent-path="/Volumes/USB-TEST"]')).toBeVisible();
+  await expect(
+    page.locator("#usbRecentList .usb-cfg-recent-item").filter({
+      has: page.locator('button[data-usb-recent-path="/Volumes/USB-TEST"]'),
+    })
+  ).toHaveClass(/usb-cfg-recent-connected/);
 
   // An already-named drive's pill doesn't open the prompt, and the badge shows its name.
   await page.evaluate(() => sessionStorage.setItem("deviceName", "Club Stick"));

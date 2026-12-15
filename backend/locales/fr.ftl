@@ -2504,3 +2504,9 @@ ui-usb-playlists-read-failed = Échec du chargement de la clé USB
 ui-usb-playlists-reading = Lecture de la base de données USB...
 ui-usb-playlists-remove-title = Retirer la playlist USB
 ui-usb-playlists-search-placeholder = Rechercher dans les morceaux de la playlist USB
+
+## USB autoconnect
+ui-usb-disconnected = Déconnecté
+usb-autoconnect-other-drive = Une autre clé USB a été connectée.
+usb-autoconnect-failed = La clé USB sélectionnée n’a pas pu être connectée.
+usb-autoconnect-disconnected = Le lecteur USB sélectionné a été déconnecté.

@@ -2,6 +2,7 @@ import * as trackTable from "./components/track-list/track_table.mjs";
 import * as playback from "./components/playback/actions.mjs";
 import * as playlist from "./components/playlist/actions.mjs";
 import * as usb from "./components/usb/actions.mjs";
+import * as usbAutoconnect from "./components/usb/autoconnect.mjs";
 import * as usbAudioFormats from "./components/usb/audio_formats.mjs";
 import * as usbEngineLibrary from "./components/usb/engine_library.mjs";
 import * as exportPlaylists from "./components/usb/export_playlists.mjs";
@@ -119,6 +120,8 @@ export function createAppContext(env) {
     removeUsbPlayerMenuItems moveUsbPlayerMenuItems exportPlaylistToUsb
     initializeUsb pickUsbFolder hydrateUsbTrackMetadata loadUsbDevices
     pruneUsbDevice updateUsbRootText`);
+  bindActions(usbAutoconnect, `applyUsbAutoconnectState syncUsbAutoconnect refreshUsbAutoconnect
+    registerUsbAutoconnectEvents unregisterUsbAutoconnectEvents`);
   bindActions(usbAudioFormats, "applyUsbAudioFormats renderUsbAudioFormats");
   bindActions(usbEngineLibrary, "applyUsbEngineLibrary renderUsbEngineLibrary writeUsbEngineLibrary");
   bindActions(exportPlaylists, `openExportPlaylistsPage renderExportPlaylistsControls selectExportPlaylists

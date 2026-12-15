@@ -70,6 +70,8 @@ alsa-sys = "0.4"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+zbus = "5"
+
 # The allocator on Windows (see src/process_memory.rs). v2: it gives kept
 # memory back on request, which v3 did not when measured.
 [target.'cfg(windows)'.dependencies]

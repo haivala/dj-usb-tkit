@@ -20,7 +20,7 @@ use crate::models::{
     SaveUsbTrackMetadataEditsData, SaveUsbTrackMetadataEditsRequest, SetUsbBackgroundColorRequest,
     SetUsbDeviceNameData, SetUsbDeviceNameRequest, TracksMetadataSummary,
     UpdateUsbPlayerMenuConfigData, UpdateUsbPlayerMenuConfigRequest, UsbBackgroundColorData,
-    UsbTrackAnalysisDetail,
+    UsbDrivesChangedPayload, UsbTrackAnalysisDetail,
 };
 use tauri::{AppHandle, State};
 
@@ -126,6 +126,25 @@ pub async fn list_usb_devices(
 ) -> Result<ApiResponse<ListUsbDevicesData>, String> {
     let commands = state.inner().clone();
     Ok(run_blocking_command("list_usb_devices", move || commands.list_usb_devices()).await)
+}
+
+#[tauri::command]
+pub async fn usb_autoconnect_snapshot(
+    state: State<'_, BackendCommands>,
+) -> Result<ApiResponse<UsbDrivesChangedPayload>, String> {
+    let commands = state.inner().clone();
+    Ok(run_blocking_command("usb_autoconnect_snapshot", move || {
+        commands.usb_autoconnect_snapshot()
+    })
+    .await)
+}
+
+#[tauri::command]
+pub async fn refresh_usb_drives(
+    state: State<'_, BackendCommands>,
+) -> Result<ApiResponse<UsbDrivesChangedPayload>, String> {
+    let commands = state.inner().clone();
+    Ok(run_blocking_command("refresh_usb_drives", move || commands.refresh_usb_drives()).await)
 }
 
 #[tauri::command]

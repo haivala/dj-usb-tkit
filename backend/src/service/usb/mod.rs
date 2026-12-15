@@ -4,6 +4,7 @@
 
 pub(crate) mod app_version;
 pub(crate) mod audio_formats;
+pub(crate) mod autoconnect;
 pub mod backups;
 pub(crate) mod cache;
 pub(crate) mod display_files;
@@ -291,6 +292,10 @@ impl BackendService {
         &self,
         req: crate::models::SelectUsbRequest,
     ) -> BackendResult<crate::models::SelectUsbData> {
+        let _selection_guard = self
+            .usb_selection_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let requested = req.path.trim();
         let relocated = if requested.is_empty() {
             None
@@ -337,6 +342,53 @@ impl BackendService {
             .or_else(|| (!path.is_empty()).then(|| path.to_string()));
         self.save_usb_root_setting(saved_root.as_deref())?;
 
+        let data = self.build_select_usb_data(usb)?;
+        let valid_root = data.usb.normalized_root.clone().filter(|_| data.usb.valid);
+        let selected_root = if path.is_empty() {
+            None
+        } else {
+            data.usb
+                .normalized_root
+                .clone()
+                .or_else(|| Some(path.to_string()))
+        };
+        let identity = selected_root.as_deref().and_then(|root| {
+            self.db
+                .connect()
+                .ok()
+                .and_then(|conn| {
+                    identity::probe_drive_identity(&conn, std::path::Path::new(root)).ok()
+                })
+                .map(|(name, conflict, _)| {
+                    if let Some(name) = name.filter(|_| !conflict) {
+                        autoconnect::UsbIdentity::Name(identity::slug(&name))
+                    } else {
+                        autoconnect::UsbIdentity::Path(identity::root_key(std::path::Path::new(
+                            root,
+                        )))
+                    }
+                })
+        });
+        self.note_manual_usb_selection(
+            selected_root,
+            identity,
+            valid_root.is_some(),
+            data.usb.valid,
+            data.device_name.as_ref().and_then(|name| name.name.clone()),
+            req.device_id.clone(),
+            None,
+            true,
+        );
+        Ok(data)
+    }
+
+    /// Builds the `select_usb` response for an already validated root: audio
+    /// formats, Engine library flag, drive name and both drive lists. Shared
+    /// by manual selection and autoconnect.
+    pub(crate) fn build_select_usb_data(
+        &self,
+        usb: ValidateUsbRootData,
+    ) -> BackendResult<crate::models::SelectUsbData> {
         let valid_root = usb.normalized_root.clone().filter(|_| usb.valid);
         let audio_formats = valid_root.as_ref().and_then(|root| {
             self.get_usb_audio_formats(crate::models::GetUsbAudioFormatsRequest {
@@ -360,12 +412,14 @@ impl BackendService {
             .ok()
         });
         let devices = self.list_usb_devices()?.items;
+        let drives = self.list_usb_drive_items()?;
         Ok(crate::models::SelectUsbData {
             usb,
             audio_formats,
             engine_library,
             device_name,
             devices,
+            drives,
         })
     }
 }

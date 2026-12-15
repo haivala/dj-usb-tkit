@@ -3463,3 +3463,9 @@ ui-usb-playlists-read-failed = USB load failed
 ui-usb-playlists-reading = Reading USB database...
 ui-usb-playlists-remove-title = Remove USB Playlist
 ui-usb-playlists-search-placeholder = Search USB playlist tracks
+
+## USB autoconnect
+ui-usb-disconnected = Disconnected
+usb-autoconnect-other-drive = Another USB drive was connected.
+usb-autoconnect-failed = The selected USB could not be connected.
+usb-autoconnect-disconnected = The selected USB was disconnected.

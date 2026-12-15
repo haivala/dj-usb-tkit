@@ -1907,7 +1907,8 @@ test("stored USB before validation", async ({ page }) => {
   await page.goto("/");
   await page.locator('.nav-item[data-view="usb"]').click();
 
-  await expect(page.locator("#usbRootPathText")).toHaveText("No USB selected");
+  await expect(page.locator("#usbRootPathText")).toHaveText("/Volumes/USB-TEST");
+  await expect(page.locator("#usbRootPathText")).toHaveClass(/usb-path-disconnected/);
   await expect(page.locator("#usbSelectedControls")).toBeHidden();
   await expect(page.locator("#usbInitRow")).toBeHidden();
   await expect(page.locator('.nav-sub-item[data-view="usb-playlists"]')).not.toHaveClass(/revealed/);

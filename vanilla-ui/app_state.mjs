@@ -16,7 +16,11 @@ export function createInitialState() {
     usbRoot: null,
     // Known drives (`list_usb_devices`) and their root paths, for the recent list.
     usbDevices: [],
+    // Combined known + transient mounted drives from the backend autoconnect state.
+    usbDrives: [],
     usbRootValid: false,
+    // Whether the backend reports the selected USB currently mounted/connected.
+    usbRootConnected: false,
     usbDeviceName: null,
     // The name a connected drive carries that belongs to another drive.
     usbNameTakenBy: null,
@@ -136,6 +140,10 @@ export function createInitialState() {
     unlistenPlaybackEvent: null,
     unlistenBackendLogEvent: null,
     unlistenListingChanged: null,
+    unlistenUsbDrivesChanged: null,
+    // Last applied backend autoconnect generation (stale payloads are ignored).
+    usbAutoconnectGeneration: -1,
+  usbSelectionEpoch: 0,
     activeWaveform: null,
     playbackRowKey: null,
     // The row the cue editor was last opened from: marked in the lists so
