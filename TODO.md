@@ -135,3 +135,7 @@ into its notation, whether changing the setting rewrites the key rows the
 stick has, and whether Open Key is a third choice. `parse_key_pitch_mode`
 (`pdb_export.rs`) repeats `key_notation::camelot_position`; fold them when
 this is built.
+
+# Make sure the multiexport USB status line is compared to connected USB
+
+Also make sure that only the staged DBs are used in the comparison.
