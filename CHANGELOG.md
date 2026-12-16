@@ -49,6 +49,7 @@
 - **Improvement:** On macOS and Windows, the app now watches USB drives being plugged in and pulled out instead of waiting for the window to gain focus.
 - **Improvement:** On Linux, unmounting or ejecting a drive without unplugging it is detected, and unrelated hardware events no longer trigger USB refreshes.
 - **Improvement:** The connected USB drive in the Recent USBs list is announced to screen readers.
+- **Improvement:** A duplicate-file warning from a scan now puts the two paths on separate lines in the Event Log and says any one of the copies can be safely deleted. Deleting the library's own copy promotes the remaining one, keeping the track's cues, analysis and playlist places.
 
 ## 0.8.2
 

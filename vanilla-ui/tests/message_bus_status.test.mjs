@@ -51,3 +51,18 @@ test("repeated identical startup status coalesces without logging stale text", (
   assert.equal(appended.length, 2);
   assert.ok(appended.every((line) => line.includes("Checking USB...")));
 });
+
+test("event log messages keep their line breaks", () => {
+  const store = createEventLogStore();
+  store.push({
+    level: "warn",
+    source: "library",
+    code: "library.warning-duplicate-file",
+    message: "Same file in two places:\n\n  The library uses: /a\n  Identical copy: /b\n\n  Either copy can be safely deleted."
+  });
+
+  assert.equal(
+    store.list()[0].message,
+    "Same file in two places:\n\nThe library uses: /a\nIdentical copy: /b\n\nEither copy can be safely deleted."
+  );
+});

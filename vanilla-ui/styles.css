@@ -4873,6 +4873,10 @@ td button[data-action]:disabled,
   overflow-wrap: anywhere;
 }
 
+.event-log-text {
+  white-space: pre-line;
+}
+
 .event-log-code {
   font-family: 'JetBrains Mono', monospace;
   color: var(--ink-secondary);

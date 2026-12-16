@@ -613,7 +613,7 @@ test("scan progressively changes action buttons to Reanalyze", async ({ page }, 
 });
 
 test("a scan's own warnings (a file found in two folders) reach the event log", async ({ page }) => {
-  const message = "Same file in two places: the library uses /music/A/Song.mp3. /music/B/Song.mp3 is an identical copy and safe to delete.";
+  const message = "Same file in two places:\n\nThe library uses: /music/A/Song.mp3\nIdentical copy: /music/B/Song.mp3\n\nAny one of the copies can be safely deleted.";
   await installScanAnalysisMock(page, {
     trackCount: 1,
     pieceDelayMs: 20,
