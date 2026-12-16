@@ -773,6 +773,330 @@ impl std::fmt::Display for NonAdditiveReason {
     }
 }
 
+/// The fields of an existing track row that `new_row` changes.
+fn changed_track_fields(
+    existing: &crate::pdb::reader::PdbTrackRow,
+    new_row: &PdbTrackRowData,
+) -> Vec<&'static str> {
+    let mut changed_fields = Vec::<&'static str>::new();
+    if existing.artist_id != new_row.artist_id {
+        changed_fields.push("artist_id");
+    }
+    if existing.album_id != new_row.album_id {
+        changed_fields.push("album_id");
+    }
+    if existing.artwork_id != new_row.artwork_id {
+        changed_fields.push("artwork_id");
+    }
+    if existing.key_id != new_row.key_id {
+        changed_fields.push("key_id");
+    }
+    if existing.genre_id != new_row.genre_id {
+        changed_fields.push("genre_id");
+    }
+    if existing.composer_id != new_row.composer_id {
+        changed_fields.push("composer_id");
+    }
+    if existing.label_id != new_row.label_id {
+        changed_fields.push("label_id");
+    }
+    if existing.remixer_id != new_row.remixer_id {
+        changed_fields.push("remixer_id");
+    }
+    if existing.content_link.unwrap_or(0) != new_row.content_link.unwrap_or(0) {
+        changed_fields.push("content_link");
+    }
+    if existing.sample_rate_hz.unwrap_or(0) != new_row.sample_rate_hz.unwrap_or(0) {
+        changed_fields.push("sample_rate_hz");
+    }
+    if existing.file_size_bytes.unwrap_or(0) != new_row.file_size_bytes.unwrap_or(0) {
+        changed_fields.push("file_size_bytes");
+    }
+    if existing.master_content_id.unwrap_or(0) != new_row.master_content_id.unwrap_or(0) {
+        changed_fields.push("master_content_id");
+    }
+    if existing.master_db_id.unwrap_or(0) != new_row.master_db_id.unwrap_or(0) {
+        changed_fields.push("master_db_id");
+    }
+    if existing.bitrate_kbps.unwrap_or(0) != new_row.bitrate_kbps.unwrap_or(0) {
+        changed_fields.push("bitrate_kbps");
+    }
+    if existing.track_number != new_row.track_number.unwrap_or(0) {
+        changed_fields.push("track_number");
+    }
+    if existing.tempo_x100 != pdb::encoding::tempo_x100(new_row.bpm) {
+        changed_fields.push("tempo_x100");
+    }
+    if existing.release_year.unwrap_or(0) != new_row.release_year.unwrap_or(0) {
+        changed_fields.push("release_year");
+    }
+    if existing.bit_depth.unwrap_or(0) != new_row.bit_depth.unwrap_or(0) {
+        changed_fields.push("bit_depth");
+    }
+    let new_duration_seconds = new_row.duration_seconds.unwrap_or(0).min(u16::MAX as u32);
+    if existing.duration_seconds.unwrap_or(0) != new_duration_seconds {
+        changed_fields.push("duration_seconds");
+    }
+    if existing.file_type.unwrap_or(0) != new_row.file_type.unwrap_or(0) {
+        changed_fields.push("file_type");
+    }
+    if existing.color_id != new_row.color_id.unwrap_or(0) {
+        changed_fields.push("color_id");
+    }
+    if existing.rating != new_row.rating.unwrap_or(0).min(5) {
+        changed_fields.push("rating");
+    }
+    let new_title = sanitize_metadata(&new_row.title);
+    if existing.title != new_title.as_ref() {
+        changed_fields.push("title");
+    }
+    if existing.anlz_path != new_row.anlz_path {
+        changed_fields.push("anlz_path");
+    }
+    if existing.track_file_path != new_row.file_path {
+        changed_fields.push("file_path");
+    }
+    if existing.isrc.as_deref().unwrap_or("") != new_row.isrc.as_deref().unwrap_or("") {
+        changed_fields.push("isrc");
+    }
+    if existing.date_added.as_deref().unwrap_or("") != new_row.date_added.as_deref().unwrap_or("") {
+        changed_fields.push("date_added");
+    }
+    if existing.analyze_date.as_deref().unwrap_or("")
+        != new_row
+            .analyze_date
+            .as_deref()
+            .or(new_row.date_added.as_deref())
+            .unwrap_or("")
+    {
+        changed_fields.push("analyze_date");
+    }
+    if existing.release_date.as_deref().unwrap_or("")
+        != new_row.release_date.as_deref().unwrap_or("")
+    {
+        changed_fields.push("release_date");
+    }
+    let new_dj_comment = sanitize_metadata(new_row.dj_comment.as_deref().unwrap_or(""));
+    if existing.dj_comment.as_deref().unwrap_or("") != new_dj_comment.as_ref() {
+        changed_fields.push("dj_comment");
+    }
+    let new_file_name =
+        sanitize_metadata(new_row.file_name.as_deref().unwrap_or(&new_row.file_path));
+    if existing.file_name.as_deref().unwrap_or("") != new_file_name.as_ref() {
+        changed_fields.push("file_name");
+    }
+    let existing_publish = existing
+        .publish_track_info
+        .as_deref()
+        .is_some_and(crate::pdb::encoding::track_flag_on);
+    if existing_publish != new_row.publish_track_info_on.unwrap_or(false) {
+        changed_fields.push("publish_track_info_on");
+    }
+    let existing_autoload = existing
+        .autoload_hotcues
+        .as_deref()
+        .is_some_and(crate::pdb::encoding::track_flag_on);
+    if existing_autoload != new_row.autoload_hotcues_on.unwrap_or(false) {
+        changed_fields.push("autoload_hotcues_on");
+    }
+    changed_fields
+}
+
+/// The tracks to add, and the bounded mutations of the existing rows. The
+/// apply step patches known scalar offsets and same-length string slots
+/// directly in t00, preserving the page footer and any inactive rows.
+fn diff_tracks(
+    existing_tracks: &[crate::pdb::reader::PdbTrackRow],
+    desired: &[PdbTrackRowData],
+) -> Result<(Vec<PdbTrackRowData>, Vec<PdbTrackRowMutation>), NonAdditiveReason> {
+    let desired_by_id: std::collections::HashMap<u32, &PdbTrackRowData> =
+        desired.iter().map(|t| (t.id, t)).collect();
+    let mut mutated = Vec::<PdbTrackRowMutation>::new();
+    for existing in existing_tracks {
+        let Some(new_row) = desired_by_id.get(&existing.id) else {
+            return Err(NonAdditiveReason::TrackIdRemoved(existing.id));
+        };
+        let changed_fields = changed_track_fields(existing, new_row);
+        if !changed_fields.is_empty() {
+            mutated.push(PdbTrackRowMutation {
+                row: (**new_row).clone(),
+                changed_fields,
+            });
+        }
+    }
+
+    let existing_ids: std::collections::HashSet<u32> =
+        existing_tracks.iter().map(|t| t.id).collect();
+    let added = desired
+        .iter()
+        .filter(|t| !existing_ids.contains(&t.id))
+        .cloned()
+        .collect();
+    Ok((added, mutated))
+}
+
+/// The rows to add to a dictionary table (genres, labels, keys, artists,
+/// albums, artworks); its existing rows must stay as they are.
+fn check_dict_map(
+    table: &'static str,
+    existing: &std::collections::HashMap<u32, String>,
+    new: impl Iterator<Item = (u32, String)>,
+) -> Result<Vec<(u32, String)>, NonAdditiveReason> {
+    let new_pairs: Vec<(u32, String)> = new.collect();
+    let new_map: std::collections::HashMap<u32, &str> =
+        new_pairs.iter().map(|(id, n)| (*id, n.as_str())).collect();
+    for (id, existing_name) in existing {
+        match new_map.get(id) {
+            None => return Err(NonAdditiveReason::DictionaryIdRemoved { table, id: *id }),
+            Some(new_name) if *new_name != existing_name.as_str() => {
+                return Err(NonAdditiveReason::DictionaryStringMutated {
+                    table,
+                    id: *id,
+                    old: existing_name.clone(),
+                    new: new_name.to_string(),
+                });
+            }
+            _ => {}
+        }
+    }
+    let added: Vec<(u32, String)> = new_pairs
+        .into_iter()
+        .filter(|(id, _)| !existing.contains_key(id))
+        .collect();
+    Ok(added)
+}
+
+/// A `t07` row to add: id, parent id, sort order, whether it is a folder, name.
+type NewPlaylistTreeRow = (u32, u32, u32, bool, String);
+
+/// The playlist tree's rows to add, and the sort orders to patch in place.
+fn diff_playlist_tree(
+    existing_rows: &[crate::pdb::reader::PdbPlaylistTreeRow],
+    desired: &[crate::pdb::reader::PdbPlaylistTreeRow],
+) -> Result<(Vec<NewPlaylistTreeRow>, Vec<PdbPlaylistTreeSortOrderPatch>), NonAdditiveReason> {
+    let existing_pt: std::collections::HashMap<u32, &crate::pdb::reader::PdbPlaylistTreeRow> =
+        existing_rows.iter().map(|r| (r.id, r)).collect();
+    for new_row in desired {
+        if let Some(existing) = existing_pt.get(&new_row.id) {
+            // Existing playlist identity must remain stable. Only sort_order
+            // is allowed to change, because that is a fixed-width field and
+            // used to put the exported playlist first.
+            if existing.parent_id != new_row.parent_id
+                || existing.is_folder != new_row.is_folder
+                || existing.name != new_row.name
+            {
+                return Err(NonAdditiveReason::PlaylistTreeRowMutated { id: new_row.id });
+            }
+        }
+    }
+    let new_pt_ids: std::collections::HashSet<u32> = desired.iter().map(|r| r.id).collect();
+    for existing in existing_rows {
+        if !new_pt_ids.contains(&existing.id) {
+            return Err(NonAdditiveReason::PlaylistTreeIdRemoved { id: existing.id });
+        }
+    }
+    let added = desired
+        .iter()
+        .filter(|r| !existing_pt.contains_key(&r.id))
+        .map(|r| (r.id, r.parent_id, r.sort_order, r.is_folder, r.name.clone()))
+        .collect();
+    let sort_order_patches = desired
+        .iter()
+        .filter_map(|new_row| {
+            let existing = existing_pt.get(&new_row.id)?;
+            (existing.sort_order != new_row.sort_order).then_some(PdbPlaylistTreeSortOrderPatch {
+                id: new_row.id,
+                sort_order: new_row.sort_order,
+                parent_id: None,
+            })
+        })
+        .collect();
+    Ok((added, sort_order_patches))
+}
+
+/// The t08 rows to remove, reposition and append.
+///
+/// `desired_t08_entries` describes the FINAL desired set for every
+/// playlist it has entries for (an export passes one playlist, the
+/// strict parity repair all it merges). An existing entry is matched against it by
+/// `(playlist_id, track_id)` identity only -- `entry_index` is a
+/// position, not part of identity (see `PdbPlaylistEntryRow`'s doc comment and
+/// `patch_t08_entry_indices_in_place`). This keeps a track whose order
+/// changed from ever being computed as a remove+add pair: it is either
+/// unchanged, or its position is patched in place, never both removed
+/// and re-added.
+fn diff_playlist_entries(
+    existing_bytes: &[u8],
+    desired_t08_entries: &[PdbPlaylistEntryRow],
+) -> T08EntryDiff {
+    if desired_t08_entries.is_empty() {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let target_playlist_ids: std::collections::HashSet<u32> =
+        desired_t08_entries.iter().map(|k| k.playlist_id).collect();
+    // A track a playlist holds more than once has several rows under one
+    // identity, so rows are paired by occurrence: the n-th existing row of
+    // an identity is matched to the n-th desired one. Extra existing rows
+    // are removed, extra desired ones appended, and a matched pair is only
+    // a reposition when its position differs.
+    let mut desired_by_identity: std::collections::HashMap<(u32, u32), Vec<u32>> =
+        std::collections::HashMap::new();
+    for k in desired_t08_entries {
+        desired_by_identity
+            .entry((k.playlist_id, k.track_id))
+            .or_default()
+            .push(k.entry_index);
+    }
+    for indexes in desired_by_identity.values_mut() {
+        indexes.sort_unstable();
+    }
+    let mut existing_by_identity: std::collections::HashMap<(u32, u32), Vec<PdbPlaylistEntryRow>> =
+        std::collections::HashMap::new();
+    for k in collect_t08_entry_keys(existing_bytes, PAGE_SIZE) {
+        if target_playlist_ids.contains(&k.playlist_id) {
+            existing_by_identity
+                .entry((k.playlist_id, k.track_id))
+                .or_default()
+                .push(k);
+        }
+    }
+    let mut removed = Vec::new();
+    let mut repositioned = Vec::new();
+    let mut appended = Vec::new();
+    for (key, mut rows) in existing_by_identity {
+        rows.sort_by_key(|row| row.entry_index);
+        let matched = rows.len();
+        let desired = desired_by_identity.remove(&key).unwrap_or_default();
+        for (position, row) in rows.into_iter().enumerate() {
+            match desired.get(position) {
+                None => removed.push(row),
+                Some(&new_entry_index) if new_entry_index != row.entry_index => {
+                    repositioned.push((row.playlist_id, row.track_id, new_entry_index));
+                }
+                Some(_) => {}
+            }
+        }
+        for entry_index in desired.iter().skip(matched) {
+            appended.push(PdbPlaylistEntryRow {
+                entry_index: *entry_index,
+                track_id: key.1,
+                playlist_id: key.0,
+            });
+        }
+    }
+    // Whatever is left was never on disk at all.
+    for (key, indexes) in desired_by_identity {
+        for entry_index in indexes {
+            appended.push(PdbPlaylistEntryRow {
+                entry_index,
+                track_id: key.1,
+                playlist_id: key.0,
+            });
+        }
+    }
+    (removed, repositioned, appended)
+}
+
 /// Classify the existing-vs-new transition. Returns `Ok(diff)` when the
 /// transition is purely additive, `Err(reason)` otherwise. Callers map
 /// `Err` to `None` under `auto`, or surface it under `locked`.
@@ -800,193 +1124,7 @@ pub(crate) fn compute_additive_diff(
         new_data.t19_property.as_ref(),
     );
 
-    // ── Tracks ──────────────────────────────────────────────────────
-    let new_track_ids: std::collections::HashSet<u32> =
-        new_data.tracks.iter().map(|t| t.id).collect();
-    for existing in &parsed.tracks {
-        if !new_track_ids.contains(&existing.id) {
-            return Err(NonAdditiveReason::TrackIdRemoved(existing.id));
-        }
-    }
-
-    // For every existing track id, collect bounded row mutations. The
-    // apply step patches known scalar offsets and same-length string slots
-    // directly in t00, preserving the page footer and any inactive rows.
-    let new_tracks_by_id: std::collections::HashMap<u32, &PdbTrackRowData> =
-        new_data.tracks.iter().map(|t| (t.id, t)).collect();
-    let mut mutated_tracks = Vec::<PdbTrackRowMutation>::new();
-    for existing in &parsed.tracks {
-        if let Some(new_row) = new_tracks_by_id.get(&existing.id) {
-            let mut changed_fields = Vec::<&'static str>::new();
-            if existing.artist_id != new_row.artist_id {
-                changed_fields.push("artist_id");
-            }
-            if existing.album_id != new_row.album_id {
-                changed_fields.push("album_id");
-            }
-            if existing.artwork_id != new_row.artwork_id {
-                changed_fields.push("artwork_id");
-            }
-            if existing.key_id != new_row.key_id {
-                changed_fields.push("key_id");
-            }
-            if existing.genre_id != new_row.genre_id {
-                changed_fields.push("genre_id");
-            }
-            if existing.composer_id != new_row.composer_id {
-                changed_fields.push("composer_id");
-            }
-            if existing.label_id != new_row.label_id {
-                changed_fields.push("label_id");
-            }
-            if existing.remixer_id != new_row.remixer_id {
-                changed_fields.push("remixer_id");
-            }
-            if existing.content_link.unwrap_or(0) != new_row.content_link.unwrap_or(0) {
-                changed_fields.push("content_link");
-            }
-            if existing.sample_rate_hz.unwrap_or(0) != new_row.sample_rate_hz.unwrap_or(0) {
-                changed_fields.push("sample_rate_hz");
-            }
-            if existing.file_size_bytes.unwrap_or(0) != new_row.file_size_bytes.unwrap_or(0) {
-                changed_fields.push("file_size_bytes");
-            }
-            if existing.master_content_id.unwrap_or(0) != new_row.master_content_id.unwrap_or(0) {
-                changed_fields.push("master_content_id");
-            }
-            if existing.master_db_id.unwrap_or(0) != new_row.master_db_id.unwrap_or(0) {
-                changed_fields.push("master_db_id");
-            }
-            if existing.bitrate_kbps.unwrap_or(0) != new_row.bitrate_kbps.unwrap_or(0) {
-                changed_fields.push("bitrate_kbps");
-            }
-            if existing.track_number != new_row.track_number.unwrap_or(0) {
-                changed_fields.push("track_number");
-            }
-            if existing.tempo_x100 != pdb::encoding::tempo_x100(new_row.bpm) {
-                changed_fields.push("tempo_x100");
-            }
-            if existing.release_year.unwrap_or(0) != new_row.release_year.unwrap_or(0) {
-                changed_fields.push("release_year");
-            }
-            if existing.bit_depth.unwrap_or(0) != new_row.bit_depth.unwrap_or(0) {
-                changed_fields.push("bit_depth");
-            }
-            let new_duration_seconds = new_row.duration_seconds.unwrap_or(0).min(u16::MAX as u32);
-            if existing.duration_seconds.unwrap_or(0) != new_duration_seconds {
-                changed_fields.push("duration_seconds");
-            }
-            if existing.file_type.unwrap_or(0) != new_row.file_type.unwrap_or(0) {
-                changed_fields.push("file_type");
-            }
-            if existing.color_id != new_row.color_id.unwrap_or(0) {
-                changed_fields.push("color_id");
-            }
-            if existing.rating != new_row.rating.unwrap_or(0).min(5) {
-                changed_fields.push("rating");
-            }
-            let new_title = sanitize_metadata(&new_row.title);
-            if existing.title != new_title.as_ref() {
-                changed_fields.push("title");
-            }
-            if existing.anlz_path != new_row.anlz_path {
-                changed_fields.push("anlz_path");
-            }
-            if existing.track_file_path != new_row.file_path {
-                changed_fields.push("file_path");
-            }
-            if existing.isrc.as_deref().unwrap_or("") != new_row.isrc.as_deref().unwrap_or("") {
-                changed_fields.push("isrc");
-            }
-            if existing.date_added.as_deref().unwrap_or("")
-                != new_row.date_added.as_deref().unwrap_or("")
-            {
-                changed_fields.push("date_added");
-            }
-            if existing.analyze_date.as_deref().unwrap_or("")
-                != new_row
-                    .analyze_date
-                    .as_deref()
-                    .or(new_row.date_added.as_deref())
-                    .unwrap_or("")
-            {
-                changed_fields.push("analyze_date");
-            }
-            if existing.release_date.as_deref().unwrap_or("")
-                != new_row.release_date.as_deref().unwrap_or("")
-            {
-                changed_fields.push("release_date");
-            }
-            let new_dj_comment = sanitize_metadata(new_row.dj_comment.as_deref().unwrap_or(""));
-            if existing.dj_comment.as_deref().unwrap_or("") != new_dj_comment.as_ref() {
-                changed_fields.push("dj_comment");
-            }
-            let new_file_name =
-                sanitize_metadata(new_row.file_name.as_deref().unwrap_or(&new_row.file_path));
-            if existing.file_name.as_deref().unwrap_or("") != new_file_name.as_ref() {
-                changed_fields.push("file_name");
-            }
-            let existing_publish = existing
-                .publish_track_info
-                .as_deref()
-                .is_some_and(crate::pdb::encoding::track_flag_on);
-            if existing_publish != new_row.publish_track_info_on.unwrap_or(false) {
-                changed_fields.push("publish_track_info_on");
-            }
-            let existing_autoload = existing
-                .autoload_hotcues
-                .as_deref()
-                .is_some_and(crate::pdb::encoding::track_flag_on);
-            if existing_autoload != new_row.autoload_hotcues_on.unwrap_or(false) {
-                changed_fields.push("autoload_hotcues_on");
-            }
-            if !changed_fields.is_empty() {
-                mutated_tracks.push(PdbTrackRowMutation {
-                    row: (**new_row).clone(),
-                    changed_fields,
-                });
-            }
-        }
-    }
-
-    let existing_track_ids: std::collections::HashSet<u32> =
-        parsed.tracks.iter().map(|t| t.id).collect();
-    let new_tracks: Vec<PdbTrackRowData> = new_data
-        .tracks
-        .iter()
-        .filter(|t| !existing_track_ids.contains(&t.id))
-        .cloned()
-        .collect();
-
-    // ── Dictionary tables (genres, labels, keys, artists, artworks) ─
-    fn check_dict_map(
-        table: &'static str,
-        existing: &std::collections::HashMap<u32, String>,
-        new: impl Iterator<Item = (u32, String)>,
-    ) -> Result<Vec<(u32, String)>, NonAdditiveReason> {
-        let new_pairs: Vec<(u32, String)> = new.collect();
-        let new_map: std::collections::HashMap<u32, &str> =
-            new_pairs.iter().map(|(id, n)| (*id, n.as_str())).collect();
-        for (id, existing_name) in existing {
-            match new_map.get(id) {
-                None => return Err(NonAdditiveReason::DictionaryIdRemoved { table, id: *id }),
-                Some(new_name) if *new_name != existing_name.as_str() => {
-                    return Err(NonAdditiveReason::DictionaryStringMutated {
-                        table,
-                        id: *id,
-                        old: existing_name.clone(),
-                        new: new_name.to_string(),
-                    });
-                }
-                _ => {}
-            }
-        }
-        let added: Vec<(u32, String)> = new_pairs
-            .into_iter()
-            .filter(|(id, _)| !existing.contains_key(id))
-            .collect();
-        Ok(added)
-    }
+    let (new_tracks, mutated_tracks) = diff_tracks(&parsed.tracks, &new_data.tracks)?;
 
     let new_artists = check_dict_map(
         "artists",
@@ -1029,129 +1167,10 @@ pub(crate) fn compute_additive_diff(
         .map(|r| (r.id, r.name.clone(), r.artist_id))
         .collect();
 
-    // ── Playlist tree ────────────────────────────────────────────────
-    let existing_pt: std::collections::HashMap<u32, &crate::pdb::reader::PdbPlaylistTreeRow> =
-        parsed.playlist_tree.iter().map(|r| (r.id, r)).collect();
-    for new_row in &new_data.playlist_tree {
-        if let Some(existing) = existing_pt.get(&new_row.id) {
-            // Existing playlist identity must remain stable. Only sort_order
-            // is allowed to change, because that is a fixed-width field and
-            // Used to put the exported playlist first.
-            if existing.parent_id != new_row.parent_id
-                || existing.is_folder != new_row.is_folder
-                || existing.name != new_row.name
-            {
-                return Err(NonAdditiveReason::PlaylistTreeRowMutated { id: new_row.id });
-            }
-        }
-    }
-    let new_pt_ids: std::collections::HashSet<u32> =
-        new_data.playlist_tree.iter().map(|r| r.id).collect();
-    for existing in &parsed.playlist_tree {
-        if !new_pt_ids.contains(&existing.id) {
-            return Err(NonAdditiveReason::PlaylistTreeIdRemoved { id: existing.id });
-        }
-    }
-    let new_playlist_tree: Vec<(u32, u32, u32, bool, String)> = new_data
-        .playlist_tree
-        .iter()
-        .filter(|r| !existing_pt.contains_key(&r.id))
-        .map(|r| (r.id, r.parent_id, r.sort_order, r.is_folder, r.name.clone()))
-        .collect();
-    let playlist_tree_sort_order_patches: Vec<PdbPlaylistTreeSortOrderPatch> = new_data
-        .playlist_tree
-        .iter()
-        .filter_map(|new_row| {
-            let existing = existing_pt.get(&new_row.id)?;
-            (existing.sort_order != new_row.sort_order).then_some(PdbPlaylistTreeSortOrderPatch {
-                id: new_row.id,
-                sort_order: new_row.sort_order,
-                parent_id: None,
-            })
-        })
-        .collect();
-
-    // ── t08 deletion + reposition check ─────────────────────────────
-    //
-    // `desired_t08_entries` describes the FINAL desired set for every
-    // playlist it has entries for (an export passes one playlist, the
-    // strict parity repair all it merges). An existing entry is matched against it by
-    // `(playlist_id, track_id)` identity only -- `entry_index` is a
-    // position, not part of identity (see `PdbPlaylistEntryRow`'s doc comment and
-    // `patch_t08_entry_indices_in_place`). This keeps a track whose order
-    // changed from ever being computed as a remove+add pair: it is either
-    // unchanged, or its position is patched in place, never both removed
-    // and re-added.
-    let (removed_t08_entries, repositioned_t08_entries, appended_t08_entries): T08EntryDiff =
-        if !desired_t08_entries.is_empty() {
-            let target_playlist_ids: std::collections::HashSet<u32> =
-                desired_t08_entries.iter().map(|k| k.playlist_id).collect();
-            // A track a playlist holds more than once has several rows under one
-            // identity, so rows are paired by occurrence: the n-th existing row of
-            // an identity is matched to the n-th desired one. Extra existing rows
-            // are removed, extra desired ones appended, and a matched pair is only
-            // a reposition when its position differs.
-            let mut desired_by_identity: std::collections::HashMap<(u32, u32), Vec<u32>> =
-                std::collections::HashMap::new();
-            for k in &desired_t08_entries {
-                desired_by_identity
-                    .entry((k.playlist_id, k.track_id))
-                    .or_default()
-                    .push(k.entry_index);
-            }
-            for indexes in desired_by_identity.values_mut() {
-                indexes.sort_unstable();
-            }
-            let mut existing_by_identity: std::collections::HashMap<
-                (u32, u32),
-                Vec<PdbPlaylistEntryRow>,
-            > = std::collections::HashMap::new();
-            for k in collect_t08_entry_keys(existing_bytes, PAGE_SIZE) {
-                if target_playlist_ids.contains(&k.playlist_id) {
-                    existing_by_identity
-                        .entry((k.playlist_id, k.track_id))
-                        .or_default()
-                        .push(k);
-                }
-            }
-            let mut removed = Vec::new();
-            let mut repositioned = Vec::new();
-            let mut appended = Vec::new();
-            for (key, mut rows) in existing_by_identity {
-                rows.sort_by_key(|row| row.entry_index);
-                let matched = rows.len();
-                let desired = desired_by_identity.remove(&key).unwrap_or_default();
-                for (position, row) in rows.into_iter().enumerate() {
-                    match desired.get(position) {
-                        None => removed.push(row),
-                        Some(&new_entry_index) if new_entry_index != row.entry_index => {
-                            repositioned.push((row.playlist_id, row.track_id, new_entry_index));
-                        }
-                        Some(_) => {}
-                    }
-                }
-                for entry_index in desired.iter().skip(matched) {
-                    appended.push(PdbPlaylistEntryRow {
-                        entry_index: *entry_index,
-                        track_id: key.1,
-                        playlist_id: key.0,
-                    });
-                }
-            }
-            // Whatever is left was never on disk at all.
-            for (key, indexes) in desired_by_identity {
-                for entry_index in indexes {
-                    appended.push(PdbPlaylistEntryRow {
-                        entry_index,
-                        track_id: key.1,
-                        playlist_id: key.0,
-                    });
-                }
-            }
-            (removed, repositioned, appended)
-        } else {
-            (Vec::new(), Vec::new(), Vec::new())
-        };
+    let (new_playlist_tree, playlist_tree_sort_order_patches) =
+        diff_playlist_tree(&parsed.playlist_tree, &new_data.playlist_tree)?;
+    let (removed_t08_entries, repositioned_t08_entries, appended_t08_entries) =
+        diff_playlist_entries(existing_bytes, &desired_t08_entries);
 
     Ok(PdbAdditiveDiff {
         new_tracks,

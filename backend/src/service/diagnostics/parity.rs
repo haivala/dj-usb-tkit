@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::i18n::{Num, tr};
+use crate::usb_playlist_path::{PlaylistPath, PlaylistTree};
 
 /// Report-wide counts summed over the per-playlist parity details.
 pub(super) struct ParityTotals {
@@ -64,518 +65,407 @@ impl ParityTotals {
     }
 }
 
-pub(crate) fn build_usb_parity_comparison(
-    parsed: &crate::pdb::reader::ParsedPdb,
-    edb_playlists: &HashMap<String, ExportDbPlaylist>,
-    rating_colour: &RatingColourParity,
-    field_notes: &FieldNoteParity,
-) -> (
-    Vec<DiagCheck>,
-    Vec<DiagSummaryRow>,
-    Vec<UsbParityPlaylistDetail>,
-    DiagStatus,
-) {
-    #[derive(Clone)]
-    struct PdbPlaylistTrackDetail {
-        title: String,
-        artist: String,
-        album: Option<String>,
-        key_name: Option<String>,
-        track_number: Option<u32>,
-        tempo_x100: Option<u32>,
-        duration_seconds: Option<u32>,
-        analysis_path: String,
-        media_path: String,
-        artwork_path: Option<String>,
-        artist_id: u32,
-        album_id: u32,
-        key_id: u32,
-        artwork_id: u32,
-    }
+#[derive(Clone)]
+struct PdbPlaylistTrackDetail {
+    title: String,
+    artist: String,
+    album: Option<String>,
+    key_name: Option<String>,
+    track_number: Option<u32>,
+    tempo_x100: Option<u32>,
+    duration_seconds: Option<u32>,
+    analysis_path: String,
+    media_path: String,
+    artwork_path: Option<String>,
+    artist_id: u32,
+    album_id: u32,
+    key_id: u32,
+    artwork_id: u32,
+}
 
-    #[derive(Clone)]
-    struct PdbPlaylistInfo {
-        playlist_id: u32,
-        sort_order: u32,
-        track_keys: Vec<String>,
-        track_details_by_key: HashMap<String, PdbPlaylistTrackDetail>,
-        /// Maps identity_key → meta_key for secondary cross-DB matching.
-        meta_by_track_key: HashMap<String, String>,
-        /// Maps identity_key → normalized analysis-path key.
-        analysis_by_track_key: HashMap<String, String>,
-        /// Entries, and those whose track row exists (resolution).
-        entries: usize,
-        resolved_entries: usize,
-    }
+/// A playlist's tracks by identity key, and the secondary keys that match a
+/// track across the databases when its identity key differs.
+#[derive(Default)]
+struct PlaylistKeys {
+    /// Identity keys in playlist order, repeats included.
+    identity: Vec<String>,
+    /// Maps identity key → title+artist key.
+    meta: HashMap<String, String>,
+    /// Maps identity key → normalized analysis-path key.
+    analysis: HashMap<String, String>,
+}
 
-    #[derive(Clone)]
-    struct EdbPlaylistInfo {
-        playlist_id: Option<u32>,
-        sort_order: Option<u32>,
-        track_keys: Vec<String>,
-        track_details_by_key: HashMap<String, UsbTrack>,
-        /// Maps identity_key → meta_key for secondary cross-DB matching.
-        meta_by_track_key: HashMap<String, String>,
-        /// Maps identity_key → normalized analysis-path key.
-        analysis_by_track_key: HashMap<String, String>,
-    }
-
-    /// How many times each track key appears.
-    fn track_counts(keys: &[String]) -> HashMap<&str, usize> {
-        let mut counts = HashMap::new();
-        for key in keys {
-            *counts.entry(key.as_str()).or_default() += 1;
-        }
-        counts
-    }
-
-    fn normalized_optional_str(value: Option<&str>) -> String {
-        value
-            .and_then(crate::utils::non_blank)
-            .unwrap_or_default()
-            .to_string()
-    }
-
-    fn normalized_artist_for_gate(value: &str) -> String {
-        let trimmed = value.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unknown artist") {
-            "Unknown artist".to_string()
-        } else {
-            trimmed.to_string()
-        }
-    }
-
-    fn sample_track_label(shared_key: &str, pdb_detail: &PdbPlaylistTrackDetail) -> String {
-        let title = pdb_detail.title.trim();
-        if !title.is_empty() {
-            title.to_string()
-        } else {
-            shared_key.to_string()
-        }
-    }
-
-    /// Records a track's secondary match keys (title+artist, analysis path)
-    /// under its identity key, when it has them.
-    fn add_cross_keys(
-        key: &str,
-        title: &str,
-        artist: &str,
-        analysis_path: &str,
-        meta_by_track_key: &mut HashMap<String, String>,
-        analysis_by_track_key: &mut HashMap<String, String>,
-    ) {
+impl PlaylistKeys {
+    /// Records a track's secondary match keys under its identity key, when
+    /// it has them.
+    fn add_cross_keys(&mut self, key: &str, title: &str, artist: &str, analysis_path: &str) {
         let meta = build_meta_key(title, artist);
         if meta != super::paths::EMPTY_META_KEY {
-            meta_by_track_key.insert(key.to_string(), meta);
+            self.meta.insert(key.to_string(), meta);
         }
         let analysis = usb_path_key(analysis_path);
         if !analysis.is_empty() {
-            analysis_by_track_key.insert(key.to_string(), analysis);
+            self.analysis.insert(key.to_string(), analysis);
         }
     }
 
-    /// The core fields one database lacks: title, analysis and media path
-    /// always; bpm, duration, album and key when the other database has
-    /// them. Pairs are (this database, the other).
-    fn core_gaps(
-        title: &str,
-        analysis: &str,
-        media: &str,
-        tempo: (Option<u32>, Option<u32>),
-        duration: (Option<u32>, Option<u32>),
-        album: (&str, &str),
-        key_name: (&str, &str),
-    ) -> Vec<&'static str> {
-        let lacks = |(mine, other): (&str, &str)| mine.is_empty() && !other.is_empty();
-        [
-            ("title", title.is_empty()),
-            ("bpm", tempo.0.is_none() && tempo.1.is_some()),
-            ("duration", duration.0.is_none() && duration.1.is_some()),
-            ("analysisPath", analysis.is_empty()),
-            ("mediaPath", media.is_empty()),
-            ("album", lacks(album)),
-            ("key", lacks(key_name)),
-        ]
-        .into_iter()
-        .filter_map(|(field, missing)| missing.then_some(field))
-        .collect()
+    fn analysis_of<'a>(&'a self, key: &'a str) -> Option<&'a str> {
+        self.analysis.get(key).map(String::as_str)
     }
 
-    let track_key_by_id = parsed
-        .tracks
-        .iter()
-        .map(|t| (t.id, pdb_track_identity_key(parsed, t)))
-        .collect::<HashMap<_, _>>();
+    /// The title+artist key: the identity key itself when it is one (a
+    /// track without a path).
+    fn meta_of<'a>(&'a self, key: &'a str) -> Option<&'a str> {
+        if key.starts_with("meta:") {
+            Some(key)
+        } else {
+            self.meta.get(key).map(String::as_str)
+        }
+    }
+}
 
-    let pdb_track_detail_by_id = parsed
+struct PdbPlaylistInfo {
+    playlist_id: u32,
+    sort_order: u32,
+    keys: PlaylistKeys,
+    track_details_by_key: HashMap<String, PdbPlaylistTrackDetail>,
+    /// Entries, and those whose track row exists (resolution).
+    entries: usize,
+    resolved_entries: usize,
+}
+
+struct EdbPlaylistInfo {
+    playlist_id: Option<u32>,
+    sort_order: Option<u32>,
+    keys: PlaylistKeys,
+    track_details_by_key: HashMap<String, UsbTrack>,
+}
+
+/// A PDB playlist (not a folder) and its path.
+type PdbLeaf<'a> = (&'a crate::pdb::reader::PdbPlaylistTreeRow, PlaylistPath);
+
+/// How many times each track key appears.
+fn track_counts(keys: &[String]) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for key in keys {
+        *counts.entry(key.as_str()).or_default() += 1;
+    }
+    counts
+}
+
+fn normalized_optional_str(value: Option<&str>) -> String {
+    value
+        .and_then(crate::utils::non_blank)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn normalized_artist_for_gate(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unknown artist") {
+        "Unknown artist".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn sample_track_label(shared_key: &str, pdb_detail: &PdbPlaylistTrackDetail) -> String {
+    let title = pdb_detail.title.trim();
+    if !title.is_empty() {
+        title.to_string()
+    } else {
+        shared_key.to_string()
+    }
+}
+
+/// The core fields one database lacks: title, analysis and media path
+/// always; bpm, duration, album and key when the other database has
+/// them. Pairs are (this database, the other).
+fn core_gaps(
+    title: &str,
+    analysis: &str,
+    media: &str,
+    tempo: (Option<u32>, Option<u32>),
+    duration: (Option<u32>, Option<u32>),
+    album: (&str, &str),
+    key_name: (&str, &str),
+) -> Vec<&'static str> {
+    let lacks = |(mine, other): (&str, &str)| mine.is_empty() && !other.is_empty();
+    [
+        ("title", title.is_empty()),
+        ("bpm", tempo.0.is_none() && tempo.1.is_some()),
+        ("duration", duration.0.is_none() && duration.1.is_some()),
+        ("analysisPath", analysis.is_empty()),
+        ("mediaPath", media.is_empty()),
+        ("album", lacks(album)),
+        ("key", lacks(key_name)),
+    ]
+    .into_iter()
+    .filter_map(|(field, missing)| missing.then_some(field))
+    .collect()
+}
+
+fn pdb_track_detail(
+    parsed: &crate::pdb::reader::ParsedPdb,
+    t: &crate::pdb::reader::PdbTrackRow,
+) -> PdbPlaylistTrackDetail {
+    let artist = parsed
+        .artists
+        .get(&t.artist_id)
+        .cloned()
+        .unwrap_or_default();
+    PdbPlaylistTrackDetail {
+        title: t.title.clone(),
+        artist,
+        album: parsed.albums.get(&t.album_id).cloned(),
+        key_name: parsed.keys.get(&t.key_id).cloned(),
+        track_number: (t.track_number > 0).then_some(t.track_number),
+        tempo_x100: (t.tempo_x100 > 0).then_some(t.tempo_x100),
+        duration_seconds: t.duration_seconds,
+        analysis_path: t.anlz_path.clone(),
+        media_path: t.track_file_path.clone(),
+        artwork_path: parsed.artworks.get(&t.artwork_id).cloned(),
+        artist_id: t.artist_id,
+        album_id: t.album_id,
+        key_id: t.key_id,
+        artwork_id: t.artwork_id,
+    }
+}
+
+/// The PDB's playlists by path key. Several playlists of one name in one
+/// folder: the first in the folder's order stands for them (the repair
+/// merges the rest into it).
+fn pdb_playlist_infos(
+    parsed: &crate::pdb::reader::ParsedPdb,
+    leaves: &[PdbLeaf<'_>],
+) -> HashMap<String, PdbPlaylistInfo> {
+    let tracks_by_id = parsed
         .tracks
         .iter()
         .map(|t| {
-            let artist = parsed
-                .artists
-                .get(&t.artist_id)
-                .cloned()
-                .unwrap_or_default();
-            let detail = PdbPlaylistTrackDetail {
-                title: t.title.clone(),
-                artist,
-                album: parsed.albums.get(&t.album_id).cloned(),
-                key_name: parsed.keys.get(&t.key_id).cloned(),
-                track_number: (t.track_number > 0).then_some(t.track_number),
-                tempo_x100: (t.tempo_x100 > 0).then_some(t.tempo_x100),
-                duration_seconds: t.duration_seconds,
-                analysis_path: t.anlz_path.clone(),
-                media_path: t.track_file_path.clone(),
-                artwork_path: parsed.artworks.get(&t.artwork_id).cloned(),
-                artist_id: t.artist_id,
-                album_id: t.album_id,
-                key_id: t.key_id,
-                artwork_id: t.artwork_id,
-            };
-            (t.id, detail)
+            let key = pdb_track_identity_key(parsed, t);
+            (t.id, (key, pdb_track_detail(parsed, t)))
         })
         .collect::<HashMap<_, _>>();
 
-    let mut pdb_info_by_playlist = HashMap::<String, PdbPlaylistInfo>::new();
-    let mut leaves = parsed
-        .playlist_tree
-        .iter()
-        .filter(|n| !n.is_folder)
-        .cloned()
-        .collect::<Vec<_>>();
-    leaves.sort_by_key(|n| n.sort_order);
-    // Playlists are matched across the databases by their path, so
-    // same-named playlists in different folders stay apart.
-    let tree = crate::usb_playlist_path::PlaylistTree::new(&parsed.playlist_tree);
-    let leaf_paths = leaves
-        .iter()
-        .map(|leaf| tree.path(leaf))
-        .collect::<Vec<_>>();
-    // Playlists per folder-and-name key, in both databases together.
-    let mut same_name_count = HashMap::<String, usize>::new();
-    for (leaf, leaf_path) in leaves.iter().zip(&leaf_paths) {
-        let mut rows = parsed
-            .playlist_entries
-            .iter()
-            .filter(|e| e.playlist_id == leaf.id)
-            .cloned()
-            .collect::<Vec<_>>();
-        rows.sort_by_key(|e| e.entry_index);
-
-        let mut track_keys = Vec::<String>::new();
-        let mut track_details_by_key = HashMap::<String, PdbPlaylistTrackDetail>::new();
-        let mut meta_by_track_key = HashMap::<String, String>::new();
-        let mut analysis_by_track_key = HashMap::<String, String>::new();
-        for row in &rows {
-            let key = track_key_by_id
-                .get(&row.track_id)
-                .cloned()
-                .unwrap_or_else(|| format!("id:{}", row.track_id));
-            track_keys.push(key.clone());
-            if let Some(detail) = pdb_track_detail_by_id.get(&row.track_id).cloned() {
-                add_cross_keys(
-                    &key,
-                    &detail.title,
-                    &detail.artist,
-                    &detail.analysis_path,
-                    &mut meta_by_track_key,
-                    &mut analysis_by_track_key,
-                );
-                track_details_by_key.entry(key).or_insert(detail);
-            }
-        }
-
-        let resolved_entries = rows
-            .iter()
-            .filter(|row| pdb_track_detail_by_id.contains_key(&row.track_id))
-            .count();
-        // Several playlists of one name in one folder: the first in the
-        // folder's order stands for them (the repair merges the rest into it).
-        let key = leaf_path.key();
-        *same_name_count.entry(key.clone()).or_default() += 1;
-        if pdb_info_by_playlist
-            .get(&key)
+    let mut infos = HashMap::<String, PdbPlaylistInfo>::new();
+    for (leaf, leaf_path) in leaves {
+        let path_key = leaf_path.key();
+        if infos
+            .get(&path_key)
             .is_some_and(|kept| (kept.sort_order, kept.playlist_id) <= (leaf.sort_order, leaf.id))
         {
             continue;
         }
-        pdb_info_by_playlist.insert(
-            key,
+        let mut rows = parsed
+            .playlist_entries
+            .iter()
+            .filter(|e| e.playlist_id == leaf.id)
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|e| e.entry_index);
+
+        let mut keys = PlaylistKeys::default();
+        let mut track_details_by_key = HashMap::<String, PdbPlaylistTrackDetail>::new();
+        let mut resolved_entries = 0usize;
+        for row in &rows {
+            let Some((key, detail)) = tracks_by_id.get(&row.track_id) else {
+                keys.identity.push(format!("id:{}", row.track_id));
+                continue;
+            };
+            resolved_entries += 1;
+            keys.identity.push(key.clone());
+            keys.add_cross_keys(key, &detail.title, &detail.artist, &detail.analysis_path);
+            track_details_by_key
+                .entry(key.clone())
+                .or_insert_with(|| detail.clone());
+        }
+        infos.insert(
+            path_key,
             PdbPlaylistInfo {
                 playlist_id: leaf.id,
                 sort_order: leaf.sort_order,
-                track_keys,
+                keys,
                 track_details_by_key,
-                meta_by_track_key,
-                analysis_by_track_key,
                 entries: rows.len(),
                 resolved_entries,
             },
         );
     }
+    infos
+}
 
-    let mut edb_info_by_playlist = HashMap::<String, EdbPlaylistInfo>::new();
-    let mut edb_ranks = HashMap::<String, (i64, i64)>::new();
+/// The eDB's playlists by path key; same-named ones as in
+/// [`pdb_playlist_infos`].
+fn edb_playlist_infos(
+    edb_playlists: &HashMap<String, ExportDbPlaylist>,
+) -> HashMap<String, EdbPlaylistInfo> {
+    let mut infos = HashMap::<String, EdbPlaylistInfo>::new();
+    let mut ranks = HashMap::<String, (i64, i64)>::new();
     for playlist in edb_playlists.values() {
-        let mut track_keys = Vec::<String>::new();
+        let path_key = playlist.path.key();
+        let rank = (playlist.sort_order, playlist.playlist_id);
+        if ranks.get(&path_key).is_some_and(|kept| *kept <= rank) {
+            continue;
+        }
+        ranks.insert(path_key.clone(), rank);
+
+        let mut keys = PlaylistKeys::default();
         let mut track_details_by_key = HashMap::<String, UsbTrack>::new();
-        let mut meta_by_track_key = HashMap::<String, String>::new();
-        let mut analysis_by_track_key = HashMap::<String, String>::new();
         for track in &playlist.tracks {
             let key = edb_track_identity_key(track);
-            add_cross_keys(
+            keys.add_cross_keys(
                 &key,
                 &track.title,
                 &track.artist,
                 track.usb_analysis_path_any().unwrap_or_default(),
-                &mut meta_by_track_key,
-                &mut analysis_by_track_key,
             );
-            track_keys.push(key.clone());
+            keys.identity.push(key.clone());
             track_details_by_key
                 .entry(key)
                 .or_insert_with(|| track.clone());
         }
-
-        let key = playlist.path.key();
-        *same_name_count.entry(key.clone()).or_default() += 1;
-        let rank = (playlist.sort_order, playlist.playlist_id);
-        if edb_ranks.get(&key).is_some_and(|kept| *kept <= rank) {
-            continue;
-        }
-        edb_ranks.insert(key.clone(), rank);
-        edb_info_by_playlist.insert(
-            key,
+        infos.insert(
+            path_key,
             EdbPlaylistInfo {
                 playlist_id: u32::try_from(playlist.playlist_id).ok(),
                 sort_order: u32::try_from(playlist.sort_order).ok(),
-                track_keys,
+                keys,
                 track_details_by_key,
-                meta_by_track_key,
-                analysis_by_track_key,
             },
         );
     }
+    infos
+}
 
-    let mut all_keys = HashSet::<String>::new();
-    for key in pdb_info_by_playlist.keys() {
-        all_keys.insert(key.clone());
+/// Where each playlist both databases have sits in the player's list: its
+/// position among those playlists in its folder (the PDB's parent), by one
+/// database's own sort value. rekordbox numbers playlists and sort values
+/// separately per database, so only the order has to agree. `keys` are the
+/// playlists both have; `sort_of` gives one's sort value and id.
+fn shown_positions<'a>(
+    keys: &[&'a str],
+    parent_by_key: &HashMap<String, u32>,
+    sort_of: impl Fn(&str) -> Option<(u32, u32)>,
+) -> HashMap<&'a str, usize> {
+    let mut by_folder = HashMap::<u32, Vec<(u32, u32, &str)>>::new();
+    for &key in keys {
+        if let Some((sort, id)) = sort_of(key) {
+            let parent = parent_by_key.get(key).copied().unwrap_or(0);
+            by_folder.entry(parent).or_default().push((sort, id, key));
+        }
     }
-    for key in edb_info_by_playlist.keys() {
-        all_keys.insert(key.clone());
+    let mut position = HashMap::new();
+    for rows in by_folder.values_mut() {
+        rows.sort();
+        for (at, (_, _, key)) in rows.iter().enumerate() {
+            position.insert(*key, at);
+        }
     }
+    position
+}
 
-    // Where each playlist both databases have sits in the player's list: its
-    // position among those playlists in its folder (the PDB's parent), by
-    // each database's own sort value. rekordbox numbers playlists and sort
-    // values separately per database, so only the order has to agree.
-    let parent_by_key: HashMap<String, u32> = leaves
+/// One playlist's tracks matched across the databases, repeats left out.
+struct TrackPairing {
+    pdb_tracks: usize,
+    edb_tracks: usize,
+    only_in_pdb: usize,
+    only_in_edb: usize,
+    order_mismatch: bool,
+    /// Up to three identity keys each.
+    sample_only_in_pdb: Vec<String>,
+    sample_only_in_edb: Vec<String>,
+    /// The identity keys (PDB, eDB) of each shared track, in the PDB
+    /// playlist's order.
+    shared: Vec<(String, String)>,
+}
+
+/// Matches a playlist's tracks by identity key, then the ones only one side's
+/// identity key has: first by analysis path, then by title+artist. A matched
+/// pair counts as one shared track and compares under one canonical key.
+fn pair_tracks(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> TrackPairing {
+    let pdb_unique = unique_preserve_order(&pdb.identity);
+    let edb_unique = unique_preserve_order(&edb.identity);
+    let pdb_set = pdb_unique.iter().collect::<HashSet<_>>();
+    let edb_set = edb_unique.iter().collect::<HashSet<_>>();
+
+    // In playlist order, so a report reads the same every run.
+    let pdb_only = pdb_unique
         .iter()
-        .zip(&leaf_paths)
-        .map(|(leaf, path)| (path.key(), leaf.parent_id))
-        .collect();
-    let shown_position = |sort_of: &dyn Fn(&str) -> Option<(u32, u32)>| {
-        let mut by_folder = HashMap::<u32, Vec<(u32, u32, &str)>>::new();
-        for key in &all_keys {
-            if !(pdb_info_by_playlist.contains_key(key) && edb_info_by_playlist.contains_key(key)) {
+        .filter(|k| !edb_set.contains(k))
+        .collect::<Vec<_>>();
+    let edb_only = edb_unique
+        .iter()
+        .filter(|k| !pdb_set.contains(k))
+        .collect::<Vec<_>>();
+
+    // Of the tracks matched here: the pairs, and the key each side's track
+    // compares under.
+    let mut partner = HashMap::<&String, &String>::new();
+    let mut pdb_canonical = HashMap::<&String, &str>::new();
+    let mut edb_canonical = HashMap::<&String, &str>::new();
+    for key_of in [PlaylistKeys::analysis_of, PlaylistKeys::meta_of] {
+        let mut consumed = HashSet::<&str>::new();
+        for &pdb_key in &pdb_only {
+            if pdb_canonical.contains_key(pdb_key) {
                 continue;
             }
-            if let Some((sort, id)) = sort_of(key) {
-                let parent = parent_by_key.get(key).copied().unwrap_or(0);
-                by_folder
-                    .entry(parent)
-                    .or_default()
-                    .push((sort, id, key.as_str()));
+            let Some(canonical) = key_of(pdb, pdb_key).filter(|k| !consumed.contains(k)) else {
+                continue;
+            };
+            let edb_match = edb_only.iter().copied().find(|edb_key| {
+                !edb_canonical.contains_key(edb_key) && key_of(edb, edb_key) == Some(canonical)
+            });
+            if let Some(edb_key) = edb_match {
+                partner.insert(pdb_key, edb_key);
+                pdb_canonical.insert(pdb_key, canonical);
+                edb_canonical.insert(edb_key, canonical);
+                consumed.insert(canonical);
             }
         }
-        let mut position = HashMap::<String, usize>::new();
-        for rows in by_folder.values_mut() {
-            rows.sort();
-            for (at, (_, _, key)) in rows.iter().enumerate() {
-                position.insert((*key).to_string(), at);
-            }
-        }
-        position
-    };
-    let pdb_position = shown_position(&|key| {
-        pdb_info_by_playlist
-            .get(key)
-            .map(|info| (info.sort_order, info.playlist_id))
-    });
-    let edb_position = shown_position(&|key| {
-        edb_info_by_playlist
-            .get(key)
-            .and_then(|info| Some((info.sort_order?, info.playlist_id.unwrap_or(0))))
-    });
+    }
+    let only_in_pdb = pdb_only.len() - partner.len();
+    let only_in_edb = edb_only.len() - partner.len();
 
-    let mut details = Vec::<UsbParityPlaylistDetail>::new();
-    for key in all_keys.iter().cloned() {
-        let pdb_name = leaf_paths
-            .iter()
-            .find(|path| path.key() == key)
-            .map(crate::usb_playlist_path::PlaylistPath::display);
-        let edb_name = edb_playlists
-            .values()
-            .find(|playlist| playlist.path.key() == key)
-            .map(|playlist| playlist.path.display());
-
-        let display = pdb_name
-            .clone()
-            .or(edb_name.clone())
-            .unwrap_or_else(|| key.clone());
-
-        let pdb_info = pdb_info_by_playlist.get(&key);
-        let edb_info = edb_info_by_playlist.get(&key);
-
-        let pdb_unique_list =
-            unique_preserve_order(pdb_info.map_or(&[][..], |info| &info.track_keys));
-        let edb_unique_list =
-            unique_preserve_order(edb_info.map_or(&[][..], |info| &info.track_keys));
-
-        let pdb_set = pdb_unique_list.iter().cloned().collect::<HashSet<_>>();
-        let edb_set = edb_unique_list.iter().cloned().collect::<HashSet<_>>();
-
-        // Secondary cross-matching of the tracks only one side's identity key
-        // has: first by analysis path, then by title+artist (a `meta:` key, or
-        // the track's meta key when it has a path). A matched pair counts as
-        // one shared track and compares under one canonical key.
-        let pdb_meta_map = pdb_info.map(|i| &i.meta_by_track_key);
-        let edb_meta_map = edb_info.map(|i| &i.meta_by_track_key);
-        let pdb_analysis_map = pdb_info.map(|i| &i.analysis_by_track_key);
-        let edb_analysis_map = edb_info.map(|i| &i.analysis_by_track_key);
-        let meta_of = |key: &String, map: Option<&HashMap<String, String>>| {
-            if key.starts_with("meta:") {
-                Some(key.clone())
+    let pdb_common_order = pdb_unique
+        .iter()
+        .filter_map(|k| {
+            if edb_set.contains(k) {
+                Some(k.as_str())
             } else {
-                map.and_then(|m| m.get(key)).cloned()
+                pdb_canonical.get(k).copied()
             }
-        };
-
-        let mut matched_pdb = HashSet::<String>::new();
-        let mut matched_edb = HashSet::<String>::new();
-        let mut cross_match_pairs = Vec::<(String, String)>::new();
-        let mut pdb_key_canonical = HashMap::<String, String>::new();
-        let mut edb_key_canonical = HashMap::<String, String>::new();
-
-        // In playlist order, so a report reads the same every run.
-        let pdb_only = pdb_unique_list
-            .iter()
-            .filter(|k| !edb_set.contains(*k))
-            .collect::<Vec<_>>();
-        let edb_only = edb_unique_list
-            .iter()
-            .filter(|k| !pdb_set.contains(*k))
-            .collect::<Vec<_>>();
-
-        let mut consumed_analysis = HashSet::<String>::new();
-        for &pdb_key in &pdb_only {
-            let Some(pdb_analysis) = pdb_analysis_map.and_then(|m| m.get(pdb_key)).cloned() else {
-                continue;
-            };
-            if consumed_analysis.contains(&pdb_analysis) {
-                continue;
+        })
+        .collect::<Vec<_>>();
+    let edb_common_order = edb_unique
+        .iter()
+        .filter_map(|k| {
+            if pdb_set.contains(k) {
+                Some(k.as_str())
+            } else {
+                edb_canonical.get(k).copied()
             }
-            let edb_match = edb_only.iter().copied().find(|edb_k| {
-                !matched_edb.contains(*edb_k)
-                    && edb_analysis_map.and_then(|m| m.get(*edb_k)) == Some(&pdb_analysis)
-            });
-            if let Some(edb_key) = edb_match {
-                matched_pdb.insert(pdb_key.clone());
-                matched_edb.insert(edb_key.clone());
-                cross_match_pairs.push((pdb_key.clone(), edb_key.clone()));
-                pdb_key_canonical.insert(pdb_key.clone(), pdb_analysis.clone());
-                edb_key_canonical.insert(edb_key.clone(), pdb_analysis.clone());
-                consumed_analysis.insert(pdb_analysis);
-            }
-        }
+        })
+        .collect::<Vec<_>>();
 
-        let mut consumed_meta = HashSet::<String>::new();
-        for &pdb_key in &pdb_only {
-            if matched_pdb.contains(pdb_key) {
-                continue;
-            }
-            let Some(meta) = meta_of(pdb_key, pdb_meta_map) else {
-                continue;
-            };
-            if consumed_meta.contains(&meta) {
-                continue;
-            }
-            let edb_match = edb_only.iter().copied().find(|edb_k| {
-                !matched_edb.contains(*edb_k)
-                    && meta_of(edb_k, edb_meta_map).as_ref() == Some(&meta)
-            });
-            if let Some(edb_key) = edb_match {
-                matched_pdb.insert(pdb_key.clone());
-                matched_edb.insert(edb_key.clone());
-                cross_match_pairs.push((pdb_key.clone(), edb_key.clone()));
-                pdb_key_canonical.insert(pdb_key.clone(), meta.clone());
-                edb_key_canonical.insert(edb_key.clone(), meta.clone());
-                consumed_meta.insert(meta);
-            }
-        }
-
-        let cross_extra = matched_pdb.len();
-        let cross_matched: HashSet<String> = matched_pdb
+    TrackPairing {
+        pdb_tracks: pdb_unique.len(),
+        edb_tracks: edb_unique.len(),
+        only_in_pdb,
+        only_in_edb,
+        order_mismatch: pdb_common_order != edb_common_order,
+        sample_only_in_pdb: pdb_only
             .iter()
-            .chain(matched_edb.iter())
-            .cloned()
-            .collect();
-        let matched_tracks = pdb_set.intersection(&edb_set).count() + cross_extra;
-        let only_in_pdb = pdb_set
-            .difference(&edb_set)
-            .count()
-            .saturating_sub(cross_extra);
-        let only_in_edb = edb_set
-            .difference(&pdb_set)
-            .count()
-            .saturating_sub(cross_extra);
-        let pdb_common_order: Vec<String> = pdb_unique_list
-            .iter()
-            .filter(|k| edb_set.contains(*k) || cross_matched.contains(*k))
-            .map(|k| {
-                pdb_key_canonical
-                    .get(k)
-                    .cloned()
-                    .unwrap_or_else(|| k.clone())
-            })
-            .collect();
-        let edb_common_order: Vec<String> = edb_unique_list
-            .iter()
-            .filter(|k| pdb_set.contains(*k) || cross_matched.contains(*k))
-            .map(|k| {
-                edb_key_canonical
-                    .get(k)
-                    .cloned()
-                    .unwrap_or_else(|| k.clone())
-            })
-            .collect();
-        let order_mismatch = pdb_common_order != edb_common_order;
-
-        let sample_only_in_pdb = pdb_unique_list
-            .iter()
-            .filter(|item| !edb_set.contains(*item) && !cross_matched.contains(*item))
+            .filter(|k| !pdb_canonical.contains_key(*k))
             .take(3)
-            .cloned()
-            .collect::<Vec<_>>();
-        let sample_only_in_edb = edb_unique_list
+            .map(|k| (*k).clone())
+            .collect(),
+        sample_only_in_edb: edb_only
             .iter()
-            .filter(|item| !pdb_set.contains(*item) && !cross_matched.contains(*item))
+            .filter(|k| !edb_canonical.contains_key(*k))
             .take(3)
-            .cloned()
-            .collect::<Vec<_>>();
-
-        let mut sample_metadata_mismatches = Vec::<String>::new();
-        let mut pdb_missing_core_metadata = 0usize;
-        let mut edb_missing_core_metadata = 0usize;
-        let mut artwork_mismatch_tracks = 0usize;
-        let mut rating_colour_mismatch_tracks = 0usize;
-        let mut field_note_tracks = 0usize;
-        let mut path_mismatch_tracks = 0usize;
-        let mut dictionary_id_issue_tracks = 0usize;
-
-        // Shared tracks in the PDB playlist's order.
-        let partner = cross_match_pairs.into_iter().collect::<HashMap<_, _>>();
-        let shared_pairs = pdb_unique_list
+            .map(|k| (*k).clone())
+            .collect(),
+        shared: pdb_unique
             .iter()
             .filter_map(|key| {
                 if edb_set.contains(key) {
@@ -583,298 +473,351 @@ pub(crate) fn build_usb_parity_comparison(
                 } else {
                     partner
                         .get(key)
-                        .map(|edb_key| (key.clone(), edb_key.clone()))
+                        .map(|edb_key| (key.clone(), (*edb_key).clone()))
                 }
             })
-            .collect::<Vec<_>>();
-
-        for (pdb_track_key, edb_track_key) in shared_pairs {
-            let pdb_detail =
-                pdb_info.and_then(|info| info.track_details_by_key.get(&pdb_track_key));
-            let edb_detail =
-                edb_info.and_then(|info| info.track_details_by_key.get(&edb_track_key));
-
-            let Some(pdb_detail) = pdb_detail else {
-                continue;
-            };
-            let Some(edb_detail) = edb_detail else {
-                continue;
-            };
-            let edb_media_path = edb_detail
-                .usb_media_path
-                .as_deref()
-                .unwrap_or(&edb_detail.file_path);
-            let edb_analysis_path = edb_detail.usb_analysis_path_any();
-
-            let pdb_title = pdb_detail.title.trim().to_string();
-            let edb_title = edb_detail.title.trim().to_string();
-            let edb_artist_raw = edb_detail.artist.trim().to_string();
-            let pdb_artist = normalized_artist_for_gate(&pdb_detail.artist);
-            let edb_artist = normalized_artist_for_gate(&edb_detail.artist);
-            let pdb_album = normalized_optional_str(pdb_detail.album.as_deref());
-            let edb_album = normalized_optional_str(edb_detail.album.as_deref());
-            let pdb_key_name = normalized_optional_str(pdb_detail.key_name.as_deref());
-            let edb_key_name = normalized_optional_str(edb_detail.key.as_deref());
-            let pdb_artwork = normalized_optional_str(pdb_detail.artwork_path.as_deref());
-            let edb_artwork = normalized_optional_str(edb_detail.artwork_path.as_deref());
-
-            let edb_bpm_x100 = edb_detail
-                .bpm
-                .filter(|v| *v > 0.0)
-                .map(|v| crate::pdb::encoding::tempo_x100(Some(v)));
-            let edb_duration_seconds = edb_detail.duration_ms.map(|v| (v / 1000) as u32);
-
-            let pdb_gaps = core_gaps(
-                &pdb_title,
-                pdb_detail.analysis_path.trim(),
-                pdb_detail.media_path.trim(),
-                (pdb_detail.tempo_x100, edb_bpm_x100),
-                (pdb_detail.duration_seconds, edb_duration_seconds),
-                (&pdb_album, &edb_album),
-                (&pdb_key_name, &edb_key_name),
-            );
-            let edb_gaps = core_gaps(
-                &edb_title,
-                normalized_optional_str(edb_analysis_path).as_str(),
-                edb_media_path.trim(),
-                (edb_bpm_x100, pdb_detail.tempo_x100),
-                (edb_duration_seconds, pdb_detail.duration_seconds),
-                (&edb_album, &pdb_album),
-                (&edb_key_name, &pdb_key_name),
-            );
-            let pdb_missing_required = !pdb_gaps.is_empty();
-            let edb_missing_required = !edb_gaps.is_empty();
-            if pdb_missing_required {
-                pdb_missing_core_metadata += 1;
-            }
-            if edb_missing_required {
-                edb_missing_core_metadata += 1;
-            }
-
-            let edb_artist_requires_dict = !edb_artist_raw.is_empty()
-                && !edb_artist_raw.eq_ignore_ascii_case("unknown artist");
-            let artist_id_unresolved = edb_artist_requires_dict
-                && (pdb_detail.artist_id == 0
-                    || !parsed.artists.contains_key(&pdb_detail.artist_id));
-            let album_id_unresolved = !edb_album.is_empty()
-                && (pdb_detail.album_id == 0 || !parsed.albums.contains_key(&pdb_detail.album_id));
-            let key_id_unresolved = !edb_key_name.is_empty()
-                && (pdb_detail.key_id == 0 || !parsed.keys.contains_key(&pdb_detail.key_id));
-            let artwork_id_unresolved = !edb_artwork.is_empty()
-                && (pdb_detail.artwork_id == 0
-                    || !parsed.artworks.contains_key(&pdb_detail.artwork_id));
-            let has_dictionary_id_issue = artist_id_unresolved
-                || album_id_unresolved
-                || key_id_unresolved
-                || artwork_id_unresolved;
-            if has_dictionary_id_issue {
-                dictionary_id_issue_tracks += 1;
-            }
-
-            let media_path_mismatch =
-                usb_path_key(&pdb_detail.media_path) != usb_path_key(edb_media_path);
-            let analysis_path_mismatch = usb_path_key(&pdb_detail.analysis_path)
-                != usb_path_key(edb_analysis_path.unwrap_or(""));
-            if media_path_mismatch || analysis_path_mismatch {
-                path_mismatch_tracks += 1;
-            }
-
-            let pdb_has_artwork = !pdb_artwork.is_empty();
-            let edb_has_artwork = !edb_artwork.is_empty();
-            let artwork_mismatch = pdb_has_artwork != edb_has_artwork;
-            if artwork_mismatch {
-                artwork_mismatch_tracks += 1;
-            }
-            let path_key = usb_path_key(edb_media_path);
-            if rating_colour.mismatched_paths.contains(&path_key) {
-                rating_colour_mismatch_tracks += 1;
-            }
-            if field_notes.mismatched_paths.contains(&path_key) {
-                field_note_tracks += 1;
-            }
-
-            let mut mismatches = Vec::<String>::new();
-            if pdb_title != edb_title {
-                mismatches.push("title".to_string());
-            }
-            // Artist and album names are PDB dictionary rows, matched by
-            // `dictionary_name_key`: names differing only in case or
-            // punctuation share one row, so the PDB can't hold both.
-            let dict_key = crate::service::usb::text::dictionary_name_key;
-            if dict_key(&pdb_artist) != dict_key(&edb_artist) {
-                mismatches.push("artist".to_string());
-            }
-            if dict_key(&pdb_album) != dict_key(&edb_album) {
-                mismatches.push("album".to_string());
-            }
-            // Players show their own key notation whatever the databases hold.
-            let same_key = pdb_key_name == edb_key_name
-                || crate::service::key_notation::same_key_any_notation(
-                    &pdb_key_name,
-                    &edb_key_name,
-                );
-            if !same_key {
-                mismatches.push("key".to_string());
-            }
-            // The PDB stores "no track number" as 0, which reads as `None`;
-            // rekordbox writes 0 to the eDB for the same.
-            if pdb_detail.track_number != edb_detail.track_number.filter(|n| *n > 0) {
-                mismatches.push("trackNumber".to_string());
-            }
-            if pdb_detail.tempo_x100 != edb_bpm_x100 {
-                mismatches.push("tempoX100".to_string());
-            }
-            if pdb_detail.duration_seconds != edb_duration_seconds {
-                mismatches.push("durationSeconds".to_string());
-            }
-            if analysis_path_mismatch {
-                mismatches.push("analysisPath".to_string());
-            }
-            if media_path_mismatch {
-                mismatches.push("mediaPath".to_string());
-            }
-            if artwork_mismatch {
-                if pdb_has_artwork && !edb_has_artwork {
-                    mismatches.push("artworkMissingEdb".to_string());
-                } else {
-                    mismatches.push("artworkMissingPdb".to_string());
-                }
-            }
-            if artist_id_unresolved {
-                mismatches.push("artistDictId".to_string());
-            }
-            if album_id_unresolved {
-                mismatches.push("albumDictId".to_string());
-            }
-            if key_id_unresolved {
-                mismatches.push("keyDictId".to_string());
-            }
-            if artwork_id_unresolved {
-                mismatches.push("artworkDictId".to_string());
-            }
-            if pdb_missing_required {
-                mismatches.push(format!("pdbMissing({})", pdb_gaps.join("+")));
-            }
-            if edb_missing_required {
-                mismatches.push(format!("edbMissing({})", edb_gaps.join("+")));
-            }
-
-            if !mismatches.is_empty() {
-                let entry = format!(
-                    "{} [{}]",
-                    sample_track_label(&pdb_track_key, pdb_detail),
-                    mismatches.join(", ")
-                );
-                // Prioritize gap/dict entries over pure artwork mismatches
-                let is_gap = pdb_missing_required
-                    || edb_missing_required
-                    || artist_id_unresolved
-                    || album_id_unresolved
-                    || key_id_unresolved
-                    || artwork_id_unresolved;
-                if is_gap {
-                    sample_metadata_mismatches.insert(0, entry);
-                } else if sample_metadata_mismatches.len() < 5 {
-                    sample_metadata_mismatches.push(entry);
-                }
-                if sample_metadata_mismatches.len() > 10 {
-                    sample_metadata_mismatches.truncate(10);
-                }
-            }
-        }
-
-        // A playlist may list a track more than once on purpose, so a repeat
-        // is only a stale duplicate when the PDB has more rows for that track
-        // than the eDB: the app writes the eDB the same list, and the repair
-        // takes its counts from there.
-        let pdb_duplicate_entries = match (pdb_info, edb_info) {
-            (Some(pdb), Some(edb)) => {
-                let edb_counts = track_counts(&edb.track_keys);
-                track_counts(&pdb.track_keys)
-                    .iter()
-                    .filter_map(|(key, pdb_count)| {
-                        edb_counts
-                            .get(key)
-                            .map(|edb_count| pdb_count.saturating_sub(*edb_count))
-                    })
-                    .sum()
-            }
-            _ => 0,
-        };
-        // Both databases have the playlist. Its id may differ: rekordbox
-        // numbers each database's playlists separately.
-        let playlist_in_both = pdb_info.is_some() && edb_info.is_some();
-        let sort_order_match = match (pdb_position.get(&key), edb_position.get(&key)) {
-            (Some(pdb), Some(edb)) => pdb == edb,
-            _ => false,
-        };
-
-        let structural_pass = only_in_pdb == 0
-            && only_in_edb == 0
-            && !order_mismatch
-            && pdb_duplicate_entries == 0
-            && path_mismatch_tracks == 0
-            && dictionary_id_issue_tracks == 0
-            && sort_order_match;
-
-        let same_name_copies = same_name_count
-            .get(&key)
-            .copied()
-            .unwrap_or(0)
-            .saturating_sub(usize::from(pdb_info.is_some()) + usize::from(edb_info.is_some()));
-        let pdb_entries = pdb_info.map_or(0, |info| info.entries);
-        let resolved_pdb_entries = pdb_info.map_or(0, |info| info.resolved_entries);
-        let status = if !structural_pass || resolved_pdb_entries < pdb_entries {
-            DiagStatus::Fail
-        } else if pdb_missing_core_metadata > 0
-            || edb_missing_core_metadata > 0
-            || same_name_copies > 0
-        {
-            DiagStatus::Warn
-        } else {
-            DiagStatus::Pass
-        };
-
-        let larger_side = pdb_unique_list.len().max(edb_unique_list.len());
-        let matched_text = match (matched_tracks * 100).checked_div(larger_side) {
-            Some(percent) => {
-                tr::diagnostics_matched_percent(matched_tracks, percent.min(100)).render()
-            }
-            None => matched_tracks.to_string(),
-        };
-        details.push(UsbParityPlaylistDetail {
-            name: display,
-            pdb_tracks: pdb_unique_list.len(),
-            edb_tracks: edb_unique_list.len(),
-            matched_tracks,
-            only_in_pdb,
-            only_in_edb,
-            order_mismatch,
-            parent_match: None,
-            pdb_playlist_id: pdb_info.map(|info| info.playlist_id),
-            edb_playlist_id: edb_info.and_then(|info| info.playlist_id),
-            pdb_sort_order: pdb_info.map(|info| info.sort_order),
-            edb_sort_order: edb_info.and_then(|info| info.sort_order),
-            pdb_duplicate_entries,
-            edb_missing_core_metadata,
-            pdb_missing_core_metadata,
-            artwork_mismatch_tracks,
-            rating_colour_mismatch_tracks,
-            field_note_tracks,
-            same_name_copies,
-            path_mismatch_tracks,
-            dictionary_id_issue_tracks,
-            playlist_in_both,
-            sort_order_match,
-            sample_only_in_pdb,
-            sample_only_in_edb,
-            sample_metadata_mismatches,
-            pdb_entries,
-            resolved_pdb_entries,
-            status,
-            matched_text,
-        });
+            .collect(),
     }
+}
+
+/// The media path to compare. Unlike `UsbTrack::identity_path`, an empty one
+/// is kept, so it is reported as missing.
+fn edb_media_path(track: &UsbTrack) -> &str {
+    track.usb_media_path.as_deref().unwrap_or(&track.file_path)
+}
+
+/// What differs between one shared track's two rows.
+struct TrackDifferences {
+    /// Every difference, named for the report.
+    mismatches: Vec<String>,
+    pdb_missing_core: bool,
+    edb_missing_core: bool,
+    path: bool,
+    dictionary_id: bool,
+    artwork: bool,
+}
+
+fn compare_track_fields(
+    parsed: &crate::pdb::reader::ParsedPdb,
+    pdb_detail: &PdbPlaylistTrackDetail,
+    edb_detail: &UsbTrack,
+) -> TrackDifferences {
+    let edb_media_path = edb_media_path(edb_detail);
+    let edb_analysis_path = edb_detail.usb_analysis_path_any();
+
+    let pdb_title = pdb_detail.title.trim().to_string();
+    let edb_title = edb_detail.title.trim().to_string();
+    let edb_artist_raw = edb_detail.artist.trim().to_string();
+    let pdb_artist = normalized_artist_for_gate(&pdb_detail.artist);
+    let edb_artist = normalized_artist_for_gate(&edb_detail.artist);
+    let pdb_album = normalized_optional_str(pdb_detail.album.as_deref());
+    let edb_album = normalized_optional_str(edb_detail.album.as_deref());
+    let pdb_key_name = normalized_optional_str(pdb_detail.key_name.as_deref());
+    let edb_key_name = normalized_optional_str(edb_detail.key.as_deref());
+    let pdb_artwork = normalized_optional_str(pdb_detail.artwork_path.as_deref());
+    let edb_artwork = normalized_optional_str(edb_detail.artwork_path.as_deref());
+
+    let edb_bpm_x100 = edb_detail
+        .bpm
+        .filter(|v| *v > 0.0)
+        .map(|v| crate::pdb::encoding::tempo_x100(Some(v)));
+    let edb_duration_seconds = edb_detail.duration_ms.map(|v| (v / 1000) as u32);
+
+    let pdb_gaps = core_gaps(
+        &pdb_title,
+        pdb_detail.analysis_path.trim(),
+        pdb_detail.media_path.trim(),
+        (pdb_detail.tempo_x100, edb_bpm_x100),
+        (pdb_detail.duration_seconds, edb_duration_seconds),
+        (&pdb_album, &edb_album),
+        (&pdb_key_name, &edb_key_name),
+    );
+    let edb_gaps = core_gaps(
+        &edb_title,
+        normalized_optional_str(edb_analysis_path).as_str(),
+        edb_media_path.trim(),
+        (edb_bpm_x100, pdb_detail.tempo_x100),
+        (edb_duration_seconds, pdb_detail.duration_seconds),
+        (&edb_album, &pdb_album),
+        (&edb_key_name, &pdb_key_name),
+    );
+    let pdb_missing_required = !pdb_gaps.is_empty();
+    let edb_missing_required = !edb_gaps.is_empty();
+
+    let edb_artist_requires_dict =
+        !edb_artist_raw.is_empty() && !edb_artist_raw.eq_ignore_ascii_case("unknown artist");
+    let artist_id_unresolved = edb_artist_requires_dict
+        && (pdb_detail.artist_id == 0 || !parsed.artists.contains_key(&pdb_detail.artist_id));
+    let album_id_unresolved = !edb_album.is_empty()
+        && (pdb_detail.album_id == 0 || !parsed.albums.contains_key(&pdb_detail.album_id));
+    let key_id_unresolved = !edb_key_name.is_empty()
+        && (pdb_detail.key_id == 0 || !parsed.keys.contains_key(&pdb_detail.key_id));
+    let artwork_id_unresolved = !edb_artwork.is_empty()
+        && (pdb_detail.artwork_id == 0 || !parsed.artworks.contains_key(&pdb_detail.artwork_id));
+    let has_dictionary_id_issue =
+        artist_id_unresolved || album_id_unresolved || key_id_unresolved || artwork_id_unresolved;
+
+    let media_path_mismatch = usb_path_key(&pdb_detail.media_path) != usb_path_key(edb_media_path);
+    let analysis_path_mismatch =
+        usb_path_key(&pdb_detail.analysis_path) != usb_path_key(edb_analysis_path.unwrap_or(""));
+
+    let pdb_has_artwork = !pdb_artwork.is_empty();
+    let edb_has_artwork = !edb_artwork.is_empty();
+    let artwork_mismatch = pdb_has_artwork != edb_has_artwork;
+
+    let mut mismatches = Vec::<String>::new();
+    if pdb_title != edb_title {
+        mismatches.push("title".to_string());
+    }
+    // Artist and album names are PDB dictionary rows, matched by
+    // `dictionary_name_key`: names differing only in case or
+    // punctuation share one row, so the PDB can't hold both.
+    let dict_key = crate::service::usb::text::dictionary_name_key;
+    if dict_key(&pdb_artist) != dict_key(&edb_artist) {
+        mismatches.push("artist".to_string());
+    }
+    if dict_key(&pdb_album) != dict_key(&edb_album) {
+        mismatches.push("album".to_string());
+    }
+    // Players show their own key notation whatever the databases hold.
+    let same_key = pdb_key_name == edb_key_name
+        || crate::service::key_notation::same_key_any_notation(&pdb_key_name, &edb_key_name);
+    if !same_key {
+        mismatches.push("key".to_string());
+    }
+    // The PDB stores "no track number" as 0, which reads as `None`;
+    // rekordbox writes 0 to the eDB for the same.
+    if pdb_detail.track_number != edb_detail.track_number.filter(|n| *n > 0) {
+        mismatches.push("trackNumber".to_string());
+    }
+    if pdb_detail.tempo_x100 != edb_bpm_x100 {
+        mismatches.push("tempoX100".to_string());
+    }
+    if pdb_detail.duration_seconds != edb_duration_seconds {
+        mismatches.push("durationSeconds".to_string());
+    }
+    if analysis_path_mismatch {
+        mismatches.push("analysisPath".to_string());
+    }
+    if media_path_mismatch {
+        mismatches.push("mediaPath".to_string());
+    }
+    if artwork_mismatch {
+        if pdb_has_artwork && !edb_has_artwork {
+            mismatches.push("artworkMissingEdb".to_string());
+        } else {
+            mismatches.push("artworkMissingPdb".to_string());
+        }
+    }
+    if artist_id_unresolved {
+        mismatches.push("artistDictId".to_string());
+    }
+    if album_id_unresolved {
+        mismatches.push("albumDictId".to_string());
+    }
+    if key_id_unresolved {
+        mismatches.push("keyDictId".to_string());
+    }
+    if artwork_id_unresolved {
+        mismatches.push("artworkDictId".to_string());
+    }
+    if pdb_missing_required {
+        mismatches.push(format!("pdbMissing({})", pdb_gaps.join("+")));
+    }
+    if edb_missing_required {
+        mismatches.push(format!("edbMissing({})", edb_gaps.join("+")));
+    }
+
+    TrackDifferences {
+        mismatches,
+        pdb_missing_core: pdb_missing_required,
+        edb_missing_core: edb_missing_required,
+        path: media_path_mismatch || analysis_path_mismatch,
+        dictionary_id: has_dictionary_id_issue,
+        artwork: artwork_mismatch,
+    }
+}
+
+/// The differences between a playlist's shared tracks, counted in tracks.
+#[derive(Default)]
+struct SharedTrackCounts {
+    pdb_missing_core_metadata: usize,
+    edb_missing_core_metadata: usize,
+    artwork_mismatch: usize,
+    rating_colour_mismatch: usize,
+    field_note: usize,
+    path_mismatch: usize,
+    dictionary_id_issue: usize,
+    /// "Title [differences]", at most ten.
+    samples: Vec<String>,
+}
+
+/// What every playlist of one comparison is compared with.
+struct ParityContext<'a> {
+    parsed: &'a crate::pdb::reader::ParsedPdb,
+    rating_colour: &'a RatingColourParity,
+    field_notes: &'a FieldNoteParity,
+}
+
+fn compare_shared_tracks(
+    context: &ParityContext<'_>,
+    pdb: &PdbPlaylistInfo,
+    edb: &EdbPlaylistInfo,
+    shared: &[(String, String)],
+) -> SharedTrackCounts {
+    let mut counts = SharedTrackCounts::default();
+    for (pdb_key, edb_key) in shared {
+        let (Some(pdb_detail), Some(edb_detail)) = (
+            pdb.track_details_by_key.get(pdb_key),
+            edb.track_details_by_key.get(edb_key),
+        ) else {
+            continue;
+        };
+        let found = compare_track_fields(context.parsed, pdb_detail, edb_detail);
+        counts.pdb_missing_core_metadata += usize::from(found.pdb_missing_core);
+        counts.edb_missing_core_metadata += usize::from(found.edb_missing_core);
+        counts.dictionary_id_issue += usize::from(found.dictionary_id);
+        counts.path_mismatch += usize::from(found.path);
+        counts.artwork_mismatch += usize::from(found.artwork);
+        let path_key = usb_path_key(edb_media_path(edb_detail));
+        counts.rating_colour_mismatch +=
+            usize::from(context.rating_colour.mismatched_paths.contains(&path_key));
+        counts.field_note += usize::from(context.field_notes.mismatched_paths.contains(&path_key));
+
+        if found.mismatches.is_empty() {
+            continue;
+        }
+        let entry = format!(
+            "{} [{}]",
+            sample_track_label(pdb_key, pdb_detail),
+            found.mismatches.join(", ")
+        );
+        // Prioritize gap/dict entries over pure artwork mismatches
+        if found.pdb_missing_core || found.edb_missing_core || found.dictionary_id {
+            counts.samples.insert(0, entry);
+        } else if counts.samples.len() < 5 {
+            counts.samples.push(entry);
+        }
+        counts.samples.truncate(10);
+    }
+    counts
+}
+
+/// A playlist may list a track more than once on purpose, so a repeat
+/// is only a stale duplicate when the PDB has more rows for that track
+/// than the eDB: the app writes the eDB the same list, and the repair
+/// takes its counts from there.
+fn duplicate_entries(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> usize {
+    let edb_counts = track_counts(&edb.identity);
+    track_counts(&pdb.identity)
+        .iter()
+        .filter_map(|(key, pdb_count)| {
+            edb_counts
+                .get(key)
+                .map(|edb_count| pdb_count.saturating_sub(*edb_count))
+        })
+        .sum()
+}
+
+/// One playlist, in either database or both, compared. `same_name_total`
+/// counts the playlists sharing its path, in both databases together.
+fn compare_playlist(
+    context: &ParityContext<'_>,
+    name: String,
+    pdb_info: Option<&PdbPlaylistInfo>,
+    edb_info: Option<&EdbPlaylistInfo>,
+    sort_order_match: bool,
+    same_name_total: usize,
+) -> UsbParityPlaylistDetail {
+    let no_keys = PlaylistKeys::default();
+    let TrackPairing {
+        pdb_tracks,
+        edb_tracks,
+        only_in_pdb,
+        only_in_edb,
+        order_mismatch,
+        sample_only_in_pdb,
+        sample_only_in_edb,
+        shared,
+    } = pair_tracks(
+        pdb_info.map_or(&no_keys, |info| &info.keys),
+        edb_info.map_or(&no_keys, |info| &info.keys),
+    );
+    let matched_tracks = shared.len();
+    let (counts, pdb_duplicate_entries) = match (pdb_info, edb_info) {
+        (Some(pdb), Some(edb)) => (
+            compare_shared_tracks(context, pdb, edb, &shared),
+            duplicate_entries(&pdb.keys, &edb.keys),
+        ),
+        _ => (SharedTrackCounts::default(), 0),
+    };
+    // Both databases have the playlist. Its id may differ: rekordbox
+    // numbers each database's playlists separately.
+    let playlist_in_both = pdb_info.is_some() && edb_info.is_some();
+    let same_name_copies = same_name_total
+        .saturating_sub(usize::from(pdb_info.is_some()) + usize::from(edb_info.is_some()));
+
+    let structural_pass = only_in_pdb == 0
+        && only_in_edb == 0
+        && !order_mismatch
+        && pdb_duplicate_entries == 0
+        && counts.path_mismatch == 0
+        && counts.dictionary_id_issue == 0
+        && sort_order_match;
+
+    let pdb_entries = pdb_info.map_or(0, |info| info.entries);
+    let resolved_pdb_entries = pdb_info.map_or(0, |info| info.resolved_entries);
+    let status = if !structural_pass || resolved_pdb_entries < pdb_entries {
+        DiagStatus::Fail
+    } else if counts.pdb_missing_core_metadata > 0
+        || counts.edb_missing_core_metadata > 0
+        || same_name_copies > 0
+    {
+        DiagStatus::Warn
+    } else {
+        DiagStatus::Pass
+    };
+
+    let larger_side = pdb_tracks.max(edb_tracks);
+    let matched_text = match (matched_tracks * 100).checked_div(larger_side) {
+        Some(percent) => tr::diagnostics_matched_percent(matched_tracks, percent.min(100)).render(),
+        None => matched_tracks.to_string(),
+    };
+    UsbParityPlaylistDetail {
+        name,
+        pdb_tracks,
+        edb_tracks,
+        matched_tracks,
+        only_in_pdb,
+        only_in_edb,
+        order_mismatch,
+        parent_match: None,
+        pdb_playlist_id: pdb_info.map(|info| info.playlist_id),
+        edb_playlist_id: edb_info.and_then(|info| info.playlist_id),
+        pdb_sort_order: pdb_info.map(|info| info.sort_order),
+        edb_sort_order: edb_info.and_then(|info| info.sort_order),
+        pdb_duplicate_entries,
+        edb_missing_core_metadata: counts.edb_missing_core_metadata,
+        pdb_missing_core_metadata: counts.pdb_missing_core_metadata,
+        artwork_mismatch_tracks: counts.artwork_mismatch,
+        rating_colour_mismatch_tracks: counts.rating_colour_mismatch,
+        field_note_tracks: counts.field_note,
+        same_name_copies,
+        path_mismatch_tracks: counts.path_mismatch,
+        dictionary_id_issue_tracks: counts.dictionary_id_issue,
+        playlist_in_both,
+        sort_order_match,
+        sample_only_in_pdb,
+        sample_only_in_edb,
+        sample_metadata_mismatches: counts.samples,
+        pdb_entries,
+        resolved_pdb_entries,
+        status,
+        matched_text,
+    }
+}
+
+fn sort_in_playlist_order(details: &mut [UsbParityPlaylistDetail]) {
     // Keep strict parity playlist details in playlist order, not alphabetical:
     // 1) prefer PDB sort order when present (device-facing ordering source)
     // 2) fallback to eDB sort order for eDB-only playlists
@@ -909,7 +852,14 @@ pub(crate) fn build_usb_parity_comparison(
             })
             .then_with(|| a.name.cmp(&b.name))
     });
+}
 
+/// The comparison's checks, its summary rows and its overall status.
+fn parity_checks(
+    details: &[UsbParityPlaylistDetail],
+    rating_colour: &RatingColourParity,
+    field_notes: &FieldNoteParity,
+) -> (Vec<DiagCheck>, Vec<DiagSummaryRow>, DiagStatus) {
     let ParityTotals {
         fail_playlists,
         total_only_in_pdb,
@@ -924,7 +874,7 @@ pub(crate) fn build_usb_parity_comparison(
         total_path_mismatches,
         total_dictionary_id_issues,
         playlists_not_in_both,
-    } = ParityTotals::from_details(&details);
+    } = ParityTotals::from_details(details);
 
     let mut checks = Vec::<DiagCheck>::new();
     let row = |label: &str, count: usize, bad: DiagStatus| DiagSummaryRow {
@@ -1044,7 +994,7 @@ pub(crate) fn build_usb_parity_comparison(
         DiagStatus::pass_or(total_edb_missing_core_metadata == 0, DiagStatus::Warn),
         tr::diagnostics_check_parity_edb_metadata_detail(total_edb_missing_core_metadata),
     ));
-    checks.extend(playlist_resolution_checks(&details));
+    checks.extend(playlist_resolution_checks(details));
     // Minor (a rating or colour differs), so it doesn't count toward the overall status.
     // A playlist's own status also counts: same-named copies have no check.
     let overall = DiagStatus::worst_of(
@@ -1064,6 +1014,95 @@ pub(crate) fn build_usb_parity_comparison(
         ),
     ));
 
+    (checks, summary_rows, overall)
+}
+
+pub(crate) fn build_usb_parity_comparison(
+    parsed: &crate::pdb::reader::ParsedPdb,
+    edb_playlists: &HashMap<String, ExportDbPlaylist>,
+    rating_colour: &RatingColourParity,
+    field_notes: &FieldNoteParity,
+) -> (
+    Vec<DiagCheck>,
+    Vec<DiagSummaryRow>,
+    Vec<UsbParityPlaylistDetail>,
+    DiagStatus,
+) {
+    // Playlists are matched across the databases by their path, so
+    // same-named playlists in different folders stay apart.
+    let tree = PlaylistTree::new(&parsed.playlist_tree);
+    let mut leaves = parsed
+        .playlist_tree
+        .iter()
+        .filter(|n| !n.is_folder)
+        .map(|leaf| (leaf, tree.path(leaf)))
+        .collect::<Vec<PdbLeaf>>();
+    leaves.sort_by_key(|(leaf, _)| leaf.sort_order);
+
+    // Per path key: the playlists there in both databases together, and the
+    // path to show (the PDB's when it has one).
+    let mut same_name_count = HashMap::<String, usize>::new();
+    let mut shown_path = HashMap::<String, &PlaylistPath>::new();
+    for path in leaves
+        .iter()
+        .map(|(_, path)| path)
+        .chain(edb_playlists.values().map(|playlist| &playlist.path))
+    {
+        *same_name_count.entry(path.key()).or_default() += 1;
+        shown_path.entry(path.key()).or_insert(path);
+    }
+
+    let pdb_infos = pdb_playlist_infos(parsed, &leaves);
+    let edb_infos = edb_playlist_infos(edb_playlists);
+
+    let in_both = pdb_infos
+        .keys()
+        .filter(|key| edb_infos.contains_key(*key))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let parent_by_key: HashMap<String, u32> = leaves
+        .iter()
+        .map(|(leaf, path)| (path.key(), leaf.parent_id))
+        .collect();
+    let pdb_position = shown_positions(&in_both, &parent_by_key, |key| {
+        pdb_infos
+            .get(key)
+            .map(|info| (info.sort_order, info.playlist_id))
+    });
+    let edb_position = shown_positions(&in_both, &parent_by_key, |key| {
+        edb_infos
+            .get(key)
+            .and_then(|info| Some((info.sort_order?, info.playlist_id.unwrap_or(0))))
+    });
+
+    let context = ParityContext {
+        parsed,
+        rating_colour,
+        field_notes,
+    };
+    let mut details = shown_path
+        .iter()
+        .map(|(key, path)| {
+            let sort_order_match = match (
+                pdb_position.get(key.as_str()),
+                edb_position.get(key.as_str()),
+            ) {
+                (Some(pdb), Some(edb)) => pdb == edb,
+                _ => false,
+            };
+            compare_playlist(
+                &context,
+                path.display(),
+                pdb_infos.get(key),
+                edb_infos.get(key),
+                sort_order_match,
+                same_name_count[key],
+            )
+        })
+        .collect::<Vec<_>>();
+    sort_in_playlist_order(&mut details);
+
+    let (checks, summary_rows, overall) = parity_checks(&details, rating_colour, field_notes);
     (checks, summary_rows, details, overall)
 }
 
