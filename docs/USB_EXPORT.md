@@ -166,7 +166,7 @@ reused otherwise. For the rest of that connect, reads trust the local copy witho
 USB mount again, so a change made to the drive by something else meanwhile is only picked up by
 selecting the USB again (and blocks the next write-back, below). Writes go to the local copy
 first and are committed back to the drive only if the local copy actually changed, via an atomic
-temp-file-plus-rename so a crash or drive removal mid-write can't leave a half-written database on
+temp-file-plus-rename, with the temp file flushed to the drive before the rename, so a crash or drive removal mid-write can't leave a half-written database on
 the USB.
 
 The staged PDB is parsed once per version of the file: the commands that only read it (selecting

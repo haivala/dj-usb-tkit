@@ -6,6 +6,39 @@ use crate::commands::BackendCommands;
 use crate::models::ApiResponse;
 use tauri::{AppHandle, Emitter, State};
 
+/// An npm package the engine needs, at the one version and content the app
+/// installs: Node runs its code, so a download that differs is refused.
+struct NpmPackage {
+    name: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+}
+
+const ESSENTIA_JS: NpmPackage = NpmPackage {
+    name: "essentia.js",
+    url: "https://registry.npmjs.org/essentia.js/-/essentia.js-0.1.3.tgz",
+    sha256: "161c53527a45b5de6ca21199084f7d92d6a2a5551cbd031e23ae8e461686bfdf",
+};
+
+/// A dependency of essentia.js.
+const NODE_WAV: NpmPackage = NpmPackage {
+    name: "node-wav",
+    url: "https://registry.npmjs.org/node-wav/-/node-wav-0.0.2.tgz",
+    sha256: "41e932bc7fb027c8e5d5725aeeaf8174c35d2d7521d1b8e18baedc1d7d8b2e23",
+};
+
+/// Fails, deleting the download, when `tgz` isn't exactly `package`.
+fn verify_package(tgz: &std::path::Path, package: &NpmPackage) -> Result<(), String> {
+    if crate::service::track_matching::file_content_hash(tgz).as_deref() == Some(package.sha256) {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(tgz);
+    Err(format!(
+        "{} download is damaged or not the expected file; try again",
+        package.name
+    ))
+}
+
 pub(super) const ESSENTIA_DOWNLOAD_EVENT: &str = "essentia_download_progress";
 
 /// Cancellation flag for in-progress Essentia download. Managed Tauri state.
@@ -75,11 +108,11 @@ pub async fn download_essentia(
     let cancel_flag = cancel.0.clone();
 
     let result: Result<(), String> = async {
-        let url = "https://registry.npmjs.org/essentia.js/-/essentia.js-0.1.3.tgz";
         let response = http_client()?
-            .get(url)
+            .get(ESSENTIA_JS.url)
             .send()
             .await
+            .and_then(|response| response.error_for_status())
             .map_err(|e| format!("download failed: {e}"))?;
         let total_bytes = response.content_length();
         let mut stream = response.bytes_stream();
@@ -114,27 +147,29 @@ pub async fn download_essentia(
             );
         }
         drop(file);
+        verify_package(&tmp_tgz, &ESSENTIA_JS)?;
 
         // Install package tarball to app-data node_modules.
         let node_modules_dir = data_dir.join("essentia").join("node_modules");
         std::fs::create_dir_all(&node_modules_dir)
             .map_err(|e| format!("create node_modules dir: {e}"))?;
-        extract_npm_package_from_tgz(&tmp_tgz, &node_modules_dir, "essentia.js")?;
+        extract_npm_package_from_tgz(&tmp_tgz, &node_modules_dir, ESSENTIA_JS.name)?;
 
         // Install known dependency required by essentia.js package.
         let node_wav_tgz = data_dir.join("node_wav_download.tmp.tgz");
-        let dep_url = "https://registry.npmjs.org/node-wav/-/node-wav-0.0.2.tgz";
         let dep_bytes = http_client()?
-            .get(dep_url)
+            .get(NODE_WAV.url)
             .send()
             .await
+            .and_then(|response| response.error_for_status())
             .map_err(|e| format!("download node-wav failed: {e}"))?
             .bytes()
             .await
             .map_err(|e| format!("read node-wav payload failed: {e}"))?;
         std::fs::write(&node_wav_tgz, &dep_bytes)
             .map_err(|e| format!("write node-wav temp file failed: {e}"))?;
-        extract_npm_package_from_tgz(&node_wav_tgz, &node_modules_dir, "node-wav")?;
+        verify_package(&node_wav_tgz, &NODE_WAV)?;
+        extract_npm_package_from_tgz(&node_wav_tgz, &node_modules_dir, NODE_WAV.name)?;
         let _ = std::fs::remove_file(&node_wav_tgz);
 
         if !node_modules_dir
@@ -209,4 +244,29 @@ pub fn cancel_essentia_download(cancel: State<'_, EssentiaDownloadCancel>) -> Ap
 pub async fn remove_essentia(state: State<'_, BackendCommands>) -> Result<ApiResponse<()>, String> {
     let commands = state.inner().clone();
     Ok(run_blocking_command("remove_essentia", move || commands.remove_essentia()).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_that_is_not_the_package_is_refused_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let tgz = dir.path().join("package.tgz");
+        let package = NpmPackage {
+            name: "demo",
+            url: "",
+            // SHA-256 of "abc".
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        };
+
+        std::fs::write(&tgz, b"abc").unwrap();
+        assert_eq!(verify_package(&tgz, &package), Ok(()));
+        assert!(tgz.is_file());
+
+        std::fs::write(&tgz, b"abd").unwrap();
+        assert!(verify_package(&tgz, &package).is_err());
+        assert!(!tgz.exists());
+    }
 }

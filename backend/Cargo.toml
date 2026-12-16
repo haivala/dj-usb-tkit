@@ -70,6 +70,8 @@ alsa-sys = "0.4"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Mount/unmount signals from UDisks2 (see service/usb/autoconnect.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
 
 # Mount/unmount notifications for removable volumes (see service/usb/autoconnect.rs).

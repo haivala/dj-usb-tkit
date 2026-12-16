@@ -44,7 +44,7 @@ mod tests;
 mod track_columns;
 mod track_copies;
 mod track_list;
-mod track_matching;
+pub(crate) mod track_matching;
 mod track_metadata;
 pub(crate) mod transcode;
 pub(crate) mod transcode_export;

@@ -586,7 +586,7 @@ fn commit_local_to_usb(
         std::fs::create_dir_all(parent)?;
     }
     let tmp = write_back_temp_path(&dest);
-    std::fs::copy(local_path, &tmp)?;
+    crate::atomic_write::copy_synced(local_path, &tmp)?;
     std::fs::rename(&tmp, &dest)?;
     crate::logging::debug(
         "usb-staging",

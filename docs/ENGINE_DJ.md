@@ -54,7 +54,8 @@ The schema is **3.0.2**: `PRAGMA user_version = 4194305` and page size 4096.
 Mixstream Pro wrote, verbatim. A fresh database built from it has a `.schema`
 identical to the device's.
 
-`m.db` is built as `m.db.tmp` and renamed into place. Any `m.db-journal` is
+`m.db` is built on the local disk, copied to the stick as `m.db.tmp`, flushed
+and renamed into place. Any `m.db-journal` is
 removed first, because SQLite would otherwise replay it onto the new file.
 
 ## Things the player checks

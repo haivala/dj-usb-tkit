@@ -137,8 +137,7 @@ pub(super) fn copy_m_db(local: &Path, dir: &Path) -> EngineResult<()> {
     let target = dir.join(M_DB);
     let tmp = dir.join(format!("{M_DB}.tmp"));
     remove_db_files(&tmp)?;
-    std::fs::copy(local, &tmp)?;
-    std::fs::File::open(&tmp)?.sync_all()?;
+    crate::atomic_write::copy_synced(local, &tmp)?;
     // A leftover journal would be replayed onto the new file.
     remove_db_files(&target)?;
     std::fs::rename(&tmp, &target)?;

@@ -1,5 +1,7 @@
 //! Writing a file in one step: the bytes go to a temporary file beside it,
 //! which then replaces it, so a reader never sees half a file.
+//! [`copy_synced`] is for such a temporary file on a USB stick, whose bytes
+//! must be on the stick before it replaces anything.
 
 use std::path::Path;
 use uuid::Uuid;
@@ -20,4 +22,13 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::write(&tmp_path, bytes)?;
     std::fs::rename(&tmp_path, path)?;
     Ok(())
+}
+
+/// Copies `from` to `to` and waits until the bytes are on the drive, so a
+/// rename of `to` can't reach a stick before its content does. Slow on a busy
+/// stick: for the databases, not for every file of an export.
+pub fn copy_synced(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::copy(from, to)?;
+    // Windows flushes only through a handle opened for writing.
+    std::fs::OpenOptions::new().write(true).open(to)?.sync_all()
 }
