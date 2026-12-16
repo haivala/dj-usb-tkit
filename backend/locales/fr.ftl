@@ -1895,7 +1895,9 @@ ui-export-playlists-select-all = Sélectionner toutes les playlists
 ui-export-playlists-select-changed = Nouvelles et modifiées
 ui-export-playlists-select-changed-tooltip = Sélectionner seulement les playlists que la clé USB n'a pas encore ou dont le contenu diffère de celui de la clé
 ui-export-playlists-table-aria-label = Playlists à exporter
+ui-export-playlists-columns-intro = Cochez les colonnes à afficher et faites-les glisser dans l'ordre voulu. Ce tableau a sa propre disposition.
 # The compressed labels are shown; the tooltips carry the full wording.
+ui-export-playlists-col-name = Playlist
 ui-export-playlists-col-tracks = Titres
 ui-export-playlists-col-tracks-tooltip = Nombre de morceaux de la playlist
 ui-export-playlists-col-size = Taille

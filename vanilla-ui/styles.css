@@ -2271,7 +2271,21 @@ td.num, th.num {
   display: none;
 }
 
-/* The columns button, in the action column's header cell. */
+/* The columns button: in the panel header, beside the heading. */
+.track-columns-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.track-columns-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+/* In a track list's action column header it stays a bare icon. */
 .track-grid-head .td-action {
   display: flex;
   justify-content: flex-end;
@@ -2280,9 +2294,6 @@ td.num, th.num {
 }
 
 .track-grid-head .track-columns-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 24px;
   height: 22px;
   padding: 0;
@@ -2299,11 +2310,6 @@ td.num, th.num {
 .track-grid-head .track-columns-btn:disabled {
   cursor: not-allowed;
   opacity: 0.5;
-}
-
-.track-grid-head .track-columns-btn svg {
-  width: 15px;
-  height: 15px;
 }
 
 /* The column editor: the add-to list's rows, with a drag handle in front. */
@@ -3411,24 +3417,21 @@ ul[data-loaded]:empty::before {
 
 /* "New and changed", as the playlist column's heading: a small outlined
    accent button, so it reads as one among the header's labels. */
-.track-grid-head .export-playlists-head-btn {
-  height: 22px;
-  padding: 0 10px;
+.panel-header-actions .export-playlists-head-btn {
   font-family: 'Outfit', sans-serif;
-  font-size: 11px;
   font-weight: 600;
   border: 1px solid var(--accent);
-  border-radius: calc(6px * var(--corner));
+  border-radius: calc(8px * var(--corner));
   background: transparent;
   color: var(--accent);
 }
 
-.track-grid-head .export-playlists-head-btn:hover:not(:disabled) {
+.panel-header-actions .export-playlists-head-btn:hover:not(:disabled) {
   background: var(--accent-glow);
   color: var(--accent);
 }
 
-.track-grid-head .export-playlists-head-btn:disabled {
+.panel-header-actions .export-playlists-head-btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -6441,4 +6444,8 @@ html.is-ui-dragging * {
 
 .export-playlists-count-value {
   font-variant-numeric: tabular-nums;
+}
+
+.export-playlists-count-warning {
+  color: var(--diag-warn);
 }

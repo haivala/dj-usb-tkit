@@ -2454,8 +2454,10 @@ ui-export-playlists-select-all = Valitse kaikki soittolistat
 ui-export-playlists-select-changed = Uudet ja muuttuneet
 ui-export-playlists-select-changed-tooltip = Valitse vain soittolistat, joita tikulla ei vielä ole tai joiden sisältö eroaa tikulla olevasta
 ui-export-playlists-table-aria-label = Tikulle kopioitavat soittolistat
+ui-export-playlists-columns-intro = Valitse näytettävät sarakkeet ja järjestä ne raahaamalla. Tällä taulukolla on oma asettelunsa.
 # The table's column headings. The compressed labels are shown; the tooltips
 # carry the full wording.
+ui-export-playlists-col-name = Soittolista
 ui-export-playlists-col-tracks = Kpl
 ui-export-playlists-col-tracks-tooltip = Soittolistan kappalemäärä
 ui-export-playlists-col-size = Koko

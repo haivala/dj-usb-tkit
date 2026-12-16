@@ -2854,9 +2854,12 @@ test("export playlists page: sections, column editor, sorting and external count
   await expect(rbCell("Alpha")).toContainText("2");
   await expect(rbCell("Alpha").locator(".export-playlists-count-marker")).toHaveAttribute("data-match", "importedSource");
   await expect(rbCell("Alpha")).toHaveAttribute("data-tooltip", "Imported from this rekordbox playlist: Alpha RB (2 tracks)");
+  // The app playlist has 3 tracks and rekordbox 2: the count differs, so the warning shows.
+  await expect(rbCell("Alpha").locator(".export-playlists-count-warning")).toBeVisible();
   await expect(rbCell("Bravo")).toContainText("5");
   await expect(rbCell("Bravo").locator(".export-playlists-count-marker")).toHaveText("=");
   await expect(rbCell("Bravo")).toHaveAttribute("data-tooltip", "Same name as this rekordbox playlist: Bravo (5 tracks)");
+  await expect(rbCell("Bravo").locator(".export-playlists-count-warning")).toBeVisible();
   await expect(rbCell("Charlie")).toHaveText("—");
   await expect(rbCell("Charlie")).toHaveAttribute("data-tooltip", "No matching rekordbox playlist");
 
@@ -2877,7 +2880,10 @@ test("export playlists page: sections, column editor, sorting and external count
   await expect.poll(async () => (await requestsTo(page, "get_batch_export_library_counts")).length).toBe(2);
   expect((await requestsTo(page, "get_batch_export_library_counts"))[1]).toEqual({ libraries: ["mixxx"] });
   await expect(section("mixxx")).toBeVisible();
-  await expect(row("Alpha").locator('[data-column-id="mixxxTracks"]')).toHaveAttribute("data-tooltip", "Same name as this Mixxx playlist: Alpha MX (3 tracks)");
+  const mxTracksCell = row("Alpha").locator('[data-column-id="mixxxTracks"]');
+  await expect(mxTracksCell).toHaveAttribute("data-tooltip", "Same name as this Mixxx playlist: Alpha MX (3 tracks)");
+  // Both have 3 tracks: no warning.
+  await expect(mxTracksCell.locator(".export-playlists-count-warning")).toHaveCount(0);
   await item("mixxxLength").locator("input").check();
   const mxLenCell = row("Alpha").locator('[data-column-id="mixxxLength"]');
   await expect(mxLenCell).toHaveText("3:00");

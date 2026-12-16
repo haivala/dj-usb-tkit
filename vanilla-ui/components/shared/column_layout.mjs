@@ -131,6 +131,11 @@ export function createColumnLayoutDialog(ctx, config) {
     isOpen: () => dialog.isOpen(),
     async open() {
       if (config.canOpen && !config.canOpen()) return;
+      // A surface with its own layout can say so; the default intro speaks of
+      // the track lists' shared one.
+      if (el.trackColumnsIntro) {
+        el.trackColumnsIntro.textContent = t(config.introKey ?? "ui-track-columns-intro");
+      }
       let data;
       try {
         data = await config.getLayout();

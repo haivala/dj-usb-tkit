@@ -7,6 +7,7 @@
 
 import { t } from "../../ui_texts.mjs";
 import { formatDurationMs } from "../../track_utils.mjs";
+import { cloneTemplate } from "../../ui_utils.mjs";
 import {
   arrangeCells,
   bindColumnLayoutButton,
@@ -94,7 +95,7 @@ function mergeLayout(saved, edited, unavailable) {
   return { order, hidden: [...hidden] };
 }
 
-function renderExternalCell(ctx, cell, column, playlistId) {
+function renderExternalCell(ctx, cell, column, playlistId, appTrackCount) {
   const { library, kind } = EXTERNAL_COLUMNS[column];
   const label = LIBRARY_LABELS[library];
   const available = ctx.state.exportPlaylistLibraries?.[library] === true;
@@ -140,7 +141,15 @@ function renderExternalCell(ctx, cell, column, playlistId) {
   marker.dataset.match = entry.match;
   marker.textContent = entry.match === "importedSource" ? "↗" : "=";
   marker.setAttribute("aria-hidden", "true");
-  cell.replaceChildren(value, marker);
+  const nodes = [value, marker];
+  // The external playlist's count differing from the app playlist's is worth a
+  // warning: the export would not copy what this table shows.
+  if (appTrackCount !== null && entry.trackCount !== appTrackCount) {
+    const warning = cloneTemplate(ctx.document, "tplExportPlaylistsStatusIconDiffers");
+    warning.classList.add("export-playlists-count-warning");
+    nodes.push(warning);
+  }
+  cell.replaceChildren(...nodes);
   cell.dataset.tooltip = t(
     entry.match === "importedSource"
       ? "ui-export-playlists-count-source-tooltip"
@@ -155,9 +164,11 @@ function updateLibraryCountCells(ctx) {
   for (const item of grid.querySelectorAll(".export-playlists-row")) {
     const playlistId = item.dataset.playlistId;
     if (!playlistId) continue;
+    const tracksText = item.querySelector(':scope > [data-column-id="tracks"]')?.textContent.trim() ?? "";
+    const appTrackCount = /^\d+$/.test(tracksText) ? Number(tracksText) : null;
     for (const column of Object.keys(EXTERNAL_COLUMNS)) {
       const cell = item.querySelector(`:scope > [data-column-id="${column}"]`);
-      if (cell) renderExternalCell(ctx, cell, column, playlistId);
+      if (cell) renderExternalCell(ctx, cell, column, playlistId, appTrackCount);
     }
   }
 }
@@ -339,6 +350,7 @@ export function applyExportPlaylistColumns(ctx, layout) {
 
 export function createExportPlaylistColumnsDialog(ctx) {
   return createColumnLayoutDialog(ctx, {
+    introKey: "ui-export-playlists-columns-intro",
     canOpen: () => ctx.state.activeTab === "export-playlists",
     getAppliedLayout: () => ctx.state.exportPlaylistColumns,
     getLayout: async () => {

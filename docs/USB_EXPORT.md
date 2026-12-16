@@ -88,9 +88,11 @@ their track order, new playlists go on top and new tracks at the end.
 
 The table's header is grouped into **App playlist**, **rekordbox**, **Mixxx** and **USB** sections,
 so the repeated "Tracks" headings stay short: App playlist holds the app's Tracks, Length and Size,
-USB holds State and Last, and each external library has its own Tracks and Length columns. The button at the
-right end of the header opens the column editor: untick a column to hide it, or drag it within
-its section to reorder it; the change applies at once and is kept between runs. The playlist name
+USB holds State and Last, and each external library has its own Tracks and Length columns. The
+Columns button beside the page heading (with the "New and changed" quick choice) opens the
+column editor, whose intro notes that this table has its own layout separate from the track
+lists: untick a column to hide it, or drag it within its section to reorder it; the change
+applies at once and is kept between runs. The playlist name
 and the action column stay fixed, and a section's order never changes, so its heading can span its
 columns. Folders stay in the app's tree; the folder name spans the app section and the folder's
 status sits in the USB section's State column.
@@ -106,8 +108,10 @@ that library was found when the app started. Their counts and durations are read
 for the columns currently shown, and cached for the session. A playlist is matched first by its
 imported source (the rekordbox or Mixxx playlist, crate or history it came from, shown with a
 link mark and the external playlist's name in the tooltip), then by the same trimmed name among
-that library's playlists (shown with an `=` mark and named in the tooltip). No match shows `—`,
-and an unreadable or missing library shows `—` without blocking the page.
+that library's playlists (shown with an `=` mark and named in the tooltip). When the external
+Tracks count differs from the app playlist's own track count, a warning triangle is shown
+beside it. No match shows `—`, and an unreadable or missing library shows `—` without blocking
+the page.
 
 #### Purge
 

@@ -679,8 +679,10 @@ usb-not-for-ui = Not sent
         ],
         // Where playback came from vs the USB page.
         &["playback-source-usb", "ui-common-usb"],
-        // The header's badge, the playlist page's title, a parity table's column.
+        // The header's badge, the playlist page's title, a parity table's column,
+        // the export playlists table's column heading.
         &[
+            "ui-export-playlists-col-name",
             "ui-header-playlist-badge",
             "ui-playlist-title",
             "ui-usb-playlist",

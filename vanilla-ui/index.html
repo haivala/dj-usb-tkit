@@ -422,6 +422,10 @@
       <section class="panel" id="panel-export-playlists" role="tabpanel" aria-hidden="true">
         <div class="panel-header">
           <h2 id="exportPlaylistsTitle" data-text="ui-export-playlists-title"></h2>
+          <div class="panel-header-actions">
+            <button type="button" class="export-playlists-head-btn" id="exportPlaylistsSelectChangedBtn" data-text="ui-export-playlists-select-changed" data-text-tooltip="ui-export-playlists-select-changed-tooltip"></button>
+            <button type="button" class="track-columns-btn" data-export-columns-button data-text-tooltip="ui-track-columns-button-tooltip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg><span data-text="ui-track-columns-title"></span></button>
+          </div>
           <span class="muted panel-header-meta playlist-export-space hidden" id="exportPlaylistsSpace"></span>
         </div>
         <p class="muted hidden" id="exportPlaylistsEmpty" data-text="ui-export-playlists-empty"></p>
@@ -439,8 +443,7 @@
               </div>
               <div class="track-grid-row export-playlists-column-row" role="row">
                 <div class="track-grid-cell td-select" data-column-id="select" data-width="44px" role="columnheader"><input type="checkbox" id="exportPlaylistsSelectAll" data-text-aria-label="ui-export-playlists-select-all" data-text-tooltip="ui-export-playlists-select-all" /></div>
-                <!-- The playlist column's heading is the "New and changed" quick choice, beside the select-all box. -->
-                <div class="track-grid-cell sortable" data-column-id="name" data-column-group="app" data-width="minmax(140px, 1.6fr)" role="columnheader" data-sort-key="name"><button type="button" class="export-playlists-head-btn" id="exportPlaylistsSelectChangedBtn" data-text="ui-export-playlists-select-changed" data-text-tooltip="ui-export-playlists-select-changed-tooltip"></button></div>
+                <div class="track-grid-cell sortable" data-column-id="name" data-column-group="app" data-width="minmax(140px, 1.6fr)" role="columnheader" data-sort-key="name"><span class="sort-label" data-text="ui-export-playlists-col-name"></span></div>
                 <div class="track-grid-cell export-playlists-num sortable" data-column-id="tracks" data-column-group="app" data-width="7ch" role="columnheader" data-sort-key="tracks" data-tooltip=""><span class="sort-label" data-text="ui-export-playlists-col-tracks"></span></div>
                 <div class="track-grid-cell export-playlists-num sortable" data-column-id="length" data-column-group="app" data-width="10ch" role="columnheader" data-sort-key="length"><span class="sort-label" data-text="ui-track-table-length"></span></div>
                 <div class="track-grid-cell export-playlists-num sortable" data-column-id="size" data-column-group="app" data-width="9ch" role="columnheader" data-sort-key="size"><span class="sort-label" data-text="ui-export-playlists-col-size"></span></div>
@@ -450,7 +453,7 @@
                 <div class="track-grid-cell export-playlists-num sortable" data-column-id="mixxxLength" data-column-group="mixxx" data-width="10ch" role="columnheader" data-sort-key="mixxxLength"><span class="sort-label" data-text="ui-track-table-length"></span></div>
                 <div class="track-grid-cell export-playlists-usb-start sortable" data-column-id="status" data-column-group="usb" data-width="minmax(260px, 1.6fr)" role="columnheader" data-sort-key="status"><span class="sort-label" data-text="ui-export-playlists-col-state"></span></div>
                 <div class="track-grid-cell sortable" data-column-id="last" data-column-group="usb" data-width="minmax(180px, 1.2fr)" role="columnheader" data-sort-key="last"><span class="sort-label" data-text="ui-export-playlists-col-last-exported"></span></div>
-                <div class="track-grid-cell export-playlists-action" data-column-id="action" data-width="44px" role="columnheader"><button type="button" class="track-columns-btn" data-export-columns-button data-text-tooltip="ui-track-columns-button-tooltip" data-text-aria-label="ui-track-columns-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg></button></div>
+                <div class="track-grid-cell export-playlists-action" data-column-id="action" data-width="44px" role="columnheader"></div>
               </div>
             </div>
             <div class="track-grid-body export-playlists-body" id="exportPlaylistsList" role="rowgroup"></div>
@@ -884,7 +887,7 @@
   <div class="confirm-overlay" id="trackColumnsOverlay" hidden>
     <div class="confirm-dialog track-columns-dialog" role="dialog" aria-modal="true" aria-labelledby="trackColumnsTitle">
       <h3 id="trackColumnsTitle" data-text="ui-track-columns-title"></h3>
-      <p class="muted" data-text="ui-track-columns-intro"></p>
+      <p class="muted" id="trackColumnsIntro" data-text="ui-track-columns-intro"></p>
       <div class="track-columns-list" id="trackColumnsList" data-text-aria-label="ui-track-columns-title"><!-- tplTrackColumnItem per optional column, grouped per section --></div>
       <div class="row confirm-actions">
         <button type="button" id="trackColumnsResetBtn" data-text="ui-track-columns-reset"></button>
