@@ -47,7 +47,7 @@ const RB_ROOT_PARENT: &str = "root";
 
 /// Resolve the `master.db` to use (explicit path, else auto-detect) and open
 /// it read-only with the desktop library key.
-fn open_rekordbox_db(path: Option<&str>) -> BackendResult<(PathBuf, Connection)> {
+pub(crate) fn open_rekordbox_db(path: Option<&str>) -> BackendResult<(PathBuf, Connection)> {
     let master_path =
         external_db_path(path, external_rekordbox_db_candidates).map_err(|missing| {
             BackendError::Validation(match missing {
@@ -268,17 +268,18 @@ fn rb_node_path<'a>(
     path
 }
 
-/// Non-deleted entry counts per list id, counting only entries whose track is
-/// still in the library.
+/// Non-deleted entry counts and total durations (ms) per list id, counting
+/// only entries whose track is still in the library.
 fn rb_entry_counts(
     conn: &Connection,
     tables: &RbListTables,
-) -> BackendResult<HashMap<String, usize>> {
+) -> BackendResult<HashMap<String, (usize, u64)>> {
     if !table_exists(conn, tables.entries) {
         return Ok(HashMap::new());
     }
     let mut stmt = conn.prepare(&format!(
-        "SELECT CAST(e.{list_col} AS TEXT), COUNT(*)
+        "SELECT CAST(e.{list_col} AS TEXT), COUNT(*),
+                COALESCE(SUM(CASE WHEN c.Length > 0 THEN c.Length ELSE 0 END), 0)
          FROM {entries} e JOIN djmdContent c ON c.ID = e.ContentID
          WHERE IFNULL(e.rb_local_deleted, 0) = 0 AND IFNULL(c.rb_local_deleted, 0) = 0
          GROUP BY e.{list_col}",
@@ -286,9 +287,13 @@ fn rb_entry_counts(
         entries = tables.entries,
     ))?;
     let rows = stmt.query_map([], |row| {
+        let seconds = row.get::<_, i64>(2)?.max(0) as u64;
         Ok((
             row.get::<_, Option<String>>(0)?.unwrap_or_default(),
-            row.get::<_, i64>(1)?.max(0) as usize,
+            (
+                row.get::<_, i64>(1)?.max(0) as usize,
+                seconds.saturating_mul(1000),
+            ),
         ))
     })?;
     Ok(rows.filter_map(|r| r.ok()).collect())
@@ -297,12 +302,12 @@ fn rb_entry_counts(
 /// The import dialog's tree of rekordbox playlists `lists` (each its path
 /// from the top, in tree order): each folder above a listed playlist, then
 /// what it holds. A folder's box ticks its playlists at any depth.
-fn rb_playlist_tree(lists: &[(Vec<&RbListNode>, usize)]) -> Vec<PlaylistListRow> {
+fn rb_playlist_tree(lists: &[(Vec<&RbListNode>, usize, u64)]) -> Vec<PlaylistListRow> {
     let mut rows: Vec<PlaylistListRow> = Vec::new();
     // The folders the last playlist was in, outermost first: each one's id
     // and its row.
     let mut open: Vec<(&str, usize)> = Vec::new();
-    for (path, _) in lists {
+    for (path, _, _) in lists {
         let (node, folders) = path.split_last().expect("path holds the node itself");
         let kept = open
             .iter()
@@ -338,7 +343,7 @@ fn rb_playlist_tree(lists: &[(Vec<&RbListNode>, usize)]) -> Vec<PlaylistListRow>
 /// that have tracks, with the playlists' tree (`rb_playlist_tree`). Folders
 /// and smart playlists aren't items -- rekordbox stores no track list for
 /// either.
-fn list_rekordbox_playlists_from(
+pub(crate) fn list_rekordbox_playlists_from(
     conn: &Connection,
 ) -> BackendResult<(Vec<ExternalPlaylistSummary>, Vec<PlaylistListRow>)> {
     let mut items = Vec::new();
@@ -349,23 +354,23 @@ fn list_rekordbox_playlists_from(
     ] {
         let nodes = load_rb_list_nodes(conn, tables)?;
         let counts = rb_entry_counts(conn, tables)?;
-        let mut lists: Vec<(Vec<&RbListNode>, usize)> = nodes
+        let mut lists: Vec<(Vec<&RbListNode>, usize, u64)> = nodes
             .values()
             .filter(|node| node.attribute == RB_ATTRIBUTE_LIST)
             .filter_map(|node| {
-                let count = counts.get(&node.id).copied().filter(|n| *n > 0)?;
-                Some((rb_node_path(&nodes, node), count))
+                let (count, duration_ms) = counts.get(&node.id).copied().filter(|(n, _)| *n > 0)?;
+                Some((rb_node_path(&nodes, node), count, duration_ms))
             })
             .collect();
         if kind == ExternalPlaylistKind::History {
-            lists.sort_by(|(a, _), (b, _)| {
+            lists.sort_by(|(a, _, _), (b, _, _)| {
                 let (a, b) = (a.last().unwrap(), b.last().unwrap());
                 b.date_created
                     .cmp(&a.date_created)
                     .then_with(|| b.id.cmp(&a.id))
             });
         } else {
-            lists.sort_by(|(a, _), (b, _)| {
+            lists.sort_by(|(a, _, _), (b, _, _)| {
                 let key = |path: &Vec<&RbListNode>| {
                     path.iter()
                         .map(|n| (n.seq, n.id.clone()))
@@ -377,7 +382,7 @@ fn list_rekordbox_playlists_from(
         }
         // A playlist's folders are rows of the tree; history folders are just
         // year / month numbers, and the session name already carries the date.
-        items.extend(lists.into_iter().map(|(path, count)| {
+        items.extend(lists.into_iter().map(|(path, count, duration_ms)| {
             let node = path.last().expect("path holds the node itself");
             ExternalPlaylistSummary {
                 existing_playlist: None,
@@ -386,10 +391,36 @@ fn list_rekordbox_playlists_from(
                 name: node.name.trim().to_string(),
                 kind,
                 track_count: count,
+                duration_ms,
             }
         }));
     }
     Ok((items, tree))
+}
+
+/// One rekordbox playlist or history session by id: its name, track count
+/// and total duration (0 when it has no tracks). `None` when no such list
+/// exists.
+pub(crate) fn rekordbox_playlist_count_by_id(
+    conn: &Connection,
+    kind: ExternalPlaylistKind,
+    id: &str,
+) -> BackendResult<Option<(String, usize, u64)>> {
+    let tables = match kind {
+        ExternalPlaylistKind::Playlist => &RB_PLAYLIST_TABLES,
+        ExternalPlaylistKind::History => &RB_HISTORY_TABLES,
+        ExternalPlaylistKind::Crate => return Ok(None),
+    };
+    let nodes = load_rb_list_nodes(conn, tables)?;
+    let Some(node) = nodes
+        .get(id)
+        .filter(|node| node.attribute == RB_ATTRIBUTE_LIST)
+    else {
+        return Ok(None);
+    };
+    let counts = rb_entry_counts(conn, tables)?;
+    let (count, duration_ms) = counts.get(id).copied().unwrap_or((0, 0));
+    Ok(Some((node.name.trim().to_string(), count, duration_ms)))
 }
 
 /// A playlist's / history session's name, its folders (outermost first; a
@@ -889,11 +920,11 @@ mod tests {
             rb_node("p4", "D"),
         );
         let lists = vec![
-            (vec![&sets, &club, &a], 1),
-            (vec![&sets, &club, &b], 1),
-            (vec![&sets, &c], 1),
-            (vec![&warmup, &d], 1),
-            (vec![&solo], 1),
+            (vec![&sets, &club, &a], 1, 0),
+            (vec![&sets, &club, &b], 1, 0),
+            (vec![&sets, &c], 1, 0),
+            (vec![&warmup, &d], 1, 0),
+            (vec![&solo], 1, 0),
         ];
         let rows: Vec<_> = rb_playlist_tree(&lists)
             .into_iter()

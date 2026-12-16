@@ -339,19 +339,45 @@ fn list_and_import_rekordbox_playlists_and_history() {
     let listed = listing.items;
     let summary: Vec<_> = listed
         .iter()
-        .map(|p| (p.id.as_str(), p.name.as_str(), p.kind, p.track_count))
+        .map(|p| {
+            (
+                p.id.as_str(),
+                p.name.as_str(),
+                p.kind,
+                p.track_count,
+                p.duration_ms,
+            )
+        })
         .collect();
     assert_eq!(listed[0].note_text, "5 tracks");
     // Tree order, no folder / smart / deleted / empty lists; deleted entries
-    // and deleted tracks not counted.
+    // and deleted tracks not counted; each counted track is 200 seconds.
     assert_eq!(
         summary,
         vec![
-            ("11", "Friday", ExternalPlaylistKind::Playlist, 5),
-            ("13", "Openers", ExternalPlaylistKind::Playlist, 1),
-            ("15", "All missing", ExternalPlaylistKind::Playlist, 1),
-            ("h2", "HISTORY 2025-01-02", ExternalPlaylistKind::History, 2),
-            ("h1", "HISTORY 2025-01-01", ExternalPlaylistKind::History, 1),
+            ("11", "Friday", ExternalPlaylistKind::Playlist, 5, 1_000_000),
+            ("13", "Openers", ExternalPlaylistKind::Playlist, 1, 200_000),
+            (
+                "15",
+                "All missing",
+                ExternalPlaylistKind::Playlist,
+                1,
+                200_000
+            ),
+            (
+                "h2",
+                "HISTORY 2025-01-02",
+                ExternalPlaylistKind::History,
+                2,
+                400_000
+            ),
+            (
+                "h1",
+                "HISTORY 2025-01-01",
+                ExternalPlaylistKind::History,
+                1,
+                200_000
+            ),
         ]
     );
 
@@ -1632,16 +1658,16 @@ fn list_and_import_mixxx_playlists_crates_and_set_logs() {
         .items;
     let summary: Vec<_> = listed
         .iter()
-        .map(|p| (p.name.as_str(), p.kind, p.track_count))
+        .map(|p| (p.name.as_str(), p.kind, p.track_count, p.duration_ms))
         .collect();
     assert_eq!(
         summary,
         vec![
-            ("Warmup", ExternalPlaylistKind::Playlist, 8),
-            ("2026-09-30", ExternalPlaylistKind::History, 2),
-            ("2026-09-29", ExternalPlaylistKind::History, 1),
-            ("Gone", ExternalPlaylistKind::Crate, 1),
-            ("Peak", ExternalPlaylistKind::Crate, 2),
+            ("Warmup", ExternalPlaylistKind::Playlist, 8, 1_298_500),
+            ("2026-09-30", ExternalPlaylistKind::History, 2, 371_000),
+            ("2026-09-29", ExternalPlaylistKind::History, 1, 185_500),
+            ("Gone", ExternalPlaylistKind::Crate, 1, 185_500),
+            ("Peak", ExternalPlaylistKind::Crate, 2, 371_000),
         ]
     );
 

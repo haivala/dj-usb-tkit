@@ -409,7 +409,7 @@ fn load_mixxx_cues(conn: &Connection, mixxx_track_id: i64) -> BackendResult<Vec<
 
 /// Resolve the Mixxx library to use (explicit path, else auto-detect) and open
 /// it read-only -- Mixxx may be running; its WAL is still read consistently.
-fn open_mixxx_db(path: Option<&str>) -> BackendResult<Connection> {
+pub(crate) fn open_mixxx_db(path: Option<&str>) -> BackendResult<Connection> {
     let mixxx_path = external_db_path(path, external_mixxx_db_candidates).map_err(|missing| {
         BackendError::Validation(match missing {
             Some(path) => tr::library_error_mixxx_not_found_at(path.display()),
@@ -430,14 +430,27 @@ const MIXXX_PLAYLIST_REGULAR: i64 = 0;
 const MIXXX_PLAYLIST_AUTO_DJ: i64 = 1;
 const MIXXX_PLAYLIST_SET_LOG: i64 = 2;
 
+/// Mixxx durations are seconds (REAL); the app carries milliseconds.
+fn seconds_to_ms(seconds: f64) -> u64 {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        0
+    } else {
+        (seconds * 1000.0).round() as u64
+    }
+}
+
 /// The Mixxx playlists, crates and history set logs that have tracks, in the
 /// order Mixxx's sidebar shows them.
-fn list_mixxx_playlists_from(mixxx: &Connection) -> BackendResult<Vec<ExternalPlaylistSummary>> {
+pub(crate) fn list_mixxx_playlists_from(
+    mixxx: &Connection,
+) -> BackendResult<Vec<ExternalPlaylistSummary>> {
     let mut items = Vec::new();
     if table_exists(mixxx, "Playlists") && table_exists(mixxx, "PlaylistTracks") {
         let mut stmt = mixxx.prepare(
-            "SELECT p.id, p.name, p.hidden, COUNT(pt.id)
+            "SELECT p.id, p.name, p.hidden, COUNT(pt.id),
+                    COALESCE(SUM(CASE WHEN l.duration > 0 THEN l.duration ELSE 0 END), 0)
              FROM Playlists p JOIN PlaylistTracks pt ON pt.playlist_id = p.id
+             LEFT JOIN library l ON l.id = pt.track_id
              WHERE p.hidden IN (?1, ?2, ?3)
              GROUP BY p.id
              ORDER BY p.hidden = ?3, CASE WHEN p.hidden = ?3 THEN -p.id ELSE p.position END",
@@ -461,6 +474,7 @@ fn list_mixxx_playlists_from(mixxx: &Connection) -> BackendResult<Vec<ExternalPl
                         ExternalPlaylistKind::Playlist
                     },
                     track_count: row.get::<_, i64>(3)?.max(0) as usize,
+                    duration_ms: seconds_to_ms(row.get::<_, f64>(4)?),
                 })
             },
         )?;
@@ -468,8 +482,10 @@ fn list_mixxx_playlists_from(mixxx: &Connection) -> BackendResult<Vec<ExternalPl
     }
     if table_exists(mixxx, "crates") && table_exists(mixxx, "crate_tracks") {
         let mut stmt = mixxx.prepare(
-            "SELECT c.id, c.name, COUNT(ct.track_id)
+            "SELECT c.id, c.name, COUNT(ct.track_id),
+                    COALESCE(SUM(CASE WHEN l.duration > 0 THEN l.duration ELSE 0 END), 0)
              FROM crates c JOIN crate_tracks ct ON ct.crate_id = c.id
+             LEFT JOIN library l ON l.id = ct.track_id
              GROUP BY c.id
              ORDER BY c.name COLLATE NOCASE",
         )?;
@@ -481,11 +497,72 @@ fn list_mixxx_playlists_from(mixxx: &Connection) -> BackendResult<Vec<ExternalPl
                 name: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
                 kind: ExternalPlaylistKind::Crate,
                 track_count: row.get::<_, i64>(2)?.max(0) as usize,
+                duration_ms: seconds_to_ms(row.get::<_, f64>(3)?),
             })
         })?;
         items.extend(rows.filter_map(|r| r.ok()));
     }
     Ok(items)
+}
+
+/// One Mixxx playlist, set log or crate by id: its name, track count and
+/// total duration (0 when it has no tracks). `None` when no such list exists.
+pub(crate) fn mixxx_playlist_count_by_id(
+    mixxx: &Connection,
+    kind: ExternalPlaylistKind,
+    id: &str,
+) -> BackendResult<Option<(String, usize, u64)>> {
+    let Ok(id) = id.trim().parse::<i64>() else {
+        return Ok(None);
+    };
+    match kind {
+        ExternalPlaylistKind::Playlist | ExternalPlaylistKind::History => {
+            if !table_exists(mixxx, "Playlists") || !table_exists(mixxx, "PlaylistTracks") {
+                return Ok(None);
+            }
+            let row = mixxx
+                .query_row(
+                    "SELECT p.name, COUNT(pt.id),
+                            COALESCE(SUM(CASE WHEN l.duration > 0 THEN l.duration ELSE 0 END), 0)
+                     FROM Playlists p LEFT JOIN PlaylistTracks pt ON pt.playlist_id = p.id
+                     LEFT JOIN library l ON l.id = pt.track_id
+                     WHERE p.id = ?1 GROUP BY p.id",
+                    params![id],
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                            row.get::<_, i64>(1)?.max(0) as usize,
+                            seconds_to_ms(row.get::<_, f64>(2)?),
+                        ))
+                    },
+                )
+                .optional()?;
+            Ok(row)
+        }
+        ExternalPlaylistKind::Crate => {
+            if !table_exists(mixxx, "crates") || !table_exists(mixxx, "crate_tracks") {
+                return Ok(None);
+            }
+            let row = mixxx
+                .query_row(
+                    "SELECT c.name, COUNT(ct.track_id),
+                            COALESCE(SUM(CASE WHEN l.duration > 0 THEN l.duration ELSE 0 END), 0)
+                     FROM crates c LEFT JOIN crate_tracks ct ON ct.crate_id = c.id
+                     LEFT JOIN library l ON l.id = ct.track_id
+                     WHERE c.id = ?1 GROUP BY c.id",
+                    params![id],
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                            row.get::<_, i64>(1)?.max(0) as usize,
+                            seconds_to_ms(row.get::<_, f64>(2)?),
+                        ))
+                    },
+                )
+                .optional()?;
+            Ok(row)
+        }
+    }
 }
 
 /// The Mixxx track ids of one playlist/set log (in play order) or crate (by

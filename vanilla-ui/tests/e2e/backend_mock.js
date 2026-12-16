@@ -121,9 +121,43 @@
   // `trackColumns`: the column layout (set_track_columns keeps what it gets; an empty one is the default).
   const TRACK_COLUMNS = ["album", "genre", "year", "bpm", "key", "length", "format"];
   const defaultTrackColumns = () => ({ order: TRACK_COLUMNS.slice(), hidden: ["genre"] });
+  const EXPORT_PLAYLIST_COLUMNS = [
+    "tracks", "length", "size", "rekordboxTracks", "rekordboxLength",
+    "mixxxTracks", "mixxxLength", "status", "last"
+  ];
+  const defaultExportPlaylistColumns = () => ({
+    order: EXPORT_PLAYLIST_COLUMNS.slice(),
+    hidden: ["rekordboxTracks", "rekordboxLength", "mixxxTracks", "mixxxLength"]
+  });
   const store = {
-    tracks: [], playlists: [], folders: [], playlistTracks: new Map(), created: 0, trackColumns: defaultTrackColumns()
+    tracks: [], playlists: [], folders: [], playlistTracks: new Map(), created: 0,
+    trackColumns: defaultTrackColumns(),
+    exportPlaylistColumns: defaultExportPlaylistColumns(),
+    libraryCounts: {
+      rekordbox: { available: true, byPlaylist: {} },
+      mixxx: { available: true, byPlaylist: {} }
+    }
   };
+  const exportPlaylistColumnCatalog = () => [
+    { id: "select", labelKey: null, group: "app", sortable: false, locked: true },
+    { id: "name", labelKey: null, group: "app", sortable: true, locked: true },
+    { id: "tracks", labelKey: "ui-export-playlists-col-tracks", group: "app", sortable: true, locked: false },
+    { id: "length", labelKey: "ui-track-table-length", group: "app", sortable: true, locked: false },
+    { id: "size", labelKey: "ui-export-playlists-col-size", group: "app", sortable: true, locked: false },
+    { id: "rekordboxTracks", labelKey: "ui-export-playlists-col-tracks", group: "rekordbox", sortable: true, locked: false },
+    { id: "rekordboxLength", labelKey: "ui-track-table-length", group: "rekordbox", sortable: true, locked: false },
+    { id: "mixxxTracks", labelKey: "ui-export-playlists-col-tracks", group: "mixxx", sortable: true, locked: false },
+    { id: "mixxxLength", labelKey: "ui-track-table-length", group: "mixxx", sortable: true, locked: false },
+    { id: "status", labelKey: "ui-export-playlists-col-state", group: "usb", sortable: true, locked: false },
+    { id: "last", labelKey: "ui-export-playlists-col-last-exported", group: "usb", sortable: true, locked: false },
+    { id: "action", labelKey: null, group: null, sortable: false, locked: true }
+  ];
+  const exportPlaylistColumnGroups = () => [
+    { id: "app", labelKey: "ui-export-playlists-section-app" },
+    { id: "rekordbox", labelKey: "ui-export-playlists-section-rekordbox" },
+    { id: "mixxx", labelKey: "ui-export-playlists-section-mixxx" },
+    { id: "usb", labelKey: "ui-common-usb" }
+  ];
   const trackColumnCatalog = () => [
     ...["drag", "select", "cover", "waveform"].map((id) => ({ id, labelKey: null, sortable: false, locked: true })),
     { id: "track", labelKey: "ui-track-table-track", sortable: true, locked: true },
@@ -222,7 +256,13 @@
         return ok({ trackIds, total: trackIds.length });
       }
       case "get_frontend_settings":
-        return ok({ values: {}, trackColumns: store.trackColumns, nodeAvailable: true, essentiaInstalled: true });
+        return ok({
+          values: {},
+          trackColumns: store.trackColumns,
+          exportPlaylistColumns: store.exportPlaylistColumns,
+          nodeAvailable: true,
+          essentiaInstalled: true
+        });
       case "get_track_columns": return ok({ columns: trackColumnCatalog(), layout: store.trackColumns });
       case "set_track_columns": {
         const layout = r.layout || {};
@@ -230,6 +270,36 @@
           ? { order: layout.order.slice(), hidden: (layout.hidden || []).slice() }
           : defaultTrackColumns();
         return ok({ layout: store.trackColumns });
+      }
+      case "get_export_playlist_columns":
+        return ok({
+          columns: exportPlaylistColumnCatalog(),
+          groups: exportPlaylistColumnGroups(),
+          layout: store.exportPlaylistColumns
+        });
+      case "set_export_playlist_columns": {
+        const layout = r.layout || {};
+        store.exportPlaylistColumns = layout.order?.length
+          ? { order: layout.order.slice(), hidden: (layout.hidden || []).slice() }
+          : defaultExportPlaylistColumns();
+        return ok({ layout: store.exportPlaylistColumns });
+      }
+      case "get_batch_export_library_counts": {
+        const requested = new Set(r.libraries || []);
+        const data = { rekordboxAvailable: false, mixxxAvailable: false, rows: [] };
+        for (const library of ["rekordbox", "mixxx"]) {
+          if (requested.has(library)) data[`${library}Available`] = store.libraryCounts[library]?.available ?? false;
+        }
+        for (const playlist of store.playlists) {
+          const row = { playlistId: playlist.id };
+          for (const library of ["rekordbox", "mixxx"]) {
+            if (!requested.has(library)) continue;
+            const entry = store.libraryCounts[library]?.byPlaylist?.[playlist.id];
+            if (entry) row[library] = entry;
+          }
+          if (row.rekordbox || row.mixxx) data.rows.push(row);
+        }
+        return ok(data);
       }
       case "list_playlists":
         return ok(playlistsState());
@@ -425,9 +495,16 @@
 
     // Sets the library's tracks, the app's playlists and the column layout
     // the default answers use. A playlist's `tracks` are its rows, in order.
-    seed({ tracks, playlists, trackColumns } = {}) {
+    seed({ tracks, playlists, trackColumns, exportPlaylistColumns, libraryCounts } = {}) {
       if (tracks) store.tracks = tracks;
       if (trackColumns) store.trackColumns = trackColumns;
+      if (exportPlaylistColumns) store.exportPlaylistColumns = exportPlaylistColumns;
+      if (libraryCounts) {
+        store.libraryCounts = {
+          rekordbox: { available: true, byPlaylist: {}, ...(libraryCounts.rekordbox || {}) },
+          mixxx: { available: true, byPlaylist: {}, ...(libraryCounts.mixxx || {}) }
+        };
+      }
       if (playlists) {
         store.playlists = playlists.map(({ tracks: rows, ...playlist }) => playlist);
         store.playlistTracks = new Map(playlists.map((p) => [p.id, p.tracks || []]));

@@ -53,6 +53,9 @@ pub struct GetFrontendSettingsData {
     /// The track table's saved column layout, cleaned (`track_columns`). Not in `values`,
     /// which holds only what `set_frontend_setting` writes.
     pub track_columns: TrackColumnLayout,
+    /// The Export playlists page's saved column layout, cleaned (`export_playlist_columns`).
+    /// Not in `values`, like `track_columns`.
+    pub export_playlist_columns: ColumnLayout,
     pub node_available: bool,
     pub essentia_installed: bool,
 }
@@ -62,23 +65,40 @@ pub struct GetFrontendSettingsData {
 /// sent layout may hold ids this build doesn't know, which cleaning drops.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TrackColumnLayout {
+pub struct ColumnLayout {
     #[serde(default)]
     pub order: Vec<String>,
     #[serde(default)]
     pub hidden: Vec<String>,
 }
 
-/// One column of the track table, for the column editor.
+/// Compatibility name for the track table's layout.
+pub type TrackColumnLayout = ColumnLayout;
+
+/// One column of a column-editable table, for the column editor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TrackColumnInfo {
+pub struct ColumnInfo {
     pub id: String,
     /// The `ui-` text key of its header; none for the unlabeled columns.
     pub label_key: Option<String>,
+    /// The section the column belongs to; omitted for tables without sections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub sortable: bool,
     /// Always shown, in a fixed place: not in the editor or a layout.
     pub locked: bool,
+}
+
+/// Compatibility name for the track table's column info.
+pub type TrackColumnInfo = ColumnInfo;
+
+/// One section of a grouped column editor, for its heading.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnGroupInfo {
+    pub id: String,
+    pub label_key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,6 +119,26 @@ pub struct SetTrackColumnsRequest {
 pub struct SetTrackColumnsData {
     /// What was saved: the sent layout, cleaned.
     pub layout: TrackColumnLayout,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetExportPlaylistColumnsData {
+    pub columns: Vec<ColumnInfo>,
+    pub groups: Vec<ColumnGroupInfo>,
+    pub layout: ColumnLayout,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetExportPlaylistColumnsRequest {
+    pub layout: ColumnLayout,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetExportPlaylistColumnsData {
+    pub layout: ColumnLayout,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -28,6 +28,9 @@ mod wine_paths;
 
 #[cfg(test)]
 mod anomaly_stick_tests;
+mod column_layout;
+mod export_library_counts;
+mod export_playlist_columns;
 mod library;
 mod playback;
 mod playlist_tree;
@@ -120,6 +123,9 @@ pub(crate) const SETTING_UI_SOURCE_ROOT_ENABLED: &str = "ui_source_root_enabled_
 pub(crate) const SETTING_UI_USB_ROOT: &str = "ui_usb_root_v1";
 /// The track table's column layout (`track_columns`), written only by `set_track_columns`.
 pub(crate) const SETTING_UI_TRACK_COLUMNS: &str = "ui_track_columns_v1";
+/// The Export playlists page's column layout (`export_playlist_columns`), written only by
+/// `set_export_playlist_columns`.
+pub(crate) const SETTING_UI_EXPORT_PLAYLIST_COLUMNS: &str = "ui_export_playlist_columns_v1";
 pub(crate) const SETTING_UI_EXPORT_PRUNE_STALE: &str = "ui_export_prune_stale_v1";
 pub(crate) const SETTING_UI_EXPORT_BACKUP: &str = "ui_export_backup_v1";
 pub(crate) const SETTING_UI_BACKUP_RETENTION_COUNT: &str = "ui_backup_retention_count_v1";

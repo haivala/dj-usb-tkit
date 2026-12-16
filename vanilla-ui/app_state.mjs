@@ -128,6 +128,10 @@ export function createInitialState() {
     rekordboxDbImported: false,
     externalMixxxDbPath: null,
     mixxxDbImported: false,
+    // External libraries detected at startup, snapshotted for the session:
+    // the Export playlists page offers its count columns only for these.
+    exportPlaylistLibraries: { rekordbox: false, mixxx: false },
+    exportPlaylistColumns: null,
     // The job whose progress the footer bar shows: the oldest running one.
     activeJobId: null,
     activeJobType: null,

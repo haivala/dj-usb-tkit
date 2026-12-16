@@ -84,6 +84,31 @@ the app's order. In additive mode, "Use the app's track order" also reorders the
 playlists already on the USB. Without these, playlists already on the USB keep their place and
 their track order, new playlists go on top and new tracks at the end.
 
+#### Columns, sections and sorting
+
+The table's header is grouped into **App playlist**, **rekordbox**, **Mixxx** and **USB** sections,
+so the repeated "Tracks" headings stay short: App playlist holds the app's Tracks, Length and Size,
+USB holds State and Last, and each external library has its own Tracks and Length columns. The button at the
+right end of the header opens the column editor: untick a column to hide it, or drag it within
+its section to reorder it; the change applies at once and is kept between runs. The playlist name
+and the action column stay fixed, and a section's order never changes, so its heading can span its
+columns. Folders stay in the app's tree; the folder name spans the app section and the folder's
+status sits in the USB section's State column.
+
+Clicking a data heading sorts the whole table by that column: ascending, descending, then back to
+the app's folder tree. Sorting is a view operation only — rows are shown flat while a sort is
+active, with each playlist's folder path shown in front of its name (`Sets / Friday`) so the
+folders stay visible, and export still sends playlists in the app's order. Empty external counts
+and durations and "Never" sort last in both directions.
+
+The rekordbox and Mixxx Tracks and Length columns are off until ticked, and only offered when
+that library was found when the app started. Their counts and durations are read lazily, only
+for the columns currently shown, and cached for the session. A playlist is matched first by its
+imported source (the rekordbox or Mixxx playlist, crate or history it came from, shown with a
+link mark and the external playlist's name in the tooltip), then by the same trimmed name among
+that library's playlists (shown with an `=` mark and named in the tooltip). No match shows `—`,
+and an unreadable or missing library shows `—` without blocking the page.
+
 #### Purge
 
 "Purge: leave only these playlists on the USB" makes the export leave the USB holding only the

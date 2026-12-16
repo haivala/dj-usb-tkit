@@ -15,6 +15,7 @@ import { renderAllSelectionBars, renderSelectionBar } from "./components/track-l
 import { clearManualUpdateCheck } from "./update_check.mjs";
 import { createDialogLifecycle } from "./components/shared/dialog_lifecycle.mjs";
 import { bindTrackColumnsEvents } from "./components/track-list/track_columns.mjs";
+import { bindExportPlaylistColumnsEvents } from "./components/usb/export_playlist_columns.mjs";
 
 export function updateActivePlaylistIndicators(ctx) {
   const { state, el } = ctx;
@@ -380,4 +381,5 @@ export function bindEvents(ctx) {
   bindPlaylistEvents(ctx);
   bindTrackDetailEvents(ctx);
   bindTrackColumnsEvents(ctx);
+  bindExportPlaylistColumnsEvents(ctx);
 }

@@ -24,9 +24,9 @@ export function persistSetting(ctx, storageKey, dbKey, value) {
 
 export async function hydrateLocalStorageFromFrontendSettingsDb(ctx) {
   const { command, state } = ctx;
-  let values, nodeAvailable, essentiaInstalled, trackColumns;
+  let values, nodeAvailable, essentiaInstalled, trackColumns, exportPlaylistColumns;
   try {
-    ({ values, nodeAvailable, essentiaInstalled, trackColumns } = await command("get_frontend_settings"));
+    ({ values, nodeAvailable, essentiaInstalled, trackColumns, exportPlaylistColumns } = await command("get_frontend_settings"));
   } catch (err) {
     console.warn("Failed to hydrate frontend settings from DB:", err);
     return;
@@ -39,6 +39,7 @@ export async function hydrateLocalStorageFromFrontendSettingsDb(ctx) {
 
   // Before the first table paint, so the tables never show the full column set first.
   ctx.applyTrackColumns(trackColumns);
+  ctx.applyExportPlaylistColumns(exportPlaylistColumns);
 
   for (const binding of FRONTEND_SETTING_BINDINGS) {
     if (!Object.hasOwn(values, binding.dbKey)) continue;

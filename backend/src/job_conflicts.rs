@@ -222,6 +222,8 @@ pub fn command_block(command: &str) -> Option<CommandBlock> {
         | "get_playlist_export_space"
         | "get_playlists_export_space"
         | "get_batch_export_overview"
+        | "get_batch_export_library_counts"
+        | "get_export_playlist_columns"
         | "list_matching_track_ids"
         | "get_selection_duration"
         | "get_playlist_membership"
@@ -269,6 +271,7 @@ pub fn command_block(command: &str) -> Option<CommandBlock> {
         // Settings, cancels, playback and the window.
         "set_frontend_setting"
         | "set_track_columns"
+        | "set_export_playlist_columns"
         | "set_export_sync_mode"
         | "cancel_usb_order_edit"
         | "set_analysis_paused"

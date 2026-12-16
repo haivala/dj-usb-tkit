@@ -305,12 +305,14 @@ aren't lost.
 
 ### Settings
 
-- `get_frontend_settings` → `{ values, trackColumns, nodeAvailable, essentiaInstalled }`:
-  `values` holds what `set_frontend_setting` writes; `trackColumns` is the track lists' saved
-  column layout, cleaned as `set_track_columns` cleans it (the default one when none is saved),
-  so the UI has it before the first table paint.
+- `get_frontend_settings` → `{ values, trackColumns, exportPlaylistColumns, nodeAvailable,
+  essentiaInstalled }`: `values` holds what `set_frontend_setting` writes; `trackColumns` and
+  `exportPlaylistColumns` are the saved column layouts of the track lists and the Export playlists
+  page, cleaned as `set_track_columns` / `set_export_playlist_columns` clean them (the default one
+  when none is saved), so the UI has them before the first table paint.
 - `set_frontend_setting` — the UI's own settings (theme, sidebar, export options, ...).
-  Not the track columns: `ui_track_columns_v1` is refused here.
+  Not the column layouts: `ui_track_columns_v1` and `ui_export_playlist_columns_v1` are refused
+  here.
 - `get_track_columns` → `{ columns, layout }`: every column of the track lists
   (`[{ id, labelKey, sortable, locked }]`, `labelKey` the header's `ui-` text key) and the saved
   layout. A locked column (`drag`, `select`, `cover`, `waveform`, `track`, `action`) is always
@@ -322,6 +324,19 @@ aren't lost.
   column it follows by default (hidden, if it is hidden by default: a layout saved before Genre
   existed gets Genre hidden, after Album), so an empty layout is the default one. Sync, so quick changes
   are saved in the order sent.
+- `get_export_playlist_columns` → `{ columns, groups, layout }`: every column of the Export
+  playlists page (`[{ id, labelKey, group, locked, hiddenByDefault }]`) with its section id,
+  the sections (`[{ id, labelKey }]`) in fixed order (`app`, `rekordbox`, `mixxx`, `usb`), and the
+  saved layout. The fixed columns (`select`, `name`, `action`) are not toggled; the others are
+  `tracks`, `length`, `size`, `rekordboxTracks`, `mixxxTracks`, `status`, `last`, with the
+  external Tracks columns hidden by default. The catalog always lists the external columns; the
+  UI offers them only when that library was detected at startup.
+- `set_export_playlist_columns` — `{ layout: { order, hidden } }` → `{ layout }`: saves the layout
+  for the Export playlists page (`ui_export_playlist_columns_v1`) and answers with what was saved.
+  Cleaning keeps the section order fixed: cross-section moves are ignored and order is preserved
+  within each section; unknown, locked and repeated ids are dropped; a column the layout lacks
+  goes in at its default place (hidden if hidden by default), so an empty layout is the default.
+  Sync, so quick changes are saved in the order sent.
 - `set_export_sync_mode` — `{ pruneStale, playlistId?, sort? }` → `{ pruneStale, locked,
   statusText }` plus the playlists state. Saves the export sync mode
   (`ui_export_prune_stale_v1`, which `set_frontend_setting` refuses). When the new mode locks
@@ -412,10 +427,20 @@ applies them as they come and never asks for the list again after a change.
   in the same order, including tracks export will transcode — against the connected USB's staged
   playlist content, independent of `lastExportedText`; `statusText` (the cell's tooltip) and
   `statusLabel` (the cell) also say what export would copy and, for a changed playlist, how
-  many tracks a mirror export would remove; also `disabledReason`, `needsAnalysis`, and the
+  many tracks a mirror export would remove; raw sort values `durationMs`, `sizeBytes` and
+  `lastExportedAt` (empty when never); also `disabledReason`, `needsAnalysis`, and the
   page's `folders`, `usbName`, `forceTrackOrderAvailable`,
   `forceTrackOrderTooltip`, `unanalyzedCount`, `analyzeMissingLabel`, `analyzeMissingTooltip`.
   `tree` is the playlist tree above.
+- `get_batch_export_library_counts` — `{ libraries }` (each `rekordbox` or `mixxx`, only the
+  libraries whose columns are shown); best effort, read-only and independent per library; answers
+  `{ rekordboxAvailable, mixxxAvailable, rows }` where each row is
+  `{ playlistId, rekordbox?, mixxx? }` and a library entry is
+  `{ playlistName, trackCount, match }` with `match` `importedSource` or `sameName`. Matching
+  uses the app playlist's `import_source` first (the list may be a playlist, crate or history,
+  and a count of 0 still matches), then an exact trimmed-name match against that library's
+  playlists, first match in library order. An unrequested library is not opened and its counts
+  are omitted; missing or unreadable libraries only clear their availability flag.
 - `add_library_selection_to_playlists` / `add_track_candidates_to_playlists` — the library
   selection (`trackIds`, or with `allMatching` every row matching `query`) or the row
   candidates, resolved once and added to every playlist in `playlistIds` (one for the open

@@ -20,9 +20,12 @@ impl BackendService {
         let node_available = check_node_available();
         let essentia_installed = check_essentia_installed(&self.db.data_dir());
         let track_columns = super::track_columns::track_columns_setting(&conn)?;
+        let export_playlist_columns =
+            super::export_playlist_columns::export_playlist_columns_setting(&conn)?;
         Ok(GetFrontendSettingsData {
             values,
             track_columns,
+            export_playlist_columns,
             node_available,
             essentia_installed,
         })

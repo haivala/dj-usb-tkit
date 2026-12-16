@@ -1905,6 +1905,18 @@ ui-export-playlists-col-status = État USB
 ui-export-playlists-col-status-tooltip = État de la playlist sur la clé USB
 ui-export-playlists-col-last-exported = Dernier
 ui-export-playlists-col-last-exported-tooltip = Date du dernier export de la playlist
+ui-export-playlists-section-app = Playlist de l'application
+ui-export-playlists-section-rekordbox = rekordbox
+ui-export-playlists-section-mixxx = Mixxx
+ui-export-playlists-col-state = État
+ui-export-playlists-count-source-tooltip = Importée de cette playlist { $library } : { $playlist } ({ $count } morceaux)
+ui-export-playlists-count-same-name-tooltip = Même nom que cette playlist { $library } : { $playlist } ({ $count } morceaux)
+# The external playlist length columns' tooltips. $library: the external library's name;
+# $playlist: its playlist's name; $duration: its total length.
+ui-export-playlists-length-source-tooltip = Importée de cette playlist { $library } : { $playlist } ({ $duration })
+ui-export-playlists-length-same-name-tooltip = Même nom que cette playlist { $library } : { $playlist } ({ $duration })
+ui-export-playlists-count-none-tooltip = Aucune playlist { $library } correspondante
+ui-export-playlists-count-unavailable-tooltip = Bibliothèque { $library } introuvable
 ui-export-playlists-empty = Aucune playlist à exporter. Branchez une clé USB et créez d'abord une playlist.
 ui-export-playlists-count = { $count } sur { $total } sélectionnées
 ui-export-playlists-force-order = Utiliser l'ordre des playlists de l'application

@@ -2151,10 +2151,18 @@ impl BackendService {
                 } else {
                     String::new()
                 },
+                duration_ms,
                 size_text: byte_size(size_bytes).render(),
+                size_bytes,
                 last_exported_text: last_export.text,
                 last_exported_time_text: last_export.time_text,
                 last_exported_drive_text: last_export.drive_text,
+                last_exported_at: playlist
+                    .last_exported_at
+                    .as_deref()
+                    .filter(|at| !at.trim().is_empty())
+                    .unwrap_or("")
+                    .to_string(),
                 status,
                 status_text,
                 status_label,

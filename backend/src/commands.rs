@@ -415,6 +415,13 @@ impl BackendCommands {
         wrap(self.service.get_batch_export_overview(req))
     }
 
+    pub fn get_batch_export_library_counts(
+        &self,
+        req: crate::models::GetBatchExportLibraryCountsRequest,
+    ) -> ApiResponse<crate::models::BatchExportLibraryCountsData> {
+        wrap(self.service.get_batch_export_library_counts(req))
+    }
+
     /// Walks the source folders again in the background, the library pages
     /// keeping the old listings meanwhile; `on_changed` when a folder's
     /// files changed.
@@ -508,6 +515,19 @@ impl BackendCommands {
         req: crate::models::SetTrackColumnsRequest,
     ) -> ApiResponse<crate::models::SetTrackColumnsData> {
         wrap(self.service.set_track_columns(req))
+    }
+
+    pub fn get_export_playlist_columns(
+        &self,
+    ) -> ApiResponse<crate::models::GetExportPlaylistColumnsData> {
+        wrap(self.service.get_export_playlist_columns())
+    }
+
+    pub fn set_export_playlist_columns(
+        &self,
+        req: crate::models::SetExportPlaylistColumnsRequest,
+    ) -> ApiResponse<crate::models::SetExportPlaylistColumnsData> {
+        wrap(self.service.set_export_playlist_columns(req))
     }
 
     /// Changes the language. The desktop app refuses it while a job runs

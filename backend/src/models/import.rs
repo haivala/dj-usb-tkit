@@ -47,6 +47,10 @@ pub struct ExternalPlaylistSummary {
     pub name: String,
     pub kind: ExternalPlaylistKind,
     pub track_count: usize,
+    /// Total length of its listed tracks in milliseconds (0 when unknown);
+    /// internal to the backend, for the Export playlists page's length columns.
+    #[serde(skip)]
+    pub duration_ms: u64,
     /// The local playlist an earlier import of this list made; importing it
     /// again updates that playlist.
     #[serde(default, skip_serializing_if = "Option::is_none")]

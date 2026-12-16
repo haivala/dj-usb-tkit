@@ -58,6 +58,11 @@ put in the layout's order and a hidden one is marked `hidden`, so filling a row 
 cell; the rows on screen are then built again. The startup layout comes with
 `get_frontend_settings`, before the first table paint.
 
+The column editor, layout cleaning and DOM arranging are shared with the Export playlists page
+(`components/shared/column_layout.mjs`, `backend/src/service/column_layout.rs`); that page groups
+its columns into fixed App playlist, rekordbox, Mixxx and USB sections and adds sorting and
+external library counts, described in `docs/USB_EXPORT.md`.
+
 ### Adding selected tracks
 
 Every track list has a checkbox on each row and a select-all box in its header. Shift-clicking a

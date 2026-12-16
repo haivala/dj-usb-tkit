@@ -268,6 +268,13 @@ export async function initApp(ctx) {
     ctx.detectExternalLibrary("rekordbox"),
     ctx.detectExternalLibrary("mixxx"),
   ]);
+  // Snapshot which external libraries were detected at startup; the Export
+  // playlists page's count columns follow this for the whole session.
+  state.exportPlaylistLibraries = {
+    rekordbox: !!state.externalRekordboxDbPath,
+    mixxx: !!state.externalMixxxDbPath,
+  };
+  ctx.applyExportPlaylistColumns(state.exportPlaylistColumns);
   ctx.loadUsbRootFromStorage();
 
   restoreStoredUiPrefs(ctx);

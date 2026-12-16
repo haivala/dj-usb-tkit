@@ -60,6 +60,21 @@ pub fn set_track_columns(
     state.set_track_columns(request)
 }
 
+#[tauri::command]
+pub fn get_export_playlist_columns(
+    state: State<'_, BackendCommands>,
+) -> ApiResponse<crate::models::GetExportPlaylistColumnsData> {
+    state.get_export_playlist_columns()
+}
+
+#[tauri::command]
+pub fn set_export_playlist_columns(
+    state: State<'_, BackendCommands>,
+    request: crate::models::SetExportPlaylistColumnsRequest,
+) -> ApiResponse<crate::models::SetExportPlaylistColumnsData> {
+    state.set_export_playlist_columns(request)
+}
+
 /// Sync, so the job registry can be held until the language is saved: no job starts during
 /// the change (it reloads the window, which would lose a running job's progress bar, pause
 /// and cancel). A job that started after the invoke handler's check is caught here.

@@ -215,7 +215,7 @@ export async function setupConsoleFileLogging({ pushEventLog, logToFile }) {
       } catch {
         return String(v);
       }
-    }).join(" ");
+    }).join(" ").replace(/\s*\n\s*/g, " ");
     const entry = { level, source: "console", message };
     if (level === "warn" || level === "error") pushEventLog(entry);
     else logToFile(entry);

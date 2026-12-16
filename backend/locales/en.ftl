@@ -2734,6 +2734,20 @@ ui-export-playlists-col-status = USB state
 ui-export-playlists-col-status-tooltip = Playlist's state on the connected USB
 ui-export-playlists-col-last-exported = Last
 ui-export-playlists-col-last-exported-tooltip = When the playlist was last exported
+ui-export-playlists-section-app = App playlist
+ui-export-playlists-section-rekordbox = rekordbox
+ui-export-playlists-section-mixxx = Mixxx
+ui-export-playlists-col-state = State
+# The external track-count columns' tooltips. $library: the external library's name;
+# $playlist: its playlist's name; $count: its track count.
+ui-export-playlists-count-source-tooltip = Imported from this { $library } playlist: { $playlist } ({ $count } tracks)
+ui-export-playlists-count-same-name-tooltip = Same name as this { $library } playlist: { $playlist } ({ $count } tracks)
+# The external playlist length columns' tooltips. $library: the external library's name;
+# $playlist: its playlist's name; $duration: its total length.
+ui-export-playlists-length-source-tooltip = Imported from this { $library } playlist: { $playlist } ({ $duration })
+ui-export-playlists-length-same-name-tooltip = Same name as this { $library } playlist: { $playlist } ({ $duration })
+ui-export-playlists-count-none-tooltip = No matching { $library } playlist
+ui-export-playlists-count-unavailable-tooltip = { $library } library not found
 ui-export-playlists-empty = No playlists to export. Connect a USB and make a playlist first.
 # How many are chosen. $count: the chosen playlists. $total: those that can be chosen.
 ui-export-playlists-count = { $count } of { $total } selected

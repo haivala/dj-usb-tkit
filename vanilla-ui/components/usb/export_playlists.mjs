@@ -8,9 +8,19 @@
 import { t, tCount } from "../../ui_texts.mjs";
 import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { exportPlaylistsToUsb } from "./actions.mjs";
+import {
+  applyExportPlaylistColumns,
+  effectiveExportPlaylistLayout,
+  exportPlaylistLibraryCount,
+  exportPlaylistLibraryDuration,
+  visibleExportPlaylistColumnIds
+} from "./export_playlist_columns.mjs";
 
 function page(ctx) {
-  ctx.state.exportPlaylistsPage ??= { overview: null, selected: new Set(), spaceSeq: 0, space: null, spaceTimer: null, loading: false, loadSeq: 0 };
+  ctx.state.exportPlaylistsPage ??= {
+    overview: null, selected: new Set(), spaceSeq: 0, space: null, spaceTimer: null, loading: false, loadSeq: 0,
+    sort: null, libraryCounts: { rekordbox: null, mixxx: null }, libraryCountsInFlight: new Set()
+  };
   return ctx.state.exportPlaylistsPage;
 }
 
@@ -120,10 +130,95 @@ function renderStatusCell(document, cell, status, label, tooltip, blocked = fals
   else delete cell.dataset.tooltip;
 }
 
-function renderExportPlaylistsPage(ctx) {
+const STATUS_RANK = { new: 0, onStickChanged: 1, onStick: 2 };
+
+function sortMissing(ctx, row, key) {
+  if (key === "rekordboxTracks") return exportPlaylistLibraryCount(ctx, row.playlistId, "rekordbox") == null;
+  if (key === "rekordboxLength") return exportPlaylistLibraryDuration(ctx, row.playlistId, "rekordbox") == null;
+  if (key === "mixxxTracks") return exportPlaylistLibraryCount(ctx, row.playlistId, "mixxx") == null;
+  if (key === "mixxxLength") return exportPlaylistLibraryDuration(ctx, row.playlistId, "mixxx") == null;
+  if (key === "last") return !row.lastExportedAt;
+  return false;
+}
+
+function comparePresent(ctx, a, b, key) {
+  switch (key) {
+    case "name":
+      return String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base" });
+    case "tracks":
+      return a.trackCount - b.trackCount;
+    case "length":
+      return (a.durationMs || 0) - (b.durationMs || 0);
+    case "size":
+      return (a.sizeBytes || 0) - (b.sizeBytes || 0);
+    case "rekordboxTracks":
+      return exportPlaylistLibraryCount(ctx, a.playlistId, "rekordbox")
+        - exportPlaylistLibraryCount(ctx, b.playlistId, "rekordbox");
+    case "rekordboxLength":
+      return exportPlaylistLibraryDuration(ctx, a.playlistId, "rekordbox")
+        - exportPlaylistLibraryDuration(ctx, b.playlistId, "rekordbox");
+    case "mixxxTracks":
+      return exportPlaylistLibraryCount(ctx, a.playlistId, "mixxx")
+        - exportPlaylistLibraryCount(ctx, b.playlistId, "mixxx");
+    case "mixxxLength":
+      return exportPlaylistLibraryDuration(ctx, a.playlistId, "mixxx")
+        - exportPlaylistLibraryDuration(ctx, b.playlistId, "mixxx");
+    case "status":
+      return (STATUS_RANK[a.status] ?? 99) - (STATUS_RANK[b.status] ?? 99);
+    case "last": {
+      const ta = Date.parse(a.lastExportedAt);
+      const tb = Date.parse(b.lastExportedAt);
+      if (Number.isFinite(ta) && Number.isFinite(tb)) return ta - tb;
+      return String(a.lastExportedAt).localeCompare(String(b.lastExportedAt));
+    }
+    default:
+      return 0;
+  }
+}
+
+function compareExportRows(ctx, a, b, sort) {
+  const missingA = sortMissing(ctx, a, sort.key);
+  const missingB = sortMissing(ctx, b, sort.key);
+  if (missingA !== missingB) return missingA ? 1 : -1;
+  if (missingA) return 0;
+  const cmp = comparePresent(ctx, a, b, sort.key);
+  return sort.dir === "desc" ? -cmp : cmp;
+}
+
+function sortedExportRows(ctx, rows, sort) {
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => {
+      const cmp = compareExportRows(ctx, a.row, b.row, sort);
+      return cmp !== 0 ? cmp : a.index - b.index;
+    })
+    .map(({ row }) => row);
+}
+
+function folderPathsByPlaylist(overview) {
+  const paths = new Map();
+  const folders = [];
+  for (const entry of overview?.tree || []) {
+    if (entry.kind === "folder") {
+      folders[entry.depth] = entry.name;
+      folders.length = entry.depth + 1;
+      continue;
+    }
+    const path = folders.slice(0, entry.depth).filter(Boolean).join(" / ");
+    if (path) paths.set(entry.id, path);
+  }
+  return paths;
+}
+
+export function renderExportPlaylistsPage(ctx) {
   const { el, document } = ctx;
-  const { overview, selected, loading } = page(ctx);
+  const current = page(ctx);
+  const { overview, selected, loading } = current;
   const rows = overview?.rows || [];
+  const layout = effectiveExportPlaylistLayout(ctx);
+  const visibleIds = visibleExportPlaylistColumnIds(ctx, layout);
+  if (current.sort && !visibleIds.has(current.sort.key)) current.sort = null;
+  const sort = current.sort;
   el.exportPlaylistsTitle.textContent = overview?.usbName
     ? t("ui-export-playlists-title-usb", { name: overview.usbName })
     : t("ui-export-playlists-title");
@@ -135,41 +230,11 @@ function renderExportPlaylistsPage(ctx) {
     delete el.exportPlaylistsList.dataset.loading;
     el.exportPlaylistsList.removeAttribute("aria-busy");
   }
-  // The backend's tree (`tree`): each folder's row, then its playlists,
-  // indented by depth as in the sidebar; a folder's box ticks its playlists.
-  const byId = new Map(rows.map((row) => [row.playlistId, row]));
-  const folderById = new Map((overview?.folders || []).map((folder) => [folder.folderId, folder]));
   const items = [];
   let index = 0;
-  for (const entry of overview?.tree || []) {
-    if (entry.kind === "folder") {
-      const heading = cloneTemplate(document, "tplExportPlaylistsFolderRow");
-      heading.style.setProperty("--list-depth", String(entry.depth));
-      heading.querySelector(".export-playlists-folder-label").textContent = entry.name;
-      // Whether the stick has its playlists: all, some or none (the backend's `folders`).
-      const folder = folderById.get(entry.id);
-      if (folder) {
-        heading.dataset.status = folder.status;
-        renderStatusCell(
-          document,
-          heading.querySelector(".export-playlists-status"),
-          folder.status,
-          folder.statusLabel || folder.statusText || "",
-          folder.statusText || ""
-        );
-      } else {
-        heading.querySelector(".export-playlists-status").textContent = "";
-      }
-      const toggle = heading.querySelector(".export-playlists-folder-check");
-      toggle.dataset.playlistIds = JSON.stringify(entry.playlistIds);
-      toggle.setAttribute("aria-label", t("ui-playlist-import-group-select-all", { group: entry.name }));
-      items.push(heading);
-      continue;
-    }
-    const row = byId.get(entry.id);
-    if (!row) continue;
+  const appendPlaylistRow = (row, depth, folderPath = "") => {
     const item = cloneTemplate(document, "tplExportPlaylistsRow");
-    item.style.setProperty("--list-depth", String(entry.depth));
+    item.style.setProperty("--list-depth", String(depth));
     item.dataset.playlistId = row.playlistId;
     item.dataset.status = row.status;
     item.classList.toggle("is-alt", index++ % 2 === 1);
@@ -178,8 +243,19 @@ function renderExportPlaylistsPage(ctx) {
     check.value = row.playlistId;
     check.checked = selected.has(row.playlistId);
     check.disabled = !!row.disabledReason && !row.needsAnalysis;
+    const nameCell = item.querySelector(".export-playlists-name");
+    if (folderPath) {
+      const path = document.createElement("span");
+      path.className = "export-playlists-folder-path";
+      path.textContent = `${folderPath} / `;
+      const nameText = document.createElement("span");
+      nameText.className = "export-playlists-name-label";
+      nameText.textContent = row.name;
+      nameCell.replaceChildren(path, nameText);
+    } else {
+      nameCell.textContent = row.name;
+    }
     const cells = {
-      ".export-playlists-name": row.name,
       ".export-playlists-tracks": String(row.trackCount),
       ".export-playlists-length": row.durationText,
       ".export-playlists-size": row.sizeText,
@@ -194,14 +270,57 @@ function renderExportPlaylistsPage(ctx) {
       row.disabledReason || row.statusText,
       !!row.disabledReason && !row.needsAnalysis
     );
-    item.querySelector(".export-playlists-name").dataset.tooltip = row.name;
+    nameCell.dataset.tooltip = row.name;
     if (row.disabledReason) item.dataset.tooltip = row.disabledReason;
     items.push(item);
+  };
+  if (sort) {
+    // Sorted view: flat playlist rows in the sort order, with the folder path
+    // inlined with the playlist name so the tree's folders do not vanish.
+    const paths = folderPathsByPlaylist(overview);
+    for (const row of sortedExportRows(ctx, rows, sort)) {
+      appendPlaylistRow(row, 0, paths.get(row.playlistId) || "");
+    }
+  } else {
+    // The backend's tree (`tree`): each folder's row, then its playlists,
+    // indented by depth as in the sidebar; a folder's box ticks its playlists.
+    const byId = new Map(rows.map((row) => [row.playlistId, row]));
+    const folderById = new Map((overview?.folders || []).map((folder) => [folder.folderId, folder]));
+    for (const entry of overview?.tree || []) {
+      if (entry.kind === "folder") {
+        const heading = cloneTemplate(document, "tplExportPlaylistsFolderRow");
+        heading.style.setProperty("--list-depth", String(entry.depth));
+        heading.querySelector(".export-playlists-folder-label").textContent = entry.name;
+        // Whether the stick has its playlists: all, some or none (the backend's `folders`).
+        const folder = folderById.get(entry.id);
+        if (folder) {
+          heading.dataset.status = folder.status;
+          renderStatusCell(
+            document,
+            heading.querySelector(".export-playlists-status"),
+            folder.status,
+            folder.statusLabel || folder.statusText || "",
+            folder.statusText || ""
+          );
+        } else {
+          heading.querySelector(".export-playlists-status").textContent = "";
+        }
+        const toggle = heading.querySelector(".export-playlists-folder-check");
+        toggle.dataset.playlistIds = JSON.stringify(entry.playlistIds);
+        toggle.setAttribute("aria-label", t("ui-playlist-import-group-select-all", { group: entry.name }));
+        items.push(heading);
+        continue;
+      }
+      const row = byId.get(entry.id);
+      if (!row) continue;
+      appendPlaylistRow(row, entry.depth);
+    }
   }
   el.exportPlaylistsList.replaceChildren(...items);
   el.exportPlaylistsForceTrackOrder.checked = false;
   el.exportPlaylistsForceOrder.checked = false;
   el.exportPlaylistsPurge.checked = false;
+  applyExportPlaylistColumns(ctx, ctx.state.exportPlaylistColumns);
   renderExportPlaylistsControls(ctx);
 }
 

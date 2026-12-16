@@ -186,14 +186,23 @@ pub struct BatchExportRow {
     pub track_count: usize,
     /// Its tracks' total length ("1:02:03"); empty when none has one.
     pub duration_text: String,
+    /// Raw total duration in milliseconds, for sorting; 0 when unknown.
+    #[serde(default)]
+    pub duration_ms: u64,
     /// Its tracks' audio size.
     pub size_text: String,
+    /// Raw total audio size in bytes, for sorting; 0 when unknown.
+    #[serde(default)]
+    pub size_bytes: u64,
     /// When and to which USB it was last exported ("2026-04-07 13:00 · MY USB"), or "Never".
     pub last_exported_text: String,
     /// The last export's date/time, for the clock icon's tooltip; empty when never exported.
     pub last_exported_time_text: String,
     /// The USB drive name from the last export, shown beside the clock icon; empty when unknown.
     pub last_exported_drive_text: String,
+    /// Raw last-export timestamp, for sorting; empty when never exported.
+    #[serde(default)]
+    pub last_exported_at: String,
     pub status: BatchExportStatus,
     /// The full status text, for the cell's tooltip.
     pub status_text: String,
@@ -223,4 +232,43 @@ pub struct BatchExportOverviewData {
     pub unanalyzed_count: usize,
     pub analyze_missing_label: String,
     pub analyze_missing_tooltip: String,
+}
+
+/// `get_batch_export_library_counts`: the external libraries to count playlists in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetBatchExportLibraryCountsRequest {
+    #[serde(default)]
+    pub libraries: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExportLibraryCountsData {
+    pub rekordbox_available: bool,
+    pub mixxx_available: bool,
+    pub rows: Vec<BatchExportLibraryCountRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExportLibraryCountRow {
+    pub playlist_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rekordbox: Option<BatchExportLibraryPlaylistCount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixxx: Option<BatchExportLibraryPlaylistCount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExportLibraryPlaylistCount {
+    pub playlist_name: String,
+    pub track_count: usize,
+    /// Total length of its tracks in milliseconds (0 when unknown).
+    #[serde(default)]
+    pub duration_ms: u64,
+    /// `importedSource` or `sameName`.
+    #[serde(rename = "match")]
+    pub match_kind: String,
 }

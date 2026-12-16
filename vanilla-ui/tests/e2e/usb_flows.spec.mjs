@@ -2735,6 +2735,323 @@ test("export playlists page: a row per playlist, selection, order ticks and one 
   await expect(run).not.toHaveAttribute("data-danger");
 });
 
+test("export playlists page: sections, column editor, sorting and external counts", async ({ page }) => {
+  await installTauriMock(page, "valid");
+  await page.addInitScript(() => {
+    window.__batchExports = [];
+    const backend = window.__e2eBackend;
+    backend.seed({
+      playlists: [
+        { id: "pl-a", name: "Alpha", tracks: [] },
+        { id: "pl-b", name: "Bravo", tracks: [] },
+        { id: "pl-c", name: "Charlie", tracks: [] },
+        { id: "pl-d", name: "Delta", tracks: [] }
+      ],
+      libraryCounts: {
+        rekordbox: { available: true, byPlaylist: {
+          "pl-a": { playlistName: "Alpha RB", trackCount: 2, durationMs: 600000, match: "importedSource" },
+          "pl-b": { playlistName: "Bravo", trackCount: 5, durationMs: 120000, match: "sameName" }
+        } },
+        mixxx: { available: true, byPlaylist: {
+          "pl-a": { playlistName: "Alpha MX", trackCount: 3, durationMs: 180000, match: "sameName" }
+        } }
+      }
+    });
+    const row = (playlistId, name, trackCount, durationMs, sizeBytes, status, lastExportedAt) => ({
+      playlistId, name, trackCount,
+      durationMs, durationText: `${Math.floor(durationMs / 60000)}:00`,
+      sizeBytes, sizeText: `${sizeBytes} MB`,
+      lastExportedAt,
+      lastExportedText: lastExportedAt ? "2026-11-01 20:00 · TEST STICK" : "Never",
+      lastExportedTimeText: lastExportedAt ? "2026-11-01 20:00" : "",
+      lastExportedDriveText: lastExportedAt ? "TEST STICK" : "",
+      status, statusText: status === "new" ? "Not on USB yet" : status === "onStick" ? "On USB, matches" : "On USB, differs",
+      statusLabel: status === "new" ? "Not on USB" : status === "onStick" ? "Same" : "Differs"
+    });
+    backend.override(async (command, request, payload) => {
+      if (command === "detect_external_rekordbox_db") return backend.ok({ found: true, path: "/tmp/rb", imported: false });
+      if (command === "detect_external_mixxx_db") return backend.ok({ found: true, path: "/tmp/mx", imported: false });
+      if (command === "get_batch_export_overview") {
+        return backend.ok({
+          rows: [
+            row("pl-a", "Alpha", 3, 1200000, 30, "onStick", "2026-11-01T20:00:00Z"),
+            row("pl-b", "Bravo", 1, 480000, 10, "onStickChanged", "2026-11-02T20:00:00Z"),
+            row("pl-c", "Charlie", 4, 720000, 20, "new", ""),
+            row("pl-d", "Delta", 0, 0, 0, "new", "")
+          ],
+          tree: [
+            { kind: "playlist", id: "pl-a", depth: 0, name: "", playlistIds: [] },
+            { kind: "playlist", id: "pl-b", depth: 0, name: "", playlistIds: [] },
+            { kind: "folder", id: "pf-sets", depth: 0, name: "Sets", playlistIds: ["pl-c", "pl-d"] },
+            { kind: "playlist", id: "pl-c", depth: 1, name: "", playlistIds: [] },
+            { kind: "playlist", id: "pl-d", depth: 1, name: "", playlistIds: [] }
+          ],
+          folders: [{ folderId: "pf-sets", status: "new", statusText: "Not on USB yet", statusLabel: "Not on USB" }],
+          usbName: "TEST STICK",
+          forceTrackOrderAvailable: false
+        });
+      }
+      if (command === "get_playlists_export_space") {
+        return backend.ok({ exportSpace: { summaryText: `${payload.request.playlistIds.length} playlists to copy`, fits: true } });
+      }
+      if (command === "export_playlists_to_usb") {
+        window.__batchExports.push(payload.request);
+        return backend.ok({ statusText: "Export complete", warningText: "", warnings: [] });
+      }
+    });
+  });
+  await page.goto("/");
+  await openUsb(page);
+  await page.locator("#exportPlaylistsBtn").click();
+
+  const panel = page.locator("#panel-export-playlists");
+  const columnRow = panel.locator(".export-playlists-column-row");
+  const section = (group) => panel.locator(`.export-playlists-section-row [data-section-group="${group}"]`);
+  const visibleColumnIds = () => columnRow.evaluate((row) =>
+    [...row.children].filter((cell) => !cell.hidden).map((cell) => cell.dataset.columnId));
+  const displayedNames = () => page.locator("#exportPlaylistsList > *").evaluateAll((items) =>
+    items.map((item) => item.classList.contains("export-playlists-folder")
+      ? item.querySelector(".export-playlists-folder-label").textContent
+      : item.querySelector(".export-playlists-name").textContent));
+
+  // Sections and short headings: only app and USB columns are shown by default.
+  await expect(panel.locator(".export-playlists-row")).toHaveCount(4);
+  await expect(section("app")).toBeVisible();
+  await expect(section("app")).toHaveText("App playlist");
+  await expect(section("usb")).toBeVisible();
+  await expect(section("usb")).toHaveText("USB");
+  await expect(section("rekordbox")).toBeHidden();
+  await expect(section("mixxx")).toBeHidden();
+  await expect(columnRow.locator('[data-column-id="tracks"]')).toHaveText("Tracks");
+  await expect(columnRow.locator('[data-column-id="status"]')).toHaveText("State");
+  await expect(columnRow.locator('[data-column-id="last"]')).toHaveText("Last");
+  await expect(columnRow.locator('[data-column-id="rekordboxTracks"]')).toBeHidden();
+  await expect(columnRow.locator('[data-column-id="mixxxTracks"]')).toBeHidden();
+  // No external column is shown: no count request yet.
+  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(0);
+
+  // Folder rows span the app section and leave its extra cells blank.
+  const folder = page.locator("#exportPlaylistsList .export-playlists-folder");
+  await expect(folder).toHaveCount(1);
+  await expect(folder.locator('[data-column-id="name"]')).toHaveCSS("grid-column", /span 4/);
+  await expect(folder.locator('[data-column-id="tracks"]')).toBeHidden();
+  await expect(folder.locator('[data-column-id="status"]')).toBeVisible();
+  await expect(folder.locator(".export-playlists-status")).toHaveText("Not on USB");
+
+  // Column editor: one list per section, external columns hidden by default.
+  await panel.locator("[data-export-columns-button]").click();
+  const dialog = page.locator("#trackColumnsOverlay");
+  await expect(dialog).toBeVisible();
+  const item = (id) => page.locator(`#trackColumnsList [data-track-column="${id}"]`);
+  await expect(page.locator("#trackColumnsList .track-columns-group")).toHaveCount(4);
+  await expect(page.locator("#trackColumnsList .check-list-group-name")).toHaveText(["App playlist", "rekordbox", "Mixxx", "USB"]);
+  await expect(item("rekordboxTracks").locator("input")).not.toBeChecked();
+  await expect(item("mixxxTracks").locator("input")).not.toBeChecked();
+
+  // Show rekordbox's Tracks column: only rekordbox is read, then the cells fill.
+  await item("rekordboxTracks").locator("input").check();
+  await expect.poll(async () => (await sentRequests(page, "get_batch_export_library_counts")).length).toBe(1);
+  expect((await sentRequests(page, "get_batch_export_library_counts"))[0]).toEqual({ libraries: ["rekordbox"] });
+  await expect(section("rekordbox")).toBeVisible();
+  await expect(section("rekordbox")).toHaveText("rekordbox");
+  const row = (name) => page.locator("#exportPlaylistsList .export-playlists-row").filter({ hasText: name });
+  const rbCell = (name) => row(name).locator('[data-column-id="rekordboxTracks"]');
+  await expect(rbCell("Alpha")).toContainText("2");
+  await expect(rbCell("Alpha").locator(".export-playlists-count-marker")).toHaveAttribute("data-match", "importedSource");
+  await expect(rbCell("Alpha")).toHaveAttribute("data-tooltip", "Imported from this rekordbox playlist: Alpha RB (2 tracks)");
+  await expect(rbCell("Bravo")).toContainText("5");
+  await expect(rbCell("Bravo").locator(".export-playlists-count-marker")).toHaveText("=");
+  await expect(rbCell("Bravo")).toHaveAttribute("data-tooltip", "Same name as this rekordbox playlist: Bravo (5 tracks)");
+  await expect(rbCell("Charlie")).toHaveText("—");
+  await expect(rbCell("Charlie")).toHaveAttribute("data-tooltip", "No matching rekordbox playlist");
+
+  // Show rekordbox's Length column: cached counts already hold the duration.
+  await item("rekordboxLength").locator("input").check();
+  const rbLenCell = (name) => row(name).locator('[data-column-id="rekordboxLength"]');
+  await expect(rbLenCell("Alpha")).toHaveText("10:00");
+  await expect(rbLenCell("Alpha")).toHaveAttribute("data-tooltip", "Imported from this rekordbox playlist: Alpha RB (10:00)");
+  await expect(rbLenCell("Bravo")).toHaveText("2:00");
+  await expect(rbLenCell("Bravo")).toHaveAttribute("data-tooltip", "Same name as this rekordbox playlist: Bravo (2:00)");
+  await expect(rbLenCell("Charlie")).toHaveText("—");
+  await expect(rbLenCell("Charlie")).toHaveAttribute("data-tooltip", "No matching rekordbox playlist");
+  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(1);
+
+  // Show Mixxx's: a separate request, cached for the session; its length
+  // column reuses the same cached durations.
+  await item("mixxxTracks").locator("input").check();
+  await expect.poll(async () => (await sentRequests(page, "get_batch_export_library_counts")).length).toBe(2);
+  expect((await sentRequests(page, "get_batch_export_library_counts"))[1]).toEqual({ libraries: ["mixxx"] });
+  await expect(section("mixxx")).toBeVisible();
+  await expect(row("Alpha").locator('[data-column-id="mixxxTracks"]')).toHaveAttribute("data-tooltip", "Same name as this Mixxx playlist: Alpha MX (3 tracks)");
+  await item("mixxxLength").locator("input").check();
+  const mxLenCell = row("Alpha").locator('[data-column-id="mixxxLength"]');
+  await expect(mxLenCell).toHaveText("3:00");
+  await expect(mxLenCell).toHaveAttribute("data-tooltip", "Same name as this Mixxx playlist: Alpha MX (3:00)");
+  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(2);
+
+  // Reorder inside the app section: Length before Tracks; the save keeps it.
+  const appList = page.locator('#trackColumnsList .track-columns-group[data-column-group="app"]');
+  const from = await appList.locator('[data-track-column="length"] [data-track-column-drag-handle]').boundingBox();
+  const to = await appList.locator('[data-track-column="tracks"]').boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 - 5, { steps: 5 });
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height * 0.25, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(visibleColumnIds).toEqual(["select", "name", "length", "tracks", "size", "rekordboxTracks", "rekordboxLength", "mixxxTracks", "mixxxLength", "status", "last", "action"]);
+  const saved = await page.evaluate(() => window.__calls.filter((c) => c.command === "set_export_playlist_columns").at(-1).request);
+  expect(saved.layout.order).toEqual(["length", "tracks", "size", "rekordboxTracks", "rekordboxLength", "mixxxTracks", "mixxxLength", "status", "last"]);
+
+  // Hide Size; the folder's name spans the remaining app columns.
+  await item("size").locator("input").uncheck();
+  await expect.poll(visibleColumnIds).toEqual(["select", "name", "length", "tracks", "rekordboxTracks", "rekordboxLength", "mixxxTracks", "mixxxLength", "status", "last", "action"]);
+  await page.locator("#trackColumnsDoneBtn").click();
+  await expect(dialog).toBeHidden();
+  await expect(folder.locator('[data-column-id="name"]')).toHaveCSS("grid-column", /span 3/);
+  await expect(folder.locator('[data-column-id="size"]')).toBeHidden();
+  await expect(folder.locator('[data-column-id="length"]')).toBeHidden();
+  await expect(folder.locator('[data-column-id="tracks"]')).toBeHidden();
+
+  // Sort by Tracks: ascending, descending, then back to the folder tree.
+  const header = (key) => columnRow.locator(`[data-sort-key="${key}"]`);
+  await expect.poll(displayedNames).toEqual(["Alpha", "Bravo", "Sets", "Charlie", "Delta"]);
+  await header("tracks").click();
+  await expect.poll(displayedNames).toEqual(["Sets / Delta", "Bravo", "Alpha", "Sets / Charlie"]);
+  await expect(header("tracks")).toHaveClass(/sort-asc/);
+  await expect(folder).toHaveCount(0);
+  await header("tracks").click();
+  await expect.poll(displayedNames).toEqual(["Sets / Charlie", "Alpha", "Bravo", "Sets / Delta"]);
+  await expect(header("tracks")).toHaveClass(/sort-desc/);
+  await header("tracks").click();
+  await expect.poll(displayedNames).toEqual(["Alpha", "Bravo", "Sets", "Charlie", "Delta"]);
+  await expect(header("tracks")).not.toHaveClass(/sort-asc|sort-desc/);
+
+  // Sort by an external count: missing counts sort last in both directions.
+  await header("rekordboxTracks").click();
+  await expect.poll(displayedNames).toEqual(["Alpha", "Bravo", "Sets / Charlie", "Sets / Delta"]);
+  await expect(rbCell("Alpha")).toContainText("2");
+  await header("rekordboxTracks").click();
+  await expect.poll(displayedNames).toEqual(["Bravo", "Alpha", "Sets / Charlie", "Sets / Delta"]);
+  await expect(folder).toHaveCount(0);
+
+  // Sort by an external length: Alpha is longer (10:00) than Bravo (2:00),
+  // so the order differs from the count sort; missing lengths sort last.
+  await header("rekordboxLength").click();
+  await expect.poll(displayedNames).toEqual(["Bravo", "Alpha", "Sets / Charlie", "Sets / Delta"]);
+  await expect(rbLenCell("Alpha")).toHaveText("10:00");
+  await header("rekordboxLength").click();
+  await expect.poll(displayedNames).toEqual(["Alpha", "Bravo", "Sets / Charlie", "Sets / Delta"]);
+  await expect(folder).toHaveCount(0);
+  await header("rekordboxLength").click();
+  await expect.poll(displayedNames).toEqual(["Alpha", "Bravo", "Sets", "Charlie", "Delta"]);
+  // Back to a count sort so hiding that column clears the sort below.
+  await header("rekordboxTracks").click();
+  await expect.poll(displayedNames).toEqual(["Alpha", "Bravo", "Sets / Charlie", "Sets / Delta"]);
+
+  // Exporting while sorted still sends the app's order.
+  await page.locator("#exportPlaylistsRunBtn").click();
+  await expect.poll(() => page.evaluate(() => window.__batchExports.length)).toBe(1);
+  expect((await page.evaluate(() => window.__batchExports))[0].playlistIds).toEqual(["pl-a", "pl-b", "pl-c", "pl-d"]);
+
+  // Hiding the active sort column clears the sort and restores the folder tree;
+  // Mixxx's counts stay cached (no new request).
+  const countsBefore = (await sentRequests(page, "get_batch_export_library_counts")).length;
+  await panel.locator("[data-export-columns-button]").click();
+  await expect(dialog).toBeVisible();
+  await item("rekordboxTracks").locator("input").uncheck();
+  await expect.poll(visibleColumnIds).toEqual(["select", "name", "length", "tracks", "rekordboxLength", "mixxxTracks", "mixxxLength", "status", "last", "action"]);
+  await expect(columnRow.locator(".sort-asc, .sort-desc")).toHaveCount(0);
+  await page.locator("#trackColumnsDoneBtn").click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(displayedNames).toEqual(["Alpha", "Bravo", "Sets", "Charlie", "Delta"]);
+  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(countsBefore);
+});
+
+test("export playlists page: a library not detected at startup has no toggle or section", async ({ page }) => {
+  await installTauriMock(page, "valid");
+  await page.addInitScript(() => {
+    const backend = window.__e2eBackend;
+    backend.seed({
+      playlists: [
+        { id: "pl-a", name: "Alpha", tracks: [] },
+        { id: "pl-b", name: "Bravo", tracks: [] }
+      ],
+      // The saved layout shows both external columns, but rekordbox is absent.
+      exportPlaylistColumns: {
+        order: ["tracks", "length", "size", "rekordboxTracks", "rekordboxLength", "mixxxTracks", "mixxxLength", "status", "last"],
+        hidden: ["mixxxLength"]
+      },
+      libraryCounts: {
+        rekordbox: { available: false, byPlaylist: {} },
+        mixxx: { available: true, byPlaylist: {
+          "pl-a": { playlistName: "Alpha MX", trackCount: 4, durationMs: 180000, match: "importedSource" }
+        } }
+      }
+    });
+    backend.override(async (command) => {
+      if (command === "detect_external_rekordbox_db") return backend.ok({ found: false, path: null, imported: false });
+      if (command === "detect_external_mixxx_db") return backend.ok({ found: true, path: "/tmp/mx", imported: false });
+      if (command === "get_batch_export_overview") {
+        return backend.ok({
+          rows: [
+            { playlistId: "pl-a", name: "Alpha", trackCount: 2, durationMs: 120000, durationText: "2:00", sizeBytes: 5, sizeText: "5 MB",
+              lastExportedAt: "", lastExportedText: "Never", status: "new", statusText: "Not on USB yet" },
+            { playlistId: "pl-b", name: "Bravo", trackCount: 1, durationMs: 60000, durationText: "1:00", sizeBytes: 2, sizeText: "2 MB",
+              lastExportedAt: "", lastExportedText: "Never", status: "new", statusText: "Not on USB yet" }
+          ],
+          usbName: "TEST STICK",
+          forceTrackOrderAvailable: false
+        });
+      }
+    });
+  });
+  await page.goto("/");
+  await openUsb(page);
+  await page.locator("#exportPlaylistsBtn").click();
+  const panel = page.locator("#panel-export-playlists");
+  const columnRow = panel.locator(".export-playlists-column-row");
+  const visibleColumnIds = () => columnRow.evaluate((row) =>
+    [...row.children].filter((cell) => !cell.hidden).map((cell) => cell.dataset.columnId));
+
+  // The saved rekordboxTracks column is dropped; only Mixxx is read.
+  await expect.poll(visibleColumnIds).toEqual(["select", "name", "tracks", "length", "size", "mixxxTracks", "status", "last", "action"]);
+  await expect(panel.locator('.export-playlists-section-row [data-section-group="rekordbox"]')).toBeHidden();
+  await expect(panel.locator('.export-playlists-section-row [data-section-group="mixxx"]')).toBeVisible();
+  await expect.poll(async () => (await sentRequests(page, "get_batch_export_library_counts")).length).toBe(1);
+  expect((await sentRequests(page, "get_batch_export_library_counts"))[0]).toEqual({ libraries: ["mixxx"] });
+  const mixxxCell = page.locator("#exportPlaylistsList .export-playlists-row").filter({ hasText: "Alpha" }).locator('[data-column-id="mixxxTracks"]');
+  await expect(mixxxCell).toHaveAttribute("data-tooltip", "Imported from this Mixxx playlist: Alpha MX (4 tracks)");
+
+  await panel.locator("[data-export-columns-button]").click();
+  const dialog = page.locator("#trackColumnsOverlay");
+  await expect(dialog).toBeVisible();
+  await expect(page.locator("#trackColumnsList .track-columns-group")).toHaveCount(3);
+  await expect(page.locator("#trackColumnsList .check-list-group-name")).toHaveText(["App playlist", "Mixxx", "USB"]);
+  await expect(page.locator('#trackColumnsList [data-track-column="rekordboxTracks"]')).toHaveCount(0);
+
+  // Hiding and showing Mixxx makes no new request: its counts are cached.
+  const item = (id) => page.locator(`#trackColumnsList [data-track-column="${id}"]`);
+  await item("mixxxTracks").locator("input").uncheck();
+  await expect.poll(visibleColumnIds).toEqual(["select", "name", "tracks", "length", "size", "status", "last", "action"]);
+  await expect(panel.locator('.export-playlists-section-row [data-section-group="mixxx"]')).toBeHidden();
+  await item("mixxxTracks").locator("input").check();
+  await expect.poll(visibleColumnIds).toEqual(["select", "name", "tracks", "length", "size", "mixxxTracks", "status", "last", "action"]);
+  await expect(mixxxCell).toHaveAttribute("data-tooltip", "Imported from this Mixxx playlist: Alpha MX (4 tracks)");
+  await item("mixxxLength").locator("input").check();
+  await expect.poll(visibleColumnIds).toEqual(["select", "name", "tracks", "length", "size", "mixxxTracks", "mixxxLength", "status", "last", "action"]);
+  const mixxxLengthCell = page.locator("#exportPlaylistsList .export-playlists-row").filter({ hasText: "Alpha" }).locator('[data-column-id="mixxxLength"]');
+  await expect(mixxxLengthCell).toHaveText("3:00");
+  await expect(mixxxLengthCell).toHaveAttribute("data-tooltip", "Imported from this Mixxx playlist: Alpha MX (3:00)");
+  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(1);
+
+  // Saving keeps the unavailable column in the stored layout for next time.
+  await item("mixxxTracks").locator("input").uncheck();
+  await expect.poll(async () => (await sentRequests(page, "set_export_playlist_columns")).length).toBeGreaterThan(0);
+  const saved = await page.evaluate(() => window.__calls.filter((c) => c.command === "set_export_playlist_columns").at(-1).request);
+  expect(saved.layout.order).toEqual(["tracks", "length", "size", "rekordboxTracks", "rekordboxLength", "mixxxTracks", "mixxxLength", "status", "last"]);
+  expect(saved.layout.hidden).toEqual(["mixxxTracks"]);
+});
+
 // A running export owns the progress bar: leaving its page for the USB lists
 // re-reads them, and that read must neither take the bar's text nor hide it
 // while the export still runs.

@@ -3248,6 +3248,16 @@ ul[data-loaded]:empty::before {
   --track-grid-cols: 44px minmax(140px, 1.6fr) 7ch 10ch 9ch minmax(260px, 1.6fr) minmax(180px, 1.2fr);
 }
 
+/* Two header rows (sections + columns): the scrollbar starts below both,
+   so it only runs beside the playlist rows. */
+.export-playlists-wrap {
+  --table-head-height: 56px;
+}
+
+.export-playlists-wrap .track-grid-head .track-grid-row {
+  height: 28px;
+}
+
 .export-playlists-body {
   --track-row-height: 36px;
 }
@@ -3273,6 +3283,11 @@ ul[data-loaded]:empty::before {
 
 .export-playlists-name {
   font-weight: 500;
+}
+
+.export-playlists-folder-path {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 /* The playlist tree in the Export playlists page and the Add to… dialog:
@@ -6370,4 +6385,60 @@ html.is-ui-dragging * {
   .waveform.track-detail-canvas {
     background: var(--bg-raised);
   }
+}
+
+/* The column editor's per-section groups: each section is its own list so
+   dragging is naturally confined to one section. */
+.track-columns-group + .track-columns-group {
+  border-top: 1px solid var(--line);
+}
+
+.track-columns-group > li.check-list-group {
+  padding: 6px 12px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--ink) 5%, var(--bg));
+}
+
+/* Export playlists: the section header row above the column labels. */
+.export-playlists-section-row {
+  min-height: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.track-grid-head .export-playlists-section-row .track-grid-cell {
+  padding-top: 4px;
+  padding-bottom: 2px;
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+}
+
+.export-playlists-section-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.export-playlists-action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.export-playlists-count-cell {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.export-playlists-count-marker {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.export-playlists-count-value {
+  font-variant-numeric: tabular-nums;
 }

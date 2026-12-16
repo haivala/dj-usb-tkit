@@ -2465,6 +2465,18 @@ ui-export-playlists-col-status = USB-tila
 ui-export-playlists-col-status-tooltip = Soittolistan tila USB-tikulla
 ui-export-playlists-col-last-exported = Viimeksi
 ui-export-playlists-col-last-exported-tooltip = Milloin soittolista on viimeksi kopioitu
+ui-export-playlists-section-app = Sovelluksen soittolista
+ui-export-playlists-section-rekordbox = rekordbox
+ui-export-playlists-section-mixxx = Mixxx
+ui-export-playlists-col-state = Tila
+ui-export-playlists-count-source-tooltip = Tuotu tästä { $library }-soittolistasta: { $playlist } ({ $count } kpl)
+ui-export-playlists-count-same-name-tooltip = Samanniminen kuin tämä { $library }-soittolista: { $playlist } ({ $count } kpl)
+# The external playlist length columns' tooltips. $library: the external library's name;
+# $playlist: its playlist's name; $duration: its total length.
+ui-export-playlists-length-source-tooltip = Tuotu tästä { $library }-soittolistasta: { $playlist } ({ $duration })
+ui-export-playlists-length-same-name-tooltip = Samanniminen kuin tämä { $library }-soittolista: { $playlist } ({ $duration })
+ui-export-playlists-count-none-tooltip = Vastaavaa { $library }-soittolistaa ei löytynyt
+ui-export-playlists-count-unavailable-tooltip = { $library}-kirjastoa ei löytynyt
 ui-export-playlists-empty = Ei kopioitavia soittolistoja. Kytke ensin USB-tikku ja luo soittolista.
 # How many are chosen. $count: the chosen playlists. $total: those that can be chosen.
 ui-export-playlists-count = { $count }/{ $total } valittu

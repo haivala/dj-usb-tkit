@@ -2,11 +2,10 @@
 //! layout. One layout covers every track list (library, playlist, USB playlist, USB
 //! history). The frontend draws the columns; what a layout may hold is decided here.
 
-use super::{BackendService, SETTING_UI_TRACK_COLUMNS};
+use super::{BackendService, SETTING_UI_TRACK_COLUMNS, column_layout};
 use crate::error::BackendResult;
 use crate::models::{
-    GetTrackColumnsData, SetTrackColumnsData, SetTrackColumnsRequest, TrackColumnInfo,
-    TrackColumnLayout,
+    GetTrackColumnsData, SetTrackColumnsData, SetTrackColumnsRequest, TrackColumnLayout,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,10 +63,6 @@ impl TrackColumn {
         }
     }
 
-    fn parse(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|column| column.id() == id)
-    }
-
     /// The `sortBy` key `TrackSort` sorts this column by (the Track header's first one).
     pub(crate) fn sort_key(self) -> Option<&'static str> {
         match self {
@@ -111,97 +106,51 @@ impl TrackColumn {
     fn hidden_by_default(self) -> bool {
         matches!(self, Self::Genre)
     }
-
-    fn optional() -> impl Iterator<Item = Self> {
-        Self::ALL.into_iter().filter(|column| !column.locked())
-    }
 }
 
-fn parse_optional(ids: &[String]) -> Vec<TrackColumn> {
-    let mut columns: Vec<TrackColumn> = Vec::new();
-    for column in ids.iter().filter_map(|id| TrackColumn::parse(id.trim())) {
-        if !column.locked() && !columns.contains(&column) {
-            columns.push(column);
-        }
-    }
-    columns
-}
-
-fn ids(columns: impl IntoIterator<Item = TrackColumn>) -> Vec<String> {
-    columns
+fn specs() -> Vec<column_layout::ColumnSpec> {
+    TrackColumn::ALL
         .into_iter()
-        .map(|column| column.id().to_string())
+        .map(|column| column_layout::ColumnSpec {
+            id: column.id(),
+            label_key: column.label_key(),
+            group: None,
+            locked: column.locked(),
+            hidden_by_default: column.hidden_by_default(),
+            sortable: column.sort_key().is_some(),
+        })
         .collect()
 }
 
 /// The layout with every optional column in its default place and default visibility.
+#[cfg(test)]
 pub(crate) fn default_layout() -> TrackColumnLayout {
-    TrackColumnLayout {
-        order: ids(TrackColumn::optional()),
-        hidden: ids(TrackColumn::optional().filter(|column| column.hidden_by_default())),
-    }
+    column_layout::default_layout(&specs())
 }
 
 /// `layout` cleaned: unknown, locked and repeated ids dropped, and each optional column it
 /// lacks put in after the column it follows by default (first if none of those is there),
 /// hidden if it starts hidden. `hidden` follows `order`.
 pub(crate) fn normalize(layout: &TrackColumnLayout) -> TrackColumnLayout {
-    let mut order = parse_optional(&layout.order);
-    let mut hidden = parse_optional(&layout.hidden);
-    let defaults: Vec<TrackColumn> = TrackColumn::optional().collect();
-    for (index, &column) in defaults.iter().enumerate() {
-        if order.contains(&column) {
-            continue;
-        }
-        let at = defaults[..index]
-            .iter()
-            .rev()
-            .find_map(|before| order.iter().position(|placed| placed == before))
-            .map_or(0, |position| position + 1);
-        order.insert(at, column);
-        if column.hidden_by_default() && !hidden.contains(&column) {
-            hidden.push(column);
-        }
-    }
-    hidden.sort_by_key(|column| order.iter().position(|placed| placed == column));
-    TrackColumnLayout {
-        order: ids(order),
-        hidden: ids(hidden),
-    }
+    column_layout::normalize(&specs(), layout)
 }
 
 /// The saved layout, cleaned; the default one when none is saved or it doesn't parse.
 pub(crate) fn track_columns_setting(
     conn: &rusqlite::Connection,
 ) -> BackendResult<TrackColumnLayout> {
-    let raw: Option<String> = crate::service::app_setting(conn, SETTING_UI_TRACK_COLUMNS)?;
-    let saved = raw.and_then(
-        |raw| match serde_json::from_str::<TrackColumnLayout>(&raw) {
-            Ok(layout) => Some(layout),
-            Err(err) => {
-                crate::logging::debug(
-                    "settings",
-                    format!("Saved track column layout unreadable, using the default: {err}"),
-                );
-                None
-            }
-        },
-    );
-    Ok(saved.as_ref().map_or_else(default_layout, normalize))
+    column_layout::load_setting(
+        conn,
+        SETTING_UI_TRACK_COLUMNS,
+        &specs(),
+        column_layout::normalize,
+    )
 }
 
 impl BackendService {
     pub fn get_track_columns(&self) -> BackendResult<GetTrackColumnsData> {
         let layout = track_columns_setting(&*self.db.connect()?)?;
-        let columns = TrackColumn::ALL
-            .into_iter()
-            .map(|column| TrackColumnInfo {
-                id: column.id().to_string(),
-                label_key: column.label_key().map(str::to_string),
-                sortable: column.sort_key().is_some(),
-                locked: column.locked(),
-            })
-            .collect();
+        let columns = column_layout::catalog(&specs());
         Ok(GetTrackColumnsData { columns, layout })
     }
 
@@ -211,10 +160,8 @@ impl BackendService {
         req: SetTrackColumnsRequest,
     ) -> BackendResult<SetTrackColumnsData> {
         let layout = normalize(&req.layout);
-        let value = serde_json::to_string(&layout)
-            .map_err(|err| crate::error::BackendError::Internal(err.to_string()))?;
         let conn = self.db.connect()?;
-        crate::service::save_app_setting(&conn, SETTING_UI_TRACK_COLUMNS, value)?;
+        column_layout::save_setting(&conn, SETTING_UI_TRACK_COLUMNS, &layout)?;
         Ok(SetTrackColumnsData { layout })
     }
 }

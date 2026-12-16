@@ -6,6 +6,7 @@ import * as usbAutoconnect from "./components/usb/autoconnect.mjs";
 import * as usbAudioFormats from "./components/usb/audio_formats.mjs";
 import * as usbEngineLibrary from "./components/usb/engine_library.mjs";
 import * as exportPlaylists from "./components/usb/export_playlists.mjs";
+import * as exportPlaylistColumns from "./components/usb/export_playlist_columns.mjs";
 import * as eventLog from "./components/event-log/actions.mjs";
 import * as backupsUi from "./components/backups/actions.mjs";
 import * as library from "./components/library/actions.mjs";
@@ -124,9 +125,10 @@ export function createAppContext(env) {
     registerUsbAutoconnectEvents unregisterUsbAutoconnectEvents`);
   bindActions(usbAudioFormats, "applyUsbAudioFormats renderUsbAudioFormats");
   bindActions(usbEngineLibrary, "applyUsbEngineLibrary renderUsbEngineLibrary writeUsbEngineLibrary");
-  bindActions(exportPlaylists, `openExportPlaylistsPage renderExportPlaylistsControls selectExportPlaylists
-    toggleExportPlaylist clickExportPlaylistRow runExportPlaylists refreshExportPlaylistsPage
+  bindActions(exportPlaylists, `openExportPlaylistsPage renderExportPlaylistsPage renderExportPlaylistsControls
+    selectExportPlaylists toggleExportPlaylist clickExportPlaylistRow runExportPlaylists refreshExportPlaylistsPage
     analyzeExportPlaylistsMissing refreshExportPlaylistsSpace`);
+  bindActions(exportPlaylistColumns, "applyExportPlaylistColumns");
   bindActions(trackRows, "normalizeTrack");
   bindActions(trackTable, "buildTrackTableRow renderEmptyTrackTable finishTrackRows");
   bindActions(trackDetail, "openTrackDetail");
@@ -141,6 +143,7 @@ export function createAppContext(env) {
   ctx.addToDialog = createAddToDialogController(ctx.el, ctx.document);
   ctx.convertDialog = createConvertDialogController(ctx.el, ctx.document);
   ctx.trackColumnsDialog = trackColumns.createTrackColumnsDialogController(ctx);
+  ctx.exportPlaylistColumnsDialog = exportPlaylistColumns.createExportPlaylistColumnsDialog(ctx);
   ctx.trackDetailDialog = trackDetail.createAppTrackDetailController(ctx);
   ctx.libraryTracksCtl = library.createLibraryTracksController(ctx);
   ctx.playlistTracksCtl = playlist.createPlaylistTracksController(ctx);

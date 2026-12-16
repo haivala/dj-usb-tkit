@@ -167,6 +167,20 @@ pub async fn get_batch_export_overview(
 }
 
 #[tauri::command]
+pub async fn get_batch_export_library_counts(
+    state: State<'_, BackendCommands>,
+    request: crate::models::GetBatchExportLibraryCountsRequest,
+) -> Result<ApiResponse<crate::models::BatchExportLibraryCountsData>, String> {
+    let commands = state.inner().clone();
+    Ok(
+        run_blocking_command("get_batch_export_library_counts", move || {
+            commands.get_batch_export_library_counts(request)
+        })
+        .await,
+    )
+}
+
+#[tauri::command]
 pub async fn get_selection_duration(
     state: State<'_, BackendCommands>,
     request: GetSelectionDurationRequest,
