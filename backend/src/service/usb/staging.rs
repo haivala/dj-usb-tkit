@@ -1145,6 +1145,9 @@ pub struct UsbWriteSession<'s> {
     /// This commit stamps the app version (off for a backup restore, which
     /// puts back what an earlier version wrote, see [`Self::skip_stamp`]).
     stamp_app_version: bool,
+    /// The write changes analysis files on the stick, so it is stamped even
+    /// when neither database changes.
+    writes_analysis_files: bool,
     done: bool,
 }
 
@@ -1277,6 +1280,7 @@ impl<'s> UsbWriteSession<'s> {
             direct_snapshots: [None, None],
             pdb_restored: false,
             stamp_app_version: true,
+            writes_analysis_files: false,
             done: false,
         }
     }
@@ -1286,6 +1290,12 @@ impl<'s> UsbWriteSession<'s> {
     /// one wrote it.
     pub(crate) fn skip_stamp(&mut self) {
         self.stamp_app_version = false;
+    }
+
+    /// Marks the write as one that changes analysis files, which the session
+    /// itself doesn't see.
+    pub(crate) fn writes_analysis_files(&mut self) {
+        self.writes_analysis_files = true;
     }
 
     pub(crate) fn usb_root(&self) -> &Path {
@@ -1551,7 +1561,8 @@ impl<'s> UsbWriteSession<'s> {
             original.as_ref().map(|original| original.as_deref()),
             self.touched,
         );
-        if result.is_ok() && self.stamp_app_version && self.touched.iter().any(|touched| *touched) {
+        let wrote = self.writes_analysis_files || self.touched.iter().any(|touched| *touched);
+        if result.is_ok() && self.stamp_app_version && wrote {
             self.stamp_app_version();
         }
         self.done = true;

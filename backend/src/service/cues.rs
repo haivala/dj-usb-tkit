@@ -1373,6 +1373,7 @@ impl BackendService {
             &tr::track_detail_cues_progress_writing_analysis_files().render(),
         );
         let anlz_cues = new_cues.map(anlz_cues_from_track_cues);
+        session.writes_analysis_files();
         rewrite_anlz_bundle_files(
             dat_path,
             &AnlzAnalysisEdits {

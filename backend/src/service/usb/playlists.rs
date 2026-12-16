@@ -456,6 +456,7 @@ impl BackendService {
             )));
         }
         session.commit()?;
+        self.drop_stale_playlist_stamps(&usb_root);
 
         on_progress(
             75,

@@ -1,16 +1,22 @@
 # TODO
 
-## 1.0.0: remove repairs for damage only old app versions wrote
+## 1.0.0: move repairs for old app damage into Upgrade USB
 
-Keep these until 1.0.0, then remove them (detector, repair, catalog entry in
-`docs/DIAGNOSTICS_REPAIRS.md`, and their tests). The damage they fix came from
-this app's own earlier writers. Sticks from those versions keep it, because
-the additive export appends and patches instead of rewriting.
+The damage these fix came from this app's own earlier writers. Sticks from
+those versions keep it, because the additive export appends and patches
+instead of rewriting. From 1.0.0, a stick with an export log or a version
+stamp from before 1.0.0 needs one Upgrade USB before any other write. The
+fixes run only there, in every later version too, so a stick can skip 1.0.0.
+They leave the normal check, the repair and the catalog in
+`docs/DIAGNOSTICS_REPAIRS.md`; their code and tests stay. A stick with neither
+sign doesn't need them.
+
+Moves to Upgrade USB:
 
 - rekordbox bookkeeping: the stale sentinel B-tree fix, and
-  `repair_pdb_header_compatibility_field` setting rekordbox's 1/4 to 5 (keep
-  it for unknown values, then only when the check warns). Keep a test-only
-  check that the writer never produces these shapes.
+  `repair_pdb_header_compatibility_field` setting rekordbox's 1/4 to 5
+  (unknown values stay in normal repair). Keep a test-only check that the
+  writer never produces these shapes.
 - `repair_pdb_ec_data_page_conflict`
 - strict parity's tt=8 duplicate playlist-entry phase
 - `repair_pdb_artist_name_layout`, `repair_pdb_string_alignment`
@@ -19,26 +25,32 @@ the additive export appends and patches instead of rewriting.
   `add_missing_mp3_seek_data`, `add_analysis_track_path` and
   `separate_shared_analysis` and also replaces the waveforms the repairs and
   analysis up to 0.6.6 drew coarse or stretched.
-- Revise how stretched waveforms are tracked, and handle it properly. Today
-  the stick's export log decides: a long track whose latest record is an
-  export without `waveformsSynced` (0.6.6 and earlier) is suspect until an
-  export syncs it or the repair appends a `waveform-redrawn` record listing
-  it (`waveforms_maybe_stretched`). That record is a marker in
-  a log made for exports: every reader of exports has to skip it, tracks are
-  known only by their stick path, and the "Long-track waveforms" check and
-  the repair depend on it. Before 1.0.0, replace it with a proper record of
-  what each stick's analysis files are (who drew them, with which version),
-  or drop the check and the repair along with the other old-version fixes.
 - strict parity's flattened-copy removal (`flattened_edb_copies`): top-level
   eDB copies of playlists in folders, which the repair wrote before it kept
   folders
 
-Keep beyond 1.0.0, since other writers or interrupted writes cause these too:
-torn growth pages, truncated table chain, unknown header compatibility values,
-empty duplicate playlists, strict parity, the audio fixes, history sync, the
-Engine DJ library, page footer transaction (a crashed rekordbox write breaks it
-too), damaged page headers, the damaged track row merge and rebuild, and the
-damaged playlist repair.
+Comes with it:
+
+- The PDB and eDB stay the stick's only databases. What they can't hold goes in
+  `.dj-usb-tkit/drive.json`: which installs of the app wrote to the stick (by
+  `masterDbId`, with each one's last export) and when and by which version each
+  playlist was last exported. Another computer then sees those too. The next
+  0.x release starts writing them, beside the export log.
+- From 1.0.0 the app doesn't write the export log. Upgrade USB reads it one
+  last time, saves the stamps and deletes it, so a log on an upgraded stick
+  means an older app exported to it. The `waveform-redrawn` record,
+  `waveforms_maybe_stretched`, the "Long-track waveforms" check and the play
+  history dates taken from the log go with it.
+- Library migration: tracks whose app-drawn waveform is from before
+  `stratum-v3` are marked for analysis; rekordbox's and Mixxx's own analysis
+  files are left alone.
+
+Stays in normal repair, since other writers or interrupted writes cause these
+too: torn growth pages, truncated table chain, unknown header compatibility
+values, empty duplicate playlists, strict parity, the audio fixes, history
+sync, the Engine DJ library, page footer transaction (a crashed rekordbox write
+breaks it too), damaged page headers, the damaged track row merge and rebuild,
+and the damaged playlist repair.
 
 ## Hardware: CDJ-3000 eDB history on an app-initialized stick
 

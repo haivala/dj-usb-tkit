@@ -369,6 +369,32 @@ impl BackendService {
         )
     }
 
+    /// The paths of the playlists on `usb_root`, from both databases (one in
+    /// both is listed twice), from the parse caches. `None` when a database
+    /// the stick has can't be read, so its playlists aren't known.
+    pub(crate) fn usb_playlist_paths(
+        &self,
+        usb_root: &Path,
+    ) -> Option<Vec<crate::usb_playlist_path::PlaylistPath>> {
+        let databases = UsbDatabases::present(usb_root).ok()??;
+        let mut paths = Vec::new();
+        if let Some(path) = databases.pdb() {
+            let staged = self.parsed_staged_pdb(path).ok()?;
+            let rows = &staged.parsed.playlist_tree;
+            let tree = crate::usb_playlist_path::PlaylistTree::new(rows);
+            paths.extend(
+                rows.iter()
+                    .filter(|row| !row.is_folder)
+                    .map(|row| tree.path(row)),
+            );
+        }
+        if databases.edb().is_some() {
+            let library = self.staged_edb(usb_root, None, &mut Vec::new())?;
+            paths.extend(library.playlists.values().map(|p| p.path.clone()));
+        }
+        Some(paths)
+    }
+
     /// The connected USB's playlist contents, from the staged databases only
     /// (a USB that can't be read yields no playlists, so statuses stay `New`).
     pub(crate) fn usb_playlist_contents(

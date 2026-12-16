@@ -155,16 +155,32 @@ pub(crate) fn append_export_log_record(
     Ok(record)
 }
 
-/// Whether the drive's log has the record with `exported_at`: false when it
-/// has no log at all, None when the log can't be read.
-pub(crate) fn has_export_log_record(usb_root: &Path, exported_at: &str) -> Option<bool> {
+/// What the drive's log says of one export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoggedExport {
+    Logged,
+    NotLogged,
+    NoLog,
+    /// The log can't be read, so it says nothing.
+    Unreadable,
+}
+
+/// Whether the drive's log has the record with `exported_at`.
+pub(crate) fn logged_export(usb_root: &Path, exported_at: &str) -> LoggedExport {
     match load_export_log(usb_root) {
-        Ok(log) => Some(log.is_some_and(|log| {
-            log.records
+        Ok(Some(log)) => {
+            if log
+                .records
                 .iter()
                 .any(|record| record.exported_at == exported_at)
-        })),
-        Err(_) => None,
+            {
+                LoggedExport::Logged
+            } else {
+                LoggedExport::NotLogged
+            }
+        }
+        Ok(None) => LoggedExport::NoLog,
+        Err(_) => LoggedExport::Unreadable,
     }
 }
 

@@ -7,14 +7,12 @@
 //! sets it back, which is what tells a later version the stick has data an
 //! older app wrote.
 //!
-//! From 1.0.0 on the stamp moves into the stick database; until then it is a
-//! field of the marker file, and the reader is [`read`].
+//! 1.0.0's write gate reads it through [`read`].
 
 use std::path::Path;
 
 /// The first version that reads the stamp as current and upgrades the sticks
-/// of older versions. Only the tests use it until 1.0.0 does.
-#[allow(dead_code)]
+/// of older versions.
 const FIRST_CURRENT: [u32; 3] = [1, 0, 0];
 
 /// The version this build stamps: `env!("CARGO_PKG_VERSION")`.
@@ -24,9 +22,7 @@ pub(crate) fn current() -> &'static str {
 
 /// Whether `version` names a stick an app version before 1.0.0 wrote: no
 /// stamp (empty), a value that doesn't parse, a version below 1.0.0, or a
-/// 1.0.0 prerelease. 1.0.0's write gate is its caller; until then only the
-/// tests call it.
-#[allow(dead_code)]
+/// 1.0.0 prerelease.
 pub(crate) fn is_before_1_0_0(version: &str) -> bool {
     match crate::service::update_check::parse_semver(version) {
         None => true,

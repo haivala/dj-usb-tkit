@@ -983,6 +983,7 @@ impl BackendService {
 
         on_progress(70, 100, &tr::usb_progress_order_edit_write_back().render());
         session.commit()?;
+        self.move_playlist_stamps(usb_root, nodes, &pending.tree);
         Ok(pdb_changed || edb_changed)
     }
 }

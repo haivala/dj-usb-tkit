@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::i18n::{Arg, IntoArg as _, Text, tr};
+use crate::service::usb::export_stamps::ExportedPlaylistStamp;
 
 /// A proposal that writes one file -- the shape most fixes
 /// share. Fixes that differ override fields with struct-update syntax.
@@ -1621,6 +1622,7 @@ impl BackendService {
             outcomes,
             progress,
             warnings,
+            added_playlist: None,
         };
         // The fixes run in the order below (docs/DIAGNOSTICS_REPAIRS.md,
         // "Repair Flow"): the damage repairs first, page structure before
@@ -1644,6 +1646,9 @@ struct Apply<'a, 's, 'p> {
     outcomes: FixOutcomes,
     progress: &'a mut ApplyProgress<'p>,
     warnings: &'a mut Vec<WarningEntry>,
+    /// The playlist `add_unindexed_audio_playlist` wrote, to stamp on the
+    /// stick once the databases are saved.
+    added_playlist: Option<ExportedPlaylistStamp>,
 }
 
 impl Apply<'_, '_, '_> {
@@ -2074,6 +2079,12 @@ impl Apply<'_, '_, '_> {
                         )
                     })
                     .map(|(added, analysed, without_analysis)| {
+                        self.added_playlist = (added > 0).then(|| ExportedPlaylistStamp {
+                            folders: Vec::new(),
+                            name: playlist.to_string(),
+                            exported_at: chrono::Local::now().to_rfc3339(),
+                            tracks: added,
+                        });
                         Detail::composed(|r| {
                             let detail = r(&tr::repair_outcome_detail_unindexed(added, playlist));
                             let mut notes = Vec::new();
@@ -2266,6 +2277,7 @@ impl Apply<'_, '_, '_> {
             mut outcomes,
             progress,
             warnings,
+            added_playlist,
         } = self;
         progress.save();
         let saved = pdb.save().and_then(|()| session.commit());
@@ -2282,6 +2294,9 @@ impl Apply<'_, '_, '_> {
         // After the write-back, so it reads the repaired PDB; when the
         // stick's Engine DJ library setting is on.
         if saved.is_ok() {
+            if let Some(playlist) = added_playlist {
+                service.stamp_repaired_playlist(&usb_root, playlist);
+            }
             warnings.extend(service.refresh_engine_library(&usb_root));
         }
 

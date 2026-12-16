@@ -10,6 +10,7 @@ pub(crate) mod cache;
 pub(crate) mod display_files;
 pub(crate) mod edb_library;
 pub(crate) mod engine_library;
+pub(crate) mod export_stamps;
 pub(crate) mod history;
 pub(super) mod history_tracklist;
 pub(crate) mod identity;

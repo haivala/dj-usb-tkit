@@ -14,8 +14,11 @@
 //! root's directory listing, only known paths).
 //!
 //! The same file carries the stick's USB audio formats ([`UsbAudioFormats`]): which
-//! audio formats export puts on it, so they travel with the stick too.
+//! audio formats export puts on it, so they travel with the stick too. And
+//! which installs exported to it, and when each playlist was
+//! (`usb::export_stamps`).
 
+use super::export_stamps::{ExportStamps, InstallStamp, PlaylistStamp};
 use super::root::resolve_usb_root;
 use crate::atomic_write::atomic_write_bytes;
 use crate::error::{BackendError, BackendResult};
@@ -49,8 +52,37 @@ struct DriveMarker {
     /// [`super::app_version`]). Empty on a stick no app version stamped.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     app_version: String,
+    /// The export stamps (see [`ExportStamps`]).
+    #[serde(
+        default,
+        deserialize_with = "list_or_empty",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    installs: Vec<InstallStamp>,
+    #[serde(
+        default,
+        deserialize_with = "list_or_empty",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    playlists: Vec<PlaylistStamp>,
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The entries of a list this version can read. One it can't doesn't cost the
+/// drive its name.
+fn list_or_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(entries) => entries
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,15 +330,41 @@ pub(crate) fn write_usb_engine_library(root: &Path, enabled: bool) -> std::io::R
     update_marker(root, |marker| marker.engine_library = Some(enabled))
 }
 
+/// The stick's export stamps; none in a missing or corrupt `drive.json`.
+pub(crate) fn read_export_stamps(root: &Path) -> ExportStamps {
+    read_marker(root)
+        .map(|marker| ExportStamps {
+            installs: marker.installs,
+            playlists: marker.playlists,
+        })
+        .unwrap_or_default()
+}
+
+/// Change the stick's export stamps, keeping the rest of `drive.json`. Writes
+/// nothing when `change` changes nothing.
+pub(super) fn update_export_stamps(
+    root: &Path,
+    change: impl FnOnce(&mut ExportStamps),
+) -> std::io::Result<()> {
+    let before = read_export_stamps(root);
+    let mut stamps = before.clone();
+    change(&mut stamps);
+    if stamps == before {
+        return Ok(());
+    }
+    update_marker(root, |marker| {
+        marker.installs = stamps.installs;
+        marker.playlists = stamps.playlists;
+    })
+}
+
 /// `None` for a missing or corrupt file.
 fn read_marker(root: &Path) -> Option<DriveMarker> {
     let bytes = std::fs::read(marker_path(root)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
-/// The app version that last wrote to the stick, if it carries a stamp. 1.0.0's
-/// write gate reads it; until then only the tests do.
-#[allow(dead_code)]
+/// The app version that last wrote to the stick, if it carries a stamp.
 pub(crate) fn read_app_version(root: &Path) -> Option<String> {
     let version = read_marker(root)?.app_version;
     (!version.trim().is_empty()).then_some(version)
@@ -470,15 +528,40 @@ pub(crate) fn marker_name_conflict(
         Some(name) => find_registered_drive(conn, name)?,
         None => None,
     };
+    let own_master_db_id = super::export_stamps::own_master_db_id(conn)?;
     let total_bytes = fs4::total_space(usb_root).ok();
     Ok(registered.as_ref().is_some_and(|drive| {
         let size_differs =
             matches!((drive.total_bytes, total_bytes), (Some(known), Some(now)) if known != now);
-        let export_missing = drive.last_export_at.as_deref().is_some_and(|exported_at| {
-            crate::service::export_log::has_export_log_record(usb_root, exported_at) == Some(false)
-        });
-        size_differs || export_missing
+        size_differs
+            || drive
+                .last_export_at
+                .as_deref()
+                .is_some_and(|exported_at| export_missing(usb_root, own_master_db_id, exported_at))
     }))
+}
+
+/// Whether the drive lacks the export this computer last made to the drive it
+/// knows by that name. Its own stamp or the export log shows it; with neither,
+/// a drive 1.0.0 or later wrote may have been upgraded on another computer,
+/// which drops the log and can't know this install's id.
+fn export_missing(usb_root: &Path, own_master_db_id: Option<i64>, exported_at: &str) -> bool {
+    use crate::service::export_log::{LoggedExport, logged_export};
+    let stamps = read_export_stamps(usb_root);
+    let own = own_master_db_id.and_then(|id| stamps.last_export_of(id));
+    if own == Some(exported_at) {
+        return false;
+    }
+    match logged_export(usb_root, exported_at) {
+        LoggedExport::Logged | LoggedExport::Unreadable => false,
+        LoggedExport::NotLogged => true,
+        LoggedExport::NoLog => {
+            own.is_some()
+                || super::app_version::is_before_1_0_0(
+                    &read_app_version(usb_root).unwrap_or_default(),
+                )
+        }
+    }
 }
 
 /// Read-only identity lookup for the autoconnect probe: the marker name,
@@ -653,8 +736,8 @@ impl BackendService {
     /// names, or a different one carrying that name: a copy of the drive
     /// (stick or folder), or a drive that took its name through an old bug.
     /// It's a different drive when the drive this computer knows by that
-    /// name had a different size, or got an export (logged on it, see
-    /// `export_log`) that this drive's export log doesn't have. A different
+    /// name had a different size, or got an export that neither this drive's
+    /// stamps nor its export log has (`export_missing`). A different
     /// drive counts as unnamed (`usb::identity::drive_name`) so it gets its
     /// own cache and backups; returns the name it carries.
     ///

@@ -14,13 +14,16 @@ use super::export_helpers::{
     verify_edb_content_with_conn, verify_pdb_content, write_analysis_bundle,
     write_edb_playlists_in, write_pdb_playlists_in,
 };
-use super::export_log::{append_export_log_record, build_export_log_record};
+use super::export_log::{UsbExportLogRecord, append_export_log_record, build_export_log_record};
 use super::track_matching::{ContentFingerprint, content_fingerprint_key};
 use super::transcode_export::{
     ExportFile, SourceFacts, estimated_transcode_bytes, goes_as_transcode_only, plan_export_files,
     prepare_transcode_bundle, use_transcode,
 };
 use super::usb::cache::{PlaylistTrackKey, UsbTrackSizes};
+use super::usb::export_stamps::{
+    ExportedPlaylistStamp, own_master_db_id, with_exports_from_other_computers,
+};
 use super::usb::staging;
 use super::usb::track_facts::{UsbTrackFact, UsbTrackFacts, UsbTrackIdentity};
 use super::usb::vendor_compat::{USB_CONTENTS_DIR, USB_CONTENTS_PREFIX, VendorDir};
@@ -1437,6 +1440,13 @@ impl PlaylistRun {
     }
 }
 
+/// One playlist's export as it was recorded, and whether the stick's log has
+/// it.
+struct RecordedExport {
+    record: UsbExportLogRecord,
+    logged: bool,
+}
+
 /// What one playlist's export did.
 struct ExportedPlaylist {
     playlist_id: String,
@@ -2081,12 +2091,17 @@ impl BackendService {
         usb_root: &Path,
         usb_identity: &str,
     ) -> BackendResult<Vec<BatchExportRow>> {
-        let playlists = self.list_playlists()?.items;
+        let conn = self.db.connect()?;
+        let playlists = with_exports_from_other_computers(
+            &self.list_playlists()?.items,
+            usb_root,
+            &self.usb_playlist_names(usb_root),
+            own_master_db_id(&conn)?,
+        );
         let usb_playlist_contents = self.usb_playlist_contents(usb_root, usb_identity);
         let formats = super::usb::identity::read_usb_audio_formats(usb_root);
         // A USB without a PDB yet holds no tracks.
         let on_usb = self.usb_track_sizes(usb_root).unwrap_or_default();
-        let conn = self.db.connect()?;
         let mut rows = Vec::with_capacity(playlists.len());
         for playlist in &playlists {
             let mut data = self.load_playlist_for_export(&playlist.id)?;
@@ -2312,8 +2327,17 @@ impl BackendService {
             .as_deref()
             .map(|root| self.usb_playlist_names(root))
             .unwrap_or_default();
+        let shown = match usb_root.as_deref() {
+            Some(root) => with_exports_from_other_computers(
+                &playlists,
+                root,
+                &usb_playlist_names,
+                own_master_db_id(&conn)?,
+            ),
+            None => playlists.clone(),
+        };
         let playlist_usb_export_status = compute_playlist_usb_export_status(
-            &playlists,
+            &shown,
             &usb_playlist_names,
             prune_stale,
             usb_root
@@ -2679,9 +2703,11 @@ impl BackendService {
             );
         }
         warnings.extend(self.refresh_engine_library(usb_root));
+        let mut recorded = Vec::with_capacity(runs.len());
         for run in &runs {
-            self.record_playlist_export(&local_conn, usb_root, run)?;
+            recorded.push(self.record_playlist_export(&local_conn, usb_root, run)?);
         }
+        self.record_export_on_stick(&local_conn, usb_root, &runs, &recorded)?;
         if layout.purge {
             self.forget_purged_owned_files(usb_root, playlist_ids)?;
         }
@@ -3030,6 +3056,59 @@ impl BackendService {
         Ok(())
     }
 
+    /// Stamps the export on the stick (`usb::export_stamps`), then remembers
+    /// it as this drive's last one: the next connect checks that the drive
+    /// holding this name has it, which a copy made before now doesn't. Only an
+    /// export the stick itself shows is remembered, by its stamp or its log.
+    fn record_export_on_stick(
+        &self,
+        local_conn: &rusqlite::Connection,
+        usb_root: &Path,
+        runs: &[PlaylistRun],
+        recorded: &[RecordedExport],
+    ) -> BackendResult<()> {
+        let Some(last) = recorded.last() else {
+            return Ok(());
+        };
+        let stamps = runs
+            .iter()
+            .zip(recorded)
+            .map(|(run, export)| ExportedPlaylistStamp {
+                folders: run.folders.iter().map(|row| row.name.clone()).collect(),
+                name: run.playlist.name.clone(),
+                exported_at: export.record.exported_at.clone(),
+                tracks: run.manifest.tracks.len(),
+            })
+            .collect::<Vec<_>>();
+        let master_db_id = Self::ensure_local_u32_setting(
+            local_conn,
+            SETTING_EXPORT_MASTER_DB_ID,
+            "master-db-id",
+        )?;
+        let stamped = self.stamp_exported_playlists(
+            usb_root,
+            master_db_id,
+            &stamps,
+            Some(&last.record.exported_at),
+        );
+        let on_stick = if stamped.is_ok() {
+            Some(last)
+        } else {
+            recorded.iter().rev().find(|export| export.logged)
+        };
+        super::usb::export_stamps::log_failure(stamped);
+        if let Some(export) = on_stick
+            && let Some(name) = super::usb::identity::drive_name(usb_root)
+        {
+            super::usb::identity::record_drive_export(
+                local_conn,
+                &name,
+                &export.record.exported_at,
+            )?;
+        }
+        Ok(())
+    }
+
     /// The app's record of one exported playlist: the files it owns on the
     /// stick, its "last exported" line, and the export logs.
     fn record_playlist_export(
@@ -3037,7 +3116,7 @@ impl BackendService {
         local_conn: &rusqlite::Connection,
         usb_root: &Path,
         run: &PlaylistRun,
-    ) -> BackendResult<()> {
+    ) -> BackendResult<RecordedExport> {
         let playlist = &run.playlist;
         let manifest = &run.manifest;
         self.save_export_owned_files(&run.owned_setting_key, &run.current_owned)?;
@@ -3059,29 +3138,17 @@ impl BackendService {
         )?;
         // With analysis files, every track's bundle got the library's
         // waveforms (fresh, or synced onto a reused one).
-        match append_export_log_record(
+        let logged = append_export_log_record(
             usb_root,
             playlist,
             manifest,
             manifest.options.include_analysis,
-        ) {
-            // The next connect checks the drive holding this name has
-            // this record, which a copy made before now doesn't.
-            Ok(record) => {
-                if let Some(name) = super::usb::identity::drive_name(usb_root) {
-                    crate::service::usb::identity::record_drive_export(
-                        local_conn,
-                        &name,
-                        &record.exported_at,
-                    )?;
-                }
-            }
-            Err(err) => {
-                logging::debug(
-                    "export",
-                    format!("USB export log append skipped: {err}", err = err.english()),
-                );
-            }
+        );
+        if let Err(err) = &logged {
+            logging::debug(
+                "export",
+                format!("USB export log append skipped: {err}", err = err.english()),
+            );
         }
         // Additive, always-queryable counterpart to the on-drive JSON
         // log above -- that log stays the source of truth for
@@ -3112,7 +3179,10 @@ impl BackendService {
                 now(),
             ],
         )?;
-        Ok(())
+        Ok(RecordedExport {
+            record: export_record,
+            logged: logged.is_ok(),
+        })
     }
 
     fn verify_export_outputs(

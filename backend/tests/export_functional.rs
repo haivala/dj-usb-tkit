@@ -9087,6 +9087,21 @@ fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
         false,
     );
     assert!(exported.ok, "export failed: {exported:?}");
+    // Both playlists are stamped on the stick, by one install.
+    let stamps = || {
+        let marker: serde_json::Value = serde_json::from_slice(
+            &fs::read(usb.join(".dj-usb-tkit/drive.json")).expect("read drive.json"),
+        )
+        .expect("parse drive.json");
+        assert_eq!(marker["installs"].as_array().map(Vec::len), Some(1));
+        marker["playlists"]
+            .as_array()
+            .expect("playlist stamps")
+            .iter()
+            .map(|stamp| stamp["name"].as_str().expect("name").to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(stamps(), ["Drop", "Keep"].map(String::from).into());
 
     // What the stick has before the purge: a color and a menu set in the app,
     // a play history (PDB and Engine DJ) and a stray file in Contents.
@@ -9262,6 +9277,7 @@ fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
     assert!(status.contains("[sync: purge]"), "{status}");
 
     assert_eq!(usb_playlist_names_in_order(&backend, &usb), ["Keep"]);
+    assert_eq!(stamps(), ["Keep"].map(String::from).into());
     let parsed = parse_pdb(&pdb_path).expect("parse PDB after purge");
     assert!(
         parsed

@@ -66,7 +66,8 @@ playlist in the app's order: its tracks, length and size, whether the connected 
 exporting it would copy, and when and to which USB it was last exported. The status compares the
 app playlist's content with the connected USB's staged playlist content — the same tracks in the
 same order — and is independent of the "Last exported" column, which stays as the last successful
-export record even after the playlist is edited. The status cell combines that state with what
+export record even after the playlist is edited. It also counts exports made to the connected USB on
+another computer, when they are newer (see "Export stamps" below). The status cell combines that state with what
 export would copy and, when the USB playlist still has tracks the app playlist no longer has,
 how many a mirror export would remove.
 The connected USB is identified by its drive name/identity rather than its mount path. Playlists waiting for analysis can be selected.
@@ -249,10 +250,13 @@ the drive holding that name:
 
 - `total_bytes`: the drive's size (for a folder, its disk's). A different size means a different
   drive.
-- `last_export_at`: the `exportedAt` of the last export this computer logged on that drive (set
-  only once the export log record is written; seeded from `usb_device_exports` when the column is
-  added). If the connected drive's export log lacks that record, it's a different drive. Exports
-  from other computers only add records, so they never trip this; an unreadable log is ignored.
+- `last_export_at`: the time of the last export this computer made to that drive (set only once
+  the drive itself shows the export; seeded from `usb_device_exports` when the column is added). If
+  this install's stamp on the connected drive (see "Export stamps") has that time, it's the same
+  drive. Otherwise the drive's export log decides: without that record, it's a different drive. With
+  no log, a stamp of another time means a different drive, and so does having no stamp on a drive
+  last written by a version before 1.0.0. Exports from other computers have stamps and records of
+  their own, so they never trip this; an unreadable log is ignored.
 
 A drive that fails either check counts as unnamed for the rest of the session
 (`usb::identity::drive_name`): it stages into its own cache, its backups stay on the USB, and it
@@ -273,6 +277,23 @@ gets no suggestion.
 
 Implementation: `backend/src/service/usb/identity.rs`, `check_drive_identity` and
 `set_usb_device_name` in `backend/src/service/usb/identity.rs`.
+
+### Export stamps
+
+`drive.json` also records the exports, so every computer the drive is used on sees them:
+
+- `installs`: one entry per install of the app (its data directory) that exported to the drive: the
+  `masterDbId` it gives its rows, the app version and the time of its last export. No computer or
+  user name is written.
+- `playlists`: one entry per exported playlist, at the folder path it has on the drive: when it was
+  exported, by which install and version, and its track count.
+
+They are written in one go after the databases are saved, so a failed export leaves them as they
+were. Removing a playlist from the USB drops its entry, moving it (or a folder it is in) changes the
+entry's path, and every export drops the entries of playlists the drive no longer has. The repair
+that puts unlisted audio files in a playlist stamps that playlist too.
+
+Implementation: `backend/src/service/usb/export_stamps.rs`.
 
 ## Deep technical details
 
@@ -438,7 +459,8 @@ said at each step.
    (`refresh_engine_library`, see [ENGINE_DJ.md](ENGINE_DJ.md)). A failure here only warns: the
    rekordbox side is already written.
 9. **Bookkeeping**, in the app's own database: the files each exported playlist owns on the stick
-   (what a later mirror export may prune), its "last exported" line, and the export log. A purge
+   (what a later mirror export may prune), its "last exported" line, and the export log; and the
+   drive's export stamps. A purge
    also forgets the files the other playlists owned on the stick, since it deleted them.
 
 The progress bar counts the tracks to copy, plus one step for the databases. In additive and mirror

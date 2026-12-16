@@ -99,7 +99,7 @@ media path on a drive, and `usb_device_exports` records per-drive playlist
 export history even when that drive is not currently mounted.
 
 A named drive's row holds its user-assigned name (`label`, shown while the
-drive isn't plugged in), its size and its last logged export, to tell it
+drive isn't plugged in), its size and this computer's last export to it, to tell it
 apart from a copy (see `docs/USB_EXPORT.md`'s "USB drive naming" section).
 The name of record is a marker file on the drive itself.
 

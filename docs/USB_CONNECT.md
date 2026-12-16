@@ -99,7 +99,8 @@ The technical details are under "Local HDD staging" in [USB_EXPORT.md](USB_EXPOR
   playlist with that name.
 - **Playlist page:**
   - The line under the title starts with "On this USB." or "Not on this USB.", followed by when
-    the playlist was last exported and to which drive.
+    the playlist was last exported and to which drive, also when another computer exported it to
+    this USB.
   - The title row shows how many tracks and how much data an export would still copy, and how
     much space is free on the USB. It says "Doesn't fit" when the export won't fit. Tracks
     already on the USB aren't counted. Working this out doesn't read your music files: it uses

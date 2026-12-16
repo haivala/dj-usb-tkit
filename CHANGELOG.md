@@ -48,6 +48,7 @@
 
 - **Fix:** On Windows, writing the Engine DJ library to a USB no longer fails at its last step, flushing the new library to the stick.
 - **Fix:** The PDB and the eDB are flushed to the USB stick before they replace the old ones, so pulling the stick right after a write can't leave a half-written database under the real name.
+- **Improvement:** "Last exported" on the playlist pages and the Export playlists page also shows exports made to the connected USB on another computer. The USB itself now records when each of its playlists was exported, and by which install of the app.
 - **Chore:** The optional essentia engine's download is checked against a known SHA-256 hash before it is installed.
 
 ## 0.8.3

@@ -361,6 +361,40 @@ pub(crate) fn tree_rows(
         .collect()
 }
 
+/// The playlists whose path the pending tree changes, themselves moved or in
+/// a moved folder: each one's path on the stick, then its new one.
+pub(crate) fn moved_playlist_paths(
+    nodes: &[UsbTreeNode],
+    pending: &PendingTree,
+) -> Vec<(PlaylistPath, PlaylistPath)> {
+    if pending.parents.is_empty() {
+        return Vec::new();
+    }
+    let path_in = |node: &UsbTreeNode, tree: &PendingTree| {
+        let mut folders = Vec::new();
+        let mut seen = HashSet::new();
+        let mut at = tree.parent_of_node(node).to_string();
+        while seen.insert(at.clone())
+            && let Some(folder) = find_node(nodes, &at)
+        {
+            folders.push(folder.name.clone());
+            at = tree.parent_of_node(folder).to_string();
+        }
+        folders.reverse();
+        PlaylistPath {
+            folders,
+            name: node.name.clone(),
+        }
+    };
+    let on_stick = PendingTree::default();
+    nodes
+        .iter()
+        .filter(|node| node.kind == PlaylistTreeKind::Playlist)
+        .map(|node| (path_in(node, &on_stick), path_in(node, pending)))
+        .filter(|(from, to)| from != to)
+        .collect()
+}
+
 /// The folder item `id` is in, in the pending tree, when the tree has it.
 pub(crate) fn parent_of<'a>(
     nodes: &'a [UsbTreeNode],

@@ -15,14 +15,14 @@ use std::path::{Path, PathBuf};
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    AddLibrarySelectionToPlaylistsRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
-    ExportToUsbOptions, ExportToUsbRequest, FetchUsbPlaylistsRequest, InitializeUsbRequest,
-    MoveUsbPlaylistRequest, MoveUsbPlaylistTrackRequest, RemoveTracksFromPlaylistRequest,
-    RemoveUsbPlaylistRequest, RepairUsbDiagnosticsRequest, RunUsbDiagnosticsRequest,
-    SaveUsbTrackAnalysisEditsRequest, SaveUsbTrackMetadataEditsRequest, ScanLibraryRequest,
-    SetExportSyncModeRequest, SetUsbBackgroundColorRequest, SortUsbPlaylistTracksRequest,
-    UpdateUsbPlayerMenuConfigRequest, UsbMetadataEditTrack, UsbOrderEditRequest, UsbPlayerMenuEdit,
-    UsbPlaylist,
+    AddLibrarySelectionToPlaylistsRequest, BrowseSourceFilesRequest, CreatePlaylistFolderRequest,
+    CreatePlaylistRequest, ExportToUsbOptions, ExportToUsbRequest, FetchUsbPlaylistsRequest,
+    InitializeUsbRequest, MoveUsbPlaylistRequest, MoveUsbPlaylistTrackRequest,
+    RemoveTracksFromPlaylistRequest, RemoveUsbPlaylistRequest, RepairUsbDiagnosticsRequest,
+    RunUsbDiagnosticsRequest, SaveUsbTrackAnalysisEditsRequest, SaveUsbTrackMetadataEditsRequest,
+    ScanLibraryRequest, SetExportSyncModeRequest, SetUsbBackgroundColorRequest,
+    SortUsbPlaylistTracksRequest, TrackCueInput, UpdateUsbPlayerMenuConfigRequest,
+    UsbMetadataEditTrack, UsbOrderEditRequest, UsbPlayerMenuEdit, UsbPlaylist,
 };
 use backend::pdb;
 use backend::service::pdb_shape_problems;
@@ -169,11 +169,45 @@ fn stick() -> Stick {
     }
 }
 
+/// The stick after a write: a PDB with nothing wrong, and this build's stamp.
+/// Then an older app's stamp goes on, so the next write has to set its own.
 fn assert_clean(usb: &Path, step: &str) {
+    assert_readable(usb, step);
+    assert_stamped(usb, step);
+    set_stamp(usb, "0.1.0");
+}
+
+fn assert_readable(usb: &Path, step: &str) {
     let bytes = fs::read(pdb_path(usb)).expect("read PDB");
     let problems = pdb_shape_problems(&bytes);
     assert!(problems.is_empty(), "after {step}: {problems:#?}");
-    assert_stamped(usb, step);
+}
+
+fn marker(usb: &Path) -> serde_json::Value {
+    let bytes = fs::read(usb.join(".dj-usb-tkit/drive.json")).expect("drive.json");
+    serde_json::from_slice(&bytes).expect("drive.json parses")
+}
+
+/// The stamped playlists as "Folder/Name", sorted.
+fn stamped_playlists(usb: &Path) -> Vec<String> {
+    let marker = marker(usb);
+    let mut paths: Vec<String> = marker["playlists"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|stamp| {
+            let mut path: Vec<&str> = stamp["folders"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|folder| folder.as_str())
+                .collect();
+            path.push(stamp["name"].as_str().expect("stamp name"));
+            path.join("/")
+        })
+        .collect();
+    paths.sort();
+    paths
 }
 
 /// The app version the stick's marker says last wrote to it.
@@ -256,7 +290,7 @@ fn run_every_write(rekordbox_shaped: bool) {
     assert_clean(&usb, "first export");
     if rekordbox_shaped {
         give_pages_rekordbox_shape(&usb);
-        assert_clean(&usb, "the rekordbox-shaped pages themselves");
+        assert_readable(&usb, "the rekordbox-shaped pages themselves");
     }
 
     // Exports onto the stick, growing the track table onto new pages.
@@ -264,6 +298,7 @@ fn run_every_write(rekordbox_shaped: bool) {
     assert_clean(&usb, "export onto the stick");
     stick.export(2, false);
     assert_clean(&usb, "second export onto the stick");
+    assert_eq!(stamped_playlists(&usb), ["Gate A", "Gate B", "Gate C"]);
 
     // Mirror export: tracks dropped from a playlist leave the stick.
     let dropped = stick.tracks[0][..3].to_vec();
@@ -407,6 +442,7 @@ fn run_every_write(rekordbox_shaped: bool) {
     );
     assert!(removed.ok, "remove playlist: {removed:?}");
     assert_clean(&usb, "remove playlist");
+    assert_eq!(stamped_playlists(&usb), ["Gate A", "Gate C"]);
 
     // Re-exported after the removal: the freed rows and pages get reused.
     stick.export(1, false);
@@ -435,7 +471,6 @@ fn run_every_write(rekordbox_shaped: bool) {
 
     // A write that fails leaves the stamp of the version before it, and the
     // next one that succeeds sets this version again.
-    set_stamp(&usb, "0.1.0");
     let refused = backend.move_usb_playlist(MoveUsbPlaylistRequest {
         usb_root: root.clone(),
         playlist_id: "no-such-playlist".to_string(),
@@ -505,4 +540,132 @@ fn every_write_leaves_an_app_made_pdb_readable() {
 #[test]
 fn every_write_leaves_a_rekordbox_shaped_pdb_readable() {
     run_every_write(true);
+}
+
+/// A cue-only save on a stick with no eDB changes neither database, only the
+/// track's analysis files.
+#[test]
+fn a_cue_edit_on_a_stick_without_an_edb_is_stamped() {
+    let stick = stick();
+    stick.export(0, false);
+    fs::remove_file(pdb_path(&stick.usb).with_file_name("exportLibrary.db")).expect("drop eDB");
+    let track = &stick.usb_playlist("Gate A").tracks[0];
+    set_stamp(&stick.usb, "0.1.0");
+    let saved = stick.backend.save_usb_track_analysis_edits_with_progress(
+        SaveUsbTrackAnalysisEditsRequest {
+            usb_root: stick.usb.to_string_lossy().to_string(),
+            usb_analysis_path_raw: track.usb_analysis_path_raw.clone().expect("analysis path"),
+            usb_media_path_raw: track.usb_media_path.clone().expect("media path"),
+            bpm: None,
+            key: None,
+            duration_ms: track.duration_ms,
+            first_beat_ms: None,
+            cues: Some(vec![TrackCueInput {
+                position_ms: 1000,
+                color_id: None,
+                name: None,
+                playback_start: false,
+                memory: false,
+            }]),
+            local_track_id: track.local_track_id.clone(),
+            title: Some(track.title.clone()),
+            artist: Some(track.artist.clone()),
+            album: track.album.clone(),
+        },
+        |_, _, _| {},
+    );
+    assert!(saved.ok, "cue edit: {saved:?}");
+    assert_stamped(&stick.usb, "cue edit without an eDB");
+}
+
+/// A playlist's stamp has the path the playlist has on the stick, and follows
+/// it into another folder.
+#[test]
+fn playlist_stamps_follow_an_order_edit() {
+    let stick = stick();
+    let folder = stick
+        .backend
+        .create_playlist_folder(CreatePlaylistFolderRequest {
+            name: "Sets".to_string(),
+            parent_id: None,
+        });
+    let folder_id = folder.data.expect("folder").data.folder_id;
+    let created = stick.backend.create_playlist(CreatePlaylistRequest {
+        name: "Gate D".to_string(),
+        folder_id: Some(folder_id),
+    });
+    let in_folder = created.data.expect("playlist").data.playlist_id;
+    let added =
+        stick
+            .backend
+            .add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+                playlist_ids: vec![in_folder.clone()],
+                track_ids: stick.tracks[2].clone(),
+                ..Default::default()
+            });
+    assert!(added.ok, "add: {added:?}");
+    let mut stick = stick;
+    stick.playlists.push(in_folder);
+    stick.export(0, false);
+    stick.export(3, false);
+    assert_eq!(stamped_playlists(&stick.usb), ["Gate A", "Sets/Gate D"]);
+
+    let check = stick.backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: stick.root(),
+            db_only: false,
+        },
+        |_, _, _| {},
+    );
+    assert!(check.ok, "USB check: {check:?}");
+    let order = || UsbOrderEditRequest {
+        usb_root: stick.root(),
+    };
+    assert!(stick.backend.begin_usb_order_edit(order()).ok);
+    let moved = stick.backend.move_usb_playlist(MoveUsbPlaylistRequest {
+        usb_root: stick.root(),
+        playlist_id: stick.usb_playlist("Gate A").id,
+        before_playlist_id: None,
+        after_playlist_id: None,
+        into_folder_id: Some("usb-f-sets".to_string()),
+    });
+    assert!(moved.ok, "move into folder: {moved:?}");
+    let committed = stick
+        .backend
+        .commit_usb_order_edit_with_progress(order(), |_, _, _| {});
+    assert!(committed.ok, "commit: {committed:?}");
+    assert_eq!(
+        stamped_playlists(&stick.usb),
+        ["Sets/Gate A", "Sets/Gate D"]
+    );
+    // Exported again, the library's top-level playlist goes to where it now is.
+    stick.export(0, false);
+    assert_eq!(
+        stamped_playlists(&stick.usb),
+        ["Sets/Gate A", "Sets/Gate D"]
+    );
+}
+
+/// An export that can't write the databases leaves the stamps as they were.
+#[test]
+fn a_failed_export_changes_no_stamps() {
+    let stick = stick();
+    stick.export(0, false);
+    let before = marker(&stick.usb);
+    fs::write(
+        pdb_path(&stick.usb).with_file_name("exportLibrary.db"),
+        b"not a database",
+    )
+    .expect("damage the eDB");
+    let failed = stick.backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: stick.root(),
+            playlist_id: stick.playlists[1].clone(),
+            options: None,
+            sort: None,
+        },
+        |_, _, _| {},
+    );
+    assert!(!failed.ok, "export onto a damaged eDB: {failed:?}");
+    assert_eq!(marker(&stick.usb), before);
 }

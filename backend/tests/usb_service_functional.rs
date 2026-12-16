@@ -442,6 +442,152 @@ fn a_copy_of_a_named_drive_needs_its_own_name_once_the_drive_gets_an_export() {
     );
 }
 
+fn drive_json(usb: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(usb.join(".dj-usb-tkit/drive.json")).expect("drive.json"))
+        .expect("drive.json parses")
+}
+
+/// The Export playlists page's "Last exported" and the status line under the
+/// playlist's title, for `playlist`.
+fn last_exported(backend: &BackendCommands, playlist: &str) -> (String, String) {
+    let rows = backend
+        .get_batch_export_overview(backend::models::GetBatchExportOverviewRequest::default())
+        .data
+        .expect("overview")
+        .rows;
+    let row = rows
+        .iter()
+        .find(|row| row.name == playlist)
+        .expect("playlist row");
+    let statuses = backend
+        .list_playlists()
+        .data
+        .expect("playlists")
+        .playlist_usb_export_status;
+    let status = statuses
+        .iter()
+        .find(|status| status.playlist_name == playlist)
+        .expect("playlist status");
+    (
+        row.last_exported_text.clone(),
+        status.export_status_text.clone(),
+    )
+}
+
+#[test]
+fn another_computer_sees_when_a_playlist_was_exported() {
+    let root = tempdir().expect("temp root");
+    let usb = root.path().join("usb");
+    let media = root.path().join("media");
+    fs::create_dir_all(&usb).expect("create usb dir");
+    let (home_dir, club_dir) = (root.path().join("home"), root.path().join("club"));
+    let home = BackendCommands::new(&home_dir).expect("home backend");
+    let club = BackendCommands::new(&club_dir).expect("club backend");
+    let usb_root = usb.to_string_lossy().to_string();
+    assert!(
+        home.initialize_usb(InitializeUsbRequest {
+            usb_root: usb_root.clone()
+        })
+        .ok
+    );
+    connect_and_get_name(&home, &usb);
+    let named = home.set_usb_device_name(SetUsbDeviceNameRequest {
+        usb_root,
+        name: "Club Stick".to_string(),
+    });
+    assert!(named.ok, "name failed: {named:?}");
+    let export = |backend: &BackendCommands, data_dir: &Path| {
+        scan_and_export_single_track(
+            backend,
+            data_dir,
+            &media,
+            &usb,
+            "formats/track_format_flac.flac",
+            "Drive Artist - Drive Title.flac",
+            "Drive Playlist",
+        );
+    };
+    export(&home, &home_dir);
+
+    // The other computer has a playlist of that name, never exported there.
+    assert!(
+        club.create_playlist(CreatePlaylistRequest {
+            name: "Drive Playlist".to_string(),
+            folder_id: None,
+        })
+        .ok
+    );
+    assert_eq!(
+        connect_and_get_name(&club, &usb).name.as_deref(),
+        Some("Club Stick")
+    );
+    let (page, line) = last_exported(&club, "Drive Playlist");
+    assert!(page.contains("Club Stick"), "{page}");
+    assert!(line.contains("Club Stick"), "{line}");
+}
+
+/// Both computers export to the stick; each still knows it as the same drive,
+/// also once the export log is gone, as 1.0.0 leaves it.
+#[test]
+fn exports_from_two_computers_keep_the_drives_name_on_both() {
+    let root = tempdir().expect("temp root");
+    let usb = root.path().join("usb");
+    let media = root.path().join("media");
+    let copy = root.path().join("usb_copy");
+    fs::create_dir_all(&usb).expect("create usb dir");
+    let (home_dir, club_dir) = (root.path().join("home"), root.path().join("club"));
+    let home = BackendCommands::new(&home_dir).expect("home backend");
+    let club = BackendCommands::new(&club_dir).expect("club backend");
+    let usb_root = usb.to_string_lossy().to_string();
+    assert!(
+        home.initialize_usb(InitializeUsbRequest {
+            usb_root: usb_root.clone()
+        })
+        .ok
+    );
+    connect_and_get_name(&home, &usb);
+    assert!(
+        home.set_usb_device_name(SetUsbDeviceNameRequest {
+            usb_root,
+            name: "Club Stick".to_string(),
+        })
+        .ok
+    );
+    connect_and_get_name(&club, &usb);
+    let log = usb.join(".dj-usb-tkit/dj_usb_tkit_export_log.v1.json");
+    for (backend, data_dir, playlist) in [
+        (&home, &home_dir, "Home Playlist"),
+        (&club, &club_dir, "Club Playlist"),
+    ] {
+        if playlist == "Club Playlist" {
+            copy_tree(&usb, &copy);
+        }
+        scan_and_export_single_track(
+            backend,
+            data_dir,
+            &media,
+            &usb,
+            "formats/track_format_flac.flac",
+            "Drive Artist - Drive Title.flac",
+            playlist,
+        );
+    }
+    let marker = drive_json(&usb);
+    assert_eq!(marker["installs"].as_array().map(Vec::len), Some(2));
+    assert_eq!(marker["playlists"].as_array().map(Vec::len), Some(2));
+
+    let name = |backend: &BackendCommands, usb: &Path| connect_and_get_name(backend, usb).name;
+    let club_stick = Some("Club Stick".to_string());
+    assert_eq!(name(&home, &usb), club_stick);
+    assert_eq!(name(&club, &usb), club_stick);
+    fs::remove_file(&log).expect("drop the log");
+    assert_eq!(name(&home, &usb), club_stick);
+    assert_eq!(name(&club, &usb), club_stick);
+    // The copy has the home computer's export, not the club's.
+    assert_eq!(name(&home, &copy), club_stick);
+    assert_eq!(name(&club, &copy), None);
+}
+
 // --- inspect_usb_track ---------------------------------------------------
 
 #[test]
