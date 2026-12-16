@@ -15,28 +15,18 @@ setUiTexts(JSON.parse(readFileSync(new URL("./e2e/ui_texts.en.json", import.meta
 // around code which clones them.
 export const APP_TEMPLATES = (INDEX_HTML.match(/<template id="[^"]+">[\s\S]*?<\/template>/g) || []).join("\n");
 
-// Runs `fn` with console.log/info/warn/error replaced by no-ops, restoring
-// the real methods afterward (even if `fn` throws). For tests that
-// deliberately exercise a code path which logs to console on purpose (e.g.
-// console-interception setup, or an error handler's `console.error(err)`),
-// so the test run's own terminal output isn't spammed with expected,
-// already-asserted-on output.
-export async function withSilencedConsole(fn) {
-  const original = {
-    log: console.log,
-    info: console.info,
-    warn: console.warn,
-    error: console.error
+// A track row as the backend sends it, with test overrides.
+export function makeTrack(overrides = {}) {
+  return {
+    id: "track-1", title: "Track", artist: "Artist", album: null, year: null, genre: null,
+    trackNumber: null, bpm: null, bpmAnalyzer: null, bpmSourceText: null, key: null, keySource: null,
+    keySourceText: null, keyDisplay: null, keyColor: null, filePath: "/music/track.mp3", fileSizeBytes: null,
+    formatExt: "mp3", sampleRateHz: null, bitDepth: null, bitrateKbps: null, wavExtensibleKind: null,
+    durationMs: null, durationText: "-", artworkPath: null, artworkDataUrl: null, waveformPeaksPath: null,
+    waveformPreview: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    rekordboxDbSource: false, mixxxDbSource: false, isUsbPath: false, analysisReady: false,
+    formatCompat: { severity: "ok", badge: "MP3", warning: null, tooltip: null, addBlocked: false }, transcodes: [], ...overrides
   };
-  console.log = () => {};
-  console.info = () => {};
-  console.warn = () => {};
-  console.error = () => {};
-  try {
-    return await fn();
-  } finally {
-    Object.assign(console, original);
-  }
 }
 
 // A 2d canvas context that takes every call and draws nothing: jsdom has no

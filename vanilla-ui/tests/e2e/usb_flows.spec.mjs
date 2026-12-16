@@ -1,4 +1,4 @@
-import { test, expect, openUsb, uiTextCheck, useTestLanguage } from "./coverage-fixture.mjs";
+import { test, expect, openUsb, uiTextCheck, useTestLanguage, requestsTo } from "./coverage-fixture.mjs";
 
 // Counts the `fetch_usb_playlists` calls in `window.__playlistFetches`, and the
 // track table fetches in `window.__trackFetches`.
@@ -717,10 +717,10 @@ test("USB playlist removal and the Event Log", async ({ page }) => {
     const boxes = page.locator("#usbAudioFormatsList .usb-cfg-setting-check");
     for (let i = 0; i < 6; i += 1) await expect(boxes.nth(i)).toBeChecked();
 
-    const lastCall = () => page.evaluate(() => window.__usbAudioFormatCalls.at(-1));
+    const lastAudioFormatCall = () => page.evaluate(() => window.__usbAudioFormatCalls.at(-1));
 
     await boxes.nth(0).uncheck();
-    await expect.poll(lastCall).toEqual([
+    await expect.poll(lastAudioFormatCall).toEqual([
       { format: "flac", allowed: false },
       { format: "alac", allowed: true },
       { format: "aiff", allowed: true },
@@ -751,7 +751,7 @@ test("USB playlist removal and the Event Log", async ({ page }) => {
     await page.mouse.up();
 
     await expect(names).toHaveText(["MP3", "FLAC", "ALAC", "AIFF", "WAV", "AAC"]);
-    await expect.poll(async () => (await lastCall()).map((item) => item.format))
+    await expect.poll(async () => (await lastAudioFormatCall()).map((item) => item.format))
       .toEqual(["mp3", "flac", "alac", "aiff", "wav", "aac"]);
   }
 });
@@ -1127,11 +1127,6 @@ async function dragViaHandle(page, fromHandleSelector, toRowSelector, dropAt) {
   await page.mouse.up();
 }
 
-// The `request`s of every `command` sent so far.
-function sentRequests(page, command) {
-  return page.evaluate((command) => window.__calls.filter((c) => c.command === command).map((c) => c.request), command);
-}
-
 const usbTrackIds = (page) => page.locator("#usbPlaylistTracks .track-grid-row[data-track-id]")
   .evaluateAll((rows) => rows.map((row) => row.dataset.trackId));
 const usbTrackHandle = (trackId) => `#usbPlaylistTracks .track-grid-row[data-track-id="${trackId}"] [data-playlist-track-drag-handle]`;
@@ -1273,7 +1268,7 @@ test("USB playlist reorder", async ({ page }) => {
   await expect(page.locator("#usbPlaylistTracks .track-grid-row")).toHaveCount(3);
   await trackHeader.click();
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-l", "t-b", "t-k"]);
-  expect(await sentRequests(page, "sort_usb_playlist_tracks")).toHaveLength(0);
+  expect(await requestsTo(page, "sort_usb_playlist_tracks")).toHaveLength(0);
   // Back to the order on the stick.
   for (let i = 0; i < 4; i += 1) await trackHeader.click();
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-b", "t-k", "t-l"]);
@@ -1299,7 +1294,7 @@ test("USB playlist reorder", async ({ page }) => {
   await expect(rows.nth(0)).toContainText("Bravo");
   await expect(rows.nth(1)).toContainText("Charlie");
   await expect(rows.nth(2)).toContainText("Alpha");
-  expect(await sentRequests(page, "move_usb_playlist")).toEqual([
+  expect(await requestsTo(page, "move_usb_playlist")).toEqual([
     { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-1", beforePlaylistId: null, afterPlaylistId: "usb-pl-3", intoFolderId: null }
   ]);
   await expect(editText).toHaveText("Editing order: playlist order changed");
@@ -1313,7 +1308,7 @@ test("USB playlist reorder", async ({ page }) => {
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-b", "t-k", "t-l"]);
   await dragViaHandle(page, usbTrackHandle("t-b"), usbTrackRow("t-l"), "bottom");
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-k", "t-l", "t-b"]);
-  expect(await sentRequests(page, "move_usb_playlist_track")).toEqual([
+  expect(await requestsTo(page, "move_usb_playlist_track")).toEqual([
     { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", moveEntryId: "t-b", beforeEntryId: null }
   ]);
   await expect(rows.nth(0).locator(".playlist-order-edited")).toBeVisible();
@@ -1322,7 +1317,7 @@ test("USB playlist reorder", async ({ page }) => {
 
   // A sort click makes the sort the pending order: through the header's cycle (artist up and
   // down, then title up and down), the pages are fetched in their natural (pending) order.
-  const fetchesBefore = (await sentRequests(page, "fetch_usb_playlist_tracks")).length;
+  const fetchesBefore = (await requestsTo(page, "fetch_usb_playlist_tracks")).length;
   for (const [sortBy, sortDir, order] of [
     ["artist", "asc", ["t-l", "t-b", "t-k"]],
     ["artist", "desc", ["t-k", "t-b", "t-l"]],
@@ -1331,7 +1326,7 @@ test("USB playlist reorder", async ({ page }) => {
   ]) {
     await trackHeader.click();
     await expect.poll(() => usbTrackIds(page)).toEqual(order);
-    expect((await sentRequests(page, "sort_usb_playlist_tracks")).at(-1)).toEqual({ usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", sortBy, sortDir });
+    expect((await requestsTo(page, "sort_usb_playlist_tracks")).at(-1)).toEqual({ usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", sortBy, sortDir });
   }
   await expect(trackHeader).toHaveClass(/sort-desc/);
   // The cycle's unsorted state keeps the pending order.
@@ -1339,8 +1334,8 @@ test("USB playlist reorder", async ({ page }) => {
   await expect(trackHeader).not.toHaveClass(/sort-(asc|desc)/);
   await page.waitForTimeout(100);
   expect(await usbTrackIds(page)).toEqual(["t-l", "t-k", "t-b"]);
-  expect(await sentRequests(page, "sort_usb_playlist_tracks")).toHaveLength(4);
-  const fetches = (await sentRequests(page, "fetch_usb_playlist_tracks")).slice(fetchesBefore);
+  expect(await requestsTo(page, "sort_usb_playlist_tracks")).toHaveLength(4);
+  const fetches = (await requestsTo(page, "fetch_usb_playlist_tracks")).slice(fetchesBefore);
   expect(fetches.length).toBeGreaterThan(0);
   expect(fetches.every((request) => request.sortBy === null)).toBe(true);
 
@@ -1349,8 +1344,8 @@ test("USB playlist reorder", async ({ page }) => {
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-l", "t-b", "t-k"]);
   await dragViaHandle(page, usbTrackHandle("t-k"), usbTrackRow("t-l"), "top");
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-k", "t-l", "t-b"]);
-  expect(await sentRequests(page, "sort_usb_playlist_tracks")).toHaveLength(5);
-  expect((await sentRequests(page, "move_usb_playlist_track")).at(-1)).toEqual(
+  expect(await requestsTo(page, "sort_usb_playlist_tracks")).toHaveLength(5);
+  expect((await requestsTo(page, "move_usb_playlist_track")).at(-1)).toEqual(
     { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", moveEntryId: "t-k", beforeEntryId: "t-l" }
   );
   await expect(trackHeader).not.toHaveClass(/sort-(asc|desc)/);
@@ -1383,16 +1378,16 @@ test("USB playlist reorder", async ({ page }) => {
     await expect(dialog).toBeHidden();
     await expect(page.locator("#panel-usb-playlists")).toHaveClass(/active/);
   }
-  expect(await sentRequests(page, "commit_usb_order_edit")).toHaveLength(0);
-  expect(await sentRequests(page, "cancel_usb_order_edit")).toHaveLength(0);
+  expect(await requestsTo(page, "commit_usb_order_edit")).toHaveLength(0);
+  expect(await requestsTo(page, "cancel_usb_order_edit")).toHaveLength(0);
   await expect(editText).toContainText("changed");
 
   // Discard: the edit is cancelled, then the view switches.
   await libraryNav.click();
   await page.locator("#confirmAltBtn").click();
   await expect(page.locator("#panel-library")).toHaveClass(/active/);
-  expect(await sentRequests(page, "cancel_usb_order_edit")).toHaveLength(1);
-  expect(await sentRequests(page, "commit_usb_order_edit")).toHaveLength(0);
+  expect(await requestsTo(page, "cancel_usb_order_edit")).toHaveLength(1);
+  expect(await requestsTo(page, "commit_usb_order_edit")).toHaveLength(0);
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
   await expect(rows.nth(0)).toContainText("Alpha");
   await expect(editBtn).toBeVisible();
@@ -1405,7 +1400,7 @@ test("USB playlist reorder", async ({ page }) => {
   await libraryNav.click();
   await page.locator("#confirmOkBtn").click();
   await expect(page.locator("#panel-library")).toHaveClass(/active/);
-  expect(await sentRequests(page, "commit_usb_order_edit")).toEqual([{ usbRoot: "/Volumes/USB-TEST" }]);
+  expect(await requestsTo(page, "commit_usb_order_edit")).toEqual([{ usbRoot: "/Volumes/USB-TEST" }]);
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
   await expect(rows.nth(2)).toContainText("Alpha");
   await expect(editBtn).toBeVisible();
@@ -1418,7 +1413,7 @@ test("USB playlist reorder", async ({ page }) => {
   await expect(page.locator("#panel-library")).toHaveClass(/active/);
   await expect(dialog).toBeHidden();
   await expect(page.locator("#progressFooter")).not.toHaveClass(/active/);
-  expect(await sentRequests(page, "cancel_usb_order_edit")).toHaveLength(2);
+  expect(await requestsTo(page, "cancel_usb_order_edit")).toHaveLength(2);
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
 
   // Save order: the status line with its warnings, the stale diagnostics gone.
@@ -1444,7 +1439,7 @@ test("USB playlist reorder", async ({ page }) => {
   await expect(editBtn).toBeVisible();
   await expect(columnsBtn).toBeEnabled();
   await expect(columnsBtn).toHaveAttribute("data-tooltip", "Show, hide and reorder columns");
-  expect(await sentRequests(page, "cancel_usb_order_edit")).toHaveLength(3);
+  expect(await requestsTo(page, "cancel_usb_order_edit")).toHaveLength(3);
 
   // A view sort from before the edit becomes the pending order when a drag starts, then the
   // row moves among what was on screen.
@@ -1452,7 +1447,7 @@ test("USB playlist reorder", async ({ page }) => {
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-b", "t-k", "t-l"]);
   await trackHeader.click();
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-l", "t-b", "t-k"]);
-  const sortsBefore = (await sentRequests(page, "sort_usb_playlist_tracks")).length;
+  const sortsBefore = (await requestsTo(page, "sort_usb_playlist_tracks")).length;
   await editBtn.click();
   // Let the drag column finish entering before starting the native drag: its
   // target rows slide sideways with it.
@@ -1460,10 +1455,10 @@ test("USB playlist reorder", async ({ page }) => {
   await page.waitForTimeout(200);
   await dragViaHandle(page, usbTrackHandle("t-k"), usbTrackRow("t-l"), "top");
   await expect.poll(() => usbTrackIds(page)).toEqual(["t-k", "t-l", "t-b"]);
-  expect((await sentRequests(page, "sort_usb_playlist_tracks")).slice(sortsBefore)).toEqual([
+  expect((await requestsTo(page, "sort_usb_playlist_tracks")).slice(sortsBefore)).toEqual([
     { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", sortBy: "artist", sortDir: "asc" }
   ]);
-  expect((await sentRequests(page, "move_usb_playlist_track")).at(-1)).toEqual(
+  expect((await requestsTo(page, "move_usb_playlist_track")).at(-1)).toEqual(
     { usbRoot: "/Volumes/USB-TEST", playlistId: "usb-pl-2", moveEntryId: "t-k", beforeEntryId: "t-l" }
   );
   await expect(trackHeader).not.toHaveClass(/sort-(asc|desc)/);
@@ -1478,13 +1473,13 @@ test("cancelling an untouched USB order edit does not show progress", async ({ p
 
   const progress = page.locator("#progressFooter");
   const editBtn = page.locator("#usbEditOrderBtn");
-  const readsBeforeCancel = (await sentRequests(page, "fetch_usb_playlists")).length;
+  const readsBeforeCancel = (await requestsTo(page, "fetch_usb_playlists")).length;
   await editBtn.click();
   await expect(page.locator("#usbOrderEditText")).toHaveText("Editing order: nothing changed yet");
   await page.locator("#usbCancelOrderBtn").click();
   await expect(page.locator("#statusText")).toContainText("Order changes discarded");
   await expect(progress).not.toHaveClass(/active/);
-  expect(await sentRequests(page, "fetch_usb_playlists")).toHaveLength(readsBeforeCancel);
+  expect(await requestsTo(page, "fetch_usb_playlists")).toHaveLength(readsBeforeCancel);
 });
 
 // A failed save re-reads the list, shows the error and keeps the edit on, also when it was the
@@ -2828,7 +2823,7 @@ test("export playlists page: sections, column editor, sorting and external count
   await expect(columnRow.locator('[data-column-id="rekordboxTracks"]')).toBeHidden();
   await expect(columnRow.locator('[data-column-id="mixxxTracks"]')).toBeHidden();
   // No external column is shown: no count request yet.
-  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(0);
+  expect(await requestsTo(page, "get_batch_export_library_counts")).toHaveLength(0);
 
   // Folder rows span the app section and leave its extra cells blank.
   const folder = page.locator("#exportPlaylistsList .export-playlists-folder");
@@ -2850,8 +2845,8 @@ test("export playlists page: sections, column editor, sorting and external count
 
   // Show rekordbox's Tracks column: only rekordbox is read, then the cells fill.
   await item("rekordboxTracks").locator("input").check();
-  await expect.poll(async () => (await sentRequests(page, "get_batch_export_library_counts")).length).toBe(1);
-  expect((await sentRequests(page, "get_batch_export_library_counts"))[0]).toEqual({ libraries: ["rekordbox"] });
+  await expect.poll(async () => (await requestsTo(page, "get_batch_export_library_counts")).length).toBe(1);
+  expect((await requestsTo(page, "get_batch_export_library_counts"))[0]).toEqual({ libraries: ["rekordbox"] });
   await expect(section("rekordbox")).toBeVisible();
   await expect(section("rekordbox")).toHaveText("rekordbox");
   const row = (name) => page.locator("#exportPlaylistsList .export-playlists-row").filter({ hasText: name });
@@ -2874,20 +2869,20 @@ test("export playlists page: sections, column editor, sorting and external count
   await expect(rbLenCell("Bravo")).toHaveAttribute("data-tooltip", "Same name as this rekordbox playlist: Bravo (2:00)");
   await expect(rbLenCell("Charlie")).toHaveText("—");
   await expect(rbLenCell("Charlie")).toHaveAttribute("data-tooltip", "No matching rekordbox playlist");
-  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(1);
+  expect(await requestsTo(page, "get_batch_export_library_counts")).toHaveLength(1);
 
   // Show Mixxx's: a separate request, cached for the session; its length
   // column reuses the same cached durations.
   await item("mixxxTracks").locator("input").check();
-  await expect.poll(async () => (await sentRequests(page, "get_batch_export_library_counts")).length).toBe(2);
-  expect((await sentRequests(page, "get_batch_export_library_counts"))[1]).toEqual({ libraries: ["mixxx"] });
+  await expect.poll(async () => (await requestsTo(page, "get_batch_export_library_counts")).length).toBe(2);
+  expect((await requestsTo(page, "get_batch_export_library_counts"))[1]).toEqual({ libraries: ["mixxx"] });
   await expect(section("mixxx")).toBeVisible();
   await expect(row("Alpha").locator('[data-column-id="mixxxTracks"]')).toHaveAttribute("data-tooltip", "Same name as this Mixxx playlist: Alpha MX (3 tracks)");
   await item("mixxxLength").locator("input").check();
   const mxLenCell = row("Alpha").locator('[data-column-id="mixxxLength"]');
   await expect(mxLenCell).toHaveText("3:00");
   await expect(mxLenCell).toHaveAttribute("data-tooltip", "Same name as this Mixxx playlist: Alpha MX (3:00)");
-  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(2);
+  expect(await requestsTo(page, "get_batch_export_library_counts")).toHaveLength(2);
 
   // Reorder inside the app section: Length before Tracks; the save keeps it.
   const appList = page.locator('#trackColumnsList .track-columns-group[data-column-group="app"]');
@@ -2955,7 +2950,7 @@ test("export playlists page: sections, column editor, sorting and external count
 
   // Hiding the active sort column clears the sort and restores the folder tree;
   // Mixxx's counts stay cached (no new request).
-  const countsBefore = (await sentRequests(page, "get_batch_export_library_counts")).length;
+  const countsBefore = (await requestsTo(page, "get_batch_export_library_counts")).length;
   await panel.locator("[data-export-columns-button]").click();
   await expect(dialog).toBeVisible();
   await item("rekordboxTracks").locator("input").uncheck();
@@ -2964,7 +2959,7 @@ test("export playlists page: sections, column editor, sorting and external count
   await page.locator("#trackColumnsDoneBtn").click();
   await expect(dialog).toBeHidden();
   await expect.poll(displayedNames).toEqual(["Alpha", "Bravo", "Sets", "Charlie", "Delta"]);
-  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(countsBefore);
+  expect(await requestsTo(page, "get_batch_export_library_counts")).toHaveLength(countsBefore);
 });
 
 test("export playlists page: a library not detected at startup has no toggle or section", async ({ page }) => {
@@ -3017,8 +3012,8 @@ test("export playlists page: a library not detected at startup has no toggle or 
   await expect.poll(visibleColumnIds).toEqual(["select", "name", "tracks", "length", "size", "mixxxTracks", "status", "last", "action"]);
   await expect(panel.locator('.export-playlists-section-row [data-section-group="rekordbox"]')).toBeHidden();
   await expect(panel.locator('.export-playlists-section-row [data-section-group="mixxx"]')).toBeVisible();
-  await expect.poll(async () => (await sentRequests(page, "get_batch_export_library_counts")).length).toBe(1);
-  expect((await sentRequests(page, "get_batch_export_library_counts"))[0]).toEqual({ libraries: ["mixxx"] });
+  await expect.poll(async () => (await requestsTo(page, "get_batch_export_library_counts")).length).toBe(1);
+  expect((await requestsTo(page, "get_batch_export_library_counts"))[0]).toEqual({ libraries: ["mixxx"] });
   const mixxxCell = page.locator("#exportPlaylistsList .export-playlists-row").filter({ hasText: "Alpha" }).locator('[data-column-id="mixxxTracks"]');
   await expect(mixxxCell).toHaveAttribute("data-tooltip", "Imported from this Mixxx playlist: Alpha MX (4 tracks)");
 
@@ -3042,11 +3037,11 @@ test("export playlists page: a library not detected at startup has no toggle or 
   const mixxxLengthCell = page.locator("#exportPlaylistsList .export-playlists-row").filter({ hasText: "Alpha" }).locator('[data-column-id="mixxxLength"]');
   await expect(mixxxLengthCell).toHaveText("3:00");
   await expect(mixxxLengthCell).toHaveAttribute("data-tooltip", "Imported from this Mixxx playlist: Alpha MX (3:00)");
-  expect(await sentRequests(page, "get_batch_export_library_counts")).toHaveLength(1);
+  expect(await requestsTo(page, "get_batch_export_library_counts")).toHaveLength(1);
 
   // Saving keeps the unavailable column in the stored layout for next time.
   await item("mixxxTracks").locator("input").uncheck();
-  await expect.poll(async () => (await sentRequests(page, "set_export_playlist_columns")).length).toBeGreaterThan(0);
+  await expect.poll(async () => (await requestsTo(page, "set_export_playlist_columns")).length).toBeGreaterThan(0);
   const saved = await page.evaluate(() => window.__calls.filter((c) => c.command === "set_export_playlist_columns").at(-1).request);
   expect(saved.layout.order).toEqual(["tracks", "length", "size", "rekordboxTracks", "rekordboxLength", "mixxxTracks", "mixxxLength", "status", "last"]);
   expect(saved.layout.hidden).toEqual(["mixxxTracks"]);
@@ -3093,9 +3088,9 @@ test("a USB list read leaves a running export's progress bar alone", async ({ pa
   await expect(progress).toHaveClass(/active/);
   await expect(page.locator("#progressText")).toHaveText("Exporting playlists");
 
-  const readsBefore = (await sentRequests(page, "fetch_usb_playlists")).length;
+  const readsBefore = (await requestsTo(page, "fetch_usb_playlists")).length;
   await page.locator('.nav-item[data-view="usb-playlists"]').click();
-  await expect.poll(async () => (await sentRequests(page, "fetch_usb_playlists")).length).toBe(readsBefore + 1);
+  await expect.poll(async () => (await requestsTo(page, "fetch_usb_playlists")).length).toBe(readsBefore + 1);
   // The read's own "read" text never takes over, and its idle hide never
   // blanks the bar.
   await expect(page.locator("#progressText")).toHaveText("Exporting playlists");

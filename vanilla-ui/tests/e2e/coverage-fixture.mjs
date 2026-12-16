@@ -159,6 +159,14 @@ export function uiTextCheck(page) {
   };
 }
 
+// The recorded calls of `command` (`window.__calls`), oldest first.
+export const callsTo = (page, command) =>
+  page.evaluate((command) => window.__calls.filter((c) => c.command === command), command);
+
+// The `request`s of every `command` sent so far, oldest first.
+export const requestsTo = (page, command) =>
+  page.evaluate((command) => window.__calls.filter((c) => c.command === command).map((c) => c.request), command);
+
 // Opens the USB page and picks its folder (the stubbed backend's stick), then
 // the USB sub-view `view` (e.g. "usb-playlists"), if given.
 export async function openUsb(page, view) {

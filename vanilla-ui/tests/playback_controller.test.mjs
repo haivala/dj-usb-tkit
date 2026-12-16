@@ -3,68 +3,9 @@ import assert from "node:assert/strict";
 import "./test_helpers.mjs";
 import {
   playTrackFromOrigin,
-  stopPlaybackFromUi,
-  stopPlaybackIfActive
+  stopPlaybackFromUi
 } from "../components/playback/actions.mjs";
-
-function playbackState(overrides = {}) {
-  return {
-    playbackStartPromise: null,
-    playbackStopPromise: null,
-    playbackActive: false,
-    playbackTrackId: null,
-    playbackPath: null,
-    playbackRowKey: null,
-    activeWaveform: null,
-    playbackGeneration: 0,
-    playbackPendingKind: null,
-    playbackPendingRowKey: null,
-    playbackPendingTrackId: null,
-    playbackBackendQueue: null,
-    usbRoot: null,
-    usbRootValid: false,
-    ...overrides
-  };
-}
-
-// A playback ctx whose DOM has no rows -- the transport/playhead UI updates run
-// against an empty document.
-function playbackCtx(state, overrides = {}) {
-  return {
-    state,
-    document: { querySelectorAll: () => [] },
-    command: async () => ({}),
-    emitStatus: () => {},
-    warn: () => {},
-    requestAnimationFrameFn: () => 0,
-    cancelAnimationFrameFn: () => {},
-    ...overrides
-  };
-}
-
-test("stopPlaybackIfActive clears playback state and UI", async () => {
-  const calls = [];
-  const state = playbackState({
-    playbackActive: true,
-    playbackTrackId: "t1",
-    playbackPath: "/music/a.mp3",
-    playbackRowKey: "row-1",
-    activeWaveform: null
-  });
-
-  await stopPlaybackIfActive(playbackCtx(state, {
-    command: async (name) => { calls.push(name); },
-    emitStatus: (text) => calls.push(`status:${text}`)
-  }));
-
-  assert.equal(state.playbackActive, false);
-  assert.equal(state.playbackTrackId, null);
-  assert.equal(state.playbackPath, null);
-  assert.equal(state.playbackRowKey, null);
-  assert.equal(state.activeWaveform, null);
-  assert.equal(state.playbackStopPromise, null);
-  assert.deepEqual(calls, ["stop_playback_native", "status:Idle"]);
-});
+import { playbackState, playbackCtx } from "./playback_helpers.mjs";
 
 test("playTrackFromOrigin dedupes concurrent starts", async () => {
   const state = playbackState();

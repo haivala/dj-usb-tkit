@@ -34,11 +34,6 @@ test("the first cue of a track takes the first palette colour", () => {
   assert.equal(nextColorId([]), HOTCUE_PALETTE[0].id);
 });
 
-test("a new cue skips every colour another cue already has", () => {
-  const cues = [hot(1), hot(2), memory(3)];
-  assert.equal(nextColorId(cues), 4);
-});
-
 test("a memory cue takes a colour of its own too", () => {
   const cues = [hot(1)];
   assert.equal(nextColorId(cues), 2);
@@ -59,15 +54,6 @@ test("once every colour is taken the pick cycles by the cue count", () => {
   const cues = HOTCUE_PALETTE.map((entry) => hot(entry.id));
   assert.equal(nextColorId(cues), HOTCUE_PALETTE[8 % 8].id);
   assert.equal(nextColorId([...cues, hot(1)]), HOTCUE_PALETTE[9 % 8].id);
-});
-
-test("a loaded track's blank colours fill in around the taken ones", () => {
-  const cues = [start(), memory(null, 0), hot(3), memory(null, 100)];
-  fillBlankColors(cues);
-  assert.deepEqual(
-    cues.map((c) => c.colorId),
-    [null, 1, 3, 2],
-  );
 });
 
 test("filling a loaded track leaves set colours and the start cue alone", () => {

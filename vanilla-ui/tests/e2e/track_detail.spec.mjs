@@ -1,11 +1,8 @@
-import { test, expect, openUsb, uiTextCheck, useTestLanguage } from "./coverage-fixture.mjs";
+import { test, expect, openUsb, uiTextCheck, useTestLanguage, callsTo, requestsTo } from "./coverage-fixture.mjs";
 
 // `playlist`: the track is also in an app playlist, "My Set".
-// The recorded calls of `command` (`window.__calls`), oldest first.
-const callsTo = (page, command) =>
-  page.evaluate((command) => window.__calls.filter((c) => c.command === command), command);
 // What each Play asked for (`play_resolved_track` requests), oldest first.
-const playRequests = async (page) => (await callsTo(page, "play_resolved_track")).map((c) => c.request);
+const playRequests = (page) => requestsTo(page, "play_resolved_track");
 
 function installTrackDetailMock(page, opts = {}) {
   return page.addInitScript((opts) => {
@@ -279,6 +276,8 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
 
     // When set, save_usb_track_analysis_edits fails (USB yanked mid-edit).
     window.__usbSaveFails = false;
+    // When set, the save's read-back warns that a memory cue is missing.
+    window.__usbCueWarning = null;
     // The library track the saves also write (the backend resolves it).
     const localTrack = (opts.libraryTracks || []).find((t) => t.id === "local-1")
       || { id: "local-1", title: usbTrack.title, artist: usbTrack.artist, filePath: "/music/track.mp3" };
@@ -339,6 +338,7 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
             // The cue list as the device read back after the write, which the
             // editor checks its memory cues against.
             cues,
+            ...(window.__usbCueWarning ? { cueWarning: window.__usbCueWarning } : {}),
             statusText: `Saved ${cues.length} ${cues.length === 1 ? "cue" : "cues"} to USB`,
           });
         }
@@ -390,6 +390,7 @@ test("cue editor page and playback hand-off", async ({ page }) => {
 
     await other.locator('[data-action="play-library"]').click();
     await expect(other.locator(".waveform")).toHaveClass(/is-playing/);
+    await expect(other.locator(".transport-btn")).toHaveAttribute("aria-label", "Stop");
     // Rows drawn again (a search typed, no click) keep the playhead on the
     // playing track's new row.
     const before = await other.elementHandle();
@@ -402,6 +403,7 @@ test("cue editor page and playback hand-off", async ({ page }) => {
     await expect.poll(async () => (await callsTo(page, "stop_playback_native")).length).toBe(1);
     await expect(page.locator("#trackDetailPlayPause")).toHaveAttribute("aria-label", "Play");
     await expect(other.locator(".waveform")).not.toHaveClass(/is-playing/);
+    await expect(other.locator(".transport-btn")).toHaveAttribute("aria-label", "Play");
   }
 
   await closeEditor(page);
@@ -412,6 +414,7 @@ test("cue editor page and playback hand-off", async ({ page }) => {
 
     await row.locator('[data-action="play-library"]').click();
     await expect(row.locator(".waveform")).toHaveClass(/is-playing/);
+    await expect(row.locator(".transport-btn")).toHaveAttribute("aria-label", "Stop");
     await page.waitForTimeout(400);
 
     await row.locator('[data-action="edit-track-detail"]').click();
@@ -446,8 +449,12 @@ test("cue editor page and playback hand-off", async ({ page }) => {
     await other.locator('[data-action="play-library"]').click();
     await expect(other.locator(".waveform")).toHaveClass(/is-playing/);
     await expect(row.locator(".waveform")).not.toHaveClass(/is-playing/);
+    await expect(other.locator(".transport-btn")).toHaveAttribute("aria-label", "Stop");
+    await expect(row.locator(".transport-btn")).toHaveAttribute("aria-label", "Play");
     await page.locator("#sourceChipsContainer").click({ position: { x: 2, y: 2 } });
     await expect(other.locator(".waveform")).not.toHaveClass(/is-playing/);
+    await expect(other.locator(".transport-btn")).toHaveAttribute("aria-label", "Play");
+    await expect(page.locator("#statusText")).toHaveText("Idle");
   }
 });
 
@@ -1431,6 +1438,24 @@ test("adding, editing and saving cues", async ({ page }) => {
 
   await reopen(page);
   {
+    // Eight hot cues take every palette colour once, in add order, and the add
+    // button disables at the limit.
+    for (let i = 0; i < 8; i += 1) await page.locator("#trackDetailAddCue").click();
+    await expect(page.locator("#trackDetailCueList .cue-row")).toHaveCount(8);
+    await expect(page.locator("#trackDetailAddCue")).toBeDisabled();
+    await page.locator("#trackDetailSaveBtn").click();
+    await expect(page.locator("#trackDetailView")).toBeHidden();
+    const saveCall = await page.evaluate(() =>
+      window.__calls.find((c) => c.command === "save_track_analysis_edits")
+    );
+    expect(saveCall.request.cues.map((c) => c.name)).toEqual(
+      Array.from({ length: 8 }, (_, i) => `Cue ${i + 1}`)
+    );
+    expect(saveCall.request.cues.map((c) => c.colorId)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  }
+
+  await reopen(page);
+  {
     const slider = page.locator("#trackDetailGridLevel");
     // The opening 60-bar view only draws bar lines; zooming in spreads the
     // beats far enough apart to draw them too, and the bars far enough apart
@@ -2228,6 +2253,23 @@ test("cue editor on USB rows", async ({ page }) => {
     await page.evaluate(() => { window.__usbSaveFails = false; });
     await page.locator("#trackDetailSaveBtn").click();
     await expect(page.locator("#trackDetailView")).toBeHidden();
+  }
+  // A save that succeeds but warns that a memory cue is not on the device
+  // shows the warning and keeps the editor open on the edits.
+  {
+    await page.locator('#usbPlaylistTracks .track-grid-row [data-action="edit-track-detail"]').click();
+    await expect(page.locator("#trackDetailView")).toBeVisible();
+    await page.evaluate(() => {
+      window.__usbCueWarning = "Saved, but 1 memory cue is not on the device afterwards (0:05.000).";
+    });
+    await page.locator("#trackDetailAddCue").click();
+    const cuesBefore = await page.locator("#trackDetailCueList .cue-row").count();
+    await page.locator("#trackDetailSaveBtn").click();
+
+    await expect(page.locator("#statusText")).toContainText("not on the device afterwards (0:05.000)");
+    await expect(page.locator("#trackDetailView")).toBeVisible();
+    await expect(page.locator("#trackDetailCueList .cue-row")).toHaveCount(cuesBefore);
+    await page.evaluate(() => { window.__usbCueWarning = null; });
   }
 });
 test("cue editor edits BPM from a USB playlist row, saves it through the USB commands, and every view updates", async ({ page }) => {

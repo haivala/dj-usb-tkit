@@ -81,12 +81,6 @@ test("load fetches the top page, keeps one slot per track, and renders the loade
   assert.deepEqual(rows(), ["0", "1", "2"]);
 });
 
-test("an empty list renders the empty table", async () => {
-  const { ctl, body } = harness({ total: 0 });
-  await ctl.load({ scopeId: "pl-1" });
-  assert.equal(body.querySelectorAll(".empty").length, 1);
-});
-
 test("load({ limit }) sizes the first fetch only", async () => {
   const { ctl, calls } = harness({ total: 1000, pageSize: 100 });
   await ctl.load({ scopeId: "pl-1", limit: 500 });

@@ -1,4 +1,4 @@
-import { test, expect, openUsb, uiTextCheck, useTestLanguage } from "./coverage-fixture.mjs";
+import { test, expect, openUsb, uiTextCheck, useTestLanguage, requestsTo } from "./coverage-fixture.mjs";
 
 // `usb`: a connected stick with one playlist of two tracks.
 function installSelectionMock(page, mockOpts = {}) {
@@ -483,7 +483,7 @@ test("library selection and bulk add", async ({ page }) => {
     const dialog = page.locator("#addToOverlay");
     await expect(dialog).toBeVisible();
     await expect(page.locator("#addToTitle")).toHaveText("Add 2 tracks to playlists");
-    expect((await lastCall(page, "get_playlist_membership")).trackIds).toEqual(["t1", "t2"]);
+    expect((await requestsTo(page, "get_playlist_membership")).at(-1).trackIds).toEqual(["t1", "t2"]);
     const row = (name) => page.locator("#addToList li", { hasText: name });
     // Warmup holds one of the two: partly ticked until ticked.
     await expect(row("Warmup").locator(".add-to-note")).toHaveText("1 of 2 in");
@@ -502,7 +502,7 @@ test("library selection and bulk add", async ({ page }) => {
 
     // In sidebar order, newest first.
     await expect(page.locator("#statusText")).toContainText("Added 3 tracks (skipped 1) to Late, Warmup");
-    const request = await lastCall(page, "add_library_selection_to_playlists");
+    const request = (await requestsTo(page, "add_library_selection_to_playlists")).at(-1);
     expect(request.playlistIds).toEqual(["pl-3", "pl-1"]);
     expect(request.trackIds).toEqual(["t1", "t2"]);
     const addCalls = async () => (await page.evaluate(() => window.__calls))
@@ -559,7 +559,7 @@ test("library selection and bulk add", async ({ page }) => {
     await page.locator("#addToApplyBtn").click();
     await expect(dialog).toBeHidden();
     await expect.poll(addCalls).toBe(addsBefore + 1);
-    expect((await lastCall(page, "add_library_selection_to_playlists")).playlistIds).toEqual(["pl-2"]);
+    expect((await requestsTo(page, "add_library_selection_to_playlists")).at(-1).playlistIds).toEqual(["pl-2"]);
   }
 
   await page.reload();
@@ -579,7 +579,7 @@ test("library selection and bulk add", async ({ page }) => {
     await page.locator("#addToApplyBtn").click();
 
     await expect(page.locator("#statusText")).toContainText("Added 3 tracks (skipped 0) to Other");
-    const request = await lastCall(page, "add_track_candidates_to_playlists");
+    const request = (await requestsTo(page, "add_track_candidates_to_playlists")).at(-1);
     expect(request.playlistIds).toEqual(["pl-1"]);
     expect(request.tracks).toEqual([{ trackId: "t1" }, { trackId: "t2" }, { trackId: "t3" }]);
   }
@@ -752,12 +752,12 @@ test("USB playlist row selection", async ({ page }) => {
     await page.locator('[data-select-all="usbPlaylist"]').check();
     await page.locator('[data-selection-bar="usbPlaylist"] [data-selection-action="add-to"]').click();
     // One entry per row: the matched library track, or none.
-    expect((await lastCall(page, "get_playlist_membership")).trackIds).toEqual(["t1", null]);
+    expect((await requestsTo(page, "get_playlist_membership")).at(-1).trackIds).toEqual(["t1", null]);
     await page.locator("#addToList li", { hasText: "From Stick" }).locator("input").check();
     await page.locator("#addToApplyBtn").click();
 
     await expect(page.locator("#statusText")).toContainText("to From Stick");
-    const request = await lastCall(page, "add_track_candidates_to_playlists");
+    const request = (await requestsTo(page, "add_track_candidates_to_playlists")).at(-1);
     expect(request.playlistIds).toEqual(["pl-1"]);
     expect(request.usbRoot).toBe("/Volumes/USB-TEST");
     expect(request.tracks.map((t) => t.title)).toEqual(["Stick A", "Stick B"]);
@@ -791,9 +791,6 @@ test("USB rows can't be added without an active playlist, and rows the backend c
   const after = calls.slice(addAt + 1).map((c) => c.command);
   expect(after).not.toContain("get_playlist_tracks");
 });
-
-const lastCall = async (page, command) => (await page.evaluate(() => window.__calls))
-  .filter((c) => c.command === command).pop()?.request;
 
 test("in the test language, the Library and playlist pages and their dialogs (the column editor too) show only catalog text and data", async ({ page }) => {
   await installSelectionMock(page);

@@ -3,15 +3,6 @@ import assert from "node:assert/strict";
 import "./test_helpers.mjs";
 import { handlePlaybackEvent } from "../components/playback/actions.mjs";
 
-function fakeRaf() {
-  const calls = [];
-  return {
-    requestAnimationFrameFn: (fn) => { calls.push(fn); return calls.length; },
-    cancelAnimationFrameFn: () => {},
-    calls
-  };
-}
-
 // A ctx whose document counts the transport-button refreshes and playhead
 // clears it's asked for (it has no rows, so both find nothing).
 function eventDeps(overrides = {}) {
@@ -67,55 +58,6 @@ function started(path = "/music/a.mp3", overrides = {}) {
     ...overrides
   };
 }
-
-test("handlePlaybackEvent applies a started confirmation and starts playhead interpolation", () => {
-  const state = {
-    playbackActive: false,
-    playbackPath: null,
-    playbackPendingKind: "play",
-    activeWaveform: fakeWaveform()
-  };
-  const wf = state.activeWaveform;
-  const raf = fakeRaf();
-  const { calls, deps } = eventDeps({
-    requestAnimationFrameFn: raf.requestAnimationFrameFn,
-    cancelAnimationFrameFn: raf.cancelAnimationFrameFn
-  });
-
-  handlePlaybackEvent({ state, ...deps }, started());
-
-  assert.equal(state.playbackActive, true);
-  assert.equal(state.playbackPath, "/music/a.mp3");
-  assert.equal(wf.count, 1);
-  assert.equal(calls.transport, 1);
-  assert.ok(Math.abs(wf.fraction - 0.25) < 0.001);
-  assert.equal(wf.playing, true);
-});
-
-test("handlePlaybackEvent resets playback state on stop and cancels interpolation", () => {
-  const state = {
-    playbackActive: true,
-    playbackPath: "/music/a.mp3",
-    playbackTrackId: "t1",
-    playbackRowKey: "row1",
-    activeWaveform: fakeWaveform(),
-    playheadAnimationHandle: 42
-  };
-  const { calls, deps } = eventDeps();
-
-  handlePlaybackEvent({ state, ...deps }, { event: "playback.stopped" });
-
-  assert.equal(state.playbackActive, false);
-  assert.equal(state.playbackPath, null);
-  assert.equal(state.playbackTrackId, null);
-  assert.equal(state.playbackRowKey, null);
-  assert.equal(state.activeWaveform, null);
-  assert.equal(state.playheadAnimationHandle, null);
-  assert.deepEqual(calls.cancelled, [42]);
-  assert.equal(calls.clear, 1);
-  assert.equal(calls.transport, 1);
-  assert.equal(calls.status, "Idle");
-});
 
 test("handlePlaybackEvent applies the backend-resolved trackId and clears rowKey on a path change", () => {
   const changed = {

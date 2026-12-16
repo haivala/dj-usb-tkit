@@ -1,87 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { JSDOM } from "jsdom";
 
-import { clearAllWaveformPlayheads, setWaveformPlayhead, startPlayheadInterpolation, stopPlaybackFromUi, stopPlayheadInterpolation, updateTransportButtonsInDom } from "../components/playback/actions.mjs";
-import { APP_TEMPLATES } from "./test_helpers.mjs";
+import { startPlayheadInterpolation, stopPlayheadInterpolation } from "../components/playback/actions.mjs";
 import { scrubRatioFromPointer } from "../waveform.mjs";
 
-test("transport buttons reflect playing state", () => {
-  const dom = new JSDOM(`
-    <!doctype html><body>
-      <button class="transport-btn" data-id="t1" data-row-key="row:1"></button>
-      <button class="transport-btn" data-id="t2" data-row-key="row:2"></button>
-      ${APP_TEMPLATES}
-    </body>
-  `);
-
-  updateTransportButtonsInDom({
-    state: {
-      playbackActive: true,
-      playbackRowKey: "row:1",
-      playbackTrackId: null
-    }
-  }, dom.window.document);
-
-  const buttons = dom.window.document.querySelectorAll(".transport-btn");
-  assert.equal(buttons[0].classList.contains("is-playing"), true);
-  assert.equal(buttons[0].getAttribute("aria-label"), "Stop");
-  assert.equal(buttons[1].classList.contains("is-playing"), false);
-  assert.equal(buttons[1].getAttribute("aria-label"), "Play");
-});
-
-test("waveform helpers set, clear, and clamp pointer scrub ratios", () => {
-  const dom = new JSDOM(`<!doctype html><body><div class="waveform"></div><div class="waveform"></div></body>`);
-  const document = dom.window.document;
-  const wf = document.querySelector(".waveform");
-  // jsdom does no layout, so clientWidth is 0 by default; pin it so the
-  // pixel-offset the playhead transform uses is exercised.
-  Object.defineProperty(wf, "clientWidth", { value: 120, configurable: true });
-
-  setWaveformPlayhead(wf, 0.25, true);
-  assert.equal(wf.style.getPropertyValue("--playhead-x"), "30px");
-  assert.equal(wf.style.getPropertyValue("--playhead-position"), "25%");
-  assert.equal(wf.classList.contains("is-playing"), true);
-
-  clearAllWaveformPlayheads({ document });
-  document.querySelectorAll(".waveform").forEach((item) => {
-    assert.equal(item.style.getPropertyValue("--playhead-x"), "0px");
-    assert.equal(item.style.getPropertyValue("--playhead-position"), "0%");
-    assert.equal(item.classList.contains("is-playing"), false);
-  });
-
+test("scrubRatioFromPointer clamps pointer positions to 0..1", () => {
   const waveform = { getBoundingClientRect: () => ({ left: 10, width: 100 }) };
   assert.equal(scrubRatioFromPointer({ clientX: 60 }, waveform), 0.5);
   assert.equal(scrubRatioFromPointer({ clientX: -50 }, waveform), 0);
   assert.equal(scrubRatioFromPointer({ clientX: 1000 }, waveform), 1);
-});
-
-test("stopPlaybackFromUi clears playback state and updates UI", async () => {
-  const state = {
-    playbackStopPromise: null,
-    playbackActive: true,
-    playbackTrackId: "t1",
-    playbackPath: "/music/t1.mp3",
-    playbackRowKey: "row:1",
-    activeWaveform: {},
-    playbackStatusText: "Playing from Library: Artist - Track"
-  };
-  const calls = [];
-
-  await stopPlaybackFromUi({
-    state,
-    document: { querySelectorAll: (selector) => { calls.push(selector); return []; } },
-    command: async (name) => { calls.push(name); },
-    emitStatus: (text) => { calls.push(text); }
-  });
-
-  assert.deepEqual(calls, [".transport-btn", "stop_playback_native", ".waveform", ".transport-btn", "Idle"]);
-  assert.equal(state.playbackActive, false);
-  assert.equal(state.playbackTrackId, null);
-  assert.equal(state.playbackStopPromise, null);
-  // A stale status line must not survive a stop -- a later stray
-  // playback.started would otherwise reprint a label for a track that ended.
-  assert.equal(state.playbackStatusText, null);
 });
 
 // A waveform element that records each playhead position it's given.

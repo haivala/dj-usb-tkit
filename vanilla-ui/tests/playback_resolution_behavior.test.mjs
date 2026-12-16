@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "./test_helpers.mjs";
 import { playTrackFromOrigin } from "../components/playback/actions.mjs";
+import { playbackState, playbackCtx } from "./playback_helpers.mjs";
 
 const localTrack = {
   id: "t-local",
@@ -22,31 +23,6 @@ const usbTrack = {
   fileSizeBytes: null,
   filePath: "/usb/Contents/Track.mp3",
 };
-
-function playbackState(overrides = {}) {
-  return {
-    usbRoot: null,
-    usbRootValid: false,
-    playbackActive: false,
-    playbackTrackId: null,
-    playbackPath: null,
-    playbackRowKey: null,
-    activeWaveform: null,
-    ...overrides,
-  };
-}
-
-function playbackCtx(state, { command, emitStatus = () => {} } = {}) {
-  return {
-    state,
-    command,
-    document: { querySelectorAll: () => [] },
-    requestAnimationFrameFn: () => 0,
-    cancelAnimationFrameFn: () => {},
-    emitStatus,
-    warn: () => {},
-  };
-}
 
 function backendPlayback(overrides = {}) {
   return {
