@@ -21,6 +21,8 @@ use crate::i18n::{Text, tr};
 pub enum JobType {
     /// Indexing the source folders (Analyze Library, adding or relocating a folder).
     Scan,
+    /// Removing a source folder: the library loses the tracks only it held.
+    SourceRemoval,
     /// Reading the source folders for the library list: walking them and reading the tags
     /// of files not yet in the library. Reported only when it takes a while.
     Listing,
@@ -95,7 +97,9 @@ pub fn blocked_by(blocker: Blocker) -> &'static [ActionGroup] {
         Blocker::Job(JobType::UsbRead) => &[SwitchUsb, App],
         // A read of the source folders: only the restart waits for it.
         Blocker::Job(JobType::Listing) => &[App],
-        Blocker::Job(JobType::Scan | JobType::Transcode) => &[Export, Library, Convert, App],
+        Blocker::Job(JobType::Scan | JobType::SourceRemoval | JobType::Transcode) => {
+            &[Export, Library, Convert, App]
+        }
         Blocker::Job(JobType::Analysis) => &[Essentia, App],
         Blocker::Job(JobType::Migration) => &[Analyze, TrackEdit, App],
         Blocker::Job(JobType::Update) => &ActionGroup::ALL,
@@ -114,6 +118,7 @@ fn reason(blocker: Blocker) -> Text {
         Blocker::Job(JobType::UsbRead) => tr::job_blocks_usb_read(),
         Blocker::Job(JobType::Diagnostics) => tr::job_blocks_diagnostics(),
         Blocker::Job(JobType::Scan) => tr::job_blocks_scan(),
+        Blocker::Job(JobType::SourceRemoval) => tr::job_blocks_source_removal(),
         Blocker::Job(JobType::Listing) => tr::job_blocks_listing(),
         Blocker::Job(JobType::Transcode) => tr::job_blocks_transcode(),
         Blocker::Job(JobType::Analysis) => tr::job_blocks_analysis(),
@@ -370,6 +375,7 @@ mod tests {
         use JobType::*;
         for job_type in [
             Scan,
+            SourceRemoval,
             Listing,
             Analysis,
             Transcode,
@@ -392,6 +398,15 @@ mod tests {
     }
 
     #[test]
+    fn a_source_folder_removal_blocks_the_library_changes_and_exports() {
+        let removal = [Job(JobType::SourceRemoval)];
+        assert!(refusal("remove_source_folder", removal).is_some());
+        assert!(refusal("add_source_folders", removal).is_some());
+        assert!(refusal("export_to_usb", removal).is_some());
+        assert_eq!(refusal("analyze_new_tracks", removal), None);
+    }
+
+    #[test]
     fn an_update_blocks_everything() {
         let blocked: Vec<_> = blocked_actions([Job(JobType::Update)])
             .into_keys()
@@ -410,6 +425,7 @@ mod tests {
     fn job_types_are_their_event_names() {
         let name = |job_type| serde_json::to_value(job_type).expect("serializes");
         assert_eq!(name(JobType::UsbWrite), "usb_write");
+        assert_eq!(name(JobType::SourceRemoval), "source_removal");
         assert_eq!(name(JobType::Analysis), "analysis");
     }
 }

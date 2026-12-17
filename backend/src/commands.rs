@@ -204,6 +204,19 @@ impl BackendCommands {
         wrap(self.service.remove_source_folder(req))
     }
 
+    /// `remove_source_folder`, with `progress(done, total)` over the folder's
+    /// tracks.
+    pub fn remove_source_folder_with_progress(
+        &self,
+        req: RemoveSourceFolderRequest,
+        progress: impl FnMut(usize, usize),
+    ) -> ApiResponse<RemoveSourceFolderData> {
+        wrap(
+            self.service
+                .remove_source_folder_with_progress(req, progress),
+        )
+    }
+
     pub fn set_source_folder_enabled(
         &self,
         req: SetSourceFolderEnabledRequest,

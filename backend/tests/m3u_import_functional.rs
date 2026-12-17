@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    GetPlaylistTracksRequest, GetTrackDetailRequest, ImportM3uPlaylistsData,
-    ImportM3uPlaylistsRequest,
+    AddSourceFoldersRequest, GetPlaylistTracksRequest, GetTrackDetailRequest,
+    ImportM3uPlaylistsData, ImportM3uPlaylistsRequest, RemoveSourceFolderRequest,
 };
 use tempfile::{TempDir, tempdir};
 
@@ -357,4 +357,33 @@ fn one_failed_file_does_not_stop_the_rest() {
     assert_eq!(data.failed, 1);
     assert_eq!(data.added, 1);
     assert!(data.status_text.contains("Broken"), "{}", data.status_text);
+}
+
+#[test]
+fn removing_the_source_folder_keeps_the_imported_playlists_tracks() {
+    let (_app_dir, _data_dir, backend) = app();
+    let media_dir = tempdir().expect("media dir");
+    let music = media_dir.path().join("music");
+    let tracks = media(&music, &["a.mp3"]);
+    // Its own bytes: not a copy of "a".
+    fs::write(music.join("b.mp3"), b"other audio").expect("write b");
+    let file = m3u(media_dir.path(), "Gig.m3u", &[&tracks[0]]);
+    let data = import(&backend, &[&file]);
+    let playlist_id = data.playlist_ids[0].clone();
+
+    // The music folder becomes a source folder, then goes again.
+    let root = music.to_string_lossy().into_owned();
+    let added = backend.add_source_folders(AddSourceFoldersRequest {
+        paths: vec![root.clone()],
+    });
+    assert!(added.ok, "add folder: {added:?}");
+    let removed = backend.remove_source_folder(RemoveSourceFolderRequest { path: root });
+    let removed = removed.data.expect("remove folder");
+
+    // The playlist's track stays; the one only the folder held goes.
+    assert_eq!(
+        playlist_paths(&backend, &playlist_id),
+        vec![tracks[0].to_string_lossy().into_owned()]
+    );
+    assert_eq!(removed.removed, 1);
 }

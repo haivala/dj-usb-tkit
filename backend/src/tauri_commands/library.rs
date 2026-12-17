@@ -233,17 +233,74 @@ pub async fn add_source_folders(
     Ok(response)
 }
 
+/// Removing a source folder runs as a `source_removal` job: it shows on the
+/// progress bar, and until it ends the library's controls are off, so a
+/// second click can't start another removal waiting on this one's database
+/// write.
 #[tauri::command]
 pub async fn remove_source_folder(
+    app: AppHandle,
     state: State<'_, BackendCommands>,
     request: RemoveSourceFolderRequest,
 ) -> Result<ApiResponse<RemoveSourceFolderData>, String> {
+    let job_id = Uuid::now_v7().to_string();
+    let identity = JobIdentity {
+        job_id: &job_id,
+        job_type: JobType::SourceRemoval,
+        stage: "remove_source_folder",
+    };
+    emit_job_event(
+        &app,
+        "job.started",
+        identity,
+        0,
+        1,
+        0,
+        tr::job_source_removal_started().render(),
+    );
     let commands = state.inner().clone();
-    Ok(run_blocking_command("remove_source_folder", move || {
-        commands.remove_source_folder(request)
+    let progress_app = app.clone();
+    let progress_id = job_id.clone();
+    let response = run_blocking_command("remove_source_folder", move || {
+        let mut last = None::<std::time::Instant>;
+        commands.remove_source_folder_with_progress(request, |done, total| {
+            if last.is_some_and(|at| at.elapsed() < PROGRESS_EVERY) {
+                return;
+            }
+            last = Some(std::time::Instant::now());
+            emit_job_event(
+                &progress_app,
+                "job.progress",
+                JobIdentity {
+                    job_id: &progress_id,
+                    job_type: JobType::SourceRemoval,
+                    stage: "remove_source_folder",
+                },
+                done,
+                total,
+                crate::progress::percent(done, total),
+                crate::progress::count(tr::job_source_removal_progress().render(), done, total),
+            );
+        })
     })
-    .await)
+    .await;
+    match (&response.data, &response.error) {
+        (Some(data), _) => emit_job_event(
+            &app,
+            "job.completed",
+            identity,
+            1,
+            1,
+            100,
+            data.status_text.clone(),
+        ),
+        (None, error) => emit_job_failed(&app, identity, error.as_ref().map(|e| e.message.clone())),
+    }
+    Ok(response)
 }
+
+/// How often a removal's progress is sent.
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[tauri::command]
 pub async fn set_source_folder_enabled(

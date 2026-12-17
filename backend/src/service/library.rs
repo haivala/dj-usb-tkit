@@ -978,7 +978,7 @@ pub(super) struct TrackUnderRoot {
     pub id: String,
     pub file_path: String,
     pub waveform_peaks_path: Option<String>,
-    /// rekordbox or Mixxx holds it.
+    /// rekordbox or Mixxx holds it, or an imported M3U lists it.
     pub in_library: bool,
 }
 
@@ -995,7 +995,9 @@ pub(super) fn tracks_under_root(
     let slash_like = format!("{escaped}/%");
     let backslash_like = format!("{escaped}\\\\%");
     let mut stmt = conn.prepare(
-        "SELECT id, file_path, waveform_peaks_path, rekordbox_db_source OR mixxx_db_source
+        "SELECT id, file_path, waveform_peaks_path,
+                COALESCE(rekordbox_db_source, 0) OR COALESCE(mixxx_db_source, 0)
+                    OR COALESCE(m3u_source, 0)
            FROM tracks
           WHERE file_path = ?1 OR file_path LIKE ?2 ESCAPE '\\' OR file_path LIKE ?3 ESCAPE '\\'",
     )?;
@@ -1013,9 +1015,9 @@ pub(super) fn tracks_under_root(
 /// Deletes the tracks under the scanned `roots` whose file the scan didn't
 /// find, returning `(id, waveform_peaks_path)` of each. A copy of the file,
 /// if one is still there, takes its place and the track stays; so does a
-/// track rekordbox or Mixxx holds, as an import keeps one whose file it
-/// can't find (its next import updates it when the library points at the
-/// file again). Copies whose file a folder no longer has are forgotten.
+/// track rekordbox, Mixxx or an imported M3U holds, as an import keeps one
+/// whose file it can't find (its next import updates it when the list points
+/// at the file again). Copies whose file a folder no longer has are forgotten.
 fn remove_gone_tracks(
     tx: &rusqlite::Transaction<'_>,
     roots: &[String],

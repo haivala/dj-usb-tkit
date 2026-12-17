@@ -742,6 +742,17 @@ impl BackendService {
         &self,
         req: RemoveSourceFolderRequest,
     ) -> BackendResult<RemoveSourceFolderData> {
+        self.remove_source_folder_with_progress(req, |_, _| {})
+    }
+
+    /// Removes a source folder: its tracks leave the library unless another
+    /// folder, a copy elsewhere or rekordbox / Mixxx still holds them.
+    /// `progress(done, total)` after each of the folder's tracks.
+    pub fn remove_source_folder_with_progress(
+        &self,
+        req: RemoveSourceFolderRequest,
+        mut progress: impl FnMut(usize, usize),
+    ) -> BackendResult<RemoveSourceFolderData> {
         let root = req.path.trim().to_string();
         let mut conn = self.db.connect()?;
         let tx = conn.transaction()?;
@@ -764,7 +775,9 @@ impl BackendService {
         // The folder's copies of other tracks' files go with it.
         super::track_copies::forget_copies_under(&tx, &root, in_remaining)?;
         let mut removed = 0usize;
-        for track in tracks {
+        let total = tracks.len();
+        for (done, track) in tracks.into_iter().enumerate() {
+            progress(done, total);
             if in_remaining(&track.file_path) {
                 continue;
             }
@@ -773,9 +786,10 @@ impl BackendService {
             if super::track_copies::promote_copy(&tx, &track.id, &sources.roots)?.is_some() {
                 continue;
             }
-            // rekordbox or Mixxx lists the file itself: the track is still
-            // found there, as `delete_unreferenced_tracks` never removes a
-            // library track either.
+            // rekordbox, Mixxx or an imported M3U lists the file itself: the
+            // track is still found there (and keeps its playlist places), as
+            // `delete_unreferenced_tracks` never removes a library track
+            // either.
             if track.in_library {
                 continue;
             }
