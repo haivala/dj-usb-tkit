@@ -48,6 +48,7 @@
 
 - **Fix:** A track a playlist holds more than once no longer fails the USB parity check or gets removed by Repair USB: the eDB reader now keeps every copy, so the check sees the same repeats as the PDB and the app playlist.
 - **Fix (CRITICAL: usb-database):** Exporting a playlist or running Repair USB no longer drops the extra copies of a repeated track from other playlists on the USB. Writing the PDB used to clean up repeats in every playlist, including the ones it did not write; now it cleans only the playlists it writes. Repair USB then reported "plays in a different order depending on the player" for those playlists.
+- **Fix:** Repair USB now removes tracks that are in no playlist and no play history, checking each of the two databases on its own. Players listed them with no playlist holding them; when only one database had a track, Check files reported it as "tracks are missing on some players" with no fix. Their audio files stay on the USB.
 - **Fix:** Moving a track that a playlist holds more than once now moves each copy to its own position on the USB. Before, every copy went to the last copy's new position, in Repair USB and when reordering a USB playlist.
 
 ## 0.8.4

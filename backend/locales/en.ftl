@@ -983,6 +983,8 @@ repair-fix-relink-description = Tracks pointing to a missing file while the same
 repair-fix-missing-audio = Remove Missing Audio References
 # $count: the files.
 repair-fix-missing-audio-description = Audio files no longer on the USB: { $count }. Removes their tracks from both databases (track and content rows, playlist entries). Tracks in a history playlist are kept. See Event Log for the file list.
+repair-fix-stray-tracks = Remove Tracks In No Playlist
+repair-fix-stray-tracks-description = Tracks a database lists that none of its own playlists or play history sessions hold, each database checked on its own. Players browsing that database list a track no playlist has, and when the other database has no row for the file, players reading that one don't list it at all. Removes these rows (and artwork only they use) from the database that has them. Their audio and analysis files stay on the USB. See Event Log for the tracks.
 repair-fix-history-sync = Sync Play History Between Databases
 # $pdb: the sessions the PDB gets. $edb: the sessions the eDB gets. $tracks: played tracks copied first.
 repair-fix-history-sync-description = Play history sessions only one database has, or has differently: { $pdb } to the PDB, { $edb } to the eDB. Played tracks only one database has, in no playlist ({ $tracks }), are first copied to the other like a playlist's tracks, so no session leaves them out. Writes each session the way USB History shows it to the other database: the PDB's copy when it has tracks, else the eDB's. Tracks are linked by file path, never by their numbers, which the two databases give on their own. An eDB session a player wrote with the PDB's track numbers is rewritten from the PDB's copy the same way. A session the PDB gets is appended on new pages, the way a player writes it.
@@ -1166,6 +1168,10 @@ repair-warning-duplicate-audio = duplicate audio file: { $path } (copy of { $ori
 # $old: where the databases point. $new: where the file is now.
 repair-warning-moved-audio = moved audio: { $old } -> { $new }
 repair-warning-missing-audio = missing-audio reference: { $path }
+# $path: the track's audio file, as the database holds it.
+repair-warning-stray-track-pdb = PDB track in no PDB playlist or history: { $path }
+# $path: the track's audio file, as the database holds it.
+repair-warning-stray-track-edb = eDB track in no eDB playlist or history: { $path }
 # $name: the playlist.
 repair-warning-empty-duplicate-playlist = empty duplicate playlist: { $name }
 # $name: the playlist.
@@ -1258,6 +1264,13 @@ repair-outcome-detail-bpm-key = updated { $pdb ->
     [one] { $rows } eDB row
    *[other] { $rows } eDB rows
 }
+repair-outcome-detail-stray-tracks = removed { $pdb ->
+    [one] { $pdb } PDB row
+   *[other] { $pdb } PDB rows
+} and { $rows ->
+    [one] { $rows } eDB row
+   *[other] { $rows } eDB rows
+}
 # $updated: tracks whose analysis file was updated. $separated: tracks given a file of their own. $skipped: MP3s whose seek data couldn't be built, $failed: tracks left as they were (both named in the Event Log).
 repair-outcome-detail-app-analysis = updated { $updated ->
     [one] { $updated } analysis file
@@ -1333,6 +1346,10 @@ repair-issue-bpm-key = { $count ->
     [one] { $count } audio file
    *[other] { $count } audio files
 } whose rows disagree on BPM or key
+repair-issue-stray-tracks = { $count ->
+    [one] { $count } track row
+   *[other] { $count } track rows
+} in no playlist or history of their database
 # $tracks: how many tracks share the files and need one each.
 repair-issue-shared-analysis = { $count ->
     [one] { $count } analysis file

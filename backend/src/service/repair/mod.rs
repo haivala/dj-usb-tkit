@@ -69,6 +69,7 @@ mod background_color;
 mod damaged_playlists;
 mod damaged_tracks;
 mod history;
+mod stray_tracks;
 mod overview;
 mod pdb_fixes;
 mod player_menu;
@@ -85,6 +86,7 @@ use audio_fixes::*;
 use damaged_playlists::*;
 use damaged_tracks::*;
 use history::*;
+use stray_tracks::*;
 use overview::*;
 pub(super) use pdb_fixes::*;
 pub(crate) use player_menu::{shown_player_menu_kinds, write_player_menu_kinds_in};
@@ -93,6 +95,7 @@ pub(crate) use strict_parity::*;
 
 const EMPTY_ANALYSIS_FILES_FIX_ID: &str = "fix_empty_analysis_files";
 const REMOVE_MISSING_AUDIO_REFERENCES_FIX_ID: &str = "remove_missing_audio_references";
+const STRAY_TRACKS_FIX_ID: &str = "remove_stray_tracks";
 const BPM_KEY_MISMATCH_FIX_ID: &str = "fix_bpm_key_mismatch";
 /// Updates the analysis bundles this app wrote: what the separate fixes
 /// `separate_shared_analysis`, `add_analysis_track_path`,

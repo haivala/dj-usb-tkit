@@ -644,6 +644,8 @@ repair-fix-relink = Reconnecter les fichiers audio déplacés
 repair-fix-relink-description = Morceaux pointant vers un fichier absent alors que le même morceau est sur la clé USB sous un autre nom ou dans un autre dossier : { $count }. Fait pointer chacun vers le fichier trouvé ; il garde ses playlists, ses cues et son analyse. Voir le Journal des événements pour la liste.
 repair-fix-missing-audio = Retirer les références audio manquantes
 repair-fix-missing-audio-description = Fichiers audio qui ne sont plus sur la clé USB : { $count }. Retire leurs morceaux des deux bases de données (lignes de morceaux et de contenu, entrées de playlists). Les morceaux d'une playlist d'historique sont conservés. Voir le Journal des événements pour la liste des fichiers.
+repair-fix-stray-tracks = Retirer les morceaux qui ne sont dans aucune playlist
+repair-fix-stray-tracks-description = Morceaux qu'une base de données liste mais qu'aucune de ses propres playlists ni aucun de ses historiques de lecture ne contient, chaque base vérifiée séparément. Les lecteurs qui parcourent cette base listent un morceau qu'aucune playlist n'a, et quand l'autre base n'a pas de ligne pour le fichier, les lecteurs qui la lisent ne le listent pas du tout. Retire ces lignes (et les pochettes qu'elles seules utilisent) de la base de données qui les a. Leurs fichiers audio et d'analyse restent sur la clé USB. Voir le journal des événements pour les morceaux.
 repair-fix-history-sync = Synchroniser l'historique de lecture entre les bases de données
 repair-fix-history-sync-description = Sessions d'historique de lecture qu'une seule base de données possède, ou possède différemment : { $pdb } vers la PDB, { $edb } vers l'eDB. Les morceaux joués qu'une seule base de données possède, dans aucune playlist ({ $tracks }), sont d'abord copiés dans l'autre comme les morceaux d'une playlist, pour qu'aucune session ne les omette. Écrit chaque session dans l'autre base de données telle que l'Historique USB l'affiche : la copie de la PDB si elle contient des morceaux, sinon celle de l'eDB. Les morceaux sont reliés par chemin de fichier, jamais par leur numéro, que chaque base de données attribue de son côté. Une session de l'eDB qu'un lecteur a écrite avec les numéros de morceaux de la PDB est réécrite de la même façon depuis la copie de la PDB. Une session ajoutée à la PDB l'est sur de nouvelles pages, comme le fait un lecteur.
 repair-fix-strict-parity = Mettre les données d'export en parité stricte
@@ -885,6 +887,8 @@ repair-warning-damaged-track-kept = ligne de morceau endommagée par un plantage
 repair-warning-duplicate-audio = fichier audio en double : { $path } (copie de { $original })
 repair-warning-moved-audio = audio déplacé : { $old } -> { $new }
 repair-warning-missing-audio = référence audio manquante : { $path }
+repair-warning-stray-track-pdb = morceau de la PDB dans aucune playlist ni historique de la PDB : { $path }
+repair-warning-stray-track-edb = morceau de l'eDB dans aucune playlist ni historique de l'eDB : { $path }
 repair-warning-empty-duplicate-playlist = playlist vide en double : { $name }
 # $name: the playlist.
 repair-warning-half-written-playlist = playlist à moitié écrite par une écriture de rekordbox interrompue, avec l'identifiant d'une autre playlist, supprimée : { $name }
@@ -958,6 +962,13 @@ repair-outcome-detail-bpm-key = { $pdb ->
 }, { $rows ->
     [one] { $rows } ligne eDB mise à jour
    *[other] { $rows } lignes eDB mises à jour
+}
+repair-outcome-detail-stray-tracks = { $pdb ->
+    [one] { $pdb } ligne PDB retirée
+   *[other] { $pdb } lignes PDB retirées
+}, { $rows ->
+    [one] { $rows } ligne eDB retirée
+   *[other] { $rows } lignes eDB retirées
 }
 repair-outcome-detail-app-analysis = { $updated ->
     [one] { $updated } fichier d'analyse mis à jour

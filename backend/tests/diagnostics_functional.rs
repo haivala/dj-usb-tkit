@@ -5906,6 +5906,77 @@ fn repair_removes_edb_only_content_row_for_missing_file() {
 }
 
 #[test]
+fn repair_removes_an_edb_track_in_no_playlist_and_keeps_its_file() {
+    let (_root, backend, usb, playlist_name) = setup_clean_strict_parity_fixture();
+    let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
+    // A second eDB row at a copy of the playlist's audio file, in no
+    // playlist: the PDB, and so the players that read it, never lists it.
+    let conn = open_edb(&edb_path);
+    let (content_id, path): (i64, String) = conn
+        .query_row(
+            "SELECT c.content_id, c.path FROM content c JOIN playlist_content pc \
+             USING(content_id) JOIN playlist p USING(playlist_id) WHERE p.name = ?1",
+            [&playlist_name],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("playlist track");
+    let source = usb.join(path.trim_start_matches('/'));
+    let extension = source.extension().and_then(|e| e.to_str()).unwrap_or("mp3");
+    let orphan_path = format!("/Contents/Orphan Artist/Orphan.{extension}");
+    let orphan_file = usb.join(orphan_path.trim_start_matches('/'));
+    fs::create_dir_all(orphan_file.parent().expect("parent")).expect("create dir");
+    fs::copy(&source, &orphan_file).expect("copy audio");
+    let orphan_id = content_id + 100;
+    conn.execute_batch(&format!(
+        "CREATE TEMP TABLE copy AS SELECT * FROM content WHERE content_id = {content_id};
+         UPDATE copy SET content_id = {orphan_id}, path = '{orphan_path}',
+             fileName = 'Orphan.{extension}', title = 'Orphan',
+             analysisDataFilePath = NULL;
+         INSERT INTO content SELECT * FROM copy;"
+    ))
+    .expect("add eDB-only track");
+    drop(conn);
+
+    assert_fix_proposed(&backend, &usb, "remove_stray_tracks");
+    let repair = backend.repair_usb_diagnostics_with_progress(
+        RepairUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            unindexed_playlist_name: None,
+            db_only: false,
+        },
+        |_, _, _| {},
+    );
+    assert!(repair.ok, "repair failed: {repair:?}");
+    let data = repair.data.expect("repair data");
+    assert!(
+        data.data
+            .applied_fixes
+            .iter()
+            .any(|m| m.contains("Remove Tracks In No Playlist")
+                && m.contains("0 PDB rows and 1 eDB row")),
+        "expected the eDB-only row to be removed: {:#?}",
+        data.data.applied_fixes
+    );
+    let rows: i64 = open_edb(&edb_path)
+        .query_row(
+            "SELECT COUNT(*) FROM content WHERE content_id = ?1",
+            [orphan_id],
+            |r| r.get(0),
+        )
+        .expect("count content");
+    assert_eq!(rows, 0, "the row is gone");
+    let playlist_rows: i64 = open_edb(&edb_path)
+        .query_row(
+            "SELECT COUNT(*) FROM content WHERE content_id = ?1",
+            [content_id],
+            |r| r.get(0),
+        )
+        .expect("count content");
+    assert_eq!(playlist_rows, 1, "the playlist's track stays");
+    assert!(orphan_file.is_file(), "its audio file stays on the USB");
+}
+
+#[test]
 fn repair_keeps_tracks_in_edb_history_when_their_file_is_missing() {
     let (_root, backend, usb, _target_playlist, _control_playlist) =
         setup_two_playlist_strict_parity_fixture();

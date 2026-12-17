@@ -29,6 +29,7 @@ pub(super) fn fix_symptom(fix_id: &str) -> Option<Symptom> {
         UNINDEXED_AUDIO_PLAYLIST_FIX_ID => Symptom::UnlistedAudio,
         DUPLICATE_AUDIO_COPIES_FIX_ID => Symptom::DuplicateAudio,
         REMOVE_MISSING_AUDIO_REFERENCES_FIX_ID => Symptom::MissingAudio,
+        STRAY_TRACKS_FIX_ID => Symptom::TracksMissing,
         EMPTY_ANALYSIS_FILES_FIX_ID => Symptom::EmptyAnalysis,
         UPDATE_APP_ANALYSIS_FIX_ID => Symptom::WrongAnalysis,
         BPM_KEY_MISMATCH_FIX_ID => Symptom::BpmKey,
@@ -46,6 +47,9 @@ fn fix_count(fix_id: &str, found: &DetectedRepairs) -> usize {
         UNINDEXED_AUDIO_PLAYLIST_FIX_ID => found.unindexed_audio_files.len(),
         DUPLICATE_AUDIO_COPIES_FIX_ID => found.duplicate_audio_copies.len(),
         REMOVE_MISSING_AUDIO_REFERENCES_FIX_ID => found.missing_audio_paths.len(),
+        // Only the strays the other database lacks: the ones Check files
+        // counts as missing on some players.
+        STRAY_TRACKS_FIX_ID => found.stray_tracks.one_database,
         EMPTY_ANALYSIS_FILES_FIX_ID => found.empty_analysis_paths.len(),
         UPDATE_APP_ANALYSIS_FIX_ID => found.app_bundle_updates,
         BPM_KEY_MISMATCH_FIX_ID => found.bpm_key_mismatches.len(),

@@ -857,6 +857,8 @@ repair-fix-relink-description = Kappaleet, jotka osoittavat puuttuvaan tiedostoo
 repair-fix-missing-audio = Poista viittaukset puuttuviin äänitiedostoihin
 # $count: the files.
 repair-fix-missing-audio-description = Äänitiedostot, joita ei enää ole USB-tikulla: { $count }. Poistaa niiden kappaleet molemmista tietokannoista (kappale- ja sisältörivit, soittolistamerkinnät). Historia-soittolistalla olevat kappaleet säilyvät. Tiedostoluettelo on tapahtumalokissa.
+repair-fix-stray-tracks = Poista kappaleet, jotka eivät ole millään soittolistalla
+repair-fix-stray-tracks-description = Kappaleet, joita tietokanta listaa mutta joita mikään sen omista soittolistoista tai soittohistorioista ei sisällä. Kumpikin tietokanta tarkistetaan erikseen. Tietokantaa selaavat soittimet näyttävät kappaleen, jota ei ole millään soittolistalla, ja jos toisessa tietokannassa ei ole riviä samalle tiedostolle, sitä lukevat soittimet eivät näytä kappaletta lainkaan. Poistaa nämä rivit (ja vain niiden käyttämät kansikuvat) siitä tietokannasta, jossa ne ovat. Ääni- ja analyysitiedostot jäävät USB-tikulle. Kappaleet näkyvät tapahtumalokissa.
 repair-fix-history-sync = Synkronoi soittohistoria tietokantojen välillä
 # $pdb: the sessions the PDB gets. $edb: the sessions the eDB gets. $tracks: played tracks copied first.
 repair-fix-history-sync-description = Vain toisessa tietokannassa olevat tai tietokantojen välillä eroavat soittokerrat: { $pdb } PDB:hen, { $edb } eDB:hen. Soitetut kappaleet, jotka ovat vain toisessa tietokannassa eivätkä millään soittolistalla ({ $tracks }), kopioidaan ensin toiseen tietokantaan soittolistakappaleiden tavoin, jotta ne eivät jää historiasta pois. Soittokerran historia kirjoitetaan toiseen tietokantaan USB-tikun historia -sivun mukaisesti: käytetään PDB:n tietoja, jos siinä on kappaleita, muuten eDB:n. Kappaleet yhdistetään tiedostopolun perusteella, ei tietokantojen erikseen antamilla numeroilla. Myös soittimen PDB-kappalenumeroilla kirjoittama eDB-historia korjataan PDB:n tietojen pohjalta. PDB:hen lisättävä historia kirjoitetaan uusille sivuille samalla tavalla kuin soitin sen kirjoittaa.
@@ -1013,6 +1015,10 @@ repair-warning-duplicate-audio = ylimääräinen äänitiedostokopio: { $path } 
 # $old: where the databases point. $new: where the file is now.
 repair-warning-moved-audio = siirretty ääni: { $old } -> { $new }
 repair-warning-missing-audio = puuttuvan äänen viittaus: { $path }
+# $path: the track's audio file, as the database holds it.
+repair-warning-stray-track-pdb = PDB:n kappale ei ole millään PDB:n soittolistalla eikä historiassa: { $path }
+# $path: the track's audio file, as the database holds it.
+repair-warning-stray-track-edb = eDB:n kappale ei ole millään eDB:n soittolistalla eikä historiassa: { $path }
 # $name: the playlist.
 repair-warning-empty-duplicate-playlist = tyhjä kaksoissoittolista: { $name }
 # $name: the playlist.
@@ -1105,6 +1111,13 @@ repair-outcome-detail-bpm-key = päivitetty { $pdb ->
     [one] { $rows } eDB-rivi
    *[other] { $rows } eDB-riviä
 }
+repair-outcome-detail-stray-tracks = poistettu { $pdb ->
+    [one] { $pdb } PDB-rivi
+   *[other] { $pdb } PDB-riviä
+} ja { $rows ->
+    [one] { $rows } eDB-rivi
+   *[other] { $rows } eDB-riviä
+}
 # $updated: tracks whose analysis file was updated. $separated: tracks given a file of their own. $skipped: MP3s whose seek data couldn't be built, $failed: tracks left as they were (both named in the Event Log).
 repair-outcome-detail-app-analysis = päivitetty { $updated ->
     [one] { $updated } analyysitiedosto
@@ -1144,6 +1157,10 @@ repair-issue-malformed-analysis = { $count ->
   } löytyi USBANLZ-hakemistosta
 repair-issue-drive-layout = USB-aseman osiointi eroaa yhdestä MBR-osiosta, jonka tiedostojärjestelmä on FAT32 tai HFS+
 repair-issue-bpm-key = { $count } äänitiedoston riveillä on eri BPM tai sävellaji
+repair-issue-stray-tracks = { $count ->
+    [one] { $count } kappalerivi ei ole
+   *[other] { $count } kappaleriviä ei ole
+} tietokantansa millään soittolistalla eikä historiassa
 # $tracks: how many tracks share the files and need one each.
 repair-issue-shared-analysis = { $count ->
     [one] { $count } analyysitiedosto

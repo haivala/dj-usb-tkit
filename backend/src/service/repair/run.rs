@@ -53,6 +53,8 @@ pub(super) struct DetectedRepairs {
     /// The BPM/key fix takes the BPM from the analysis files' beat grids;
     /// off for a database-only job, which takes the newest row's.
     pub(super) bpm_from_analysis: bool,
+    /// Each database's rows its own playlists and history don't hold.
+    pub(super) stray_tracks: StrayTracks,
     pub(super) app_master_db_id: Option<u32>,
     /// Tracks `update_app_analysis_files` found; the apply finds them again.
     pub(super) app_bundle_updates: usize,
@@ -1151,6 +1153,15 @@ impl BackendService {
             edb_conn.is_some(),
             &mut p,
         );
+        // Needs both databases: with one missing, strict parity rebuilds it
+        // from the other instead.
+        let stray_tracks = both_databases
+            .filter(|_| parity.missing_database.is_none())
+            .map(|(parsed, conn)| detect_stray_tracks(parsed, conn))
+            .transpose()?
+            .unwrap_or_default();
+        propose_stray_tracks(&stray_tracks, &mut p);
+        note_stage("stray tracks");
 
         let found = DetectedRepairs {
             unindexed_playlist: unindexed_playlist_default_name(),
@@ -1158,6 +1169,7 @@ impl BackendService {
             parsed_pdb,
             bpm_key_mismatches,
             bpm_from_analysis: !db_only,
+            stray_tracks,
             app_master_db_id,
             app_bundle_updates: app_bundle_updates.len(),
             missing_seek_data,
@@ -2183,6 +2195,25 @@ impl Apply<'_, '_, '_> {
                     })
             },
         );
+
+        // After strict parity and the history sync, which may give a track
+        // a playlist or a history session: detected again on the databases
+        // as they leave them.
+        self.outcomes.record_with_progress(
+            self.progress,
+            tr::repair_fix_stray_tracks(),
+            !found.stray_tracks.is_empty(),
+            |_| {
+                self.pdb
+                    .on_file(|| apply_stray_tracks_repair(usb_root, self.session.edb_conn()))
+                    .map(|(pdb_removed, edb_removed)| {
+                        Detail::Text(tr::repair_outcome_detail_stray_tracks(
+                            pdb_removed,
+                            edb_removed,
+                        ))
+                    })
+            },
+        );
     }
 
     /// The analysis fixes: this app's bundles brought up to date, then the
@@ -2450,6 +2481,36 @@ fn detect_drive_layout(usb_root: &Path, p: &mut Proposals) {
         p.unsupported(
             tr::repair_unsupported_drive_layout(),
             tr::diagnostics_check_drive_layout_reformat(),
+        );
+    }
+}
+
+/// The stray-track fix's proposal and an Event Log line per track.
+fn propose_stray_tracks(found: &StrayTracks, p: &mut Proposals) {
+    if found.is_empty() {
+        return;
+    }
+    p.issue(tr::repair_issue_stray_tracks(found.len()));
+    p.fix(RepairFixProposal {
+        estimated_writes: 0,
+        estimated_deletes: found.len(),
+        link: Some("event-log".to_string()),
+        ..fix_proposal(
+            STRAY_TRACKS_FIX_ID,
+            tr::repair_fix_stray_tracks(),
+            tr::repair_fix_stray_tracks_description(),
+        )
+    });
+    for (_, path) in &found.pdb {
+        p.warn(
+            "usb.diagnostics.stray-track",
+            &tr::repair_warning_stray_track_pdb(path),
+        );
+    }
+    for (_, path) in &found.edb {
+        p.warn(
+            "usb.diagnostics.stray-track",
+            &tr::repair_warning_stray_track_edb(path),
         );
     }
 }
