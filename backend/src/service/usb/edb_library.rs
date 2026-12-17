@@ -41,9 +41,11 @@ pub(crate) struct EdbLibrary {
     /// Every track, by `content_id`.
     pub tracks: HashMap<u32, UsbTrack>,
     /// The playlists by [`PlaylistPath::display`] ("Folder / Name"; the bare
-    /// name at the top level), each with its tracks in order. Playlists that
-    /// share a name in the same folder are one, under the first one's id,
-    /// without repeats.
+    /// name at the top level), each with its tracks in order. A playlist may
+    /// list a track more than once, and every copy is kept. Playlists that
+    /// share a name in the same folder are one, under the first one's id;
+    /// a track repeated across them is kept as many times as the playlist
+    /// holding the most copies of it.
     ///
     /// [`PlaylistPath::display`]: PlaylistPath::display
     pub playlists: HashMap<String, ExportDbPlaylist>,
@@ -271,15 +273,21 @@ fn read_edb_playlists(
             existing.playlist_id = playlist_id;
             existing.sort_order = sort_order;
         }
-        let mut seen = existing
-            .tracks
-            .iter()
-            .map(|track| track.id.clone())
-            .collect::<std::collections::HashSet<_>>();
+        // A playlist may hold the same track more than once. Keep every
+        // copy; when same-name playlists merge, take the highest copy count
+        // per track so shared members are not duplicated by the merge.
+        let mut counts = existing.tracks.iter().map(|track| track.id.clone()).fold(
+            HashMap::<String, usize>::new(),
+            |mut counts, id| {
+                *counts.entry(id).or_default() += 1;
+                counts
+            },
+        );
         let content_ids = content_by_playlist
             .get(&playlist_id)
             .map(Vec::as_slice)
             .unwrap_or_default();
+        let mut seen_in_playlist = HashMap::<String, usize>::new();
         for content_id in content_ids {
             let Some(track) = u32::try_from(*content_id)
                 .ok()
@@ -287,8 +295,11 @@ fn read_edb_playlists(
             else {
                 continue;
             };
-            if seen.insert(track.id.clone()) {
+            let occurrence = seen_in_playlist.entry(track.id.clone()).or_default();
+            *occurrence += 1;
+            if *occurrence > counts.get(&track.id).copied().unwrap_or(0) {
                 existing.tracks.push(track.clone());
+                *counts.entry(track.id.clone()).or_default() += 1;
             }
         }
     }

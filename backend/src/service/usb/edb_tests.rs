@@ -425,6 +425,67 @@ fn try_read_playlists_from_edb_merges_duplicate_same_name_playlists() {
 }
 
 #[test]
+fn try_read_playlists_from_edb_keeps_duplicate_tracks_in_one_playlist() {
+    let tmp = tempdir().unwrap();
+    let vendor_db = tmp.path().join(USB_VENDOR_ROOT_DIR).join(USB_VENDOR_DB_DIR);
+    std::fs::create_dir_all(&vendor_db).unwrap();
+
+    let db_path = vendor_db.join("exportLibrary.db");
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE artist (artist_id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE album (album_id INTEGER PRIMARY KEY, artist_id INTEGER, name TEXT);
+        CREATE TABLE "key" (key_id INTEGER PRIMARY KEY, scaleName TEXT, seq INTEGER, name TEXT);
+        CREATE TABLE image (image_id INTEGER PRIMARY KEY, path TEXT);
+        CREATE TABLE playlist (playlist_id INTEGER PRIMARY KEY, name TEXT, attribute INTEGER, sequenceNo INTEGER);
+        CREATE TABLE content (
+          content_id INTEGER PRIMARY KEY,
+          title TEXT,
+          artist_id_artist INTEGER,
+          album_id INTEGER,
+          key_id INTEGER,
+          image_id INTEGER,
+          path TEXT,
+          analysisDataFilePath TEXT,
+          bpmx100 INTEGER,
+          length INTEGER
+        );
+        CREATE TABLE playlist_content (playlist_id INTEGER, content_id INTEGER, sequenceNo INTEGER);
+        INSERT INTO artist (artist_id, name) VALUES (1, 'Artist');
+        INSERT INTO playlist (playlist_id, name, attribute, sequenceNo) VALUES
+          (1, 'Twice', 0, 1);
+        INSERT INTO content (content_id, title, artist_id_artist, path, bpmx100, length) VALUES
+          (11, 'Repeat A', 1, '/Contents/A.mp3', 12000, 180),
+          (12, 'Other B', 1, '/Contents/B.mp3', 12100, 181);
+        INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES
+          (1, 11, 1),
+          (1, 11, 2),
+          (1, 12, 3);
+        "#,
+    )
+    .unwrap();
+    drop(conn);
+
+    let mut warnings = Vec::new();
+    let conn = open_edb_from_usb_root(tmp.path(), &mut warnings).unwrap();
+    let playlists = super::edb_library::read_edb(
+        &conn,
+        tmp.path(),
+        super::edb_library::EdbRead {
+            playlists: true,
+            resolve_paths: false,
+            ..super::edb_library::EdbRead::default()
+        },
+    )
+    .unwrap()
+    .playlists;
+    let twice = playlists.get("Twice").expect("playlist");
+    let ids: Vec<&str> = twice.tracks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, vec!["11", "11", "12"], "every playlist copy is kept");
+}
+
+#[test]
 fn usb_tracks_from_edb_defer_artwork_data_url_to_lazy_load() {
     let tmp = std::env::temp_dir().join(format!("__test_usb_artwork_db_{}__", Uuid::now_v7()));
     let rb = tmp.join(USB_VENDOR_ROOT_DIR).join(USB_VENDOR_DB_DIR);

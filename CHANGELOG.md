@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+- **Fix:** A track a playlist holds more than once no longer fails the USB parity check or gets removed by Repair USB: the eDB reader now keeps every copy, so the check sees the same repeats as the PDB and the app playlist.
+
 ## 0.8.4
 
 **Severity:** feature
