@@ -50,6 +50,9 @@ pub(super) struct DetectedRepairs {
     pub(super) empty_analysis_paths: Vec<std::path::PathBuf>,
     pub(super) parsed_pdb: Option<std::sync::Arc<ParsedPdb>>,
     pub(super) bpm_key_mismatches: Vec<BpmKeyMismatch>,
+    /// The BPM/key fix takes the BPM from the analysis files' beat grids;
+    /// off for a database-only job, which takes the newest row's.
+    pub(super) bpm_from_analysis: bool,
     pub(super) app_master_db_id: Option<u32>,
     /// Tracks `update_app_analysis_files` found; the apply finds them again.
     pub(super) app_bundle_updates: usize,
@@ -1058,17 +1061,16 @@ impl BackendService {
             _ => parsed_pdb.clone(),
         };
         let app_master_db_id = self.app_master_db_id();
-        let bpm_key_mismatches = if db_only {
-            Vec::new()
-        } else {
-            detect_bpm_key(
-                &usb_root,
-                parsed_pdb.as_deref(),
-                edb_conn.as_ref(),
-                app_master_db_id,
-                &mut p,
-            )
-        };
+        // A database-only job has no analysis files: the BPM is the newest
+        // row's, as the database-only check compares it.
+        let bpm_key_mismatches = detect_bpm_key(
+            &usb_root,
+            parsed_pdb.as_deref(),
+            edb_conn.as_ref(),
+            !db_only,
+            app_master_db_id,
+            &mut p,
+        );
         note_stage("BPM/key check with analysis files");
         let analysis_ownership = if db_only {
             AnalysisOwnership::default()
@@ -1155,6 +1157,7 @@ impl BackendService {
             empty_analysis_paths,
             parsed_pdb,
             bpm_key_mismatches,
+            bpm_from_analysis: !db_only,
             app_master_db_id,
             app_bundle_updates: app_bundle_updates.len(),
             missing_seek_data,
@@ -2230,6 +2233,7 @@ impl Apply<'_, '_, '_> {
                     .on_file(|| {
                         apply_bpm_key_mismatch_repair(
                             usb_root,
+                            found.bpm_from_analysis,
                             found.app_master_db_id,
                             self.session.edb_conn(),
                             &mut |done, total| progress.item_done(done, total),
@@ -2450,16 +2454,18 @@ fn detect_drive_layout(usb_root: &Path, p: &mut Proposals) {
     }
 }
 
-/// Audio files whose rows disagree on BPM or key.
+/// Audio files whose rows disagree on BPM or key. `scan_anlz`: take the BPM
+/// from the analysis files' beat grids (see `detect_bpm_key_mismatches`).
 fn detect_bpm_key(
     usb_root: &Path,
     parsed: Option<&ParsedPdb>,
     edb_conn: Option<&rusqlite::Connection>,
+    scan_anlz: bool,
     app_master_db_id: Option<u32>,
     p: &mut Proposals,
 ) -> Vec<BpmKeyMismatch> {
     let mismatches = parsed
-        .map(|parsed| detect_bpm_key_mismatches(usb_root, parsed, edb_conn, true, app_master_db_id))
+        .map(|parsed| detect_bpm_key_mismatches(usb_root, parsed, edb_conn, scan_anlz, app_master_db_id))
         .unwrap_or_default();
     if !mismatches.is_empty() {
         p.issue(tr::repair_issue_bpm_key(mismatches.len()));

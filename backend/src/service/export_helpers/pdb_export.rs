@@ -1157,9 +1157,10 @@ fn new_track_row(
 /// seed, one diff, one set of in-place patches. Nothing is written; the
 /// caller decides where the bytes go (the USB now, only the staged copy, or
 /// nowhere for a preview). `t19_property` is the eDB property tt=19 follows.
-/// `remove_duplicate_entries` also drops every repeated `(playlist, track)`
-/// playlist entry but the first, across the whole PDB (stale copies left on
-/// shared tt=8 pages by older writes), as the strict parity repair needs.
+/// `remove_duplicate_entries` also drops the stale `(playlist, track)`
+/// playlist entries older writes left on shared tt=8 pages in the playlists
+/// written here: rows beyond the copies each playlist lists. Playlists not
+/// written keep every row, repeated tracks included.
 /// `folder_paths` are folders the PDB must have, empty ones too, each
 /// outermost first (the repair passes the eDB's; an export, none).
 pub(crate) fn build_pdb_for_playlists(

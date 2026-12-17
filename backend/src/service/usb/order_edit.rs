@@ -865,7 +865,7 @@ impl BackendService {
         // Track order in the PDB, from its own entries: each mapped to its
         // track's path and ordered by the pending list, renumbered from the
         // playlist's lowest entry index.
-        let mut entry_patches = Vec::<(u32, u32, u32)>::new();
+        let mut entry_patches = Vec::<(u32, u32, u32, u32)>::new();
         if let Some(parsed) = parsed {
             let path_of: HashMap<u32, String> = parsed
                 .tracks
@@ -903,7 +903,7 @@ impl BackendService {
                     entries
                         .iter()
                         .zip(base..)
-                        .map(|(entry, index)| (pdb_id, entry.track_id, index)),
+                        .map(|(entry, index)| (pdb_id, entry.track_id, entry.entry_index, index)),
                 );
             }
         }

@@ -368,10 +368,12 @@ struct PlaylistEntryLocation {
 ///
 /// For each `(playlist_id, track_id)` pair with more active rows than
 /// `expected` holds for it, keeps the rows with the highest `entry_index` and
-/// tombstones the rest the same way as `remove_rows_inplace`. A pair missing
-/// from `expected` keeps one row: an app playlist holds a track twice on
-/// purpose now, so a pair is only a duplicate once it has more rows than the
-/// playlist lists copies.
+/// tombstones the rest the same way as `remove_rows_inplace`. Only the
+/// playlists `expected` has a pair for are swept; in those, a pair missing
+/// from `expected` keeps one row. A playlist may hold a track twice on
+/// purpose, so a pair is only a duplicate once it has more rows than the
+/// playlist lists copies, and a playlist the write did not touch keeps all
+/// of its rows: nothing says how many copies it lists.
 ///
 /// Returns the number of rows tombstoned.
 pub(crate) fn remove_duplicate_playlist_entries_inplace(
@@ -415,7 +417,12 @@ pub(crate) fn remove_duplicate_playlist_entries_inplace(
     // pre-reposition copies that were never cleaned up. Keeping the lowest (the
     // prior behavior) would silently keep the stale position instead.
     let mut to_remove: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    // Playlists the write did not touch are left as they are.
+    let written: std::collections::HashSet<u32> = expected.keys().map(|(p, _)| *p).collect();
     for (key, locs) in &locations {
+        if !written.contains(&key.0) {
+            continue;
+        }
         let keep = expected.get(key).copied().unwrap_or(1).max(1);
         if locs.len() <= keep {
             continue;
@@ -460,7 +467,7 @@ pub(crate) fn remove_duplicate_playlist_entries_inplace(
 /// Returns the number of rows actually patched.
 pub(crate) fn patch_t08_entry_indices_in_place(
     bytes: &mut [u8],
-    patches: &[(u32, u32, u32)],
+    patches: &[(u32, u32, u32, u32)],
     page_size: usize,
 ) -> usize {
     if patches.is_empty() {
@@ -469,9 +476,13 @@ pub(crate) fn patch_t08_entry_indices_in_place(
     if page_size != PAGE_SIZE || bytes.len() < page_size || !bytes.len().is_multiple_of(page_size) {
         return 0;
     }
-    let desired_by_identity: std::collections::HashMap<(u32, u32), u32> = patches
+    // A playlist may hold a track more than once: each row is found by its
+    // current position too, so every copy moves to its own new position.
+    let desired_by_row: std::collections::HashMap<(u32, u32, u32), u32> = patches
         .iter()
-        .map(|&(playlist_id, track_id, new_entry_index)| ((playlist_id, track_id), new_entry_index))
+        .map(|&(playlist_id, track_id, old_entry_index, new_entry_index)| {
+            ((playlist_id, track_id, old_entry_index), new_entry_index)
+        })
         .collect();
 
     let mut touched_pages = std::collections::HashSet::<usize>::new();
@@ -491,7 +502,7 @@ pub(crate) fn patch_t08_entry_indices_in_place(
             .collect();
         for (row_start, entry) in entries {
             let Some(&new_entry_index) =
-                desired_by_identity.get(&(entry.playlist_id, entry.track_id))
+                desired_by_row.get(&(entry.playlist_id, entry.track_id, entry.entry_index))
             else {
                 continue;
             };

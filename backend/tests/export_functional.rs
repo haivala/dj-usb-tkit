@@ -4409,6 +4409,12 @@ fn a_track_twice_in_a_playlist_exports_twice_in_mirror_and_once_in_additive() {
         vec!["alpha.wav", "alpha.wav"],
         "a playlist new to the USB is written with its copies"
     );
+    // Writing another playlist leaves this one's copies alone.
+    assert_eq!(
+        entry_names(&usb, playlist_name),
+        vec!["alpha.wav", "alpha.wav"],
+        "exporting another playlist keeps the copies of a playlist it did not write"
+    );
 }
 
 #[test]

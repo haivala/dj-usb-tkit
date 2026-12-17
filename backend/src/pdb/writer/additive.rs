@@ -696,7 +696,7 @@ pub(crate) struct PdbAdditiveDiff {
     /// re-added, so a playlist whose track order changes can never
     /// accumulate duplicate rows across repeated exports.
     /// `(playlist_id, track_id, new_entry_index)`.
-    pub repositioned_t08_entries: Vec<(u32, u32, u32)>,
+    pub repositioned_t08_entries: Vec<(u32, u32, u32, u32)>,
     /// tt=19 does not match the export's track count or the eDB's
     /// `property` row yet, so its page is rewritten for them (see
     /// [`t19_sync_target`]).
@@ -706,7 +706,7 @@ pub(crate) struct PdbAdditiveDiff {
 /// What a diff does to t08 rows: removed, repositioned, appended.
 type T08EntryDiff = (
     Vec<PdbPlaylistEntryRow>,
-    Vec<(u32, u32, u32)>,
+    Vec<(u32, u32, u32, u32)>,
     Vec<PdbPlaylistEntryRow>,
 );
 
@@ -1071,7 +1071,12 @@ fn diff_playlist_entries(
             match desired.get(position) {
                 None => removed.push(row),
                 Some(&new_entry_index) if new_entry_index != row.entry_index => {
-                    repositioned.push((row.playlist_id, row.track_id, new_entry_index));
+                    repositioned.push((
+                        row.playlist_id,
+                        row.track_id,
+                        row.entry_index,
+                        new_entry_index,
+                    ));
                 }
                 Some(_) => {}
             }

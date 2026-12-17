@@ -4893,6 +4893,81 @@ fn repair_fix_bpm_key_mismatch_aligns_rows_to_the_newest_version_in_one_pass() {
     assert_fix_not_proposed(&backend, &usb, "fix_bpm_key_mismatch");
 }
 
+#[test]
+fn database_only_repair_aligns_bpm_key_to_the_newest_row() {
+    let (_root, backend, usb, _playlist_name) = setup_clean_strict_parity_fixture();
+    let _ = fs::remove_dir_all(vendor_db_dir(&usb).join("backups"));
+    let pdb_path = vendor_db_dir(&usb).join("export.pdb");
+    let parsed = parse_pdb(&pdb_path).expect("parse pdb");
+    let track = parsed
+        .tracks
+        .iter()
+        .find(|t| t.tempo_x100 > 0)
+        .expect("a PDB track with a tempo");
+    let track_id = track.id;
+    let track_path = track.track_file_path.clone();
+    let edb_tempo: i64 = if track.tempo_x100 == 12_345 {
+        12_346
+    } else {
+        12_345
+    };
+    // The eDB row, the newest version, has another BPM than the PDB row. A
+    // database-only job has no analysis files: the BPM is the eDB row's.
+    let edb_path = vendor_db_dir(&usb).join("exportLibrary.db");
+    open_edb(&edb_path)
+        .execute(
+            "UPDATE content SET bpmx100 = ?1 WHERE path = ?2",
+            rusqlite::params![edb_tempo, track_path],
+        )
+        .expect("skew eDB bpm");
+
+    let repair = backend.repair_usb_diagnostics_with_progress(
+        RepairUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            unindexed_playlist_name: None,
+            db_only: true,
+        },
+        |_, _, _| {},
+    );
+    assert!(repair.ok, "repair failed: {repair:?}");
+    let data = repair.data.expect("repair data");
+    assert!(
+        data.data
+            .applied_fixes
+            .iter()
+            .any(|m| m.contains("Fix BPM/Key Mismatch") && m.contains("updated 1 PDB row")),
+        "expected the mismatch to be fixed without analysis files: {:#?}",
+        data.data.applied_fixes
+    );
+    let parsed = parse_pdb(&pdb_path).expect("parse pdb");
+    let row = parsed
+        .tracks
+        .iter()
+        .find(|t| t.id == track_id)
+        .expect("track row");
+    assert_eq!(i64::from(row.tempo_x100), edb_tempo);
+    let after = backend.run_usb_diagnostics_with_progress(
+        RunUsbDiagnosticsRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            db_only: true,
+        },
+        |_, _, _| {},
+    );
+    let check = after
+        .data
+        .expect("diagnostics data")
+        .data
+        .analysis_integrity
+        .checks
+        .into_iter()
+        .find(|c| c.label == "BPM/key consistency")
+        .expect("BPM/key consistency check");
+    assert!(
+        matches!(check.status, backend::models::DiagStatus::Pass),
+        "the database-only check agrees after the repair: {check:?}"
+    );
+}
+
 // ── update_app_analysis_files: beat grid ────────────────────────────────────────────────────
 
 #[test]

@@ -185,9 +185,11 @@ pub(super) fn apply_remove_duplicate_audio_copies(
 /// staged PDB and the given eDB connection, so earlier fixes in the same
 /// apply pass (e.g. strict parity rewriting the databases) are accounted for
 /// and one pass leaves nothing behind. Analysis files are never changed: the
-/// BPM comes from them. Returns (PDB rows updated, eDB rows updated).
+/// BPM comes from them, or with `scan_anlz` off (a database-only job) from
+/// the newest row. Returns (PDB rows updated, eDB rows updated).
 pub(super) fn apply_bpm_key_mismatch_repair(
     usb_root: &std::path::Path,
+    scan_anlz: bool,
     app_master_db_id: Option<u32>,
     edb_conn: Option<&mut rusqlite::Connection>,
     on_item: &mut impl FnMut(usize, usize),
@@ -200,7 +202,7 @@ pub(super) fn apply_bpm_key_mismatch_repair(
         usb_root,
         &parsed,
         handle.as_mut().map(|h| &*h.conn()),
-        true,
+        scan_anlz,
         app_master_db_id,
     );
     let total = mismatches.len() * 2;
