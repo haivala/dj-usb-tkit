@@ -678,6 +678,7 @@ pub fn verify_edb_content_with_conn(
         ))
     })?;
 
+    let mut expected_content_counts = HashMap::<i64, usize>::new();
     for track in &manifest.tracks {
         let row = crate::edb::content_files_at_path(conn, &track.exported_path)?;
 
@@ -688,17 +689,29 @@ pub fn verify_edb_content_with_conn(
             )));
         };
 
-        if !crate::edb::playlist_has_content(conn, playlist_id, content_id)? {
-            return Err(BackendError::Internal(format!(
-                "export verification failed: playlist_content missing for content_id {content_id}"
-            )));
-        }
+        *expected_content_counts.entry(content_id).or_default() += 1;
 
         if check_assets && track.owns_waveform {
             verify_optional_export_asset_exists(usb_root, analysis_path.as_deref(), "analysis")?;
         }
         if check_assets && track.owns_artwork {
             verify_optional_export_asset_exists(usb_root, image_path.as_deref(), "artwork")?;
+        }
+    }
+
+    let actual_content_counts = crate::edb::read_playlist_content_pairs(conn)?
+        .into_iter()
+        .filter(|(id, _)| *id == playlist_id)
+        .fold(HashMap::<i64, usize>::new(), |mut counts, (_, content_id)| {
+            *counts.entry(content_id).or_default() += 1;
+            counts
+        });
+    for (content_id, expected) in expected_content_counts {
+        let actual = actual_content_counts.get(&content_id).copied().unwrap_or_default();
+        if actual < expected {
+            return Err(BackendError::Internal(format!(
+                "export verification failed: playlist_content has {actual}/{expected} entries for content_id {content_id}"
+            )));
         }
     }
 
@@ -735,13 +748,16 @@ pub fn verify_pdb_content(
         .iter()
         .map(|t| (t.id, usb_path_key(&t.track_file_path)))
         .collect::<HashMap<_, _>>();
-    let expected_paths = manifest
+    let expected_path_counts = manifest
         .tracks
         .iter()
         .map(|t| usb_path_key(&t.exported_path))
-        .collect::<HashSet<_>>();
+        .fold(HashMap::<String, usize>::new(), |mut counts, path| {
+            *counts.entry(path).or_default() += 1;
+            counts
+        });
 
-    let mut matched = HashSet::<String>::new();
+    let mut matched_counts = HashMap::<String, usize>::new();
     for playlist_id in playlist_ids {
         for entry in parsed
             .playlist_entries
@@ -749,18 +765,22 @@ pub fn verify_pdb_content(
             .filter(|e| e.playlist_id == playlist_id)
         {
             if let Some(path) = track_path_by_id.get(&entry.track_id)
-                && expected_paths.contains(path)
+                && expected_path_counts.contains_key(path)
             {
-                matched.insert(path.clone());
+                *matched_counts.entry(path.clone()).or_default() += 1;
             }
         }
     }
 
-    if matched.len() < expected_paths.len() {
+    let expected_total: usize = expected_path_counts.values().sum();
+    let matched_total: usize = expected_path_counts
+        .iter()
+        .map(|(path, expected)| matched_counts.get(path).copied().unwrap_or_default().min(*expected))
+        .sum();
+    if matched_total < expected_total {
         return Err(BackendError::Internal(format!(
             "export verification failed: PDB playlist entries matched {}/{} exported tracks",
-            matched.len(),
-            expected_paths.len()
+            matched_total, expected_total
         )));
     }
     Ok(())

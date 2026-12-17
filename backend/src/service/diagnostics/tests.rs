@@ -527,7 +527,7 @@ fn parity_comparison_notes_a_rating_or_colour_difference_without_failing() {
 }
 
 #[test]
-fn parity_counts_use_unique_tracks_when_pdb_has_duplicate_entries() {
+fn parity_counts_each_repeated_playlist_entry() {
     let mut parsed = ParsedPdb {
         tracks: vec![
             PdbTrackRow {
@@ -559,7 +559,7 @@ fn parity_counts_use_unique_tracks_when_pdb_has_duplicate_entries() {
         is_folder: false,
         name: "Test".to_string(),
     });
-    // Duplicate entries inflate raw count to 12, but unique set is 3.
+    // The PDB has four occurrences of each track while the eDB has one.
     for i in 0..4u32 {
         parsed.playlist_entries.push(PdbPlaylistEntryRow {
             entry_index: i * 3,
@@ -598,11 +598,12 @@ fn parity_counts_use_unique_tracks_when_pdb_has_duplicate_entries() {
         .iter()
         .find(|d| d.name == "Test")
         .expect("test detail");
-    assert_eq!(test.pdb_tracks, 3);
+    assert_eq!(test.pdb_tracks, 12);
     assert_eq!(test.edb_tracks, 3);
     assert_eq!(test.matched_tracks, 3);
-    assert_eq!(test.only_in_pdb, 0);
+    assert_eq!(test.only_in_pdb, 9);
     assert_eq!(test.only_in_edb, 0);
+    assert!(matches!(test.status, DiagStatus::Fail));
 }
 
 /// Writes `files` under `<root>/Contents` and returns `scan_audio_presence`

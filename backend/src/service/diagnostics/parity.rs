@@ -385,6 +385,8 @@ struct TrackPairing {
 fn pair_tracks(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> TrackPairing {
     let pdb_unique = unique_preserve_order(&pdb.identity);
     let edb_unique = unique_preserve_order(&edb.identity);
+    let pdb_counts = track_counts(&pdb.identity);
+    let edb_counts = track_counts(&edb.identity);
     let pdb_set = pdb_unique.iter().collect::<HashSet<_>>();
     let edb_set = edb_unique.iter().collect::<HashSet<_>>();
 
@@ -423,10 +425,42 @@ fn pair_tracks(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> TrackPairing {
             }
         }
     }
-    let only_in_pdb = pdb_only.len() - partner.len();
-    let only_in_edb = edb_only.len() - partner.len();
+    // The usual case is a matching identity in both databases. Count every
+    // occurrence there too: a playlist may deliberately repeat a track, and
+    // one database dropping a copy is a membership mismatch. For identities
+    // found only through the legacy fallback below, keep the established
+    // one-key pairing behavior.
+    let direct_only_in_pdb: usize = pdb_counts
+        .iter()
+        .filter_map(|(key, count)| {
+            edb_counts
+                .get(key)
+                .map(|other| count.saturating_sub(*other))
+        })
+        .sum();
+    let direct_only_in_edb: usize = edb_counts
+        .iter()
+        .filter_map(|(key, count)| {
+            pdb_counts
+                .get(key)
+                .map(|other| count.saturating_sub(*other))
+        })
+        .sum();
+    let only_in_pdb = pdb_only
+        .iter()
+        .filter(|key| !pdb_canonical.contains_key(*key))
+        .map(|key| pdb_counts.get(key.as_str()).copied().unwrap_or_default())
+        .sum::<usize>()
+        + direct_only_in_pdb;
+    let only_in_edb = edb_only
+        .iter()
+        .filter(|key| !edb_canonical.contains_key(*key))
+        .map(|key| edb_counts.get(key.as_str()).copied().unwrap_or_default())
+        .sum::<usize>()
+        + direct_only_in_edb;
 
-    let pdb_common_order = pdb_unique
+    let pdb_common_order = pdb
+        .identity
         .iter()
         .filter_map(|k| {
             if edb_set.contains(k) {
@@ -436,7 +470,8 @@ fn pair_tracks(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> TrackPairing {
             }
         })
         .collect::<Vec<_>>();
-    let edb_common_order = edb_unique
+    let edb_common_order = edb
+        .identity
         .iter()
         .filter_map(|k| {
             if pdb_set.contains(k) {
@@ -448,8 +483,8 @@ fn pair_tracks(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> TrackPairing {
         .collect::<Vec<_>>();
 
     TrackPairing {
-        pdb_tracks: pdb_unique.len(),
-        edb_tracks: edb_unique.len(),
+        pdb_tracks: pdb.identity.len(),
+        edb_tracks: edb.identity.len(),
         only_in_pdb,
         only_in_edb,
         order_mismatch: pdb_common_order != edb_common_order,
