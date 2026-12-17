@@ -177,7 +177,10 @@ export function createInitialState() {
     analysisWaitingTrackIds: new Set(),
     analysisWaitingTooltip: "",
     deletingPlaylistId: null,
-    startupPhase: true
+    startupPhase: true,
+    // A source folder listing changed while the start was running: the
+    // library is read again once it ends.
+    listingChangedDuringStartup: false
   };
   Object.defineProperty(state, "selectedTrackIds", {
     get: () => state.trackSelections.library.ids,

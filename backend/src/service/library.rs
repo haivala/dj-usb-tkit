@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use super::track_copies;
 use super::*;
 use crate::i18n::{Text, tr};
-use crate::scanner::{ListedAudioFile, ListingStep, ScannedTrack};
+use crate::scanner::{ListedAudioFile, ListingProgress, ListingStep, ScannedTrack};
 
 pub(super) fn browse_path_key(path: &str) -> String {
     let key = path.trim().to_ascii_lowercase();
@@ -47,11 +47,14 @@ pub(super) struct LibraryFilesBySize(HashMap<i64, Vec<String>>);
 
 impl LibraryFilesBySize {
     /// Scanned files already in the library, with the scan's sizes.
-    fn from_scan(scanned: &[ScannedTrack], existing: &ExistingTracksByPath) -> Self {
+    fn from_scan<'a>(
+        scanned: impl IntoIterator<Item = (&'a str, Option<i64>)>,
+        existing: &ExistingTracksByPath,
+    ) -> Self {
         let mut files = Self::default();
-        for item in scanned {
-            if existing.contains_key(&item.path) {
-                files.add(&item.path, item.file_size_bytes);
+        for (path, size) in scanned {
+            if existing.contains_key(path) {
+                files.add(path, size);
             }
         }
         files
@@ -754,6 +757,7 @@ fn listed_file_track(scanned: ScannedTrack) -> Track {
 /// A library row as the folder scan compares it with its file's tags.
 struct ExistingTrack {
     id: String,
+    file_size_bytes: Option<i64>,
     file_modified_at: Option<i64>,
     file_created_at: Option<i64>,
     title: String,
@@ -790,7 +794,8 @@ impl ExistingTrack {
                     track_number, tonality, format_ext, sample_rate_hz, bit_depth, bitrate_kbps,
                     disc_number, subtitle, comment, isrc, release_year, release_date,
                     recorded_date, genre, wav_extensible_kind,
-                    COALESCE(genre_source = 'user', 0), COALESCE(release_date_source = 'user', 0)
+                    COALESCE(genre_source = 'user', 0), COALESCE(release_date_source = 'user', 0),
+                    file_size_bytes
                FROM tracks",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -820,6 +825,7 @@ impl ExistingTrack {
                     wav_extensible_kind: row.get(21)?,
                     genre_edited: row.get(22)?,
                     release_date_edited: row.get(23)?,
+                    file_size_bytes: row.get(24)?,
                 },
             ))
         })?;
@@ -1042,6 +1048,85 @@ pub(super) fn library_length_known(track: &Track) -> bool {
         || (track.rekordbox_db_source && track.duration_ms.is_some_and(|d| d > 0))
 }
 
+/// The files the library holds under `root`, as a listing knows them: its
+/// tracks' files and their recorded copies, with the size and date stored at
+/// their last scan. A folder's first listing starts from these.
+fn library_files_under(
+    conn: &rusqlite::Connection,
+    root: &str,
+) -> BackendResult<Vec<ListedAudioFile>> {
+    let root = Path::new(root);
+    let mut stmt = conn.prepare(
+        "SELECT file_path, file_size_bytes, file_modified_at FROM tracks
+         UNION ALL
+         SELECT file_path, file_size_bytes, file_modified_at FROM track_file_copies",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<i64>>(1)?,
+            row.get::<_, Option<i64>>(2)?,
+        ))
+    })?;
+    let mut files = Vec::new();
+    for row in rows {
+        let (path, size, modified) = row?;
+        let path = PathBuf::from(path);
+        if !path.starts_with(root) {
+            continue;
+        }
+        files.push(ListedAudioFile {
+            path,
+            len: size.and_then(|size| u64::try_from(size).ok()).unwrap_or(0),
+            modified: modified
+                .and_then(|secs| u64::try_from(secs).ok())
+                .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)),
+            cloud_only: false,
+        });
+    }
+    Ok(files)
+}
+
+/// A scanned file the scan didn't open: its library row holds its tags.
+struct UnchangedFile {
+    path: String,
+    size: Option<i64>,
+}
+
+/// The scan's reading of `listed`: a file whose size and date match its
+/// library row isn't opened (a tag edit changes the file's date), the rest
+/// have their tags read. A file gone since the walk drops out. Sorted as
+/// `listed` is, so the copy kept of two identical new files is always the
+/// same one.
+fn read_changed_files(
+    conn: &rusqlite::Connection,
+    listed: Vec<ListedAudioFile>,
+) -> BackendResult<(Vec<ScannedTrack>, Vec<UnchangedFile>)> {
+    let rows = ExistingTrack::load_all(conn)?;
+    let mut scanned = Vec::new();
+    let mut unchanged = Vec::new();
+    for file in listed {
+        let path = file.path.to_string_lossy().into_owned();
+        let size = i64::try_from(file.len).ok();
+        let modified = file
+            .modified
+            .and_then(|time| crate::scanner::file_time_secs(Ok(time)));
+        if rows
+            .get(&path)
+            .is_some_and(|row| row.file_size_bytes == size && row.file_modified_at == modified)
+        {
+            unchanged.push(UnchangedFile { path, size });
+            continue;
+        }
+        match crate::scanner::scan_audio_file(&file.path) {
+            Ok(item) => scanned.push(item),
+            Err(BackendError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok((scanned, unchanged))
+}
+
 impl BackendService {
     /// `roots` may have changed: the next library listing walks them again,
     /// and only them.
@@ -1049,12 +1134,17 @@ impl BackendService {
         self.library_scan_cache.forget_listings(roots);
     }
 
-    /// Walks the source folders again in the background, the library pages
-    /// keeping the old listings meanwhile; `on_changed` when a folder's
-    /// files changed.
-    pub fn refresh_source_folder_listings(&self, on_changed: impl Fn() + Send + 'static) {
-        self.library_scan_cache
-            .refresh_listings_in_background(on_changed);
+    /// Looks for files added to the source folders since they were walked,
+    /// in the background (the window regained focus): only the folders
+    /// whose date changed, and those holding folders, are read.
+    pub fn check_source_folders_for_added_files(&self) {
+        self.library_scan_cache.check_for_added_files();
+    }
+
+    /// Where a change to the source folders' listings is told: a background
+    /// walk or the focus check found files, or a walk found some gone.
+    pub fn set_listing_changed_sink(&self, sink: crate::scanner::ListingChangedSink) {
+        self.library_scan_cache.set_listing_changed_sink(sink);
     }
 
     pub fn scan_library(&self, req: ScanLibraryRequest) -> BackendResult<ScanLibraryData> {
@@ -1090,13 +1180,15 @@ impl BackendService {
             });
         }
 
-        // Only the scanned folders: the others' listings stay as they are.
-        self.library_scan_cache.forget_listings(&existing_roots);
-        let mut scanned = scan_audio_files(&existing_roots)?;
-        // Sorted so the copy kept of two identical new files is always the same one.
-        scanned.sort_by(|a, b| a.path.cmp(&b.path));
+        // The scan's walk is the scanned folders' listing from now on; the
+        // others' listings stay as they are.
+        let mut listed = self
+            .library_scan_cache
+            .relist(&existing_roots, &mut ListingProgress::silent())?;
         // A folder nested in another source folder is walked under both.
-        scanned.dedup_by(|a, b| a.path == b.path);
+        listed.sort_by(|a, b| a.path.cmp(&b.path));
+        listed.dedup_by(|a, b| a.path == b.path);
+        let (scanned, unchanged) = read_changed_files(&*self.db.connect()?, listed)?;
         let now = now();
         let mut conn = self.db.connect()?;
         let tx = conn.transaction()?;
@@ -1113,7 +1205,13 @@ impl BackendService {
                 track_copies::forget_track_copies(&tx, &existing.id)?;
             }
         }
-        let mut library_files = LibraryFilesBySize::from_scan(&scanned, &existing_tracks);
+        let mut library_files = LibraryFilesBySize::from_scan(
+            scanned
+                .iter()
+                .map(|item| (item.path.as_str(), item.file_size_bytes))
+                .chain(unchanged.iter().map(|file| (file.path.as_str(), file.size))),
+            &existing_tracks,
+        );
         // Identical files the library already holds as separate tracks (added
         // before the scan skipped copies) are folded into one; the scan then
         // meets their files as new copies and warns.
@@ -1212,6 +1310,7 @@ impl BackendService {
         let scanned_paths = scanned
             .iter()
             .map(|t| t.path.as_str())
+            .chain(unchanged.iter().map(|file| file.path.as_str()))
             .collect::<HashSet<_>>();
         let mut removed_tracks = remove_gone_tracks(&tx, &existing_roots, &scanned_paths)?;
         removed_tracks.extend(
@@ -1225,8 +1324,12 @@ impl BackendService {
         tx.commit()?;
         // The files are in the library now: their rows hold the tags, and
         // the tags saved for them as listed files are not needed.
-        self.library_scan_cache
-            .forget_reads(scanned.iter().map(|item| Path::new(&item.path)));
+        self.library_scan_cache.forget_reads(
+            scanned
+                .iter()
+                .map(|item| Path::new(&item.path))
+                .chain(unchanged.iter().map(|file| Path::new(&file.path))),
+        );
 
         Ok(ScanLibraryData {
             job_id: Uuid::now_v7().to_string(),
@@ -1358,11 +1461,12 @@ impl BackendService {
         libraries: ExternalLibraries,
         previous: Option<&BuiltLibrary>,
     ) -> BackendResult<BuiltLibrary> {
-        // Walking the folders and reading new files' tags is the slow part:
-        // shown as a job when it takes a while.
+        // Reading new files' tags is the slow part: shown as a job when it
+        // takes a while. The folders aren't walked here: a folder not listed
+        // yet starts from the library's rows, and is walked in the background.
         let mut progress = self.library_scan_cache.progress();
-        // Read before listing: a listing walked now changes it, and the next
-        // build then goes through the files again.
+        // Read before listing: a listing started now changes it, and the
+        // next build then goes through the files again.
         let listings_version = self.library_scan_cache.listings_version();
         // The source folders may change while this runs (see the tag reads).
         let mut generation = self.library_scan_cache.listings_generation();
@@ -1371,7 +1475,7 @@ impl BackendService {
             Vec::new()
         } else {
             self.library_scan_cache
-                .list_audio_files(source_roots, &mut progress)?
+                .list_audio_files(source_roots, |root| library_files_under(conn, root))?
         };
         let listed = listed
             .into_iter()

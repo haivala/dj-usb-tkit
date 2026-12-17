@@ -556,17 +556,26 @@ export async function registerBackendJobEvents(ctx) {
     state.unlistenBackendLogEvent = unlistenBackendLog;
   }
 
-  // The source folders changed outside the app (seen by the backend's
-  // refresh when the window regains focus): the library list and the
-  // folder chips are read again. The startup reads them itself.
+  // A source folder's listing changed: the background walk after the start
+  // found files or found some gone, or the check when the window regains
+  // focus found files added. The library list and the folder chips are read
+  // again; a change during the start waits for its end.
   const unlistenListingChanged = await listen("library:listing-changed", () => {
-    if (state.startupPhase) return;
-    ctx.libraryTracksCtl.load().catch((err) => console.error(err));
-    ctx.refreshLibrarySources();
+    if (state.startupPhase) {
+      state.listingChangedDuringStartup = true;
+      return;
+    }
+    reloadChangedListing(ctx);
   });
   if (typeof unlistenListingChanged === "function") {
     state.unlistenListingChanged = unlistenListingChanged;
   }
+}
+
+// The library list and the folder chips, read again after a listing change.
+export function reloadChangedListing(ctx) {
+  ctx.libraryTracksCtl.load().catch((err) => console.error(err));
+  ctx.refreshLibrarySources();
 }
 
 export function bindBeforeUnloadCleanup(ctx) {

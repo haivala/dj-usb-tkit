@@ -45,9 +45,10 @@ Every entry takes the same path as a rekordbox or Mixxx playlist entry:
 
 - A file that is not there is skipped and listed in the warnings.
 - A file with an extension the app can't read is skipped and listed.
-- A file that is there and readable is copied into the library, or, when it is
-  already in it, added from where it is — the same track file is not stored
-  twice.
+- A file that is there and readable becomes a track of its playlist, read from
+  where it is; nothing is copied, and the same track file is not stored twice.
+- An M3U is a playlist, not a library source: the Library view shows its
+  tracks only when they are under a source folder.
 - A path listed twice is placed twice: a playlist holds entries, not a set of
   tracks.
 - One failing file does not stop the rest.

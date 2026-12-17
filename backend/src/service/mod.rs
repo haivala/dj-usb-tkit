@@ -102,7 +102,7 @@ use crate::models::{
     TrackMatch, WarningEntry,
 };
 use crate::player::PlaybackController;
-use crate::scanner::{ScanCache, scan_audio_files};
+use crate::scanner::ScanCache;
 use chrono::Utc;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use std::path::{Path, PathBuf};

@@ -535,11 +535,20 @@ test("the window shows before the source folders are read", async ({ page }) => 
   await expect(page.locator("#progressText")).toHaveText("Reading the tags of files not yet in the library");
   await expect(page.locator("#progressDetail")).toHaveText("3/10");
 
+  // The background walk changes a listing while the start still runs: the
+  // library is read again once the start ends, not before.
+  const count = (command) => page.evaluate((name) => window.__calls.filter((c) => c.command === name).length, command);
+  await page.waitForFunction(() => window.__hasListener("library:listing-changed"));
+  await page.evaluate(() => window.__emit("library:listing-changed", null));
+  expect(await count("browse_source_files")).toBe(0);
+
   await page.evaluate((j) => {
     window.__emitJobEvent({ ...j, event: "job.completed", percent: 100, message: "Source folders read" });
     window.__finishReadingSources();
   }, job);
   await expect(page.locator("#sourceChipsContainer .source-chip")).toHaveCount(1);
+  // The start's own read of the library, then the one the change asked for.
+  await expect.poll(() => count("browse_source_files")).toBe(2);
 
   // A listing's end doesn't read the sources again: that read is a listing
   // of its own, and its end would read them again, endlessly.
@@ -554,9 +563,8 @@ test("the window shows before the source folders are read", async ({ page }) => 
   await page.waitForTimeout(300);
   expect(await sourceReads()).toBe(readsBefore);
 
-  // The backend's focus refresh found the folders changed: the library and
-  // its chips are read again (once the startup's own reads are done).
-  const count = (command) => page.evaluate((name) => window.__calls.filter((c) => c.command === name).length, command);
+  // The backend's focus check found files added: the library and its chips
+  // are read again.
   await expect.poll(() => called("browse_source_files")).toBe(true);
   const browsesBefore = await count("browse_source_files");
   const sourcesBefore = await sourceReads();

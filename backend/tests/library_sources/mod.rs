@@ -5,6 +5,7 @@ use backend::models::{
     AddSourceFoldersRequest, ExternalLibrary, SetExternalLibraryEnabledRequest,
     SetSourceFolderEnabledRequest, SourceFolder,
 };
+use backend::scanner::ListingChangedSink;
 use backend::service::BackendService;
 
 /// The commands `show_only` uses, from either entry point a test holds.
@@ -12,7 +13,7 @@ pub trait SourcesApi {
     fn add_folders(&self, paths: Vec<String>) -> Vec<SourceFolder>;
     fn switch_folder(&self, path: String, enabled: bool);
     fn switch_library(&self, library: ExternalLibrary, enabled: bool);
-    fn refresh_folders(&self, on_changed: Box<dyn Fn() + Send>);
+    fn refresh_folders(&self, on_changed: ListingChangedSink);
 }
 
 impl<T: SourcesApi> SourcesApi for &T {
@@ -28,7 +29,7 @@ impl<T: SourcesApi> SourcesApi for &T {
         (**self).switch_library(library, enabled)
     }
 
-    fn refresh_folders(&self, on_changed: Box<dyn Fn() + Send>) {
+    fn refresh_folders(&self, on_changed: ListingChangedSink) {
         (**self).refresh_folders(on_changed)
     }
 }
@@ -51,8 +52,9 @@ impl SourcesApi for BackendCommands {
         assert!(switched.ok, "switch library: {switched:?}");
     }
 
-    fn refresh_folders(&self, on_changed: Box<dyn Fn() + Send>) {
-        self.refresh_source_folder_listings(on_changed);
+    fn refresh_folders(&self, on_changed: ListingChangedSink) {
+        self.set_listing_changed_sink(on_changed);
+        self.check_source_folders_for_added_files();
     }
 }
 
@@ -74,17 +76,18 @@ impl SourcesApi for BackendService {
             .expect("switch library");
     }
 
-    fn refresh_folders(&self, on_changed: Box<dyn Fn() + Send>) {
-        self.refresh_source_folder_listings(on_changed);
+    fn refresh_folders(&self, on_changed: ListingChangedSink) {
+        self.set_listing_changed_sink(on_changed);
+        self.check_source_folders_for_added_files();
     }
 }
 
-/// The window regaining focus: the listed source folders are read again, as
-/// the app does then. Returns once a listing changed.
+/// The window regaining focus: the source folders are checked for added
+/// files, as the app does then. Returns once a listing changed.
 #[allow(dead_code)]
 pub fn refresh_after_outside_change(api: impl SourcesApi) {
     let (changed, wait) = std::sync::mpsc::channel();
-    api.refresh_folders(Box::new(move || {
+    api.refresh_folders(std::sync::Arc::new(move || {
         let _ = changed.send(());
     }));
     wait.recv_timeout(std::time::Duration::from_secs(30))

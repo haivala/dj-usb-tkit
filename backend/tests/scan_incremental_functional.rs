@@ -529,3 +529,109 @@ fn scan_removing_a_track_deletes_its_hashed_cache_bundle_unless_shared() {
         assert!(shared.with_extension(ext).exists(), "shared .{ext} deleted");
     }
 }
+
+// A rescan opens only the files whose size or date changed: an unchanged
+// file keeps what its row holds, an edited one is read again.
+#[test]
+fn rescan_reads_only_files_whose_size_or_date_changed() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    let track = media.join("Artist - Title.mp3");
+    fs::write(&track, b"audio-a").expect("write track");
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+    let title = || -> String {
+        db.query_row("SELECT title FROM tracks", [], |row| row.get(0))
+            .expect("track title")
+    };
+    assert_eq!(title(), "Title");
+    // What the row holds, unlike the file: kept while the file is unchanged.
+    db.execute("UPDATE tracks SET title = 'Stored'", [])
+        .expect("change the row");
+    let rescan = || {
+        let scan = backend.scan_library(ScanLibraryRequest {
+            source_roots: vec![media.to_string_lossy().to_string()],
+            incremental: true,
+        });
+        assert!(scan.ok, "rescan failed: {scan:?}");
+    };
+    rescan();
+    assert_eq!(title(), "Stored");
+
+    let edited = fs::metadata(&track)
+        .expect("metadata")
+        .modified()
+        .expect("date")
+        + std::time::Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(&track)
+        .expect("open track")
+        .set_modified(edited)
+        .expect("date the edit");
+    rescan();
+    assert_eq!(title(), "Title");
+}
+
+// After a restart the library lists a folder from its tracks at once; the
+// background walk then drops a file deleted meanwhile and adds a new one.
+#[test]
+fn a_restart_lists_the_library_from_its_tracks_and_walks_in_the_background() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::write(media.join("Artist - Kept.mp3"), b"audio-a").expect("write kept");
+    fs::write(media.join("Artist - Deleted.mp3"), b"audio-b").expect("write deleted");
+    let data_dir = root.path().join("data");
+    {
+        let backend = BackendCommands::new(&data_dir).expect("create backend");
+        library_sources::show_only(
+            &backend,
+            vec![media.to_string_lossy().to_string()],
+            false,
+            false,
+        );
+    }
+    // While the app was closed.
+    fs::remove_file(media.join("Artist - Deleted.mp3")).expect("delete");
+    fs::write(media.join("Artist - New.mp3"), b"audio-c").expect("write new");
+
+    let backend = BackendCommands::new(&data_dir).expect("restart backend");
+    let (changed, wait) = std::sync::mpsc::channel();
+    let changed = std::sync::Mutex::new(changed);
+    backend.set_listing_changed_sink(std::sync::Arc::new(move || {
+        let _ = changed.lock().unwrap().send(());
+    }));
+    let titles = || {
+        let mut titles = backend
+            .browse_source_files(BrowseSourceFilesRequest {
+                limit: 10,
+                ..Default::default()
+            })
+            .data
+            .expect("browse")
+            .items
+            .into_iter()
+            .map(|track| track.title)
+            .collect::<Vec<_>>();
+        titles.sort();
+        titles
+    };
+    assert_eq!(titles(), ["Deleted", "Kept"]);
+    wait.recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the walk changes the listing");
+    // A partial post may come first: the walk's end leaves exactly these.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while titles() != ["Kept", "New"] && std::time::Instant::now() < deadline {
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(1));
+    }
+    assert_eq!(titles(), ["Kept", "New"]);
+}

@@ -7,6 +7,7 @@ import { refreshUpdateCheck, UPDATE_RECHECK_INTERVAL_MS } from "./update_check.m
 import { applySidebarWidth, clampSidebarWidth } from "./components/shell/actions.mjs";
 import { DEFAULT_ANALYSIS_BPM_RANGE, normalizeAnalysisBpmRange, STORAGE_KEY_ANALYSIS_BPM_RANGE, STORAGE_KEY_BACKUP_RETENTION_COUNT, STORAGE_KEY_BPM_ENGINE, STORAGE_KEY_CUE_BEATGRID_LEVEL, STORAGE_KEY_CUE_FOLLOW_GRID, STORAGE_KEY_CUE_METRONOME_MIX, STORAGE_KEY_CUE_QUANTIZE, STORAGE_KEY_CUE_START_ON_FIRST_BEAT, STORAGE_KEY_EXPORT_BACKUP, STORAGE_KEY_EXPORT_PRUNE_STALE, STORAGE_KEY_HELP_SEEN, STORAGE_KEY_KEY_ENGINE, STORAGE_KEY_KEY_NOTATION, STORAGE_KEY_SIDEBAR_COLLAPSED, STORAGE_KEY_SIDEBAR_WIDTH } from "./settings_keys.mjs";
 import { errorText, setChoiceValue } from "./ui_utils.mjs";
+import { reloadChangedListing } from "./components/playback/actions.mjs";
 
 async function hydrateAppVersionLabel(ctx) {
   const { el, tauriIsTauri, tauriGetVersion } = ctx;
@@ -189,6 +190,16 @@ function openSourceBar(ctx) {
   });
 }
 
+// The start is over: a listing change that arrived during it is read now.
+function endStartupPhase(ctx) {
+  const { state } = ctx;
+  state.startupPhase = false;
+  if (state.listingChangedDuringStartup) {
+    state.listingChangedDuringStartup = false;
+    reloadChangedListing(ctx);
+  }
+}
+
 function runDeferredInitialLoad(ctx) {
   const { state } = ctx;
   (ctx.setTimeoutFn || setTimeout)(() => {
@@ -204,10 +215,10 @@ function runDeferredInitialLoad(ctx) {
       progress(10, t("ui-common-loading-playlists"));
       await ctx.loadPlaylists();
       // The library's folders and their switches: they draw the chips and let
-      // the folders into the asset scope. Reading the folders walks them and
-      // reads the tags of files not in the library yet, which takes a while
-      // on a slow disk or a first start: the backend then shows it as a
-      // `listing` job.
+      // the folders into the asset scope. The folders start from the tracks
+      // the library holds and are walked in the background (a `listing`
+      // job); files not in the library yet have their tags read, which takes
+      // a while on a slow disk.
       progress(35, t("ui-startup-progress"));
       await ctx.refreshLibrarySources();
       progress(70, t("ui-common-loading-tracks"));
@@ -226,11 +237,11 @@ function runDeferredInitialLoad(ctx) {
       ctx.usbPlaylistTracksCtl.clear();
       ctx.renderWaveformsIn(ctx.document);
     }).then(() => {
-      state.startupPhase = false;
+      endStartupPhase(ctx);
       openSourceBar(ctx);
       return runDataMigrations(ctx);
     }).catch((error) => {
-      state.startupPhase = false;
+      endStartupPhase(ctx);
       openSourceBar(ctx);
       ctx.logError(error);
       ctx.emitStatus(t("ui-startup-init-failed", { error: error.message }));

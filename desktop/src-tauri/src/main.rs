@@ -734,16 +734,14 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Files dropped into a source folder while the app was in the
-        // background: the folders are walked again behind the scenes, and the
-        // library reloads when they changed. Nothing waits for the walk.
+        // background: only the folders whose date changed are read, behind
+        // the scenes, and the library reloads when files were added (see
+        // `report_listing_progress`). Nothing waits for it.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event
                 && let Some(commands) = window.try_state::<BackendCommands>()
             {
-                let app = window.app_handle().clone();
-                commands.refresh_source_folder_listings(move || {
-                    let _ = app.emit("library:listing-changed", ());
-                });
+                commands.check_source_folders_for_added_files();
                 let _ = commands.refresh_usb_drives();
             }
         })

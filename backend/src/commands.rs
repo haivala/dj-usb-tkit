@@ -422,11 +422,17 @@ impl BackendCommands {
         wrap(self.service.get_batch_export_library_counts(req))
     }
 
-    /// Walks the source folders again in the background, the library pages
-    /// keeping the old listings meanwhile; `on_changed` when a folder's
-    /// files changed.
-    pub fn refresh_source_folder_listings(&self, on_changed: impl Fn() + Send + 'static) {
-        self.service.refresh_source_folder_listings(on_changed);
+    /// Looks for files added to the source folders, in the background: the
+    /// window regained focus. Only adds; a removed file waits for the next
+    /// walk (at the next start, or a library scan).
+    pub fn check_source_folders_for_added_files(&self) {
+        self.service.check_source_folders_for_added_files();
+    }
+
+    /// Where a change to the source folders' listings is told: the desktop
+    /// app sets it once at startup, to reload the library.
+    pub fn set_listing_changed_sink(&self, sink: crate::scanner::ListingChangedSink) {
+        self.service.set_listing_changed_sink(sink);
     }
 
     /// Where the library listing reports reading the source folders: the

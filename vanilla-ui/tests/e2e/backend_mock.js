@@ -39,6 +39,7 @@
   // What the backend's `logging::log` sends for each warning it makes.
   window.__emitBackendLog = (payload) => emit("backend:log", payload);
   window.__hasJobListener = () => (listeners.get("job:event") || []).length > 0;
+  window.__hasListener = (eventName) => (listeners.get(eventName) || []).length > 0;
 
   // The footer's "Total time" line, as the backend words it.
   // The footer's "Total time". `leftOut` says why the tracks it leaves out

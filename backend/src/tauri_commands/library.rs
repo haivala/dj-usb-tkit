@@ -22,7 +22,7 @@ use crate::models::{
 use crate::scanner::ListingStep;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 #[tauri::command]
@@ -74,8 +74,14 @@ pub async fn log_library_copies(
 /// Reports the library listing's reading of the source folders as a
 /// `listing` job, when it takes long enough to show (`ListingProgress`):
 /// the folders' files found while walking them, then the tags read of the
-/// files not yet in the library. Called once, at startup.
+/// files not yet in the library. A listing that changed (files found by the
+/// background walk or the focus check, or gone at the walk's end) reloads
+/// the library through `library:listing-changed`. Called once, at startup.
 pub fn report_listing_progress(app: AppHandle, commands: &BackendCommands) {
+    let changed_app = app.clone();
+    commands.set_listing_changed_sink(std::sync::Arc::new(move || {
+        let _ = changed_app.emit("library:listing-changed", ());
+    }));
     commands.set_listing_sink(std::sync::Arc::new(move |run_id, step| {
         let identity = JobIdentity {
             job_id: run_id,

@@ -680,6 +680,18 @@ fn scan_merges_identical_tracks_already_in_the_library_into_the_one_in_more_play
     let only_b = playlist("Only B", &[&b_id]);
 
     fs::write(&a, b"audio bytes two").expect("make A identical to B");
+    // A later edit: the scan reads a file whose size or date changed.
+    let edited = fs::metadata(&a)
+        .expect("A's metadata")
+        .modified()
+        .expect("A's date")
+        + std::time::Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(&a)
+        .expect("open A")
+        .set_modified(edited)
+        .expect("date A's edit");
     let data = scan(&backend, &media);
 
     let tracks = library_tracks(&backend, &media);
