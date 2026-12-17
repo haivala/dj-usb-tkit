@@ -46,6 +46,7 @@
 
 ## Unreleased
 
+- **New feature:** Removing a source folder can be undone for a month: adding the folder again brings its unchanged tracks back with their analysis, cues, edits and playlist places, instead of new unanalyzed tracks. After a month they're deleted for good, together with their cached analysis files and covers, which removing a folder used to leave behind.
 - **Improvement:** "Last exported" on the playlist pages and the Export playlists page also shows exports made to the connected USB on another computer. The USB itself now records when each of its playlists was exported, and by which install of the app.
 - **Improvement:** A large library on a slow disk or network share is usable right after the start: the Library view shows the tracks the app already holds at once, and the source folders are walked in the background, the newest folders first, so new albums show up within seconds while the rest is checked. Coming back to the app window no longer walks the folders again; it only looks into the folders whose date changed to add new files, and files removed outside the app drop out at the next start or Analyze Library.
 - **Improvement:** Analyze Library starts analyzing sooner: it no longer walks the source folders again when they were walked since the start, and no longer opens every file in them. Only files that are new or whose size or date changed have their tags read again.

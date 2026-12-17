@@ -7,7 +7,8 @@ use backend::commands::BackendCommands;
 use backend::models::{
     AddLibrarySelectionToPlaylistsRequest, AddSourceFoldersRequest, AnalyzeNewTracksRequest,
     BrowseSourceFilesRequest, CreatePlaylistRequest, GetPlaylistTracksRequest,
-    RelocateSourceRootRequest, SaveTrackMetadataEditsRequest, ScanLibraryRequest,
+    RelocateSourceRootRequest, RemoveSourceFolderRequest, SaveTrackMetadataEditsRequest,
+    ScanLibraryRequest,
 };
 use tempfile::tempdir;
 
@@ -679,4 +680,144 @@ fn an_incremental_scan_takes_the_folder_as_listed() {
     let backend = BackendCommands::new(&data_dir).expect("restart backend");
     incremental_scan(&backend);
     assert_eq!(rows(), 3);
+}
+
+// A removed folder's tracks are kept: adding the folder again brings each
+// unchanged one back as it was, with its analysis, cues and playlist places.
+#[test]
+fn adding_a_removed_folder_again_brings_its_tracks_back() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::write(media.join("Artist - Kept.mp3"), b"audio-a").expect("write kept");
+    fs::write(media.join("Artist - Changed.mp3"), b"audio-b").expect("write changed");
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    let folder = media.to_string_lossy().to_string();
+    let add = || {
+        let added = backend.add_source_folders(AddSourceFoldersRequest {
+            paths: vec![folder.clone()],
+        });
+        assert!(added.ok, "add folder: {added:?}");
+    };
+    add();
+    let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+    let id_of = |title: &str| -> Option<String> {
+        db.query_row("SELECT id FROM tracks WHERE title = ?1", [title], |row| {
+            row.get(0)
+        })
+        .ok()
+    };
+    let kept_id = id_of("Kept").expect("kept track");
+    let changed_id = id_of("Changed").expect("changed track");
+    db.execute("UPDATE tracks SET bpm = 128.5 WHERE id = ?1", [&kept_id])
+        .expect("analysis");
+    db.execute(
+        "INSERT INTO track_cues (id, track_id, position_ms, created_at, updated_at)
+         VALUES ('cue-1', ?1, 1000, 'now', 'now')",
+        [&kept_id],
+    )
+    .expect("cue");
+    let playlist = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: "Set".to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist")
+        .data
+        .playlist_id;
+    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist.clone()],
+        track_ids: vec![kept_id.clone(), changed_id.clone()],
+        ..Default::default()
+    });
+    assert!(added.ok, "add to playlist: {added:?}");
+    let playlist_ids = || -> Vec<String> {
+        backend
+            .get_playlist_tracks(GetPlaylistTracksRequest {
+                playlist_id: playlist.clone(),
+                limit: 10,
+                ..Default::default()
+            })
+            .data
+            .expect("playlist tracks")
+            .items
+            .into_iter()
+            .map(|track| track.id)
+            .collect()
+    };
+
+    let removed = backend.remove_source_folder(RemoveSourceFolderRequest {
+        path: folder.clone(),
+    });
+    assert_eq!(removed.data.expect("remove folder").removed, 2);
+    assert!(playlist_ids().is_empty());
+    assert_eq!(id_of("Kept"), None);
+
+    // While it was out, one file changed: that one comes back as a new track.
+    fs::write(media.join("Artist - Changed.mp3"), b"audio-b, edited").expect("edit");
+    add();
+    assert_eq!(id_of("Kept").as_deref(), Some(kept_id.as_str()));
+    let bpm: f64 = db
+        .query_row("SELECT bpm FROM tracks WHERE id = ?1", [&kept_id], |row| {
+            row.get(0)
+        })
+        .expect("bpm");
+    assert_eq!(bpm, 128.5);
+    let cues: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM track_cues WHERE track_id = ?1",
+            [&kept_id],
+            |row| row.get(0),
+        )
+        .expect("cues");
+    assert_eq!(cues, 1);
+    assert_eq!(playlist_ids(), vec![kept_id]);
+    assert_ne!(id_of("Changed"), Some(changed_id));
+}
+
+// A month after the removal the kept tracks go for good, with the cached
+// analysis files nothing else uses.
+#[test]
+fn a_removed_folders_tracks_go_for_good_a_month_later() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::write(media.join("Artist - Gone.mp3"), b"audio-a").expect("write track");
+    let data_dir = root.path().join("data");
+    let folder = media.to_string_lossy().to_string();
+    let bundle = data_dir
+        .join("analysis")
+        .join("waveforms")
+        .join("33333333.DAT");
+    {
+        let backend = BackendCommands::new(&data_dir).expect("create backend");
+        let added = backend.add_source_folders(AddSourceFoldersRequest {
+            paths: vec![folder.clone()],
+        });
+        assert!(added.ok, "add folder: {added:?}");
+        write_bundle(&bundle, &[(b"PWV6", b"")]);
+        set_waveform_path(&data_dir, "Artist - Gone.mp3", &bundle);
+        let removed = backend.remove_source_folder(RemoveSourceFolderRequest { path: folder });
+        assert_eq!(removed.data.expect("remove folder").removed, 1);
+    }
+    let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+    let kept = || -> i64 {
+        db.query_row("SELECT COUNT(*) FROM removed_tracks", [], |row| row.get(0))
+            .expect("count kept")
+    };
+    // Kept while it's fresh: a restart leaves it and its analysis.
+    drop(BackendCommands::new(&data_dir).expect("restart"));
+    assert_eq!(kept(), 1);
+    assert!(bundle.exists());
+
+    db.execute(
+        "UPDATE removed_tracks SET removed_at = '2000-01-01T00:00:00+00:00'",
+        [],
+    )
+    .expect("age it");
+    drop(BackendCommands::new(&data_dir).expect("restart"));
+    assert_eq!(kept(), 0);
+    assert!(!bundle.exists());
 }

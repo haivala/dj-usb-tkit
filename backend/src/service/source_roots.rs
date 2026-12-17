@@ -775,6 +775,7 @@ impl BackendService {
         // The folder's copies of other tracks' files go with it.
         super::track_copies::forget_copies_under(&tx, &root, in_remaining)?;
         let mut removed = 0usize;
+        let now = now();
         let total = tracks.len();
         for (done, track) in tracks.into_iter().enumerate() {
             progress(done, total);
@@ -793,7 +794,9 @@ impl BackendService {
             if track.in_library {
                 continue;
             }
-            removed += tx.execute("DELETE FROM tracks WHERE id = ?1", params![track.id])?;
+            // Kept a month: adding the folder again brings it back as it was.
+            super::removed_tracks::keep_removed_track(&tx, &track.id, &now)?;
+            removed += 1;
         }
         super::transcode::sweep_orphan_transcodes(&tx)?;
         tx.commit()?;

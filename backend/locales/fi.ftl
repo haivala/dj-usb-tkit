@@ -2631,7 +2631,9 @@ ui-library-remove-folder-confirm = Poistetaanko lähdekansio?
 
     { $path }
 
-    Kaikki tämän kansion kappaleet poistetaan kirjastosta ja paikallisilta soittolistoilta. Kappale säilyy, jos se on myös toisessa lähdekansiossa, siitä on identtinen kopio muualla kirjastossa tai se kuuluu rekordbox- tai Mixxx-kirjastoosi.
+    Kaikki tämän kansion kappaleet poistetaan kirjastosta ja paikallisilta soittolistoilta. Kappale säilyy, jos se on myös toisessa lähdekansiossa, siitä on identtinen kopio muualla kirjastossa, se kuuluu rekordbox- tai Mixxx-kirjastoosi tai se on tuodulla M3U-soittolistalla.
+
+    Jos lisäät kansion uudelleen kuukauden sisällä, sen muuttumattomat kappaleet palaavat analyyseineen, cue-pisteineen ja soittolistapaikkoineen.
 
 # Importing the tracks of rekordbox's desktop library (master.db) or of Mixxx's library:
 # the status line and the progress bar while it runs, and the status line when it fails.

@@ -36,6 +36,7 @@ mod playback;
 mod playlist_tree;
 mod playlists;
 mod rekordbox_resources;
+mod removed_tracks;
 mod settings;
 mod shared_builds;
 mod source_roots;
@@ -335,7 +336,19 @@ impl BackendService {
         svc.run_startup_data_migrations();
         // Whatever the USB cache holds is in the recent list, to forget.
         svc.sync_recent_usbs_at_start();
+        // A removed folder's tracks are kept a month, then go for good.
+        svc.forget_old_removed_tracks()?;
         Ok(svc)
+    }
+
+    /// Deletes the tracks removed source folders took out of the library
+    /// more than a month ago (`removed_tracks`).
+    fn forget_old_removed_tracks(&self) -> BackendResult<()> {
+        let mut conn = self.db.connect()?;
+        let tx = conn.transaction()?;
+        removed_tracks::forget_old_removed_tracks(&tx, &self.db.data_dir())?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Mount state from a previous OS/app session can't be trusted (crash,

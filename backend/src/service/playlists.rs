@@ -140,6 +140,29 @@ fn append_playlist_tracks(
     Ok(())
 }
 
+/// Puts `track_ids` at the end of `playlist_id`, if it's still there.
+pub(super) fn append_to_playlist_end(
+    conn: &rusqlite::Connection,
+    playlist_id: &str,
+    track_ids: &[String],
+    now: &str,
+) -> BackendResult<()> {
+    let next_position: Option<i64> = conn
+        .query_row(
+            "SELECT (SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_tracks
+                      WHERE playlist_id = ?1)
+               FROM playlists WHERE id = ?1",
+            params![playlist_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(next_position) = next_position else {
+        return Ok(());
+    };
+    append_playlist_tracks(conn, playlist_id, track_ids, next_position, now)?;
+    mark_playlist_updated(conn, playlist_id, now)
+}
+
 /// A playlist whose tracks, order or name changed. Its last-export record
 /// stays as history; the batch export status compares the content instead.
 fn mark_playlist_updated(

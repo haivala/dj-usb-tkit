@@ -2906,7 +2906,9 @@ ui-library-remove-folder-confirm = Remove source folder?
 
     { $path }
 
-    All tracks from this folder will be removed from the library. Tracks that are in a local playlist will also be removed from those playlists. Tracks that are also inside another source folder, that have an identical copy elsewhere in the library, or that your rekordbox or Mixxx library holds stay in the library.
+    All tracks from this folder will be removed from the library. Tracks that are in a local playlist will also be removed from those playlists. Tracks that are also inside another source folder, that have an identical copy elsewhere in the library, that your rekordbox or Mixxx library holds, or that an imported M3U playlist lists stay in the library.
+
+    Adding the folder again within a month brings its unchanged tracks back with their analysis, cues and playlist places.
 
 # Importing the tracks of rekordbox's desktop library (master.db) or of Mixxx's library:
 # the status line and the progress bar while it runs, and the status line when it fails.

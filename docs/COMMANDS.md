@@ -182,8 +182,10 @@ aren't lost.
 - `remove_source_folder` — `{ path }` → `{ sources, removed, statusText }`;
   removes the folder and its tracks, keeping tracks inside another source
   folder. A track with an identical copy elsewhere in the library moves to
-  the copy instead of being removed, and a track rekordbox or Mixxx holds
-  stays; the folder's copies of other tracks' files are forgotten.
+  the copy instead of being removed, and a track rekordbox, Mixxx or an
+  imported M3U holds stays; the folder's copies of other tracks' files are
+  forgotten. A removed track is kept a month and comes back when a scan
+  finds its file unchanged again. Runs as a `source_removal` job.
 - `set_source_folder_enabled` — `{ path, enabled }` → the sources.
 - `set_external_library_enabled` — `{ library: "rekordbox" | "mixxx",
   enabled }` → the sources.

@@ -104,7 +104,8 @@ pub(super) fn remove_cache_bundle_if_unused(
     dat: &Path,
 ) -> BackendResult<()> {
     let still_used: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tracks WHERE waveform_peaks_path = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM tracks WHERE waveform_peaks_path = ?1)
+             OR EXISTS(SELECT 1 FROM removed_tracks WHERE waveform_peaks_path = ?1)",
         params![dat.to_string_lossy()],
         |row| row.get(0),
     )?;

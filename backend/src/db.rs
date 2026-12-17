@@ -311,6 +311,26 @@ impl Db {
               BEGIN UPDATE tracks_revision SET revision = revision + 1; END;
             "#,
         )?;
+        // The tracks a removed source folder took out of the library, kept a
+        // month so adding the folder again brings them back as they were
+        // (service::removed_tracks): their rows as JSON, by column name.
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS removed_tracks (
+              id TEXT PRIMARY KEY,
+              file_path TEXT NOT NULL,
+              file_size_bytes INTEGER,
+              file_modified_at INTEGER,
+              waveform_peaks_path TEXT,
+              track_row TEXT NOT NULL,
+              cues TEXT NOT NULL,
+              playlist_ids TEXT NOT NULL,
+              removed_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_removed_tracks_path
+              ON removed_tracks (file_path);
+            "#,
+        )?;
         set_schema_version(&conn, CURRENT_SCHEMA_VERSION)?;
 
         Ok(())

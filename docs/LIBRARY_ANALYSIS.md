@@ -290,9 +290,18 @@ to a copy of its file when one is still there (see "Copies of a file"): a
 copy in a source folder first, then one rekordbox or Mixxx lists. The copy's
 content hash is checked first, so a copy edited since it was found isn't
 used. The track keeps its id, analysis, cues, edits and playlist places; only
-a track with no usable copy is removed. A track rekordbox or Mixxx holds
-stays even then, as an import keeps one whose file it can't find; the next
-import updates it when the library points at the file again.
+a track with no usable copy is removed. A track rekordbox, Mixxx or an
+imported M3U holds stays even then, as an import keeps one whose file it
+can't find; the next import updates it when the list points at the file
+again.
+
+A track a folder removal takes out is kept for a month (`removed_tracks`):
+its row, cues and the playlists it was in. When a scan finds a file at its
+path again with the same size and date (adding the folder back), the track
+comes back with its id, analysis, edits and cues, and its places go at the
+end of the playlists still there. At an app start, tracks kept longer than a
+month are deleted for good, with the cached analysis files and covers
+nothing else uses.
 
 Relocation uses `relocate_source_root`: the backend rewrites `tracks.file_path`
 from `oldRoot/relative/path` to `newRoot/relative/path` only when the target

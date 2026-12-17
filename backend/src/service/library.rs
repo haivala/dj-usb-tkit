@@ -1267,6 +1267,21 @@ impl BackendService {
                 }
                 track_copies::forget_copy(&tx, &item.path)?;
             }
+            // A track a removed folder took out, found again unchanged: back
+            // as it was.
+            if super::removed_tracks::bring_back_track(
+                &tx,
+                &item.path,
+                item.file_size_bytes,
+                item.file_modified_at,
+                &now,
+            )?
+            .is_some()
+            {
+                library_files.add(&item.path, item.file_size_bytes);
+                indexed += 1;
+                continue;
+            }
             if let Some((mut kept, hash)) =
                 library_files.identical_to(&item.path, item.file_size_bytes)
             {
