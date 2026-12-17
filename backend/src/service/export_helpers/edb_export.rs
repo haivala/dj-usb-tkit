@@ -103,7 +103,9 @@ pub fn write_edb_playlists_in_tx(
         // Capture playlist-linked content rows by path before optional mirror-delete.
         // This avoids picking an arbitrary duplicate content row for a path.
         let mut prev_content_id_by_path = HashMap::<String, i64>::new();
+        let mut existing_content_counts = HashMap::<i64, usize>::new();
         for (content_id, path) in crate::edb::read_playlist_content_paths(tx, playlist_id)? {
+            *existing_content_counts.entry(content_id).or_default() += 1;
             if let Some(path) = path {
                 let key = usb_path_key(&path);
                 if !key.is_empty() {
@@ -142,8 +144,10 @@ pub fn write_edb_playlists_in_tx(
             updated_content += usize::from(updated);
 
             if !mirror_playlist_entries
-                && crate::edb::playlist_has_content(tx, playlist_id, content_id)?
+                && let Some(count) = existing_content_counts.get_mut(&content_id)
+                && *count > 0
             {
+                *count -= 1;
                 continue;
             }
 

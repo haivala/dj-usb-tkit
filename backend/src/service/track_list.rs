@@ -16,7 +16,9 @@ use super::key_notation;
 
 /// The fields a track list searches and sorts by.
 pub(crate) trait ListTrack {
-    fn id(&self) -> &str;
+    /// The stable key used when this row is selected. Playlist entries can
+    /// share a track id, so USB rows use their occurrence-specific entry id.
+    fn selection_id(&self) -> &str;
     fn title(&self) -> &str;
     fn artist(&self) -> &str;
     fn album(&self) -> Option<&str>;
@@ -30,10 +32,11 @@ pub(crate) trait ListTrack {
 }
 
 macro_rules! impl_list_track {
-    ($ty:ty) => {
+    ($ty:ty, $track:ident => $selection_id:expr) => {
         impl ListTrack for $ty {
-            fn id(&self) -> &str {
-                &self.id
+            fn selection_id(&self) -> &str {
+                let $track = self;
+                $selection_id
             }
             fn title(&self) -> &str {
                 &self.title
@@ -69,13 +72,13 @@ macro_rules! impl_list_track {
     };
 }
 
-impl_list_track!(Track);
-impl_list_track!(UsbTrack);
+impl_list_track!(Track, track => track.id.as_str());
+impl_list_track!(UsbTrack, track => track.entry_id.as_deref().unwrap_or(&track.id));
 
 /// A list of references sorts and searches as the tracks do.
 impl<T: ListTrack> ListTrack for &T {
-    fn id(&self) -> &str {
-        (*self).id()
+    fn selection_id(&self) -> &str {
+        (*self).selection_id()
     }
     fn title(&self) -> &str {
         (*self).title()
@@ -144,10 +147,10 @@ pub(crate) fn duration_totals_where<'a, T: ListTrack + 'a>(
     })
 }
 
-/// The selection bar's time: the tracks of `tracks` whose id is in `ids`,
-/// each id once (a USB history can list a track more than once; the
-/// selection holds its id once), summed over those `counts` accepts -- the
-/// rule of that list's own "Total time".
+/// The selection bar's time: the tracks of `tracks` whose selection key is
+/// in `ids`, each selected row once, summed over those `counts` accepts --
+/// the rule of that list's own "Total time". USB playlist entries use an
+/// occurrence-specific key, so repeated tracks count independently.
 pub(crate) fn selection_duration<T: ListTrack>(
     tracks: &[T],
     ids: &[String],
@@ -157,7 +160,7 @@ pub(crate) fn selection_duration<T: ListTrack>(
     let mut wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let selected: Vec<&T> = tracks
         .iter()
-        .filter(|track| wanted.remove(track.id()))
+        .filter(|track| wanted.remove(track.selection_id()))
         .collect();
     let (total_duration_ms, duration_unknown_count) =
         duration_totals_where(selected.iter().copied(), counts);

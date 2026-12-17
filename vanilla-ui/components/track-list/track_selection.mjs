@@ -80,9 +80,9 @@ function renderSelectionTime(ctx, view, bar, ids) {
   const target = bar.querySelector(".selection-time");
   if (!target) return;
   const list = ids.size ? selectionList(ctx, view) : null;
-  // The backend sums tracks, so the entries map back to their track.
-  const selection = trackSelection(ctx, view);
-  const trackIds = [...ids].map((id) => selection.rows.get(id)?.id ?? id);
+  // These are row keys: a USB playlist entry keeps its own occurrence id,
+  // allowing two copies of one track to contribute independently.
+  const trackIds = [...ids];
   const request = list && { view, ...list, trackIds };
   // A library source switched on or off changes the sum, not the request.
   const sources = view === "library" ? ctx.state.librarySources : null;

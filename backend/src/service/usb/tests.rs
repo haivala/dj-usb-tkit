@@ -17,6 +17,8 @@ use crate::models::{UsbHistory, UsbTrack};
 use crate::pdb::reader::{PdbHistoryEntryRow, PdbHistoryPlaylistRow, PdbTrackRow};
 use crate::service::build_track_match_fingerprint;
 use crate::service::export_helpers::{EdbPlaylistWrite, PlaylistPlacement, write_edb_playlists_in};
+use crate::service::track_list::selection_duration;
+use crate::utils::LeftOut;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -126,6 +128,24 @@ fn make_track(id: &str, file_path: &str) -> UsbTrack {
         duration_text: None,
         file_size_bytes: None,
     }
+}
+
+#[test]
+fn selection_duration_counts_repeated_playlist_entries_independently() {
+    let mut first = make_track("1", "/USB/Contents/a.mp3");
+    first.entry_id = Some("usb-entry:path:/contents/a.mp3:0".to_string());
+    first.duration_ms = Some(180_000);
+    let mut second = first.clone();
+    second.entry_id = Some("usb-entry:path:/contents/a.mp3:1".to_string());
+
+    let ids = [
+        "usb-entry:path:/contents/a.mp3:0".to_string(),
+        "usb-entry:path:/contents/a.mp3:1".to_string(),
+    ];
+    let data = selection_duration(&[first, second], &ids, |_| true, LeftOut::NoLength);
+
+    assert_eq!(data.track_count, 2);
+    assert_eq!(data.total_duration_ms, 360_000);
 }
 
 fn make_pdb_track(id: u32, date_added: Option<&str>) -> PdbTrackRow {

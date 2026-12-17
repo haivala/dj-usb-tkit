@@ -676,8 +676,9 @@ struct PlaylistTarget {
     id: u32,
     /// Whether the row was already in the PDB.
     existed: bool,
-    /// The tracks it already lists, skipped when entries are appended.
-    track_ids: HashSet<u32>,
+    /// Occurrences it already lists. Additive export consumes these before
+    /// appending, so a newly added repeat remains a distinct entry.
+    track_counts: HashMap<u32, usize>,
     next_entry_index: u32,
 }
 
@@ -783,7 +784,7 @@ impl PdbRows {
             return PlaylistTarget {
                 id: 0,
                 existed: false,
-                track_ids: HashSet::new(),
+                track_counts: HashMap::new(),
                 next_entry_index: 1,
             };
         }
@@ -864,19 +865,21 @@ impl PdbRows {
         if write.placement.moves_to_front(existing_id.is_some()) {
             move_playlist_tree_row_to_front(&mut self.playlist_tree, id);
         }
-        let track_ids = if existing_id.is_some() {
+        let track_counts = if existing_id.is_some() {
             self.playlist_entries
                 .iter()
                 .filter(|e| e.playlist_id == id)
-                .map(|e| e.track_id)
-                .collect()
+                .fold(HashMap::<u32, usize>::new(), |mut counts, entry| {
+                    *counts.entry(entry.track_id).or_default() += 1;
+                    counts
+                })
         } else {
-            HashSet::new()
+            HashMap::new()
         };
         PlaylistTarget {
             id,
             existed: existing_id.is_some(),
-            track_ids,
+            track_counts,
             next_entry_index,
         }
     }
@@ -1246,11 +1249,15 @@ pub(crate) fn build_pdb_for_playlists(
                 rows.track_id_by_path.insert(path_key, id);
                 id
             };
-            if write.tracks_only
-                || (!write.mirror_playlist_entries
-                    && target.existed
-                    && target.track_ids.contains(&pdb_track_id))
+            if write.tracks_only {
+                continue;
+            }
+            if !write.mirror_playlist_entries
+                && target.existed
+                && let Some(count) = target.track_counts.get_mut(&pdb_track_id)
+                && *count > 0
             {
+                *count -= 1;
                 continue;
             }
             let entry_index = if write.mirror_playlist_entries {
