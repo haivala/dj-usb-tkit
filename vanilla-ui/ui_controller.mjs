@@ -17,10 +17,21 @@ import { createDialogLifecycle } from "./components/shared/dialog_lifecycle.mjs"
 import { bindTrackColumnsEvents } from "./components/track-list/track_columns.mjs";
 import { bindExportPlaylistColumnsEvents } from "./components/usb/export_playlist_columns.mjs";
 
+// The sidebar's marks for the open view, the selected folder and the active
+// playlist, set on the rows as they are: opening a playlist doesn't rebuild
+// the list.
 export function updateActivePlaylistIndicators(ctx) {
   const { state, el } = ctx;
-  el.navPlaylistList.querySelectorAll(".nav-playlist-item").forEach((item) => {
-    item.classList.toggle("playlist-active-mode", item.dataset.playlistId === state.currentPlaylistId);
+  el.navPlaylistList.querySelectorAll(".nav-playlist-item[data-playlist-id]").forEach((item) => {
+    const id = item.dataset.playlistId;
+    item.classList.toggle("active", state.activeTab === id);
+    const activeMode = state.currentPlaylistId === id;
+    item.classList.toggle("playlist-active-mode", activeMode);
+    if (activeMode) item.dataset.tooltip = t("ui-playlist-active-tooltip");
+    else delete item.dataset.tooltip;
+  });
+  el.navPlaylistList.querySelectorAll(".nav-folder-item[data-folder-id]").forEach((item) => {
+    item.classList.toggle("active", state.selectedPlaylistFolderId === item.dataset.folderId);
   });
 }
 

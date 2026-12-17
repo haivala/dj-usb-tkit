@@ -366,9 +366,7 @@ export async function switchView(ctx, viewId) {
   ctx.renderEventLogBadge();
 
   state.selectedPlaylistFolderId = null;
-  el.navPlaylistList.querySelectorAll(".nav-playlist-item").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.playlistId === viewId);
-  });
+  ctx.updateActivePlaylistIndicators();
 
   const isPlaylist = !STATIC_TABS.includes(viewId);
   const panelKey = isPlaylist ? "playlist" : viewId;

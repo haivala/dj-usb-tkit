@@ -1120,3 +1120,45 @@ test("leaving a sorted playlist", async ({ page }) => {
     expect(await reorderRequests(page).then((calls) => calls.length)).toBe(0);
   }
 });
+
+// Opening a playlist sets the sidebar's marks on the rows as they are: the
+// track list's pages don't rebuild the list, which sent a scrolled-down
+// list back to the top while an analysis ran.
+test("opening a playlist far down the sidebar keeps the list where it is", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.addInitScript((tracks) => {
+    const backend = window.__e2eBackend;
+    backend.install();
+    backend.seed({
+      playlists: Array.from({ length: 65 }, (_, index) => ({
+        id: `pl-${index}`, name: `Set ${String(index).padStart(2, "0")}`, tracks
+      }))
+    });
+  }, songs(["t1", "One"], ["t2", "Two"]));
+  await page.goto("/");
+
+  const list = page.locator("#navPlaylistList");
+  const item = (id) => page.locator(`#navPlaylistList .nav-playlist-item[data-playlist-id="${id}"]`);
+  await expect(item("pl-64")).toBeAttached();
+  const scrollTop = await list.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+    for (const li of node.children) li.__kept = true;
+    return node.scrollTop;
+  });
+  expect(scrollTop).toBeGreaterThan(0);
+
+  await item("pl-63").click();
+  await expect(page.locator("#playlistTracksBody .track-grid-row")).toHaveCount(2);
+  await expect(item("pl-63")).toHaveClass(/active/);
+  await expect(item("pl-63")).toHaveClass(/playlist-active-mode/);
+  await expect(item("pl-63")).toHaveAttribute("data-tooltip", /.+/);
+  expect(await list.evaluate((node) => [...node.children].every((li) => li.__kept))).toBe(true);
+  expect(await list.evaluate((node) => node.scrollTop)).toBe(scrollTop);
+
+  // Another one: the first loses its marks.
+  await item("pl-62").click();
+  await expect(item("pl-62")).toHaveClass(/playlist-active-mode/);
+  await expect(item("pl-63")).not.toHaveClass(/playlist-active-mode/);
+  await expect(item("pl-63")).not.toHaveClass(/(^|\s)active(\s|$)/);
+  await expect(item("pl-63")).not.toHaveAttribute("data-tooltip");
+});

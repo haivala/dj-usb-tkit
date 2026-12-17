@@ -31,18 +31,13 @@ export function renderPlaylistList(ctx) {
     const btn = li.firstElementChild;
     if (isFolder) {
       fillPlaylistFolderSidebarItem(btn, entry);
-      if (state.selectedPlaylistFolderId === entry.id) btn.classList.add("active");
     } else {
       btn.dataset.playlistId = entry.id;
       fillPlaylistSidebarItem(btn, entry, state.playlistUsbExportStatusById?.get(entry.id));
-      if (state.activeTab === entry.id) btn.classList.add("active");
-      if (state.currentPlaylistId === entry.id) {
-        btn.classList.add("playlist-active-mode");
-        btn.dataset.tooltip = t("ui-playlist-active-tooltip");
-      }
     }
     el.navPlaylistList.appendChild(li);
   }
+  ctx.updateActivePlaylistIndicators();
 }
 
 function fillPlaylistFolderSidebarItem(item, folder) {
@@ -937,7 +932,10 @@ function renderPlaylistEmptyState(ctx, playlist) {
 
 // Panel glue around the playlist track table that the controller does not own:
 // empty state, section visibility, search-input restore, is-analyzing pulse,
-// title, export buttons, sidebar. Run after every (re)render of the list.
+// title, export buttons. Run after every (re)render of the list. The sidebar
+// isn't rebuilt here: a rebuild on every page load sent the scrolled list back
+// to the top while an analysis ran (switchView and updateModeText set its
+// marks, and the playlists' own changes rebuild it).
 function renderPlaylistPanelChrome(ctx) {
   const { state, el } = ctx;
   const playlist = getCurrentPlaylist(ctx);
@@ -954,7 +952,6 @@ function renderPlaylistPanelChrome(ctx) {
   }
   updatePlaylistPanelTitle(ctx, playlist);
   updatePlaylistExportButtons(ctx);
-  renderPlaylistList(ctx);
 }
 
 // Re-render the open playlist's track table from the already-loaded
@@ -979,9 +976,7 @@ export async function refreshCurrentPlaylistTracks(ctx) {
   playlistTracksCtl.sortBy = st?.key || null;
   playlistTracksCtl.sortDir = st?.dir || null;
   // `load` marks the list loading before its first await, so a previous
-  // empty playlist's screen gives way to the loading table at once. Only
-  // that part: the full chrome re-renders the sidebar, which would swallow
-  // a double-click's second click.
+  // empty playlist's screen gives way to the loading table at once.
   const loading = playlistTracksCtl.load({ scopeId: playlist.id });
   renderPlaylistEmptyState(ctx, playlist);
   await loading;
