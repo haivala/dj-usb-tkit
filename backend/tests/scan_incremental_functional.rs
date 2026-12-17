@@ -821,3 +821,55 @@ fn a_removed_folders_tracks_go_for_good_a_month_later() {
     assert_eq!(kept(), 0);
     assert!(!bundle.exists());
 }
+
+// A copy of a kept track's file sorts before it ("-" before "."): adding the
+// folder again still brings the track back with the copy as its copy, not
+// the copy as a second, new track.
+#[test]
+fn a_kept_tracks_copy_met_first_stays_a_copy() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::write(media.join("Artist - Title.mp3"), b"audio-a").expect("write track");
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    let folder = media.to_string_lossy().to_string();
+    let add = || {
+        let added = backend.add_source_folders(AddSourceFoldersRequest {
+            paths: vec![folder.clone()],
+        });
+        assert!(added.ok, "add folder: {added:?}");
+    };
+    add();
+    let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+    let track_id: String = db
+        .query_row("SELECT id FROM tracks", [], |row| row.get(0))
+        .expect("track");
+    let removed = backend.remove_source_folder(RemoveSourceFolderRequest {
+        path: folder.clone(),
+    });
+    assert_eq!(removed.data.expect("remove folder").removed, 1);
+
+    fs::copy(
+        media.join("Artist - Title.mp3"),
+        media.join("Artist - Title-1.mp3"),
+    )
+    .expect("copy track");
+    add();
+    let tracks: Vec<String> = db
+        .prepare("SELECT id FROM tracks")
+        .expect("prepare")
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("tracks");
+    assert_eq!(tracks, vec![track_id.clone()]);
+    let copy_of: String = db
+        .query_row(
+            "SELECT track_id FROM track_file_copies WHERE file_path LIKE '%Title-1.mp3'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("copy row");
+    assert_eq!(copy_of, track_id);
+}

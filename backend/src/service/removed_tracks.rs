@@ -65,10 +65,34 @@ pub(super) fn keep_removed_track(
     Ok(())
 }
 
+/// Brings back each kept track whose file is among `files` (path, size,
+/// date) unchanged; see [`bring_back_track`]. Returns how many came back.
+pub(super) fn bring_back_tracks<'a>(
+    tx: &rusqlite::Transaction<'_>,
+    files: impl IntoIterator<Item = (&'a str, Option<i64>, Option<i64>)>,
+    now: &str,
+) -> BackendResult<usize> {
+    let any_kept: bool =
+        tx.query_row("SELECT EXISTS(SELECT 1 FROM removed_tracks)", [], |row| {
+            row.get(0)
+        })?;
+    if !any_kept {
+        return Ok(0);
+    }
+    let mut brought_back = 0;
+    for (path, size, modified) in files {
+        if bring_back_track(tx, path, size, modified, now)?.is_some() {
+            brought_back += 1;
+        }
+    }
+    Ok(brought_back)
+}
+
 /// The kept track whose file is `path`, at `size` bytes and dated `modified`
-/// (Unix seconds), back in the library: the same file found again. Its places
-/// go at the end of the playlists still there. Returns its id.
-pub(super) fn bring_back_track(
+/// (Unix seconds), back in the library: the same file found again, with no
+/// track of its own since. Its places go at the end of the playlists still
+/// there. Returns its id.
+fn bring_back_track(
     tx: &rusqlite::Transaction<'_>,
     path: &str,
     size: Option<i64>,
@@ -79,6 +103,7 @@ pub(super) fn bring_back_track(
         .query_row(
             "SELECT id, track_row, cues, playlist_ids FROM removed_tracks
               WHERE file_path = ?1 AND file_size_bytes IS ?2 AND file_modified_at IS ?3
+                AND NOT EXISTS (SELECT 1 FROM tracks WHERE file_path = ?1)
               ORDER BY removed_at DESC LIMIT 1",
             params![path, size, modified],
             |row| {

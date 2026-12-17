@@ -1211,8 +1211,22 @@ impl BackendService {
         let mut conn = self.db.connect()?;
         let tx = conn.transaction()?;
 
+        // Tracks a removed folder took out, whose files are here again
+        // unchanged: back as they were, before any file is met, so a copy of
+        // one (`Track-1.mp3` sorts before `Track.mp3`) is taken as its copy.
+        let brought_back = super::removed_tracks::bring_back_tracks(
+            &tx,
+            scanned.iter().map(|item| {
+                (
+                    item.path.as_str(),
+                    item.file_size_bytes,
+                    item.file_modified_at,
+                )
+            }),
+            &now,
+        )?;
         let mut existing_tracks = ExistingTrack::load_all(&tx)?;
-        let mut indexed = 0usize;
+        let mut indexed = brought_back;
         let mut updated = 0usize;
         // A track whose own file changed no longer has the bytes its copies
         // were compared with: they are compared again when met.
@@ -1266,21 +1280,6 @@ impl BackendService {
                     continue;
                 }
                 track_copies::forget_copy(&tx, &item.path)?;
-            }
-            // A track a removed folder took out, found again unchanged: back
-            // as it was.
-            if super::removed_tracks::bring_back_track(
-                &tx,
-                &item.path,
-                item.file_size_bytes,
-                item.file_modified_at,
-                &now,
-            )?
-            .is_some()
-            {
-                library_files.add(&item.path, item.file_size_bytes);
-                indexed += 1;
-                continue;
             }
             if let Some((mut kept, hash)) =
                 library_files.identical_to(&item.path, item.file_size_bytes)
