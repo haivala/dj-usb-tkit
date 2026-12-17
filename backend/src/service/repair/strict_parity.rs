@@ -627,7 +627,7 @@ pub(super) fn merged_manifest_track(
 /// members in order (the eDB's first, then members only the PDB has).
 pub(super) struct MergedPlaylist {
     /// Its own name, without folders.
-    name: String,
+    pub(super) name: String,
     /// The PDB playlist row it is written into, when the PDB has it.
     pdb_row_id: Option<u32>,
     playlist_id: u32,
@@ -635,7 +635,7 @@ pub(super) struct MergedPlaylist {
     /// The folders it sits in, outermost first: the PDB's, or the eDB's
     /// for a playlist only the eDB has.
     folders: Vec<crate::pdb::reader::PdbPlaylistTreeRow>,
-    tracks: Vec<ExportManifestTrack>,
+    pub(super) tracks: Vec<ExportManifestTrack>,
     /// Playlists of the same folder and name (ignoring case and
     /// punctuation) merged into this one, removed after the write: PDB
     /// playlist ids and eDB playlist ids.
@@ -826,13 +826,20 @@ pub(super) fn merge_strict_parity_playlists(
             // first; ids never pair rows across the databases, rekordbox
             // numbers each on its own); then by path identity, analysis
             // path, and title and artist for a PDB track without a path.
-            let same_file = file_rows
-                .get(edb_track.identity_path())
-                .and_then(|f| f.pdb.first().copied());
+            // Of several rows of the file (a stick exported from several
+            // rekordbox libraries has one per library), the one with this
+            // row's analysis file is the same version; else the newest.
+            let analysis = edb_track_analysis_key(edb_track);
+            let same_file = file_rows.get(edb_track.identity_path()).and_then(|f| {
+                f.pdb
+                    .iter()
+                    .copied()
+                    .find(|t| !analysis.is_empty() && usb_path_key(&t.anlz_path) == analysis)
+                    .or_else(|| f.pdb.first().copied())
+            });
             let pdb_track = same_file
                 .or_else(|| pdb_track_by_key.get(&ident).copied())
                 .or_else(|| {
-                    let analysis = edb_track_analysis_key(edb_track);
                     (!analysis.is_empty())
                         .then(|| pdb_track_by_analysis.get(&analysis).copied())
                         .flatten()
@@ -875,9 +882,20 @@ pub(super) fn merge_strict_parity_playlists(
             if paired.contains_key(&ident) {
                 continue;
             }
-            // A PDB-only member pairs with its file's newest eDB row.
+            // A PDB-only member pairs with its file's eDB row of the same
+            // version (the same analysis file), else the newest.
             let file = file_rows.get(&pdb_track.track_file_path);
-            let edb_row = file.and_then(|f| f.edb.first().copied());
+            let analysis = usb_path_key(&pdb_track.anlz_path);
+            let edb_row = file.and_then(|f| {
+                f.edb
+                    .iter()
+                    .copied()
+                    .find(|r| {
+                        !analysis.is_empty()
+                            && r.analysis_path.as_deref().map(usb_path_key) == Some(analysis.clone())
+                    })
+                    .or_else(|| f.edb.first().copied())
+            });
             tracks.push(merged_manifest_track(
                 usb_root,
                 edb_row,

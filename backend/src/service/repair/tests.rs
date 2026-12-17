@@ -3219,3 +3219,103 @@ fn a_folder_with_playlists_only_one_database_has_is_reported_by_its_playlists() 
         "a folder holding a playlist is not counted on its own: {symptoms:?}"
     );
 }
+
+#[test]
+fn strict_parity_merge_pairs_rows_of_one_file_by_their_analysis_file() {
+    use crate::edb::EdbContentFields;
+    use crate::models::UsbTrack;
+    use crate::pdb::reader::{PdbPlaylistEntryRow, PdbPlaylistTreeRow, PdbTrackRow};
+    use crate::service::usb::edb_library::ExportDbPlaylist;
+    use crate::usb_playlist_path::PlaylistPath;
+
+    // One audio file with a row per rekordbox library in each database,
+    // each row with its own analysis file.
+    let path = "/Contents/A/Track.mp3";
+    let old = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
+    let new = "/PIONEER/USBANLZ/P001/00000001/ANLZ0001.DAT";
+    let pdb_row = |id: u32, anlz: &str| PdbTrackRow {
+        id,
+        title: "Track".to_string(),
+        track_file_path: path.to_string(),
+        anlz_path: anlz.to_string(),
+        ..PdbTrackRow::default()
+    };
+    let playlist = |id: u32, name: &str| PdbPlaylistTreeRow {
+        id,
+        parent_id: 0,
+        sort_order: id,
+        is_folder: false,
+        name: name.to_string(),
+    };
+    let entry = |playlist_id: u32, entry_index: u32, track_id: u32| PdbPlaylistEntryRow {
+        entry_index,
+        track_id,
+        playlist_id,
+    };
+    let parsed = ParsedPdb {
+        // Row 20 is the newest, but of the other version.
+        tracks: vec![pdb_row(10, old), pdb_row(20, new)],
+        // "PDB only" holds both versions; "Both" the old one.
+        playlist_tree: vec![playlist(1, "PDB only"), playlist(2, "Both")],
+        playlist_entries: vec![entry(1, 1, 20), entry(1, 2, 10), entry(2, 1, 10)],
+        ..ParsedPdb::default()
+    };
+    let edb_row = |content_id: i64, anlz: &str| EdbContentFields {
+        content_id,
+        path: Some(path.to_string()),
+        analysis_path: Some(anlz.to_string()),
+        title: Some("Track".to_string()),
+        ..EdbContentFields::default()
+    };
+    let edb_rows = HashMap::from([(100, edb_row(100, old)), (200, edb_row(200, new))]);
+    let edb_playlists = HashMap::from([(
+        "Both".to_string(),
+        ExportDbPlaylist {
+            playlist_id: 2,
+            sort_order: 2,
+            path: PlaylistPath::top_level("Both"),
+            tracks: vec![UsbTrack {
+                id: "100".to_string(),
+                title: "Track".to_string(),
+                file_path: path.to_string(),
+                usb_analysis_path_raw: Some(old.to_string()),
+                ..UsbTrack::default()
+            }],
+        },
+    )]);
+    let edb_tree = vec![playlist(2, "Both")];
+
+    let merged = super::strict_parity::merge_strict_parity_playlists(
+        Path::new("/nonexistent-usb"),
+        &parsed,
+        Some(&edb_playlists),
+        &edb_tree,
+        &edb_rows,
+        None,
+        &HashMap::new(),
+    );
+    let pairs = |name: &str| {
+        merged
+            .iter()
+            .find(|m| m.name == name)
+            .expect("merged playlist")
+            .tracks
+            .iter()
+            .map(|t| (t.pdb_track_id, t.edb_content_id, t.waveform_path.clone()))
+            .collect::<Vec<_>>()
+    };
+    // Each PDB row pairs with the eDB row of its own version, so neither
+    // takes the other's analysis file.
+    assert_eq!(
+        pairs("PDB only"),
+        vec![
+            (Some(20), Some(200), Some(new.to_string())),
+            (Some(10), Some(100), Some(old.to_string())),
+        ]
+    );
+    // An eDB member pairs with the PDB row of its version, not the newest.
+    assert_eq!(
+        pairs("Both"),
+        vec![(Some(10), Some(100), Some(old.to_string()))]
+    );
+}

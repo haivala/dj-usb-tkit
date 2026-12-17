@@ -78,17 +78,19 @@ pub(super) fn compare_note_fields(
     parsed: &crate::pdb::reader::ParsedPdb,
     edb_playlists: &HashMap<String, ExportDbPlaylist>,
 ) -> FieldNoteParity {
-    // A file can have a PDB row per rekordbox library: the newest stands
-    // for it. Ids never pair rows across the databases: rekordbox numbers
-    // each on its own.
-    let mut pdb_by_path = HashMap::<String, &crate::pdb::reader::PdbTrackRow>::new();
+    // A file can have a PDB row per rekordbox library, or per version of
+    // the file written to one path: an eDB row compares with the PDB row of
+    // the same version (the same analysis file), else the newest. Ids never
+    // pair rows across the databases: rekordbox numbers each on its own.
+    let mut pdb_by_path = HashMap::<String, Vec<&crate::pdb::reader::PdbTrackRow>>::new();
     for t in &parsed.tracks {
-        let slot = pdb_by_path
+        pdb_by_path
             .entry(usb_path_key(&t.track_file_path))
-            .or_insert(t);
-        if t.id > slot.id {
-            *slot = t;
-        }
+            .or_default()
+            .push(t);
+    }
+    for rows in pdb_by_path.values_mut() {
+        rows.sort_by_key(|t| std::cmp::Reverse(t.id));
     }
 
     let playlist_paths = edb_playlists
@@ -106,8 +108,21 @@ pub(super) fn compare_note_fields(
         if !playlist_paths.contains(&key) {
             continue;
         }
-        let Some(pdb) = pdb_by_path.get(&key) else {
+        let Some(pdb_rows) = pdb_by_path.get(&key) else {
             continue; // a track missing from the PDB is the membership check's
+        };
+        let analysis = edb.analysis_path.as_deref().map(usb_path_key);
+        let Some(pdb) = pdb_rows
+            .iter()
+            .copied()
+            .find(|t| {
+                analysis
+                    .as_deref()
+                    .is_some_and(|a| !a.is_empty() && usb_path_key(&t.anlz_path) == a)
+            })
+            .or_else(|| pdb_rows.first().copied())
+        else {
+            continue;
         };
         let fields =
             crate::service::export_helpers::field_table::note_field_differences(edb, pdb, parsed);
