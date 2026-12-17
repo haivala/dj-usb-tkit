@@ -112,15 +112,37 @@ pub(super) fn file_size(path: &str) -> Option<i64> {
 }
 
 /// The tag fields a track's file name can reproduce. The name that reproduces
-/// more of them is the one the track keeps. Declared ascending, so `Ord` ranks
-/// a matching title above a matching number above a matching artist above a
-/// matching album, and a name that reproduces nothing is the lowest.
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+/// more of them is the one the track keeps; between names that reproduce as
+/// many, a matching number ranks above a matching title above a matching
+/// artist above a matching album. The number goes first: an untagged track
+/// takes its title from the first file met, whose name then always matches
+/// it. A name that reproduces nothing is lowest.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct NameEvidence {
-    album: bool,
-    artist: bool,
     number: bool,
     title: bool,
+    artist: bool,
+    album: bool,
+}
+
+impl NameEvidence {
+    fn rank(self) -> (usize, bool, bool, bool, bool) {
+        let fields = [self.number, self.title, self.artist, self.album];
+        let matches = fields.iter().filter(|&&field| field).count();
+        (matches, self.number, self.title, self.artist, self.album)
+    }
+}
+
+impl Ord for NameEvidence {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank().cmp(&other.rank())
+    }
+}
+
+impl PartialOrd for NameEvidence {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// The tags a file name is measured against.
@@ -2306,5 +2328,25 @@ mod tests {
         let copy = name_evidence("/x/copy of track.mp3", &tags);
         assert!(tagged > copy);
         assert!(copy > NameEvidence::default());
+    }
+
+    // More matches win whatever they are: a name with the number and the
+    // title beats one with only the album, and only then does the number
+    // count first.
+    #[test]
+    fn the_name_with_more_matches_wins_before_which_ones() {
+        let tags = tags("Track", "Artist", "Album", Some(1));
+        let numbered = name_evidence("/x/01 - Track.mp3", &tags);
+        let album_only = name_evidence("/x/Album.mp3", &tags);
+        assert!(album_only.album && !album_only.title);
+        assert!(numbered > album_only);
+        let numbered_album = name_evidence("/x/01 - Album.mp3", &tags);
+        let titled_album = name_evidence("/x/Track - Album.mp3", &tags);
+        assert!(
+            numbered_album > titled_album,
+            "two each: the number ranks first"
+        );
+        let title_only = name_evidence("/x/copy of track.mp3", &tags);
+        assert!(titled_album > title_only);
     }
 }

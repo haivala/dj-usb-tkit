@@ -46,11 +46,16 @@
 
 ## Unreleased
 
+## 0.8.4
+
+**Severity:** feature
+
 - **New feature:** Removing a source folder can be undone for a month: adding the folder again brings its unchanged tracks back with their analysis, cues, edits and playlist places, instead of new unanalyzed tracks. After a month they're deleted for good, together with their cached analysis files and covers, which removing a folder used to leave behind.
 - **Improvement:** "Last exported" on the playlist pages and the Export playlists page also shows exports made to the connected USB on another computer. The USB itself now records when each of its playlists was exported, and by which install of the app.
 - **Improvement:** A large library on a slow disk or network share is usable right after the start: the Library view shows the tracks the app already holds at once, and the source folders are walked in the background, the newest folders first, so new albums show up within seconds while the rest is checked. Coming back to the app window no longer walks the folders again; it only looks into the folders whose date changed to add new files, and files removed outside the app drop out at the next start or Analyze Library.
 - **Improvement:** Analyze Library starts analyzing sooner: it no longer walks the source folders again when they were walked since the start, and no longer opens every file in them. Only files that are new or whose size or date changed have their tags read again.
 - **Fix:** On Windows, writing the Engine DJ library to a USB no longer fails at its last step, flushing the new library to the stick.
+- **Fix:** When a scan finds two identical files, the track keeps the one whose file name carries more of its tags, as intended: a name matching only the album no longer wins over one matching the track number and title.
 - **Fix:** Removing a source folder no longer takes the tracks of imported M3U playlists with it: like rekordbox and Mixxx tracks, they stay in their playlists.
 - **Fix:** Removing a source folder shows its progress, and the library's controls wait for it to finish: a second click during a long removal no longer fails with "database is locked".
 - **Fix:** Opening a playlist far down a long sidebar list no longer sends the list back to the top while an analysis runs: opening a playlist marks it in the list instead of drawing the whole list again.
