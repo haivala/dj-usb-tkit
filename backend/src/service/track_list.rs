@@ -17,7 +17,7 @@ use super::key_notation;
 /// The fields a track list searches and sorts by.
 pub(crate) trait ListTrack {
     /// The stable key used when this row is selected. Playlist entries can
-    /// share a track id, so USB rows use their occurrence-specific entry id.
+    /// share a track id, so playlist rows use their occurrence-specific entry id.
     fn selection_id(&self) -> &str;
     fn title(&self) -> &str;
     fn artist(&self) -> &str;
@@ -72,7 +72,7 @@ macro_rules! impl_list_track {
     };
 }
 
-impl_list_track!(Track, track => track.id.as_str());
+impl_list_track!(Track, track => track.entry_id.as_deref().unwrap_or(&track.id));
 impl_list_track!(UsbTrack, track => track.entry_id.as_deref().unwrap_or(&track.id));
 
 /// A list of references sorts and searches as the tracks do.

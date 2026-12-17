@@ -986,20 +986,39 @@ fn get_selection_duration_sums_only_the_ticked_playlist_tracks() {
     service
         .add_tracks_to_playlist(AddTracksToPlaylistRequest {
             playlist_id: playlist.playlist_id.clone(),
-            track_ids: vec!["t1".to_string(), "t2".to_string(), "t3".to_string()],
+            track_ids: vec![
+                "t1".to_string(),
+                "t2".to_string(),
+                "t1".to_string(),
+                "t3".to_string(),
+            ],
         })
         .expect("add tracks");
 
-    // t3 unticked; "gone" is no longer in the playlist and adds nothing.
+    let rows = service
+        .get_playlist_tracks(GetPlaylistTracksRequest {
+            playlist_id: playlist.playlist_id.clone(),
+            ..Default::default()
+        })
+        .expect("playlist rows");
+    let selected_entry_ids = rows
+        .items
+        .iter()
+        .filter(|track| track.id == "t1" || track.id == "t2")
+        .map(|track| track.entry_id.clone().expect("playlist entry id"))
+        .chain(std::iter::once("gone".to_string()))
+        .collect();
+
+    // Both t1 rows are ticked, t3 is unticked; "gone" adds nothing.
     let data = service
         .get_selection_duration(GetSelectionDurationRequest::Playlist {
             id: playlist.playlist_id,
-            track_ids: vec!["t1".to_string(), "t2".to_string(), "gone".to_string()],
+            track_ids: selected_entry_ids,
         })
         .expect("selection duration");
-    assert_eq!(data.total_duration_ms, 200_000);
+    assert_eq!(data.total_duration_ms, 400_000);
     assert_eq!(data.duration_unknown_count, 1);
-    assert_eq!(data.track_count, 2);
+    assert_eq!(data.track_count, 3);
 }
 
 #[test]

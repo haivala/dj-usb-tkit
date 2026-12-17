@@ -80,7 +80,7 @@ function renderSelectionTime(ctx, view, bar, ids) {
   const target = bar.querySelector(".selection-time");
   if (!target) return;
   const list = ids.size ? selectionList(ctx, view) : null;
-  // These are row keys: a USB playlist entry keeps its own occurrence id,
+  // These are row keys: a playlist entry keeps its own occurrence id,
   // allowing two copies of one track to contribute independently.
   const trackIds = [...ids];
   const request = list && { view, ...list, trackIds };
