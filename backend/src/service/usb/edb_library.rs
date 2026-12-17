@@ -189,6 +189,7 @@ fn content_track(row: EdbContentRow) -> UsbTrack {
         .and_then(crate::audio::format_ext_from_path);
     UsbTrack {
         id: row.content_id.to_string(),
+        entry_id: None,
         local_track_id: None,
         // A missing one stays empty: the page shows it in the user's
         // language.

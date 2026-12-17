@@ -99,6 +99,7 @@ fn hydrated_usb_rows_follow_the_sticks_usb_audio_formats() {
 fn make_track(id: &str, file_path: &str) -> UsbTrack {
     UsbTrack {
         id: id.to_string(),
+        entry_id: None,
         local_track_id: None,
         title: "T".to_string(),
         artist: "A".to_string(),

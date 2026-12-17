@@ -46,6 +46,7 @@
 
 ## Unreleased
 
+- **Fix:** USB playlist browsing and Edit order now keep every occurrence of a repeated track. The view used to show only the first copy, and Edit order skipped that playlist even though PDB entry patches now identify each copy by its old position.
 - **Fix:** On a USB exported from several rekordbox libraries, where one audio file has a row per library, Repair USB now pairs each PDB row with the eDB row of the same version (the same analysis file). Before, it paired every row with the newest one, so a track could take the other library's analysis file (cues, beat grid, waveform) on one kind of player. The parity check compares the same pairs, so it no longer flags those tracks' other fields after a repair.
 
 ## 0.8.5

@@ -349,6 +349,11 @@ pub struct DeleteUsbBackupData {
 #[serde(rename_all = "camelCase")]
 pub struct UsbTrack {
     pub id: String,
+    /// The playlist-entry identity when this row came from a playlist. A
+    /// track may occur more than once, so it differs from [`Self::id`] for
+    /// those rows.
+    #[serde(default)]
+    pub entry_id: Option<String>,
     #[serde(default)]
     pub local_track_id: Option<String>,
     pub title: String,

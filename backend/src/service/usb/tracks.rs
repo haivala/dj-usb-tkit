@@ -51,6 +51,7 @@ fn usb_track_from_pdb_row(
     let usb_analysis_path = resolve_usb_side_path_lexical_text(usb_root, &t.anlz_path);
     UsbTrack {
         id: t.id.to_string(),
+        entry_id: None,
         local_track_id: None,
         title: t.title.clone(),
         artist: parsed
@@ -561,6 +562,7 @@ impl BackendService {
         // in the user's language.
         let mut track = UsbTrack {
             id: String::new(),
+            entry_id: None,
             local_track_id: None,
             title: usb_row.map_or_else(|| candidate.title.clone(), |row| row.title.clone()),
             artist: usb_row.map_or_else(|| candidate.artist.clone(), |row| row.artist.clone()),

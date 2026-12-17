@@ -329,6 +329,7 @@ pub(super) fn merge_history_sessions(
 pub(super) fn unknown_history_track(track_id: u32) -> UsbTrack {
     UsbTrack {
         id: track_id.to_string(),
+        entry_id: None,
         local_track_id: None,
         title: format!("Unknown Track #{track_id}"),
         artist: String::new(),

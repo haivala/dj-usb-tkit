@@ -238,7 +238,8 @@ impl BackendService {
             )
             .cloned()
             .unwrap_or_default();
-            let (playlist_tracks, source) = pick_playlist_tracks(&pdb_tracks, &export_tracks);
+            let (mut playlist_tracks, source) = pick_playlist_tracks(&pdb_tracks, &export_tracks);
+            assign_playlist_entry_ids(&mut playlist_tracks);
             if playlist_tracks.is_empty() {
                 empty_source_playlists.push(candidate.display_name.clone());
             }
@@ -610,7 +611,8 @@ pub(crate) fn lookup_playlist_tracks<'a>(
 
 /// A USB playlist's tracks, from one database: the eDB's list when it has
 /// any, else the PDB's. Returns the list with its source ("eDB", "PDB" or
-/// "none"). A repeated record ID keeps its first entry.
+/// "none"). Playlist rows are entries, so a repeated track is kept once per
+/// row.
 pub(crate) fn pick_playlist_tracks(
     pdb_tracks: &[UsbTrack],
     edb_tracks: &[UsbTrack],
@@ -622,13 +624,21 @@ pub(crate) fn pick_playlist_tracks(
     } else {
         return (Vec::new(), "none");
     };
-    let mut seen = HashSet::<String>::new();
-    let picked = tracks
-        .iter()
-        .filter(|track| track_merge_key(track).is_none_or(|key| seen.insert(key)))
-        .cloned()
-        .collect();
-    (picked, source)
+    (tracks.to_vec(), source)
+}
+
+/// Gives every playlist row an identity of its own. A content/track id names
+/// the music, not its occurrence in a playlist, so it cannot identify two
+/// copies for selection or order editing.
+fn assign_playlist_entry_ids(tracks: &mut [UsbTrack]) {
+    let mut occurrences = HashMap::<String, usize>::new();
+    for track in tracks {
+        let key = crate::service::usb::order_edit::playlist_entry_key(
+            track.identity_path(),
+            &mut occurrences,
+        );
+        track.entry_id = Some(key);
+    }
 }
 
 pub(crate) fn playlist_source_rank(source: &str) -> usize {
@@ -661,15 +671,6 @@ pub(crate) fn dedupe_usb_playlists_by_name(items: Vec<UsbPlaylist>) -> (Vec<UsbP
     (out, collapsed)
 }
 
-/// The USB record ID identifies a playlist entry: a track is in a playlist at
-/// most once. The file path does not: distinct tracks can have file names
-/// that differ only by punctuation. Metadata alone does not either: tracks
-/// with the same title and artist can be distinct encodings.
-pub(crate) fn track_merge_key(track: &UsbTrack) -> Option<String> {
-    let id = track.id.trim();
-    (!id.is_empty()).then(|| id.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -677,6 +678,7 @@ mod tests {
     fn make_track(id: &str, title: &str, artist: &str, file_path: &str) -> UsbTrack {
         UsbTrack {
             id: id.to_string(),
+            entry_id: None,
             local_track_id: None,
             title: title.to_string(),
             artist: artist.to_string(),
@@ -791,14 +793,25 @@ mod tests {
     }
 
     #[test]
-    fn pick_collapses_repeated_record_id() {
+    fn pick_keeps_repeated_record_id() {
         let export = vec![
             make_track("1", "Track A", "X", "/a.mp3"),
             make_track("1", "Track A", "X", "/a.mp3"),
         ];
 
         let (merged, _) = pick_playlist_tracks(&[], &export);
-        assert_eq!(merged.len(), 1);
+        assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn playlist_entry_ids_distinguish_repeated_tracks() {
+        let mut tracks = vec![
+            make_track("1", "Track A", "X", "/a.mp3"),
+            make_track("1", "Track A", "X", "/a.mp3"),
+        ];
+
+        assign_playlist_entry_ids(&mut tracks);
+        assert_ne!(tracks[0].entry_id, tracks[1].entry_id);
     }
 
     #[test]
@@ -812,7 +825,7 @@ mod tests {
     }
 
     #[test]
-    fn pick_without_path_preserves_distinct_record_ids_and_unknown_entries() {
+    fn pick_preserves_repeated_and_unknown_entries_without_a_path() {
         let pdb = vec![
             make_track("1", "Song", "Artist", ""),
             make_track("2", "Song", "Artist", ""),
@@ -823,10 +836,10 @@ mod tests {
 
         let (merged, source) = pick_playlist_tracks(&pdb, &[]);
         assert_eq!(source, "PDB");
-        assert_eq!(merged.len(), 4);
+        assert_eq!(merged.len(), 5);
         assert_eq!(
             merged.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
-            ["1", "2", "", ""]
+            ["1", "2", "", "", "1"]
         );
     }
 

@@ -148,11 +148,11 @@ fn edb_playlist_keys(tx: &rusqlite::Transaction<'_>) -> BackendResult<Vec<(i64, 
 
 /// Writes a USB playlist's track order to the eDB, in the caller's
 /// transaction: each eDB playlist whose path key is in `names` gets its
-/// own `playlist_content` rows put in `order` (`order_rows` with the content's
-/// path as the key), renumbered from the playlist's lowest `sequenceNo`.
-/// Matching by path, not by row id, is what lets one pending order (keyed by
-/// media path) order the eDB's rows and the PDB's alike. Returns the rows
-/// updated.
+/// own `playlist_content` rows put in `order` (`order_rows` with a caller-
+/// supplied occurrence-specific key), renumbered from the playlist's lowest
+/// `sequenceNo`. Matching by media path plus occurrence, not by a database
+/// row id, lets one pending order order the eDB's rows and the PDB's alike,
+/// including repeated tracks. Returns the rows updated.
 pub(crate) fn write_edb_playlist_track_order(
     tx: &rusqlite::Transaction<'_>,
     names: &HashSet<String>,

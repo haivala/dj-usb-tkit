@@ -524,6 +524,7 @@ mod tests {
     fn history_track(id: &str, title: &str, artist: &str, usb_media_path: &str) -> UsbTrack {
         UsbTrack {
             id: id.to_string(),
+            entry_id: None,
             local_track_id: None,
             title: title.to_string(),
             artist: artist.to_string(),

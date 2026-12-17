@@ -9,12 +9,12 @@
 //! per database, one Engine DJ rebuild. **Cancel** (`cancel_usb_order_edit`)
 //! drops it.
 //!
-//! The pending track order is keyed by media path, not by row id: the view's
-//! rows are the eDB's when the eDB holds the playlist (ids are eDB
-//! `content_id`s) and the PDB's otherwise, and the two databases can differ
-//! in membership. Each database is ordered from its own rows by path, with
-//! [`apply_pending_order`], the same function that orders the view, so what
-//! the view shows is what gets written.
+//! The pending track order is keyed by media path plus its occurrence in the
+//! playlist, not by the database's row id: the view's rows are the eDB's when
+//! it holds the playlist and the PDB's otherwise, and the two databases can
+//! differ in membership. Each database derives those keys from its own rows
+//! and uses [`apply_pending_order`], so what the view shows is what gets
+//! written, including repeated tracks.
 
 use super::ids::{
     edb_only_playlist_key_of, is_history_view_id, pdb_playlist_id_of, pdb_playlist_view_id,
@@ -25,7 +25,7 @@ use super::staging::{SessionBackup, UsbDatabases, UsbWriteGuard};
 use super::text::canonicalize_playlist_name;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
-use crate::logging::{self, Level};
+use crate::logging;
 use crate::models::{
     MoveUsbPlaylistRequest, MoveUsbPlaylistTrackRequest, SortUsbPlaylistTracksRequest,
     UsbOrderEditData, UsbOrderEditRequest, UsbOrderEditState, UsbPlaylist, UsbTrack, WarningEntry,
@@ -129,9 +129,27 @@ pub(crate) fn apply_pending_order<T>(
 }
 
 /// A track row's key in a pending track order: its media path, as both
-/// databases' paths compare.
+/// databases' paths compare, plus its occurrence in the playlist when it is
+/// available. The latter keeps repeated tracks independently movable.
 pub(crate) fn track_order_key(track: &UsbTrack) -> String {
-    usb_path_key(track.identity_path())
+    track
+        .entry_id
+        .clone()
+        .unwrap_or_else(|| usb_path_key(track.identity_path()))
+}
+
+/// An occurrence-specific key for a playlist row. `occurrences` is reset for
+/// each playlist and fed in its current order, so the PDB and eDB derive the
+/// same keys for matching rows.
+pub(crate) fn playlist_entry_key(
+    path: &str,
+    occurrences: &mut HashMap<String, usize>,
+) -> String {
+    let path = usb_path_key(path);
+    let base = format!("path:{path}");
+    let occurrence = occurrences.entry(base.clone()).or_default();
+    *occurrence += 1;
+    format!("usb-entry:{base}:{}", *occurrence)
 }
 
 /// Moves `rows[from]` to just before `rows[before]`, or to the end.
@@ -694,7 +712,9 @@ impl BackendService {
             // the playlist more than once.
             let position = |id: &str| {
                 rows.iter()
-                    .position(|track| track.id == id)
+                    .position(|track| track.entry_id.as_deref() == Some(id))
+                    // The older moveTrackId form names the first copy.
+                    .or_else(|| rows.iter().position(|track| track.id == id))
                     .ok_or_else(|| BackendError::NotFound(tr::usb_order_edit_track_not_found(id)))
             };
             let from = position(&move_id)?;
@@ -876,35 +896,30 @@ impl BackendService {
                 let Some(pdb_id) = pdb_playlist_id_of(playlist_id) else {
                     continue;
                 };
-                let mut entries: Vec<&PdbPlaylistEntryRow> = parsed
+                let mut entries: Vec<(&PdbPlaylistEntryRow, String)> = parsed
                     .playlist_entries
                     .iter()
                     .filter(|entry| entry.playlist_id == pdb_id)
+                    .map(|entry| (entry, String::new()))
                     .collect();
-                entries.sort_by_key(|entry| entry.entry_index);
-                let Some(base) = entries.first().map(|entry| entry.entry_index) else {
+                entries.sort_by_key(|(entry, _)| entry.entry_index);
+                let Some(base) = entries.first().map(|(entry, _)| entry.entry_index) else {
                     continue;
                 };
-                let distinct: HashSet<u32> = entries.iter().map(|entry| entry.track_id).collect();
-                if distinct.len() != entries.len() {
-                    // The in-place patch finds an entry by (playlist, track).
-                    warnings.push(logging::log_text(
-                        Level::Warn,
-                        "usb-order-edit",
-                        "usb.order-edit.pdb-duplicate-entries",
-                        &tr::usb_order_edit_warning_pdb_duplicates(playlist_id),
-                    ));
-                    continue;
+                let mut occurrences = HashMap::<String, usize>::new();
+                for (entry, key) in &mut entries {
+                    *key = playlist_entry_key(
+                        path_of
+                            .get(&entry.track_id)
+                            .map(String::as_str)
+                            .unwrap_or_default(),
+                        &mut occurrences,
+                    );
                 }
-                apply_pending_order(&mut entries, order, |entry| {
-                    path_of.get(&entry.track_id).cloned().unwrap_or_default()
-                });
-                entry_patches.extend(
-                    entries
-                        .iter()
-                        .zip(base..)
-                        .map(|(entry, index)| (pdb_id, entry.track_id, entry.entry_index, index)),
-                );
+                apply_pending_order(&mut entries, order, |(_, key)| key.clone());
+                entry_patches.extend(entries.iter().zip(base..).map(|((entry, _), index)| {
+                    (pdb_id, entry.track_id, entry.entry_index, index)
+                }));
             }
         }
         let mut pdb_changed = false;
@@ -958,7 +973,16 @@ impl BackendService {
                     .into_iter()
                     .collect();
                 updated += write_edb_playlist_track_order(&tx, &names, |rows| {
-                    apply_pending_order(rows, order, |(_, _, path)| usb_path_key(path));
+                    let mut occurrences = HashMap::<String, usize>::new();
+                    let keys: HashMap<i64, String> = rows
+                        .iter()
+                        .map(|(rowid, _, path)| {
+                            (*rowid, playlist_entry_key(path, &mut occurrences))
+                        })
+                        .collect();
+                    apply_pending_order(rows, order, |(rowid, _, _)| {
+                        keys.get(rowid).cloned().unwrap_or_default()
+                    });
                 })?;
             }
             updated += write_edb_playlist_places(&tx, &edb_places)?;
@@ -991,6 +1015,25 @@ impl BackendService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn occurrence_keys_keep_repeated_paths_distinct_and_match_between_databases() {
+        let keys = |paths: &[&str]| {
+            let mut occurrences = HashMap::new();
+            paths
+                .iter()
+                .map(|path| playlist_entry_key(path, &mut occurrences))
+                .collect::<Vec<_>>()
+        };
+
+        let order = keys(&["/Contents/A.mp3", "/Contents/A.mp3", "/Contents/B.mp3"]);
+        assert_ne!(order[0], order[1]);
+        assert_eq!(
+            order,
+            keys(&["/Contents/A.mp3", "/Contents/A.mp3", "/Contents/B.mp3"]),
+            "the PDB and eDB derive the same keys from the same playlist order"
+        );
+    }
 
     fn path(folders: &[&str], name: &str) -> PlaylistPath {
         PlaylistPath {
