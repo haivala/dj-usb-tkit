@@ -225,6 +225,49 @@ fn a_folder_entry_stands_for_its_playlists_three_levels_down() {
 }
 
 #[test]
+fn a_picked_folder_stands_for_its_playlists_three_levels_down() {
+    let (_app_dir, _data_dir, backend) = app();
+    let media_dir = tempdir().expect("media dir");
+    let tracks = media(media_dir.path(), &["a.mp3", "b.mp3", "c.mp3"]);
+    let lists = media_dir.path().join("Lists");
+    let deep_dir = lists.join("d1/d2/d3/d4");
+    fs::create_dir_all(&deep_dir).expect("deep dir");
+    // The issue's shape: the playlists sit a level below the picked folder.
+    m3u(&lists.join("d1"), "One.m3u8", &[&tracks[0]]);
+    m3u(&lists.join("d1/d2/d3"), "Two.m3u", &[&tracks[1]]);
+    let too_deep = m3u(&deep_dir, "TooDeep.m3u", &[&tracks[2]]);
+
+    let data = import(&backend, &[&lists]);
+
+    let mut names = playlist_names(&backend);
+    names.sort();
+    assert_eq!(names, vec!["One", "Two"]);
+    assert_eq!(data.imported, 2);
+    assert_eq!(data.failed, 0);
+    assert_eq!(data.added, 2);
+    assert!(data.status_text.contains("2 of 2"), "{}", data.status_text);
+    assert!(too_deep.exists());
+}
+
+#[test]
+fn a_picked_folder_without_playlists_fails() {
+    let (_app_dir, _data_dir, backend) = app();
+    let media_dir = tempdir().expect("media dir");
+    media(media_dir.path(), &["a.mp3"]);
+
+    let data = import(&backend, &[media_dir.path()]);
+
+    assert_eq!(data.imported, 0);
+    assert_eq!(data.failed, 1);
+    assert!(playlist_names(&backend).is_empty());
+    assert!(
+        data.status_text.contains("no playlist files"),
+        "{}",
+        data.status_text
+    );
+}
+
+#[test]
 fn stops_at_the_entry_cap() {
     let (_app_dir, _data_dir, backend) = app();
     let media_dir = tempdir().expect("media dir");
@@ -305,9 +348,8 @@ fn one_failed_file_does_not_stop_the_rest() {
     let media_dir = tempdir().expect("media dir");
     let tracks = media(media_dir.path(), &["a.mp3"]);
     let good = m3u(media_dir.path(), "Good.m3u", &[&tracks[0]]);
+    // A playlist that is gone by the time it is read.
     let broken = media_dir.path().join("Broken.m3u");
-    // A directory named like a playlist: reading it as a file fails.
-    fs::create_dir_all(&broken).expect("broken dir");
 
     let data = import(&backend, &[&broken, &good]);
 

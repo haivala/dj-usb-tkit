@@ -2414,6 +2414,8 @@ playlist-import-m3u-files-dialog-title = Choose playlist files
 playlist-import-m3u-filter = Playlists
 # The folder dialog of the M3U import's "Choose folder of playlists…".
 playlist-import-m3u-folder-dialog-title = Choose a folder of playlists
+# Why a folder picked in "Choose folder of playlists…" imported nothing. $folder: its path.
+playlist-import-m3u-folder-empty = no playlist files in { $folder } or three levels below it
 # The Event Log entry for an M3U listing more entries than one import takes.
 # $limit: the most entries taken.
 playlist-import-m3u-capped = Only the first { $limit } entries were taken; the rest were left out

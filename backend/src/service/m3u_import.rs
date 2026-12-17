@@ -123,21 +123,50 @@ struct RawEntry {
 
 impl super::BackendService {
     /// Imports each picked M3U as a new local playlist, or updates the
-    /// playlist an earlier import of the same file made. A failed file
+    /// playlist an earlier import of the same file made. A picked folder
+    /// stands for the M3Us it holds, three levels deep. A failed file
     /// doesn't stop the rest.
     pub fn import_m3u_playlists(
         &self,
         req: ImportM3uPlaylistsRequest,
     ) -> BackendResult<ImportM3uPlaylistsData> {
         let mut out = ImportM3uPlaylistsData::default();
-        let picked = req.files.len();
-        let only_name = req.files.first().map(|file| playlist_name(Path::new(file)));
         let mut failed_names = Vec::new();
         let mut first_error = None;
         let mut seen = HashSet::new();
+        let mut files = Vec::with_capacity(req.files.len());
         for file in &req.files {
             let path = PathBuf::from(file);
-            seen.insert(path.clone());
+            if !path.is_dir() {
+                if seen.insert(path.clone()) {
+                    files.push(path);
+                }
+                continue;
+            }
+            let found = playlist_files_in(&path)?;
+            if found.is_empty() {
+                // A folder without playlists is a failed pick, not a silent
+                // "0 of 0".
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| file.clone());
+                let error = tr::playlist_import_m3u_folder_empty(file.as_str()).render();
+                logging::log_text(
+                    Level::Error,
+                    "playlist-import",
+                    "playlist_import.m3u.failed",
+                    &tr::playlist_import_item_failed(M3uSource::NAME, &name, error.clone()),
+                );
+                out.failed += 1;
+                failed_names.push(name);
+                first_error.get_or_insert(error);
+            }
+            files.extend(found.into_iter().filter(|found| seen.insert(found.clone())));
+        }
+        let picked = files.len() + failed_names.len();
+        let only_name = files.first().map(|file| playlist_name(file));
+        for path in files {
             let name = playlist_name(&path);
             let result = self.import_one_m3u(&path, &name, &mut seen);
             match result {

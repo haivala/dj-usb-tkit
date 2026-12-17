@@ -2151,6 +2151,8 @@ playlist-import-m3u-files-dialog-title = Valitse soittolistatiedostot
 playlist-import-m3u-filter = Soittolistat
 # The folder dialog of the M3U import's "Choose folder of playlists…".
 playlist-import-m3u-folder-dialog-title = Valitse soittolistakansio
+# Why a folder picked in "Choose folder of playlists…" imported nothing. $folder: its path.
+playlist-import-m3u-folder-empty = kansiossa { $folder } tai kolmella tasolla sen alla ei ole soittolistatiedostoja
 # The Event Log entry for an M3U listing more entries than one import takes.
 # $limit: the most entries taken.
 playlist-import-m3u-capped = Vain ensimmäiset { $limit ->
