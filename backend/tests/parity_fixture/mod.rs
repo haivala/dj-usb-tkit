@@ -78,7 +78,7 @@ fn setup_clean_strict_parity_fixture_with(
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 

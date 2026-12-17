@@ -49,7 +49,7 @@ fn scan_incremental_covers_unchanged_new_and_deleted_files() {
 
     let unchanged = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(unchanged.ok, "unchanged scan failed: {unchanged:?}");
     let unchanged_data = unchanged.data.expect("unchanged scan data");
@@ -60,7 +60,7 @@ fn scan_incremental_covers_unchanged_new_and_deleted_files() {
     fs::write(&track_c, b"audio-c").expect("write track c");
     let with_new = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(with_new.ok, "scan with new track failed: {with_new:?}");
     let with_new_data = with_new.data.expect("scan with new data");
@@ -75,7 +75,7 @@ fn scan_incremental_covers_unchanged_new_and_deleted_files() {
     fs::remove_file(&track_b).expect("remove track b");
     let with_delete = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(with_delete.ok, "scan with delete failed: {with_delete:?}");
     let with_delete_data = with_delete.data.expect("scan with delete data");
@@ -232,7 +232,7 @@ fn scan_missing_source_root_reports_not_found_without_pruning_tracks() {
 
     let first = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source_root.clone()],
-        incremental: true,
+        incremental: false,
     });
     assert!(first.ok, "first scan failed: {first:?}");
     assert_eq!(first.data.expect("first scan data").indexed, 1);
@@ -256,7 +256,7 @@ fn scan_missing_source_root_reports_not_found_without_pruning_tracks() {
 
     let missing = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source_root.clone()],
-        incremental: true,
+        incremental: false,
     });
     assert!(missing.ok, "missing-root scan failed: {missing:?}");
     let missing_data = missing.data.expect("missing scan data");
@@ -452,7 +452,7 @@ fn write_bundle(dat: &std::path::Path, chunks: &[(&[u8; 4], &[u8])]) {
 fn scan(backend: &BackendCommands, media: &std::path::Path) {
     let res = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(res.ok, "scan failed: {res:?}");
 }
@@ -559,7 +559,7 @@ fn rescan_reads_only_files_whose_size_or_date_changed() {
     let rescan = || {
         let scan = backend.scan_library(ScanLibraryRequest {
             source_roots: vec![media.to_string_lossy().to_string()],
-            incremental: true,
+            incremental: false,
         });
         assert!(scan.ok, "rescan failed: {scan:?}");
     };
@@ -634,4 +634,49 @@ fn a_restart_lists_the_library_from_its_tracks_and_walks_in_the_background() {
         let _ = wait.recv_timeout(std::time::Duration::from_secs(1));
     }
     assert_eq!(titles(), ["Kept", "New"]);
+}
+
+// Analyze Library's scan takes a folder walked this run as its listing has
+// it: a file the listing hasn't seen waits for the focus check (or the next
+// start), and a folder not walked yet this run is walked by the scan.
+#[test]
+fn an_incremental_scan_takes_the_folder_as_listed() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::write(media.join("Artist - A.mp3"), b"audio-a").expect("write a");
+    let data_dir = root.path().join("data");
+    let roots = vec![media.to_string_lossy().to_string()];
+    let rows = || -> i64 {
+        rusqlite::Connection::open(data_dir.join("backend.db"))
+            .expect("open db")
+            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            .expect("count tracks")
+    };
+    let incremental_scan = |backend: &BackendCommands| {
+        let scan = backend.scan_library(ScanLibraryRequest {
+            source_roots: Vec::new(),
+            incremental: true,
+        });
+        assert!(scan.ok, "scan failed: {scan:?}");
+    };
+    {
+        let backend = BackendCommands::new(&data_dir).expect("create backend");
+        library_sources::show_only(&backend, roots.clone(), false, false);
+        assert_eq!(rows(), 1);
+
+        fs::write(media.join("Artist - B.mp3"), b"audio-b").expect("write b");
+        incremental_scan(&backend);
+        assert_eq!(rows(), 1, "not listed yet: the folder isn't walked");
+
+        library_sources::refresh_after_outside_change(&backend);
+        incremental_scan(&backend);
+        assert_eq!(rows(), 2, "the focus check listed it");
+    }
+
+    // Written while the app was closed: the next run's scan walks the folder.
+    fs::write(media.join("Artist - C.mp3"), b"audio-c").expect("write c");
+    let backend = BackendCommands::new(&data_dir).expect("restart backend");
+    incremental_scan(&backend);
+    assert_eq!(rows(), 3);
 }

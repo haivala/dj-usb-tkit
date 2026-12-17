@@ -1180,11 +1180,27 @@ impl BackendService {
             });
         }
 
-        // The scan's walk is the scanned folders' listing from now on; the
-        // others' listings stay as they are.
-        let mut listed = self
-            .library_scan_cache
-            .relist(&existing_roots, &mut ListingProgress::silent())?;
+        // An incremental scan takes a folder walked this run as its listing
+        // has it; any other folder is walked, and the walk is its listing
+        // from now on. The others' listings stay as they are.
+        let mut listed = Vec::new();
+        let mut to_walk = Vec::new();
+        for root in &existing_roots {
+            match self
+                .library_scan_cache
+                .walked_files(root)
+                .filter(|_| req.incremental)
+            {
+                Some(files) => listed.extend(files.iter().cloned()),
+                None => to_walk.push(root.clone()),
+            }
+        }
+        if !to_walk.is_empty() {
+            listed.extend(
+                self.library_scan_cache
+                    .relist(&to_walk, &mut ListingProgress::silent())?,
+            );
+        }
         // A folder nested in another source folder is walked under both.
         listed.sort_by(|a, b| a.path.cmp(&b.path));
         listed.dedup_by(|a, b| a.path == b.path);

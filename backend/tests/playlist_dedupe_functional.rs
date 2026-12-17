@@ -25,7 +25,7 @@ fn adding_a_track_already_in_the_playlist_adds_it_again() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -180,7 +180,7 @@ fn playlist_with_a_track_twice(root: &std::path::Path) -> (BackendCommands, Stri
     let backend = BackendCommands::new(root.join("data")).expect("create backend");
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
     library_sources::show_only(
@@ -260,7 +260,7 @@ fn library_selection_is_enumerated_and_added_entirely_server_side() {
         backend
             .scan_library(ScanLibraryRequest {
                 source_roots: roots.clone(),
-                incremental: true,
+                incremental: false,
             })
             .ok
     );
@@ -384,7 +384,7 @@ fn add_to_picker_shows_membership_and_adds_the_selection_to_several_playlists() 
         backend
             .scan_library(ScanLibraryRequest {
                 source_roots: roots.clone(),
-                incremental: true,
+                incremental: false,
             })
             .ok
     );
@@ -563,7 +563,7 @@ fn add_to_picker_resolves_track_candidates_once_for_every_playlist() {
 fn scan(backend: &BackendCommands, media: &std::path::Path) -> backend::models::ScanLibraryData {
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
     scan.data.expect("scan data")

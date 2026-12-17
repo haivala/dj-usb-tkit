@@ -42,7 +42,7 @@ fn browse_source_files_offset_pages_cover_the_list_once() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -197,7 +197,7 @@ fn playlist_order_remains_stable_after_remove_and_readd() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -331,7 +331,7 @@ fn reorder_playlist_tracks_persists_a_custom_order() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -423,7 +423,7 @@ fn scan_library_reports_validation_for_empty_roots_and_tolerates_missing_root() 
         backend
             .scan_library(ScanLibraryRequest {
                 source_roots: Vec::new(),
-                incremental: true,
+                incremental: false,
             })
             .error
             .expect("validation error payload")
@@ -443,7 +443,7 @@ fn scan_library_reports_validation_for_empty_roots_and_tolerates_missing_root() 
         library_sources::show_only(&backend, Vec::new(), rekordbox, mixxx);
         let scan = backend.scan_library(ScanLibraryRequest {
             source_roots: Vec::new(),
-            incremental: true,
+            incremental: false,
         });
         assert!(scan.ok, "library-only scan should not fail: {scan:?}");
         assert_eq!(scan.data.expect("library-only scan data").indexed, 0);
@@ -452,7 +452,7 @@ fn scan_library_reports_validation_for_empty_roots_and_tolerates_missing_root() 
     let missing_root = root.path().join("does-not-exist");
     let missing = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![missing_root.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(missing.ok, "missing root should not fail: {missing:?}");
     let missing_data = missing.data.expect("missing root scan data");
@@ -561,7 +561,7 @@ fn list_tracks_paginates_the_full_library() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -1012,7 +1012,7 @@ fn save_track_analysis_edits_persists_cues_and_first_beat_and_validates() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 

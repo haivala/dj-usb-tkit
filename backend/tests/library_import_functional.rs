@@ -2219,7 +2219,7 @@ fn a_scan_keeps_a_track_rekordbox_holds_when_its_file_is_gone() {
     let scan = || {
         let scanned = backend.scan_library(backend::models::ScanLibraryRequest {
             source_roots: Vec::new(),
-            incremental: true,
+            incremental: false,
         });
         assert!(scanned.ok, "scan: {scanned:?}");
     };

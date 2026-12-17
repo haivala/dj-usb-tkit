@@ -64,7 +64,7 @@ fn a_track_waits_for_memory_while_another_runs_and_starts_when_nothing_is_left_r
     service
         .scan_library(ScanLibraryRequest {
             source_roots: vec![source.clone()],
-            incremental: true,
+            incremental: false,
         })
         .expect("scan succeeds");
     library_sources::show_only(&service, vec![source], false, false);

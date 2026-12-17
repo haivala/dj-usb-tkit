@@ -198,7 +198,7 @@ fn strict_shape_compare_detects_match_and_mismatch_on_generated_usb_roots() {
 
     let scan = backend.scan_library(backend::models::ScanLibraryRequest {
         source_roots: vec![media_dir.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -468,7 +468,7 @@ fn export_preserves_full_20_table_family() {
     // Scan + analyze
     let scan = backend.scan_library(backend::models::ScanLibraryRequest {
         source_roots: vec![media_dir.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 

@@ -115,7 +115,7 @@ impl Library {
         self.svc
             .scan_library(ScanLibraryRequest {
                 source_roots: Vec::new(),
-                incremental: true,
+                incremental: false,
             })
             .expect("scan");
     }
@@ -411,7 +411,7 @@ fn merged_identical_tracks_leave_the_merged_file_as_a_copy() {
     fs::write(&a, b"audio bytes two").unwrap();
     svc.scan_library(ScanLibraryRequest {
         source_roots: Vec::new(),
-        incremental: true,
+        incremental: false,
     })
     .expect("scan");
     let conn = svc.db.connect().unwrap();

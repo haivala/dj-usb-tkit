@@ -425,7 +425,7 @@ fn the_analysis_coordinator_answers_in_the_current_language() {
     let backend = BackendCommands::new(root.path().join("data")).expect("create backend");
     let scanned = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scanned.ok, "{scanned:?}");
     library_sources::show_only(

@@ -555,9 +555,10 @@ impl BackendService {
         on_indexing: impl FnOnce(),
     ) -> Result<ScanLibraryData, String> {
         on_indexing();
+        // Not listed yet: walked whole.
         self.scan_library(ScanLibraryRequest {
             source_roots: roots,
-            incremental: true,
+            incremental: false,
         })
         .map_err(|error| error.render())
     }

@@ -1328,7 +1328,7 @@ fn resolve_playback_source_prefers_local_track_by_fingerprint() {
     service
         .scan_library(ScanLibraryRequest {
             source_roots: vec![media.to_string_lossy().to_string()],
-            incremental: true,
+            incremental: false,
         })
         .expect("scan");
 

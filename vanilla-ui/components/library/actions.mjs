@@ -399,9 +399,11 @@ export async function reloadTrackListsForKeyNotation(ctx) {
   await Promise.all(reloads);
 }
 
-// Analyze Library: first checks the switched-on folders' files exist and spots
-// changes (the backend picks the folders, and says when there are none), then
-// analyzes what needs it. The analysis job's own message is the result.
+// Analyze Library: first brings the switched-on folders' files into the
+// library from their listings, reading only new or changed files (the backend
+// picks the folders, says when there are none, and walks a folder only when
+// it hasn't been walked yet this run), then analyzes what needs it. The
+// analysis job's own message is the result.
 export async function analyzeLibrary(ctx) {
   const { state, emitStatus } = ctx;
   emitStatus(state.librarySources.analyzeScanningStatus);

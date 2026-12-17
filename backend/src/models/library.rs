@@ -10,6 +10,9 @@ pub struct ScanLibraryRequest {
     /// The folders to scan; empty scans the library's switched-on folders.
     #[serde(default)]
     pub source_roots: Vec<String>,
+    /// Analyze Library's scan: a folder walked already this run is taken as
+    /// its listing has it (the start's walk and the focus checks keep it),
+    /// not walked again. Otherwise every folder is walked.
     pub incremental: bool,
 }
 

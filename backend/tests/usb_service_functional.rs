@@ -44,7 +44,7 @@ fn scan_and_export_single_track(
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -131,7 +131,7 @@ fn scan_and_export_tracks(
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -1407,7 +1407,7 @@ fn library_group_edit_changes_only_named_fields_on_every_track() {
         backend
             .scan_library(ScanLibraryRequest {
                 source_roots: roots.clone(),
-                incremental: true
+                incremental: false
             })
             .ok
     );

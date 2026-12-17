@@ -570,6 +570,17 @@ impl ScanCache {
         Ok(files)
     }
 
+    /// `root`'s files as its last walk found them, with the files the focus
+    /// checks added since; none before a walk has listed it.
+    pub fn walked_files(&self, root: &str) -> Option<Arc<Vec<ListedAudioFile>>> {
+        self.listings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(root)
+            .filter(|listing| !listing.provisional)
+            .map(|listing| Arc::clone(&listing.files))
+    }
+
     /// Walks `roots` now and keeps the walks as their listings: a library
     /// scan's walk, so no background walk follows it.
     pub fn relist(

@@ -79,7 +79,7 @@ fn user_like_flow_imports_sources_analyzes_and_adds_from_library_usb_and_history
     backend
         .scan_library(ScanLibraryRequest {
             source_roots: vec![source_a.to_string_lossy().to_string()],
-            incremental: true,
+            incremental: false,
         })
         .data
         .expect("scan source-a data");
@@ -93,7 +93,7 @@ fn user_like_flow_imports_sources_analyzes_and_adds_from_library_usb_and_history
     fs::remove_file(source_b.join("Artist - C132.wav")).expect("remove source-b track file");
     let scan_remove_source_b = backend.scan_library(ScanLibraryRequest {
         source_roots: Vec::new(),
-        incremental: true,
+        incremental: false,
     });
     assert!(
         scan_remove_source_b.ok,
@@ -169,7 +169,7 @@ fn user_like_flow_imports_sources_analyzes_and_adds_from_library_usb_and_history
     backend
         .scan_library(ScanLibraryRequest {
             source_roots: Vec::new(),
-            incremental: true,
+            incremental: false,
         })
         .data
         .expect("rescan data");
@@ -514,7 +514,7 @@ fn first_analysis_keeps_imported_bpm_and_key_and_reanalysis_resets_them() {
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
     library_sources::show_only(
@@ -667,7 +667,7 @@ fn analyze_local_track_waveform_preview_comes_from_anlz_roundtrip() {
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -759,7 +759,7 @@ fn save_track_analysis_edits_bakes_cues_and_first_beat_into_cached_anlz() {
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     library_sources::show_only(
         &backend,
@@ -890,7 +890,7 @@ fn export_to_usb_writes_cues_into_anlz_and_edb() {
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     library_sources::show_only(
         &backend,
@@ -1152,7 +1152,7 @@ fn memory_cue_colours_reach_the_anlz_and_edb_and_blanks_dodge_them() {
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     library_sources::show_only(
         &backend,
@@ -1430,7 +1430,7 @@ fn export_one_track_with_cues_to(
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     library_sources::show_only(
         &backend,
@@ -2499,7 +2499,7 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
         .expect("touch source file");
     backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert_eq!(
         library_genre_rating(),
@@ -3703,7 +3703,7 @@ fn startup_hydration_reopen_keeps_waveform_bpm_key_and_length_without_reanalysis
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![source.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 

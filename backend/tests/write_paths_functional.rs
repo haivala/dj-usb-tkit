@@ -112,7 +112,7 @@ fn stick() -> Stick {
     let backend = BackendCommands::new(&data_dir).expect("backend");
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan: {scan:?}");
     library_sources::show_only(

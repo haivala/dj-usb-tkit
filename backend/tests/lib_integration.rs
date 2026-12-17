@@ -147,7 +147,7 @@ fn export_two_track_stick(
     let roots = vec![media.to_string_lossy().to_string()];
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: roots.clone(),
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
     library_sources::show_only(backend, roots, false, false);
@@ -452,7 +452,7 @@ fn milestone_one_flow_works() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
     assert_eq!(scan.data.expect("scan data").indexed, 2);
@@ -546,7 +546,7 @@ fn removing_source_root_prunes_corresponding_tracks() {
             media_a.to_string_lossy().to_string(),
             media_b.to_string_lossy().to_string(),
         ],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -605,7 +605,7 @@ fn playlist_tracks_persist_across_backend_restart() {
         let backend = BackendCommands::new(&data_dir).expect("create backend");
         let scan = backend.scan_library(ScanLibraryRequest {
             source_roots: vec![media.to_string_lossy().to_string()],
-            incremental: true,
+            incremental: false,
         });
         assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -698,7 +698,7 @@ fn analyzer_fixtures_validate_artwork_and_waveform_behavior() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![audio_root.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
     library_sources::show_only(
@@ -858,7 +858,7 @@ fn export_to_usb_writes_canonical_outputs() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -1009,7 +1009,7 @@ fn export_to_usb_copies_anlz_bundle_for_fixture_mp3() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -1141,7 +1141,7 @@ fn export_to_usb_prunes_stale_owned_assets_when_enabled() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -1273,7 +1273,7 @@ fn export_to_usb_mirror_prune_keeps_shared_audio_referenced_by_other_playlists()
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -1485,7 +1485,7 @@ fn export_to_usb_mirror_prune_keeps_shared_artwork_referenced_by_other_playlists
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -1663,7 +1663,7 @@ fn export_to_usb_mirror_prune_keeps_shared_analysis_referenced_by_other_playlist
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -1833,7 +1833,7 @@ fn export_to_usb_preserves_existing_export_db_metadata_when_local_track_is_thin(
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -2034,7 +2034,7 @@ fn export_to_usb_additive_does_not_overwrite_existing_cover_art_by_playlist_posi
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -2196,7 +2196,7 @@ fn analyze_new_tracks_emits_per_file_progress() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -2336,7 +2336,7 @@ fn analyze_new_tracks_progress_reports_library_duration_total_scoped_to_visible_
             root_a.to_string_lossy().to_string(),
             root_b.to_string_lossy().to_string(),
         ],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -2497,7 +2497,7 @@ fn analyze_new_tracks_uses_audio_content_for_bpm_key_not_filename_tokens() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -2571,7 +2571,7 @@ fn analyze_new_tracks_does_not_guess_bpm_key_from_filename_on_silence() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -2656,7 +2656,7 @@ fn analyze_new_tracks_uses_the_bpm_range_setting() {
     let backend = BackendCommands::new(&data_dir).expect("create backend");
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -2779,7 +2779,7 @@ fn analyze_new_tracks_commits_periodically_not_only_at_the_end() {
     let scan = service
         .scan_library(ScanLibraryRequest {
             source_roots: vec![media.to_string_lossy().to_string()],
-            incremental: true,
+            incremental: false,
         })
         .expect("scan succeeds");
     assert_eq!(scan.indexed, 20);
@@ -2908,7 +2908,7 @@ fn analyze_new_tracks_pauses_and_resumes_between_tracks() {
     let scan = service
         .scan_library(ScanLibraryRequest {
             source_roots: vec![media.to_string_lossy().to_string()],
-            incremental: true,
+            incremental: false,
         })
         .expect("scan succeeds");
     assert_eq!(scan.indexed, 6);
@@ -3035,7 +3035,7 @@ fn one_worker_library(root: &Path, count: usize) -> (BackendService, Vec<String>
     service
         .scan_library(ScanLibraryRequest {
             source_roots: vec![media.to_string_lossy().to_string()],
-            incremental: true,
+            incremental: false,
         })
         .expect("scan succeeds");
     library_sources::show_only(
@@ -3462,7 +3462,7 @@ fn a_request_skips_a_track_already_in_the_job_until_that_track_is_done() {
     service
         .scan_library(ScanLibraryRequest {
             source_roots: vec![media.to_string_lossy().to_string()],
-            incremental: true,
+            incremental: false,
         })
         .expect("scan succeeds");
     library_sources::show_only(
@@ -3559,7 +3559,7 @@ fn analyze_new_tracks_cancel_stops_early_without_hanging() {
     let scan = service
         .scan_library(ScanLibraryRequest {
             source_roots: vec![media.to_string_lossy().to_string()],
-            incremental: true,
+            incremental: false,
         })
         .expect("scan succeeds");
     assert_eq!(scan.indexed, 6);
@@ -3666,7 +3666,7 @@ fn scan_library_rescan_preserves_existing_key_when_scanner_has_no_tonality() {
 
     let scan1 = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan1.ok, "initial scan failed: {scan1:?}");
 
@@ -3700,7 +3700,7 @@ fn scan_library_rescan_preserves_existing_key_when_scanner_has_no_tonality() {
 
     let scan2 = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan2.ok, "rescan failed: {scan2:?}");
 
@@ -3804,7 +3804,7 @@ fn analyze_new_tracks_extracts_bpm_key_from_aiff() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -4138,7 +4138,7 @@ fn export_to_usb_produces_identical_content_and_pdb_rows_across_two_runs() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -4378,7 +4378,7 @@ fn fetch_usb_playlists_matches_existing_local_track_by_fingerprint_without_touch
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -4545,7 +4545,7 @@ fn export_to_usb_records_usb_device_export_history() {
     });
     backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     library_sources::show_only(
         &backend,
@@ -4653,7 +4653,7 @@ fn adding_usb_track_creates_placeholder_when_no_local_match() {
     });
     backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     library_sources::show_only(
         &backend,
@@ -4769,7 +4769,7 @@ fn analyze_new_tracks_essentia_without_node_returns_error_not_panic() {
 
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
 
@@ -5054,7 +5054,7 @@ fn analysis_writes_rekordbox_mp3_and_flac_seek_indexes() {
     let backend = BackendCommands::new(root.path().join("data")).expect("create backend");
     let scan = backend.scan_library(ScanLibraryRequest {
         source_roots: vec![media.to_string_lossy().to_string()],
-        incremental: true,
+        incremental: false,
     });
     assert!(scan.ok, "scan failed: {scan:?}");
     library_sources::show_only(

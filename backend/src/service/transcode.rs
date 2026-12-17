@@ -951,7 +951,7 @@ mod tests {
         service
             .scan_library(ScanLibraryRequest {
                 source_roots: Vec::new(),
-                incremental: true,
+                incremental: false,
             })
             .expect("scan")
     }
