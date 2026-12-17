@@ -237,7 +237,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "backend"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "alsa-sys",
  "base64 0.23.1",
@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "dj_usb_tkit_desktop"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "backend",
  "chrono",
@@ -1143,12 +1143,11 @@ dependencies = [
 
 [[package]]
 name = "field-offset"
-version = "0.3.6"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
+checksum = "3b0a5cff589680ff103df1735af675a35ebc6c8cf4e380414febcd1d08c7e26a"
 dependencies = [
  "memoffset",
- "rustc_version",
 ]
 
 [[package]]
