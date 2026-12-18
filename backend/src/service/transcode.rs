@@ -781,10 +781,19 @@ pub(crate) fn fill_track_transcodes(
     if !any {
         return Ok(());
     }
-    let ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
+    // A playlist may hold the same track several times. Query and stat each
+    // unique track once, then give every occurrence its own copy of the same
+    // list (a later USB read marks each occurrence's exported transcode).
+    let mut unique_ids = Vec::new();
+    let mut seen = HashSet::new();
+    for track in tracks.iter() {
+        if seen.insert(track.id.as_str()) {
+            unique_ids.push(track.id.as_str());
+        }
+    }
     let mut by_track =
         HashMap::<String, Vec<(String, String, i64, Option<i64>, Option<i64>)>>::new();
-    for chunk in ids.chunks(500) {
+    for chunk in unique_ids.chunks(500) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
         let mut stmt = conn.prepare(&format!(
             "SELECT track_id, format, file_path, file_size_bytes, source_size_bytes,
@@ -809,12 +818,17 @@ pub(crate) fn fill_track_transcodes(
             by_track.entry(track_id).or_default().push(transcode);
         }
     }
-    for track in tracks.iter_mut() {
-        let Some(rows) = by_track.remove(&track.id) else {
+    let source_paths: HashMap<String, String> = tracks
+        .iter()
+        .map(|track| (track.id.clone(), track.file_path.clone()))
+        .collect();
+    let mut shared = HashMap::<String, Vec<TrackTranscode>>::new();
+    for (track_id, rows) in by_track {
+        let Some(file_path) = source_paths.get(&track_id) else {
             continue;
         };
-        let (source_size, source_modified_at) = file_facts(stored_file_path(&track.file_path));
-        track.transcodes = rows
+        let (source_size, source_modified_at) = file_facts(stored_file_path(file_path));
+        let list = rows
             .into_iter()
             .filter(|(_, path, ..)| Path::new(path).is_file())
             .filter_map(|(format, path, size, stored_size, stored_modified)| {
@@ -838,6 +852,10 @@ pub(crate) fn fill_track_transcodes(
                 })
             })
             .collect();
+        shared.insert(track_id, list);
+    }
+    for track in tracks.iter_mut() {
+        track.transcodes = shared.get(&track.id).cloned().unwrap_or_default();
     }
     Ok(())
 }
@@ -1223,6 +1241,137 @@ mod tests {
         let path = PathBuf::from(&track(&s.service, &id).transcodes[0].file_path);
         assert_eq!(path.parent(), Some(s.out.join(OTHER_DIR_NAME).as_path()));
         assert!(path.is_file());
+    }
+
+    #[test]
+    fn repeated_playlist_occurrences_share_transcodes_and_keep_entry_ids() {
+        let s = setup(&[
+            ("formats/track_format_flac.flac", "a.flac"),
+            ("formats/track_format_wav.wav", "b.wav"),
+        ]);
+        let a = track_id_for(&s.service, &s.music.join("a.flac"));
+        let b = track_id_for(&s.service, &s.music.join("b.wav"));
+        convert(&s.service, std::slice::from_ref(&a), "mp3");
+        {
+            let conn = s.service.db.connect().expect("connect");
+            conn.execute(
+                "INSERT INTO playlists (id, name, source, created_at, updated_at)
+                 VALUES ('repeats', 'Repeats', 'user', '2020', '2020')",
+                [],
+            )
+            .expect("playlist");
+            for (entry_id, track_id, position) in [
+                ("entry-a1", a.as_str(), 0),
+                ("entry-b", b.as_str(), 1),
+                ("entry-a2", a.as_str(), 2),
+            ] {
+                conn.execute(
+                    "INSERT INTO playlist_tracks (id, playlist_id, track_id, position, added_at)
+                     VALUES (?1, 'repeats', ?2, ?3, '2020')",
+                    params![entry_id, track_id, position],
+                )
+                .expect("playlist entry");
+            }
+        }
+
+        let mut items = s
+            .service
+            .get_playlist_tracks(crate::models::GetPlaylistTracksRequest {
+                playlist_id: "repeats".to_string(),
+                ..Default::default()
+            })
+            .expect("playlist tracks")
+            .items;
+        assert_eq!(items.len(), 3);
+        assert_eq!(
+            items
+                .iter()
+                .map(|track| track.entry_id.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("entry-a1"), Some("entry-b"), Some("entry-a2")]
+        );
+        assert_eq!(items[0].transcodes.len(), 1);
+        assert_eq!(items[0].transcodes[0].format, "mp3");
+        assert_eq!(items[0].transcodes[0].badge, "MP3");
+        assert_eq!(items[0].transcodes, items[2].transcodes);
+        assert!(items[1].transcodes.is_empty());
+
+        // A later per-USB decoration is per occurrence, not shared between them.
+        items[0].transcodes[0].exported = true;
+        assert!(!items[2].transcodes[0].exported);
+    }
+
+    #[test]
+    fn repeated_occurrences_share_transcodes_across_the_query_boundary() {
+        let s = setup(&[("formats/track_format_flac.flac", "set.flac")]);
+        let source = s.music.join("set.flac");
+        let id = track_id_for(&s.service, &source);
+        convert(&s.service, std::slice::from_ref(&id), "mp3");
+        let track_a = track(&s.service, &id);
+        let transcode_path = track_a.transcodes[0].file_path.clone();
+
+        let mut tracks = Vec::new();
+        let mut first = track_a.clone();
+        first.entry_id = Some("entry-first".to_string());
+        tracks.push(first);
+        for i in 0..499 {
+            let mut filler = track_a.clone();
+            filler.id = format!("filler-{i}");
+            filler.entry_id = None;
+            tracks.push(filler);
+        }
+        let mut second = track_a.clone();
+        second.entry_id = Some("entry-second".to_string());
+        tracks.push(second); // After the first 500-ID query chunk.
+
+        let conn = s.service.db.connect().expect("connect");
+        fill_track_transcodes(&conn, &mut tracks).expect("fill");
+        assert_eq!(tracks[0].entry_id.as_deref(), Some("entry-first"));
+        assert_eq!(
+            tracks.last().expect("second").entry_id.as_deref(),
+            Some("entry-second")
+        );
+        assert_eq!(tracks[0].transcodes.len(), 1);
+        assert_eq!(
+            tracks[0].transcodes,
+            tracks.last().expect("second").transcodes
+        );
+        assert_eq!(tracks[0].transcodes[0].badge, "MP3");
+        assert!(!tracks[0].transcodes[0].outdated);
+
+        // A changed source makes both occurrences outdated identically.
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .expect("open source");
+        file.set_modified(
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000),
+        )
+        .expect("touch source");
+        drop(file);
+        fill_track_transcodes(&conn, &mut tracks).expect("fill outdated");
+        assert_eq!(tracks[0].transcodes.len(), 1);
+        assert!(tracks[0].transcodes[0].outdated);
+        assert_eq!(
+            tracks[0].transcodes,
+            tracks.last().expect("second").transcodes
+        );
+
+        // An unavailable source doesn't hide or mark the transcode outdated.
+        std::fs::remove_file(&source).expect("remove source");
+        fill_track_transcodes(&conn, &mut tracks).expect("fill missing source");
+        assert_eq!(tracks[0].transcodes.len(), 1);
+        assert!(!tracks[0].transcodes[0].outdated);
+        assert_eq!(
+            tracks[0].transcodes,
+            tracks.last().expect("second").transcodes
+        );
+
+        // A missing transcode file hides it on both occurrences.
+        std::fs::remove_file(&transcode_path).expect("remove transcode");
+        fill_track_transcodes(&conn, &mut tracks).expect("fill missing transcode");
+        assert!(tracks[0].transcodes.is_empty());
+        assert!(tracks.last().expect("second").transcodes.is_empty());
     }
 
     #[test]

@@ -13,7 +13,7 @@
 //! come from the transcode itself. Coming back from the stick (a cue edited
 //! on the USB row, cues imported from it), the offset is taken off again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, params, params_from_iter};
@@ -136,7 +136,13 @@ fn load_transcodes(
     track_ids: &[&str],
 ) -> BackendResult<HashMap<String, Vec<StoredTranscode>>> {
     let mut by_track = HashMap::<String, Vec<StoredTranscode>>::new();
-    for chunk in track_ids.chunks(500) {
+    let mut seen = HashSet::new();
+    let unique_ids: Vec<&str> = track_ids
+        .iter()
+        .copied()
+        .filter(|id| seen.insert(*id))
+        .collect();
+    for chunk in unique_ids.chunks(500) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
         let mut stmt = conn.prepare(&format!(
             "SELECT track_id, format, file_path, file_size_bytes, sample_rate_hz, bit_depth,
@@ -190,7 +196,13 @@ fn recorded_source_facts(
     track_ids: &[&str],
 ) -> BackendResult<HashMap<String, FileFacts>> {
     let mut facts = HashMap::new();
-    for chunk in track_ids.chunks(500) {
+    let mut seen = HashSet::new();
+    let unique_ids: Vec<&str> = track_ids
+        .iter()
+        .copied()
+        .filter(|id| seen.insert(*id))
+        .collect();
+    for chunk in unique_ids.chunks(500) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
         let mut stmt = conn.prepare(&format!(
             "SELECT id, file_size_bytes, file_modified_at FROM tracks WHERE id IN ({placeholders})"
@@ -679,6 +691,23 @@ mod tests {
         let got = plan(&fx, &tracks, &no(&["flac", "aac"]));
         assert!(matches!(got[0], ExportFile::Transcode(_)), "{:?}", got[0]);
         assert!(matches!(got[1], ExportFile::Transcode(_)), "{:?}", got[1]);
+    }
+
+    #[test]
+    fn repeated_track_entries_across_the_query_boundary_share_the_transcode() {
+        let fx = fixture(&[("a", "mp3", 100)]);
+        let mut tracks = vec![track("a", "/m/a.flac", Some(16))];
+        for index in 0..499 {
+            tracks.push(track(&format!("filler-{index}"), "/m/filler.flac", None));
+        }
+        tracks.push(track("a", "/m/a.flac", Some(16)));
+        let got = plan(&fx, &tracks, &no(&["flac", "aac"]));
+        for selected in [&got[0], got.last().expect("last")] {
+            let ExportFile::Transcode(file) = selected else {
+                panic!("{selected:?}");
+            };
+            assert_eq!(file.file_path, fx.paths["a"]);
+        }
     }
 
     #[test]
