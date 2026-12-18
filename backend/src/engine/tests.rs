@@ -198,6 +198,37 @@ fn list_order(conn: &Connection, list_id: i64) -> Vec<i64> {
 }
 
 #[test]
+fn playlist_writer_folds_repeats_until_engine_format_supports_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_dir = dir.path().join("Database2");
+    let mut library = sample_library();
+    library.playlists = vec![EnginePlaylist {
+        id: 1,
+        parent_id: 0,
+        title: "Repeats".into(),
+        track_ids: vec![1, 2, 1],
+    }];
+    write_engine_m_db(&db_dir, &library).unwrap();
+
+    let conn = Connection::open(db_dir.join("m.db")).unwrap();
+    assert_eq!(list_order(&conn, 1), [1, 2]);
+    let err = conn
+        .execute(
+            "INSERT INTO PlaylistEntity (listId, trackId, databaseUuid, nextEntityId, membershipReference)
+             VALUES (1, 1, ?1, 0, 0)",
+            params![library.db_uuid],
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains(
+            "UNIQUE constraint failed: PlaylistEntity.listId, PlaylistEntity.databaseUuid, PlaylistEntity.trackId"
+        ),
+        "{err}"
+    );
+}
+
+#[test]
 fn writes_library_with_linked_lists() {
     let dir = tempfile::tempdir().unwrap();
     let db_dir = dir.path().join("Database2");

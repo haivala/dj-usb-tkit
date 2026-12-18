@@ -421,10 +421,10 @@ fn merge_edb_into_pdb(mut merged: ParsedPdb, edb: &ParsedPdb) -> ParsedPdb {
         playlist_ids.insert(row.id, next_playlist);
     }
 
-    let mut listed = HashMap::<u32, (HashSet<u32>, u32)>::new();
+    let mut listed = HashMap::<u32, (HashMap<u32, usize>, u32)>::new();
     for entry in &merged.playlist_entries {
         let (tracks, last) = listed.entry(entry.playlist_id).or_default();
-        tracks.insert(entry.track_id);
+        *tracks.entry(entry.track_id).or_default() += 1;
         *last = (*last).max(entry.entry_index);
     }
     let mut edb_entries = edb.playlist_entries.iter().collect::<Vec<_>>();
@@ -437,14 +437,18 @@ fn merge_edb_into_pdb(mut merged: ParsedPdb, edb: &ParsedPdb) -> ParsedPdb {
             continue;
         };
         let (tracks, last) = listed.entry(playlist_id).or_default();
-        if tracks.insert(track_id) {
-            *last += 1;
-            merged.playlist_entries.push(PdbPlaylistEntryRow {
-                entry_index: *last,
-                track_id,
-                playlist_id,
-            });
+        if let Some(remaining) = tracks.get_mut(&track_id)
+            && *remaining > 0
+        {
+            *remaining -= 1;
+            continue;
         }
+        *last += 1;
+        merged.playlist_entries.push(PdbPlaylistEntryRow {
+            entry_index: *last,
+            track_id,
+            playlist_id,
+        });
     }
     merged
 }
@@ -864,6 +868,138 @@ mod tests {
     fn date_parses_to_utc_midnight() {
         assert_eq!(date_to_epoch("1970-01-02"), Some(86_400));
         assert_eq!(date_to_epoch("junk"), None);
+    }
+
+    fn track_row(id: u32, path: &str) -> PdbTrackRow {
+        PdbTrackRow {
+            id,
+            track_file_path: path.to_string(),
+            title: format!("T{id}"),
+            ..Default::default()
+        }
+    }
+
+    fn playlist_row(id: u32, name: &str) -> PdbPlaylistTreeRow {
+        PdbPlaylistTreeRow {
+            id,
+            parent_id: 0,
+            sort_order: id,
+            is_folder: false,
+            name: name.to_string(),
+        }
+    }
+
+    fn entry(playlist_id: u32, entry_index: u32, track_id: u32) -> PdbPlaylistEntryRow {
+        PdbPlaylistEntryRow {
+            entry_index,
+            track_id,
+            playlist_id,
+        }
+    }
+
+    fn sequence(pdb: &ParsedPdb, playlist_id: u32) -> Vec<(u32, u32)> {
+        let mut entries = pdb
+            .playlist_entries
+            .iter()
+            .filter(|entry| entry.playlist_id == playlist_id)
+            .map(|entry| (entry.entry_index, entry.track_id))
+            .collect::<Vec<_>>();
+        entries.sort();
+        entries
+    }
+
+    #[test]
+    fn merge_pdb_only_keeps_repeated_playlist_entries() {
+        let mut pdb = ParsedPdb::default();
+        pdb.tracks = vec![track_row(1, "/a.mp3"), track_row(2, "/b.mp3")];
+        pdb.playlist_tree = vec![playlist_row(1, "Set")];
+        pdb.playlist_entries = vec![entry(1, 1, 1), entry(1, 2, 2), entry(1, 3, 1)];
+
+        let merged = merge_edb_into_pdb(pdb, &ParsedPdb::default());
+
+        assert_eq!(sequence(&merged, 1), [(1, 1), (2, 2), (3, 1)]);
+    }
+
+    #[test]
+    fn merge_edb_only_adds_new_playlist_with_all_occurrences() {
+        let mut edb = ParsedPdb::default();
+        edb.tracks = vec![track_row(10, "/a.mp3"), track_row(20, "/b.mp3")];
+        edb.playlist_tree = vec![playlist_row(7, "Set")];
+        edb.playlist_entries = vec![entry(7, 1, 10), entry(7, 2, 20), entry(7, 3, 10)];
+
+        let merged = merge_edb_into_pdb(ParsedPdb::default(), &edb);
+
+        assert_eq!(merged.tracks.len(), 2);
+        assert_eq!(merged.playlist_tree.len(), 1);
+        assert_eq!(sequence(&merged, 1), [(1, 1), (2, 2), (3, 1)]);
+    }
+
+    #[test]
+    fn merge_combined_appends_only_edb_occurrence_deficits() {
+        let mut pdb = ParsedPdb::default();
+        pdb.tracks = vec![track_row(1, "/a.mp3"), track_row(2, "/b.mp3")];
+        pdb.playlist_tree = vec![playlist_row(1, "Set")];
+        pdb.playlist_entries = vec![entry(1, 1, 1), entry(1, 2, 2), entry(1, 3, 1)];
+        let mut edb = ParsedPdb::default();
+        edb.tracks = vec![
+            track_row(10, "/a.mp3"),
+            track_row(20, "/b.mp3"),
+            track_row(30, "/c.mp3"),
+        ];
+        edb.playlist_tree = vec![playlist_row(5, "Set")];
+        edb.playlist_entries = vec![
+            entry(5, 1, 20),
+            entry(5, 2, 10),
+            entry(5, 3, 30),
+            entry(5, 4, 20),
+        ];
+
+        let merged = merge_edb_into_pdb(pdb, &edb);
+
+        // PDB order A,B,A stays; eDB deficits C,B append in eDB order.
+        assert_eq!(
+            sequence(&merged, 1),
+            [(1, 1), (2, 2), (3, 1), (4, 3), (5, 2)]
+        );
+    }
+
+    #[test]
+    fn merge_combined_does_not_duplicate_occurrences_already_in_both() {
+        let mut pdb = ParsedPdb::default();
+        pdb.tracks = vec![track_row(1, "/a.mp3"), track_row(2, "/b.mp3")];
+        pdb.playlist_tree = vec![playlist_row(1, "Set")];
+        pdb.playlist_entries = vec![entry(1, 1, 1), entry(1, 2, 2), entry(1, 3, 1)];
+        let mut edb = ParsedPdb::default();
+        edb.tracks = vec![track_row(10, "/a.mp3"), track_row(20, "/b.mp3")];
+        edb.playlist_tree = vec![playlist_row(5, "Set")];
+        edb.playlist_entries = vec![entry(5, 1, 10), entry(5, 2, 20)];
+
+        let merged = merge_edb_into_pdb(pdb, &edb);
+
+        assert_eq!(sequence(&merged, 1), [(1, 1), (2, 2), (3, 1)]);
+    }
+
+    #[test]
+    fn merge_combined_adds_new_edb_playlist_with_all_occurrences() {
+        let mut pdb = ParsedPdb::default();
+        pdb.tracks = vec![track_row(1, "/a.mp3")];
+        pdb.playlist_tree = vec![playlist_row(1, "Existing")];
+        pdb.playlist_entries = vec![entry(1, 1, 1)];
+        let mut edb = ParsedPdb::default();
+        edb.tracks = vec![track_row(10, "/a.mp3"), track_row(20, "/b.mp3")];
+        edb.playlist_tree = vec![playlist_row(7, "New")];
+        edb.playlist_entries = vec![entry(7, 1, 10), entry(7, 2, 20), entry(7, 3, 10)];
+
+        let merged = merge_edb_into_pdb(pdb, &edb);
+
+        let new_id = merged
+            .playlist_tree
+            .iter()
+            .find(|row| row.name == "New")
+            .unwrap()
+            .id;
+        assert_eq!(sequence(&merged, new_id), [(1, 1), (2, 2), (3, 1)]);
+        assert_eq!(sequence(&merged, 1), [(1, 1)]);
     }
 
     #[test]

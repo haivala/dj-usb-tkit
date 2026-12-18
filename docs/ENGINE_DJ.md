@@ -79,6 +79,10 @@ removed first, because SQLite would otherwise replay it onto the new file.
   Titles must be unique per parent, so duplicates get ` (2)`, ` (3)` and so on.
   The `PlaylistPath` view numbers siblings back to front; that is how the device's own
   data reads too.
+  `PlaylistEntity` has `UNIQUE (listId, databaseUuid, trackId)`
+  (`C_NAME_UNIQUE_FOR_LIST`): in Engine DJ 2.0+ and the 3.0.2 schema, a track
+  can appear only once in a playlist. The writer therefore folds repeated
+  playlist occurrences to one link.
 
 ## PerformanceData blobs
 

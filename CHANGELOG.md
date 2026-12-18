@@ -57,6 +57,7 @@
 - **Fix:** On a USB exported from several rekordbox libraries, where one audio file has a row per library, Repair USB now pairs each PDB row with the eDB row of the same version (the same analysis file). Before, it paired every row with the newest one, so a track could take the other library's analysis file (cues, beat grid, waveform) on one kind of player. The parity check compares the same pairs, so it no longer flags those tracks' other fields after a repair.
 - **Fix:** USB history now treats repeated plays of the same track as separate entries: selecting, counting duration, adding to a playlist and highlighting the playing row all refer to the chosen occurrence, and tracklist export keeps the recorded order.
 - **Fix:** USB export verification now checks the exact playlist row the export wrote, including every repeated entry and its order, instead of accepting entries from a same-named playlist or a different track/content row that shares the media path. A corrupted count, order, target or path now fails the export and rolls back the staged write.
+- **Fix:** Writing the Engine DJ library from both the PDB and eDB now keeps repeated playlist occurrences from the eDB and appends only the occurrences the PDB lacks, instead of dropping every repeat from the merge. Engine DJ's 3.0.2 playlist schema still stores each track once per playlist.
 
 ## 0.8.5
 
