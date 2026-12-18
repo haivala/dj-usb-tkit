@@ -5,10 +5,10 @@ use std::fs;
 
 use backend::commands::BackendCommands;
 use backend::models::{
-    AddLibrarySelectionToPlaylistsRequest, AddSourceFoldersRequest, AnalyzeNewTracksRequest,
-    BrowseSourceFilesRequest, CreatePlaylistRequest, GetPlaylistTracksRequest,
-    RelocateSourceRootRequest, RemoveSourceFolderRequest, SaveTrackMetadataEditsRequest,
-    ScanLibraryRequest,
+    AddLibrarySelectionToPlaylistsRequest, AddSourceFoldersRequest, AddTrackCandidate,
+    AddTrackCandidatesToPlaylistsRequest, AnalyzeNewTracksRequest, BrowseSourceFilesRequest,
+    CreatePlaylistRequest, GetPlaylistTracksRequest, RelocateSourceRootRequest,
+    RemoveSourceFolderRequest, SaveTrackMetadataEditsRequest, ScanLibraryRequest,
 };
 use tempfile::tempdir;
 
@@ -775,6 +775,74 @@ fn adding_a_removed_folder_again_brings_its_tracks_back() {
     assert_eq!(cues, 1);
     assert_eq!(playlist_ids(), vec![kept_id]);
     assert_ne!(id_of("Changed"), Some(changed_id));
+}
+
+// Removing a folder and adding it again keeps the promised number of playlist
+// memberships, including repeated copies of one track.
+#[test]
+fn adding_a_removed_folder_again_keeps_repeated_playlist_memberships() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::write(media.join("Artist - Repeated.mp3"), b"audio-a").expect("write track");
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    let folder = media.to_string_lossy().to_string();
+    let add_folder = || {
+        let added = backend.add_source_folders(AddSourceFoldersRequest {
+            paths: vec![folder.clone()],
+        });
+        assert!(added.ok, "add folder: {added:?}");
+    };
+    add_folder();
+    let track_id: String = rusqlite::Connection::open(data_dir.join("backend.db"))
+        .expect("open db")
+        .query_row("SELECT id FROM tracks LIMIT 1", [], |row| row.get(0))
+        .expect("track id");
+    let playlist = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: "Set".to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist")
+        .data
+        .playlist_id;
+    let candidate = AddTrackCandidate {
+        track_id: Some(track_id.clone()),
+        local_track_id: Some(track_id.clone()),
+        ..Default::default()
+    };
+    let added = backend.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+        playlist_ids: vec![playlist.clone()],
+        tracks: vec![candidate.clone(), candidate],
+        ..Default::default()
+    });
+    assert!(added.ok, "add repeated copies: {added:?}");
+    let playlist_ids = || -> Vec<String> {
+        backend
+            .get_playlist_tracks(GetPlaylistTracksRequest {
+                playlist_id: playlist.clone(),
+                limit: 10,
+                ..Default::default()
+            })
+            .data
+            .expect("playlist tracks")
+            .items
+            .into_iter()
+            .map(|track| track.id)
+            .collect()
+    };
+    assert_eq!(playlist_ids(), vec![track_id.clone(), track_id.clone()]);
+
+    let removed = backend.remove_source_folder(RemoveSourceFolderRequest {
+        path: folder.clone(),
+    });
+    assert_eq!(removed.data.expect("remove folder").removed, 1);
+    assert!(playlist_ids().is_empty());
+
+    add_folder();
+    assert_eq!(playlist_ids(), vec![track_id.clone(), track_id]);
 }
 
 // A month after the removal the kept tracks go for good, with the cached

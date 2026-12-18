@@ -4100,6 +4100,184 @@ fn repeated_track_playlist_export_keeps_pdb_and_db_membership_stable() {
     );
 }
 
+// USB reads and order edits keep each occurrence of a repeated track, through
+// equal sort keys and repeated moves, and write the same order to both DBs.
+#[test]
+fn repeated_track_usb_order_edit_keeps_occurrences_in_both_databases() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    let usb = root.path().join("usb");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::create_dir_all(&usb).expect("create usb dir");
+    copy_audio_fixture(
+        &media,
+        "formats/track_format_wav.wav",
+        "Artist - StableOne.wav",
+    );
+    copy_audio_fixture(
+        &media,
+        "formats/track_format_aif.aif",
+        "Artist - StableTwo.aif",
+    );
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    let initialized = backend.initialize_usb(InitializeUsbRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+    });
+    assert!(initialized.ok, "initialize usb failed: {initialized:?}");
+    let scan = backend.scan_library(ScanLibraryRequest {
+        source_roots: vec![media.to_string_lossy().to_string()],
+        incremental: false,
+    });
+    assert!(scan.ok, "scan failed: {scan:?}");
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let track_ids = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: "stable".to_string(),
+            limit: 20,
+            ..Default::default()
+        })
+        .data
+        .expect("search data")
+        .items
+        .into_iter()
+        .map(|t| t.id)
+        .collect::<Vec<_>>();
+    assert_eq!(track_ids.len(), 2, "expected two stable tracks");
+    seed_tracks_as_analyzed(&data_dir, &track_ids);
+    let playlist_name = "Repeated Order";
+    let playlist_id = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: playlist_name.to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist data")
+        .data
+        .playlist_id;
+    let candidate = |id: &str| AddTrackCandidate {
+        track_id: Some(id.to_string()),
+        local_track_id: Some(id.to_string()),
+        ..Default::default()
+    };
+    let added = backend.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
+        tracks: vec![
+            candidate(&track_ids[0]),
+            candidate(&track_ids[1]),
+            candidate(&track_ids[0]),
+        ],
+        ..Default::default()
+    });
+    assert!(added.ok, "add tracks failed: {added:?}");
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
+    assert!(exported.ok, "export failed: {exported:?}");
+    let (target, _) = usb_playlist_ids(&backend, &usb, playlist_name)
+        .into_iter()
+        .next()
+        .expect("exported playlist");
+    let one = "Artist - StableOne.wav";
+    let two = "Artist - StableTwo.aif";
+    let initial = usb_view_rows(&backend, &usb, &target);
+    assert_eq!(names(&initial), vec![one, two, one]);
+    assert_ne!(initial[0].1, initial[2].1, "each copy has its own row id");
+    let (first_one, first_two, second_one) = (
+        initial[0].1.clone(),
+        initial[1].1.clone(),
+        initial[2].1.clone(),
+    );
+
+    check_usb(&backend, &usb);
+    order_edit_ok(
+        backend.begin_usb_order_edit(usb_order_edit_request(&usb)),
+        "begin",
+    );
+    // Equal sort keys keep the two copies in their current relative order.
+    order_edit_ok(
+        backend.sort_usb_playlist_tracks(SortUsbPlaylistTracksRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: target.clone(),
+            sort_by: Some("title".to_string()),
+            sort_dir: Some("asc".to_string()),
+        }),
+        "sort repeated tracks",
+    );
+    let sorted = usb_view_rows(&backend, &usb, &target);
+    assert_eq!(names(&sorted), vec![one, one, two]);
+    assert_eq!(
+        sorted.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>(),
+        vec![first_one.as_str(), second_one.as_str(), first_two.as_str()]
+    );
+    order_edit_ok(
+        backend.move_usb_playlist_track(MoveUsbPlaylistTrackRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: target.clone(),
+            move_entry_id: Some(first_two.clone()),
+            before_entry_id: None,
+            move_track_id: None,
+            before_track_id: None,
+        }),
+        "move B after both copies",
+    );
+    order_edit_ok(
+        backend.move_usb_playlist_track(MoveUsbPlaylistTrackRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id: target.clone(),
+            move_entry_id: Some(second_one.clone()),
+            before_entry_id: Some(first_one.clone()),
+            move_track_id: None,
+            before_track_id: None,
+        }),
+        "move the second copy before the first",
+    );
+    let expected_ids = vec![second_one.as_str(), first_one.as_str(), first_two.as_str()];
+    let pending = usb_view_rows(&backend, &usb, &target);
+    assert_eq!(
+        pending
+            .iter()
+            .map(|(_, id)| id.as_str())
+            .collect::<Vec<_>>(),
+        expected_ids
+    );
+    order_edit_ok(
+        backend.commit_usb_order_edit_with_progress(usb_order_edit_request(&usb), |_, _, _| {}),
+        "commit repeated order",
+    );
+    let saved = usb_view_rows(&backend, &usb, &target);
+    assert_eq!(names(&saved), vec![one, one, two]);
+    // Saved rows are keyed by their written path occurrence; the two copies
+    // remain distinct after the order change.
+    assert_eq!(
+        saved.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>(),
+        vec![first_one.as_str(), second_one.as_str(), first_two.as_str()]
+    );
+    assert_eq!(edb_playlist_files(&usb, playlist_name), vec![one, one, two]);
+    let (pdb_files, distinct_indexes) = pdb_playlist_files(&usb, playlist_name);
+    assert_eq!(pdb_files, vec![one, one, two]);
+    assert!(
+        distinct_indexes,
+        "repeated entries keep distinct PDB indexes"
+    );
+}
+
 #[test]
 fn export_sync_mode_additive_preserves_existing_playlist_entries() {
     let root = tempdir().expect("temp root");
@@ -5645,7 +5823,12 @@ fn usb_view_rows(
         .expect("usb tracks")
         .items
         .into_iter()
-        .map(|track| (file_name(track.identity_path()), track.id))
+        .map(|track| {
+            (
+                file_name(track.identity_path()),
+                track.entry_id.unwrap_or(track.id),
+            )
+        })
         .collect()
 }
 

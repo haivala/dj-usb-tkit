@@ -206,10 +206,10 @@ pub(super) struct TwinMerge {
 }
 
 impl BackendService {
-    /// Merges every pair of `found`, in both databases: the playlist and
-    /// history entries of the row that goes move to the row that stays (a
-    /// playlist entry is dropped where the playlist already holds that row;
-    /// history is never dropped), then the row that goes is deleted.
+    /// Merges every pair of `found`, in both databases: every playlist and
+    /// history entry of the row that goes is retargeted to the row that stays
+    /// without dropping repeated occurrences, then the row that goes is
+    /// deleted.
     pub(super) fn apply_fix_merge_nul_damaged_tracks(
         &self,
         usb_root: &Path,
@@ -227,9 +227,7 @@ impl BackendService {
             let conn = handle.conn();
             let tx = conn.transaction()?;
             for (&gone, &kept) in &found.edb_twins {
-                let (dropped, moved) = crate::edb::move_content_entries(&tx, gone, kept)?;
-                merge.edb_dropped += dropped;
-                merge.edb_moved += moved;
+                merge.edb_moved += crate::edb::move_content_entries(&tx, gone, kept)?;
             }
             let gone = found.edb_twins.keys().copied().collect::<Vec<_>>();
             merge.edb_deleted += delete_edb_tracks(&tx, &gone)?.1;

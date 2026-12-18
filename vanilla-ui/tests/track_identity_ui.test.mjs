@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 import { showTrackRow } from "../components/library/actions.mjs";
+import { resolveRowActionTrack } from "../components/track-list/track_actions.mjs";
 import { makeTestCtx, makeTrack } from "./test_helpers.mjs";
 
 test("showTrackRow with replaces shows a listed file's new library row in place of its own", () => {
@@ -109,6 +111,20 @@ test("showTrackRow updates every USB copy and keeps each occurrence identity", (
   assert.equal(ctx.el.usbPlaylistTracks.querySelectorAll(".td-year")[0].textContent, "2024");
   assert.equal(ctx.el.usbPlaylistTracks.querySelectorAll(".td-year")[1].textContent, "2024");
   assert.equal(ctx.el.historyTracks.querySelector(".td-year").textContent, "2024");
+});
+
+test("row action fallback resolves a repeated playlist occurrence by its row identity", () => {
+  const { document } = new JSDOM("<!doctype html><body></body></html>").window;
+  const first = makeTrack({ id: "a", entryId: "entry-1", title: "A" });
+  const second = makeTrack({ id: "a", entryId: "entry-2", title: "A" });
+  const row = document.createElement("div");
+  row.className = "track-grid-row";
+  row.dataset.trackId = "entry-2";
+  const control = document.createElement("button");
+  control.dataset.id = "a";
+  row.append(control);
+  document.body.append(row);
+  assert.equal(resolveRowActionTrack([first, second], control), second);
 });
 
 test("showTrackRow with replaces keeps a playlist entry and moves local selection and playback", () => {

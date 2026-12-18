@@ -3040,6 +3040,42 @@ fn history_sync_links_edb_entries_by_path_not_by_pdb_track_ids() {
 }
 
 #[test]
+fn history_sync_keeps_repeated_occurrences_in_both_directions() {
+    let ids = HashMap::from([(1, 501), (2, 502)]);
+    let pdb = stored_sessions(&[(1, &[(1, 1), (2, 1), (3, 2)])]);
+    let edb = stored_sessions(&[(1, &[(1, 501), (2, 502)])]);
+
+    let plan = test_plan_from_sessions(&pdb, &edb, ids.clone());
+    assert!(plan.pdb.is_empty());
+    assert_eq!(
+        plan.edb,
+        [HistorySessionWrite {
+            id: 1,
+            name: "HISTORY 001".into(),
+            new_session: false,
+            entries: vec![(1, 501), (2, 501), (3, 502)],
+        }]
+    );
+
+    let repeated_edb = stored_sessions(&[(1, &[(1, 501), (2, 501), (3, 502)])]);
+    let plan = test_plan_from_sessions(&stored_sessions(&[]), &repeated_edb, ids.clone());
+    assert_eq!(
+        plan.pdb,
+        [HistorySessionWrite {
+            id: 1,
+            name: "HISTORY 001".into(),
+            new_session: true,
+            entries: vec![(1, 1), (2, 1), (3, 2)],
+        }]
+    );
+
+    let consistent_pdb = stored_sessions(&[(1, &[(1, 1), (2, 1), (3, 2)])]);
+    let consistent_edb = stored_sessions(&[(1, &[(1, 501), (2, 501), (3, 502)])]);
+    let plan = test_plan_from_sessions(&consistent_pdb, &consistent_edb, ids);
+    assert_eq!(plan, HistorySyncPlan::default());
+}
+
+#[test]
 fn history_session_appends_on_fresh_pages_like_a_cdj() {
     let (_usb, usb_root) = test_usb_root();
     let mut bytes = std::fs::read(vendor_pdb_path(&usb_root)).unwrap();

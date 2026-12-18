@@ -27,7 +27,7 @@ The same bytes at two paths are one track. `tracks.file_path` is where the track
 
 ### Playlist and PlaylistTrack
 
-`Playlist` is the user-managed container. `PlaylistTrack` stores ordered membership and position within the playlist.
+`Playlist` is the user-managed container. `PlaylistTrack` stores ordered membership and position within the playlist; the same track may appear more than once, and each membership row is a separate occurrence with its own id and position.
 
 A playlist imported from rekordbox or Mixxx stores its source in `playlists.import_source` (`<library>:<kind>:<id>`), so importing that list again updates it instead of creating a copy (see `docs/EXTERNAL_LIBRARIES.md`). `list_playlists` derives `importedFrom` ("Mixxx" / "rekordbox") from it for the playlist header.
 
@@ -148,7 +148,7 @@ These are intentionally app-owned and persisted locally rather than copied from 
 
 - `PlaylistTrack.playlistId -> Playlist.id`
 - `PlaylistTrack.trackId -> Track.id`
-- `TrackFileCopy.trackId -> Track.id` (`track_file_copies`; a merge moves a track's copies to the track kept)
+- `TrackFileCopy.trackId -> Track.id` (`track_file_copies`; a merge moves a track's copies to the track kept and retargets every playlist and history entry without dropping repeated occurrences)
 - `UsbPlaylist.usbDeviceId -> UsbDevice.id`
 - `UsbTrack.usbDeviceId -> UsbDevice.id`
 - `UsbHistory.usbDeviceId -> UsbDevice.id`

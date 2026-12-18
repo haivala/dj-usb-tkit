@@ -1451,8 +1451,8 @@ fn merge_track_entries_moves_entries_to_the_twin_and_keeps_history() {
     let mut data = PdbData::empty();
     data.colors = standard_colors();
     data.columns_raw_rows = standard_columns_raw();
-    // Track 5 is damaged, track 9 its twin. Playlist 1 holds both, so the
-    // damaged entry goes; playlist 2 holds only the damaged row, which moves.
+    // Track 5 is damaged, track 9 its twin. Playlist 1 holds both, so its
+    // entries become a repeated track 9 entry; playlist 2's entry also moves.
     data.playlist_entries = vec![
         PdbPlaylistEntryRow {
             entry_index: 1,
@@ -1493,7 +1493,7 @@ fn merge_track_entries_moves_entries_to_the_twin_and_keeps_history() {
 
     let (repointed, removed) =
         merge_track_entries_inplace(&mut bytes, &std::collections::HashMap::from([(5, 9)]));
-    assert_eq!((repointed, removed), (2, 1));
+    assert_eq!((repointed, removed), (3, 0));
 
     let parsed = crate::pdb::reader::parse_pdb_bytes(&bytes).expect("parse");
     let mut entries: Vec<_> = parsed
@@ -1502,7 +1502,7 @@ fn merge_track_entries_moves_entries_to_the_twin_and_keeps_history() {
         .map(|e| (e.playlist_id, e.track_id))
         .collect();
     entries.sort_unstable();
-    assert_eq!(entries, vec![(1, 9), (2, 9)]);
+    assert_eq!(entries, vec![(1, 9), (1, 9), (2, 9)]);
     let history: Vec<_> = parsed.history_entries.iter().map(|e| e.track_id).collect();
     assert_eq!(history, vec![Some(9), Some(9)]);
 }

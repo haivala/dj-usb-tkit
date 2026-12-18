@@ -79,14 +79,15 @@ analyzed); hover it to see how many.
   Enter) to make a new playlist; it is ticked for you, and the active playlist stays as it was.
 
 A playlist is a list of entries, not a set: the same track can be in it more than once, and each
-copy is its own row with its own position, selection and playback. The picker's "already holds"
-ticks still work per track, so a playlist holding every selected track shows as ticked.
+copy is its own row with its own position, selection and playback. USB playlist and USB history
+rows likewise keep a per-row key for selection, removal and playback. The picker's "already
+holds" ticks still work per track, so a playlist holding every selected track shows as ticked.
 
 ![Ticking tracks, + Add to the active playlist, then Add to… another playlist and a new one](assets/selection-toolbar.webp)
 
 ## Deep technical details
 
-Playlist state is modeled as local entities with ordered mapping rows. In practice, this means playlist metadata (`name`, identity, timestamps) is stored separately from ordered membership (`playlistId`, `trackId`, position, the row id being the entry). Track ordering is therefore explicit and stable, which avoids accidental reshuffling during add/remove operations. Adding or removing playlist tracks also clears the playlist's cached USB export status so the UI stops showing stale "exported" state immediately.
+Playlist state is modeled as local entities with ordered mapping rows. In practice, this means playlist metadata (`name`, identity, timestamps) is stored separately from ordered membership (`playlistId`, `trackId`, position, the row id being the entry). Each membership row is an occurrence with its own id and position even when it points at the same track; ordering is explicit and stable, avoiding accidental reshuffling during add/remove operations. Adding or removing playlist tracks also clears the playlist's cached USB export status so the UI stops showing stale "exported" state immediately.
 
 The playlist command layer is intentionally CRUD-oriented:
 

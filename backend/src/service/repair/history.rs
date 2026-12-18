@@ -379,3 +379,54 @@ pub(super) fn test_plan_from_sessions(
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pdb::reader::{ParsedPdb, PdbTrackRow};
+
+    #[test]
+    fn history_map_keeps_every_same_path_content_id() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute(
+            "CREATE TABLE content (content_id INTEGER PRIMARY KEY, path TEXT)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO content VALUES (501, '/music/a.wav'), (502, '/music/a.wav')",
+            [],
+        )
+        .unwrap();
+        let parsed = ParsedPdb {
+            tracks: vec![PdbTrackRow {
+                id: 1,
+                track_file_path: "/music/a.wav".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let ids = TrackIdMap::new(&parsed, &conn).unwrap();
+        assert_eq!(ids.pdb_to_edb.get(&1), Some(&501));
+        assert_eq!(ids.edb_to_pdb.get(&501), Some(&1));
+        assert_eq!(ids.edb_to_pdb.get(&502), Some(&1));
+
+        let edb = BTreeMap::from([(
+            1,
+            StoredHistorySession {
+                name: "HISTORY 001".to_string(),
+                entries: vec![(1, 501), (2, 502)],
+            },
+        )]);
+        let plan = plan_from_sessions(&BTreeMap::new(), &edb, &ids);
+        assert_eq!(
+            plan.pdb,
+            [HistorySessionWrite {
+                id: 1,
+                name: "HISTORY 001".to_string(),
+                new_session: true,
+                entries: vec![(1, 1), (2, 1)],
+            }]
+        );
+    }
+}

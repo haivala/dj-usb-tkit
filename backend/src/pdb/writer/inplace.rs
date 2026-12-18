@@ -300,50 +300,23 @@ pub(crate) fn merge_track_entries_inplace(
     let row_u32 = |page: &[u8], row: usize, at: usize| read_u32_le_at(page, row + at).unwrap_or(0);
 
     let mut repointed = 0usize;
-    let mut removed = 0usize;
-    for (table_type, track_at, playlist_at) in ENTRY_TABLES {
-        // (playlist, track) pairs already present, so a moved playlist entry
-        // never duplicates one (history may list a track more than once).
-        let mut present = std::collections::HashSet::<(u32, u32)>::new();
+    for (table_type, track_at, _playlist_at) in ENTRY_TABLES {
         let pages = inplace_data_pages(bytes, len_page, table_type);
-        if table_type == pdb::table::PLAYLIST_ENTRIES {
-            for data_page in &pages {
-                let page = &bytes[data_page.range.clone()];
-                for (_, row) in entry_rows(page) {
-                    present.insert((
-                        row_u32(page, row.start, playlist_at),
-                        row_u32(page, row.start, track_at),
-                    ));
-                }
-            }
-        }
         for data_page in &pages {
             let page = &mut bytes[data_page.range.clone()];
-            let mut doomed = Vec::new();
-            for (slot, row) in entry_rows(page) {
+            for (_, row) in entry_rows(page) {
                 let row = row.start;
                 let Some(&twin) = twins.get(&row_u32(page, row, track_at)) else {
                     continue;
                 };
-                if table_type == pdb::table::PLAYLIST_ENTRIES
-                    && !present.insert((row_u32(page, row, playlist_at), twin))
-                {
-                    doomed.push(slot);
-                    continue;
-                }
+                // Retarget every occurrence; a playlist holding both twins
+                // becomes a repeated entry rather than losing one.
                 page[row + track_at..row + track_at + 4].copy_from_slice(&twin.to_le_bytes());
                 repointed += 1;
             }
-            removed += doomed.len();
-            tombstone_slots(
-                page,
-                data_page,
-                &doomed,
-                table_uses_tombstone_footer_convention(table_type),
-            );
         }
     }
-    (repointed, removed)
+    (repointed, 0)
 }
 
 /// Location of one active `tt=8` (playlist_entries) row.

@@ -601,21 +601,11 @@ pub fn delete_top_level_playlists_named(
     )
 }
 
-/// Points the playlist and history entries of the track `gone` at `kept`:
-/// a playlist holding both keeps `kept`'s entry only. Returns the entries
-/// dropped and moved.
-pub fn move_content_entries(
-    conn: &rusqlite::Connection,
-    gone: i64,
-    kept: i64,
-) -> EdbResult<(usize, usize)> {
-    let (mut dropped, mut moved) = (0, 0);
+/// Points the playlist and history entries of the track `gone` at `kept`,
+/// preserving every occurrence. Returns the entries moved.
+pub fn move_content_entries(conn: &rusqlite::Connection, gone: i64, kept: i64) -> EdbResult<usize> {
+    let mut moved = 0;
     if table_exists(conn, "playlist_content") {
-        dropped += conn.execute(
-            "DELETE FROM playlist_content WHERE content_id = ?1 AND playlist_id IN \
-             (SELECT playlist_id FROM playlist_content WHERE content_id = ?2)",
-            params![gone, kept],
-        )?;
         moved += conn.execute(
             "UPDATE playlist_content SET content_id = ?2 WHERE content_id = ?1",
             params![gone, kept],
@@ -627,7 +617,7 @@ pub fn move_content_entries(
             params![gone, kept],
         )?;
     }
-    Ok((dropped, moved))
+    Ok(moved)
 }
 
 /// Removes every entry of the playlist `playlist_id`.

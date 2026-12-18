@@ -1,5 +1,6 @@
 use super::{
-    PlaylistPlacement, replace_export_playlist_row_with_identity, upsert_export_playlist_row_placed,
+    PlaylistPlacement, move_content_entries, replace_export_playlist_row_with_identity,
+    upsert_export_playlist_row_placed,
 };
 use tempfile::tempdir;
 
@@ -281,4 +282,46 @@ fn encrypted_edb_opens_with_its_derived_key_read_only_and_read_write() {
         .query_row("SELECT deviceName FROM property", [], |r| r.get(0))
         .unwrap();
     assert_eq!(name, "STICK");
+}
+
+#[test]
+fn move_content_entries_keeps_every_playlist_occurrence() {
+    let conn = rusqlite::Connection::open_in_memory().expect("open sqlite");
+    conn.execute_batch(
+        r#"
+        CREATE TABLE playlist_content (playlist_id INTEGER, content_id INTEGER, sequenceNo INTEGER);
+        CREATE TABLE history_content (history_id INTEGER, content_id INTEGER, sequenceNo INTEGER);
+        INSERT INTO playlist_content VALUES (1, 501, 1), (1, 502, 2), (2, 501, 1);
+        INSERT INTO history_content VALUES (10, 501, 1);
+        "#,
+    )
+    .expect("seed tables");
+
+    let moved = move_content_entries(&conn, 501, 502).expect("move entries");
+    assert_eq!(moved, 3);
+
+    let mut playlist = conn
+        .prepare("SELECT playlist_id, content_id, sequenceNo FROM playlist_content ORDER BY playlist_id, sequenceNo")
+        .unwrap()
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    playlist.sort_unstable();
+    assert_eq!(playlist, vec![(1, 502, 1), (1, 502, 2), (2, 502, 1)]);
+
+    let history: Vec<_> = conn
+        .prepare("SELECT history_id, content_id, sequenceNo FROM history_content")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(history, vec![(10, 502, 1)]);
 }

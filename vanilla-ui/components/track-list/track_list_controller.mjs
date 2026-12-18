@@ -227,7 +227,10 @@ export function createTrackListController(config = {}) {
     }
 
     let options = null;
-    const build = (slot) => buildRow(items[slot], { ...(options ||= rowOptions()), index: slot });
+    const build = (slot) => {
+      options = options || rowOptions();
+      return buildRow(items[slot], { ...options, index: slot });
+    };
     const built = [];
     for (const [slot, entry] of rowsBySlot) {
       if (entry.row.parentNode !== body) {
@@ -354,7 +357,8 @@ export function createTrackListController(config = {}) {
   // refresh) -- stay where the user is and keep the old rows up until the new
   // ones arrive. Otherwise start at the top.
   async function loadFresh({ limit, keepPosition = false, showLoadingNow = false }) {
-    const seq = (ctl.seq += 1);
+    ctl.seq += 1;
+    const seq = ctl.seq;
     inFlight.clear();
     clearTimeout(fetchTimer);
     fetchTimer = null;
@@ -385,7 +389,7 @@ export function createTrackListController(config = {}) {
       await renderWindow();
       if (seq !== ctl.seq) return;
       renderSummary(data);
-      onPage(tracks, { first: true });
+      onPage(tracks, { first: true, keepPosition });
       fetchWindowPages();
     } finally {
       if (seq === ctl.seq) {
@@ -526,7 +530,7 @@ export function createAppTrackListController(ctx, { selectionView, onPage = () =
     getTableSortState: () => ctx.tableSortState,
     ...config,
     onPage: (page, info) => {
-      if (info.first) narrowTrackSelectionToLoaded(ctx, selectionView, ctl.items);
+      if (info.first && !info.keepPosition) narrowTrackSelectionToLoaded(ctx, selectionView, ctl.items);
       onPage(page, info);
     },
   });

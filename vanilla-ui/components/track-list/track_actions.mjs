@@ -18,7 +18,9 @@ export function resolveRowActionTrack(view, el) {
   if (Number.isInteger(idx) && idx >= 0 && idx < view.length) return view[idx];
 
   // The row's identity is its entry in a playlist, its track id elsewhere.
-  const id = attrEl?.dataset.id ?? row?.dataset.trackId;
+  // Prefer the row's own identity: an action control's data-id is the track
+  // id, which is shared by repeated playlist occurrences.
+  const id = row?.dataset.trackId ?? attrEl?.dataset.id;
   if (id) {
     return view.find((t) => t?.entryId === id || t?.id === id || t?.localTrackId === id) ?? null;
   }

@@ -20,10 +20,11 @@ In practical terms:
 
 An app playlist can hold the same track more than once (`docs/PLAYLISTS_PLAYBACK.md`). What the
 export makes of that follows from the mode: **mirror** writes the app's entries in its order, so
-the copies stay copies; **additive** is a union, so a track the USB playlist already holds keeps
-its single entry and only tracks it lacks are appended — a playlist that isn't on the USB yet is
-written in full, copies included. Neither mode asks and neither is a per-track choice: additive
-is how you append one track to a playlist already on the stick.
+the copies stay copies; **additive** preserves existing USB entries and appends only the missing
+occurrences per track — a track already on the USB once gains another entry when the app
+playlist lists it twice, while extra occurrences already on the USB stay — and a playlist that
+isn't on the USB yet is written in full, copies included. Neither mode asks and neither is a
+per-track choice: additive is how you append one occurrence to a playlist already on the stick.
 
 The sync mode and the backup-before-export option are in Settings:
 
@@ -529,10 +530,11 @@ missing from USB").
 They differ only in:
 
 - **Membership** — mirror replaces the target playlist's existing USB membership
-  with the local playlist; additive unions the two (new local tracks appended,
-  tracks already on the USB kept).
+  with the local playlist; additive keeps existing USB entries and appends the
+  per-track occurrence deficit from the local playlist (extra USB occurrences
+  stay).
 - **Entry order** — mirror writes entry order from the local playlist; additive
-  keeps the existing on-USB order and appends new tracks after it.
+  keeps the existing on-USB order and appends missing occurrences after it.
 - **Pruning** — only mirror deletes anything (stale export-owned files, plus the
   eDB/PDB rows for tracks dropped from the playlist and referenced nowhere else).
   Additive never removes a row or a file.
@@ -558,7 +560,8 @@ The mechanics of each difference:
     files.
 - Additive mode (`pruneStale = false`):
   - existing playlist membership rows are preserved.
-  - new manifest members are linked only when not already present.
+  - missing occurrences (the per-track count difference) are linked and appended;
+    extra occurrences already on the USB are kept.
   - entry sequencing continues from existing max order instead of resetting.
   - because of this, the app locks drag-reordering of a local playlist's tracks whenever a
     same-named playlist already exists on the connected USB — see "Deep technical details" in
@@ -626,7 +629,7 @@ bookkeeping (cue rewrite, update counters, `analysedBits`, `hasModified`,
 auto-load and KUVO flags) applies only to tracks exported from the library,
 not to tracks the strict parity repair or the audio fixes hand the writers.
 
-Deterministic rerun behavior is handled at this pipeline level. Re-exporting the same playlist uses stable identity/linkage rules so metadata and membership can be updated predictably without duplicating entries by default.
+Deterministic rerun behavior is handled at this pipeline level. Re-exporting the same playlist uses stable identity/linkage rules so metadata and membership can be updated predictably without adding or moving entries unexpectedly.
 
 Identity-linkage policy is app-owned and persistent:
 

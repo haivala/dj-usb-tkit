@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { createTrackListController } from "../components/track-list/track_list_controller.mjs";
+import { createAppTrackListController, createTrackListController } from "../components/track-list/track_list_controller.mjs";
 import "./test_helpers.mjs"; // jsdom's missing ResizeObserver
 
 const ROW_HEIGHT = 47; // the controller's fallback when there's no CSS layout
@@ -74,7 +74,7 @@ test("load fetches the top page, keeps one slot per track, and renders the loade
   assert.equal(ctl.items.length, 3);
   assert.deepEqual(calls.fetch[0], { scopeId: "pl-1", query: "", sortBy: null, sortDir: null, offset: 0, limit: 2 });
   assert.equal(calls.duration[0], "Total time: 0:00 (2 without length)");
-  assert.deepEqual(calls.pages[0], { n: 2, first: true });
+  assert.deepEqual(calls.pages[0], { n: 2, first: true, keepPosition: false });
   // The rest of the window is fetched straight away, not on a scroll.
   await settle();
   assert.deepEqual(calls.fetch.map((f) => f.offset), [0, 2]);
@@ -135,6 +135,60 @@ test("a refresh of the same list stays where the user is", async () => {
   await ctl.load({ scopeId: "pl-1" });
   assert.equal(calls.fetch[0].offset, 500);
   assert.equal(wrap.scrollTop, 500 * ROW_HEIGHT);
+  assert.equal(calls.pages.at(-1).keepPosition, true);
+});
+
+test("a same-list refresh keeps selection on unloaded rows; search/sort narrows it", async () => {
+  const { document } = new JSDOM("<!doctype html><body><div id='body'></div></body>").window;
+  const body = document.getElementById("body");
+  const wrap = {
+    clientHeight: 470,
+    scrollTop: 0,
+    addEventListener: () => {},
+    getBoundingClientRect: () => ({ top: 0 }),
+  };
+  const selection = { ids: new Set(["0", "999"]), rows: new Map([["0", { id: "0" }], ["999", { id: "999" }]]) };
+  const ctx = {
+    document,
+    state: {
+      trackSelections: { playlist: selection },
+      librarySources: null,
+      usbRoot: null,
+    },
+    tableSortState: {},
+    normalizeTrack: (track) => track,
+    buildTrackTableRow: (track) => {
+      const row = document.createElement("div");
+      row.className = track ? "track-grid-row" : "track-grid-row skeleton";
+      if (track) row.dataset.id = track.id;
+      return row;
+    },
+    renderEmptyTrackTable: (target) => { target.replaceChildren(); },
+    finishTrackRows: () => {},
+    command: async () => ({ durationText: "" }),
+  };
+  const ctl = createAppTrackListController(ctx, {
+    selectionView: "playlist",
+    bodyId: "body",
+    pageSize: 2,
+    getElements: () => ({ body, wrap, durationTarget: null }),
+    fetchPage: async ({ offset, limit }) => {
+      const items = [];
+      for (let i = offset; i < Math.min(3, offset + limit); i += 1) items.push({ id: String(i) });
+      return { items, total: 3, durationText: "" };
+    },
+    rowOptions: () => ({ origin: "local" }),
+    renderDurationSummary: () => {},
+    getTableSortState: () => ctx.tableSortState,
+  });
+  ctl.attachScroll();
+  await ctl.load({ scopeId: "pl-1" });
+  selection.ids = new Set(["0", "1", "999"]);
+  selection.rows = new Map([["0", { id: "0" }], ["1", { id: "1" }], ["999", { id: "999" }]]);
+  await ctl.load({ scopeId: "pl-1" });
+  assert.deepEqual([...selection.ids], ["0", "1", "999"]);
+  await ctl.reload();
+  assert.deepEqual([...selection.ids], ["0", "1"]);
 });
 
 test("a different list starts at the top", async () => {
