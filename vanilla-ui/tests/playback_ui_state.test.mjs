@@ -25,6 +25,17 @@ test("falls back to the track ids when the row key doesn't match", () => {
   assert.equal(isPlaybackTarget(state, { rowKey: "usb:5", trackIds: ["5", "local-22"] }), true);
 });
 
+test("a row key is authoritative over shared track ids", () => {
+  const state = {
+    playbackActive: true,
+    playbackRowKey: "usb:history-3",
+    playbackTrackId: "local-22",
+  };
+
+  assert.equal(isPlaybackTarget(state, { rowKey: "usb:history-3", trackIds: ["101", "local-22"] }), true);
+  assert.equal(isPlaybackTarget(state, { rowKey: "usb:history-1", trackIds: ["101", "local-22"] }), false);
+});
+
 test("inactive playback never marks a row playing", () => {
   const state = {
     playbackActive: false,

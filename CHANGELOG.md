@@ -55,6 +55,7 @@
 - **Fix:** Editing a track's metadata or finishing its analysis no longer loses which copy is which in playlists that hold the track more than once, so selecting, reordering and removing a copy still acts on the right one without reopening the playlist.
 - **Fix:** USB parity now compares every repeated playlist entry and its order. It previously compared only distinct track identities, so it could miss a copy that one database had dropped or moved.
 - **Fix:** On a USB exported from several rekordbox libraries, where one audio file has a row per library, Repair USB now pairs each PDB row with the eDB row of the same version (the same analysis file). Before, it paired every row with the newest one, so a track could take the other library's analysis file (cues, beat grid, waveform) on one kind of player. The parity check compares the same pairs, so it no longer flags those tracks' other fields after a repair.
+- **Fix:** USB history now treats repeated plays of the same track as separate entries: selecting, counting duration, adding to a playlist and highlighting the playing row all refer to the chosen occurrence, and tracklist export keeps the recorded order.
 
 ## 0.8.5
 

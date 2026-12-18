@@ -14,14 +14,15 @@ use std::path::Path;
 use backend::commands::BackendCommands;
 use backend::error::ErrorCode;
 use backend::models::{
-    AddLibrarySelectionToPlaylistsRequest, BrowseSourceFilesRequest,
-    BuildUsbHistoryTracklistRequest, CreatePlaylistRequest, ExportToUsbOptions, ExportToUsbRequest,
-    FetchUsbHistoriesRequest, FetchUsbPlaylistsRequest, FetchUsbTracksRequest,
-    GetTracksMetadataSummaryRequest, GetUsbHistoryTracklistOptionsRequest,
-    GetUsbTracksMetadataSummaryRequest, InitializeUsbRequest, InspectUsbTrackRequest,
-    SaveTrackMetadataEditsRequest, SaveUsbTrackMetadataEditsRequest, ScanLibraryRequest,
-    SelectUsbRequest, SetFrontendSettingRequest, SetUsbDeviceNameRequest, SharedValue,
-    TracklistTimeMode, UsbMetadataEditTrack,
+    AddLibrarySelectionToPlaylistsRequest, AddTrackCandidate, AddTrackCandidatesToPlaylistsRequest,
+    BrowseSourceFilesRequest, BuildUsbHistoryTracklistRequest, CreatePlaylistRequest,
+    DeletePlaylistRequest, ExportToUsbOptions, ExportToUsbRequest, FetchUsbHistoriesRequest,
+    FetchUsbPlaylistsRequest, FetchUsbTracksRequest, GetPlaylistTracksRequest,
+    GetSelectionDurationRequest, GetTracksMetadataSummaryRequest,
+    GetUsbHistoryTracklistOptionsRequest, GetUsbTracksMetadataSummaryRequest, InitializeUsbRequest,
+    InspectUsbTrackRequest, SaveTrackMetadataEditsRequest, SaveUsbTrackMetadataEditsRequest,
+    ScanLibraryRequest, SelectUsbRequest, SetFrontendSettingRequest, SetUsbDeviceNameRequest,
+    SharedValue, TracklistTimeMode, UsbMetadataEditTrack,
 };
 use backend::pdb::reader::parse_pdb;
 use tempfile::tempdir;
@@ -1150,6 +1151,318 @@ fn fetch_usb_histories_reads_injected_pdb_history_rows_and_materializes_tracks()
         page_items.iter().all(|t| t.local_track_id.is_some()),
         "history tracks should be materialized into the local library: {page_items:?}"
     );
+}
+
+#[test]
+fn usb_history_occurrences_keep_distinct_ids_for_selection_and_adding() {
+    let root = tempdir().expect("temp root");
+    let media_a = root.path().join("media-a");
+    let media_b = root.path().join("media-b");
+    let usb = root.path().join("usb");
+    fs::create_dir_all(&usb).expect("create usb dir");
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    let initialized = backend.initialize_usb(InitializeUsbRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+    });
+    assert!(initialized.ok, "initialize usb failed: {initialized:?}");
+
+    scan_and_export_single_track(
+        &backend,
+        &data_dir,
+        &media_a,
+        &usb,
+        "formats/track_format_flac.flac",
+        "History Artist - History Track A.flac",
+        "History Occurrence Source A",
+    );
+    scan_and_export_single_track(
+        &backend,
+        &data_dir,
+        &media_b,
+        &usb,
+        "noart/track_no_art.mp3",
+        "History Artist - History Track B.mp3",
+        "History Occurrence Source B",
+    );
+    // A third USB track absent from every app playlist after export: history
+    // must still resolve it from the USB catalog.
+    let media_c = root.path().join("media-c");
+    let (_, title_c, artist_c) = scan_and_export_single_track(
+        &backend,
+        &data_dir,
+        &media_c,
+        &usb,
+        "formats/track_format_wav.wav",
+        "History Artist - History Track C.wav",
+        "History Occurrence Source C",
+    );
+    let playlists = backend.list_playlists().data.expect("playlists");
+    let source_c = playlists
+        .playlists
+        .iter()
+        .find(|p| p.name == "History Occurrence Source C")
+        .expect("source C playlist");
+    let deleted = backend.delete_playlist(DeletePlaylistRequest {
+        playlist_id: source_c.id.clone(),
+    });
+    assert!(deleted.ok, "delete source C playlist failed: {deleted:?}");
+
+    let parsed = parse_pdb(&pdb_path(&usb)).expect("parse exported pdb");
+    let pdb_track_count = parsed.tracks.len();
+    let track_id = |name: &str| {
+        parsed
+            .tracks
+            .iter()
+            .find(|t| t.track_file_path.contains(name))
+            .expect("track in PDB")
+            .id
+    };
+    let track_a = track_id("History Track A");
+    let track_b = track_id("History Track B");
+    let track_c = track_id("History Track C");
+    // A,B,A in session 1; the foreign track C alone in session 2.
+    common::append_history_to_pdb(&pdb_path(&usb), 1, &[track_a, track_b, track_a]);
+    common::append_history_to_pdb(&pdb_path(&usb), 2, &[track_c]);
+
+    let usb_root = Some(usb.to_string_lossy().to_string());
+    let histories = backend
+        .fetch_usb_histories_with_progress(
+            FetchUsbHistoriesRequest {
+                usb_root: usb_root.clone(),
+            },
+            |_, _, _| {},
+        )
+        .data
+        .expect("history data");
+    let session1 = histories
+        .items
+        .iter()
+        .find(|h| h.id == "usb-h-1")
+        .expect("session 1");
+    let session2 = histories
+        .items
+        .iter()
+        .find(|h| h.id == "usb-h-2")
+        .expect("session 2");
+    let expected_track_ids = vec![
+        track_a.to_string(),
+        track_b.to_string(),
+        track_a.to_string(),
+    ];
+    assert_eq!(
+        session1
+            .tracks
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        expected_track_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+    let entry_ids = session1
+        .tracks
+        .iter()
+        .map(|t| t.entry_id.clone().expect("history entry id"))
+        .collect::<Vec<_>>();
+    assert_eq!(entry_ids.len(), 3);
+    assert_eq!(
+        entry_ids,
+        [
+            "usb-history-entry:1:1:1",
+            "usb-history-entry:1:2:1",
+            "usb-history-entry:1:3:1",
+        ]
+    );
+    assert_ne!(
+        entry_ids[0], entry_ids[2],
+        "repeated history events need separate ids"
+    );
+    assert_eq!(
+        session2.tracks[0].entry_id.as_deref(),
+        Some("usb-history-entry:2:1:1")
+    );
+    assert_ne!(session2.tracks[0].entry_id.as_ref(), Some(&entry_ids[0]));
+    assert_eq!(session2.tracks[0].title, title_c);
+    assert_eq!(session2.tracks[0].artist, artist_c);
+    assert!(
+        session2.tracks[0].local_track_id.is_none(),
+        "history resolution must not invent a local library copy"
+    );
+    assert_eq!(
+        parse_pdb(&pdb_path(&usb))
+            .expect("reparse exported pdb")
+            .tracks
+            .len(),
+        pdb_track_count,
+        "history resolution must not invent a USB track copy"
+    );
+
+    // Displayed rows and page boundaries reuse the cached identities.
+    let page = backend
+        .fetch_usb_history_tracks(FetchUsbTracksRequest {
+            usb_root: usb_root.clone(),
+            id: "usb-h-1".to_string(),
+            limit: 150,
+            ..Default::default()
+        })
+        .data
+        .expect("history page");
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|t| t.entry_id.as_deref())
+            .collect::<Vec<_>>(),
+        entry_ids
+            .iter()
+            .map(|id| Some(id.as_str()))
+            .collect::<Vec<_>>()
+    );
+    let middle = backend
+        .fetch_usb_history_tracks(FetchUsbTracksRequest {
+            usb_root: usb_root.clone(),
+            id: "usb-h-1".to_string(),
+            offset: Some(1),
+            limit: 1,
+            ..Default::default()
+        })
+        .data
+        .expect("middle page");
+    assert_eq!(middle.items.len(), 1);
+    assert_eq!(
+        middle.items[0].entry_id.as_deref(),
+        Some(entry_ids[1].as_str())
+    );
+    let filtered = backend
+        .fetch_usb_history_tracks(FetchUsbTracksRequest {
+            usb_root: usb_root.clone(),
+            id: "usb-h-1".to_string(),
+            query: "History Track A".to_string(),
+            limit: 150,
+            ..Default::default()
+        })
+        .data
+        .expect("filtered page");
+    assert_eq!(
+        filtered
+            .items
+            .iter()
+            .map(|t| t.entry_id.as_deref())
+            .collect::<Vec<_>>(),
+        [Some(entry_ids[0].as_str()), Some(entry_ids[2].as_str())]
+    );
+
+    let duration_a = page.items[0].duration_ms.expect("track A duration");
+    let one = backend
+        .get_selection_duration(GetSelectionDurationRequest::UsbHistory {
+            usb_root: usb_root.clone(),
+            id: "usb-h-1".to_string(),
+            track_ids: vec![entry_ids[0].clone()],
+        })
+        .data
+        .expect("one selected");
+    assert_eq!(one.track_count, 1);
+    assert_eq!(one.total_duration_ms, duration_a);
+    let both = backend
+        .get_selection_duration(GetSelectionDurationRequest::UsbHistory {
+            usb_root: usb_root.clone(),
+            id: "usb-h-1".to_string(),
+            track_ids: vec![entry_ids[0].clone(), entry_ids[2].clone()],
+        })
+        .data
+        .expect("both selected");
+    assert_eq!(both.track_count, 2);
+    assert_eq!(both.total_duration_ms, duration_a * 2);
+
+    // Tracklist start-index/text order is unchanged.
+    let options = backend
+        .get_usb_history_tracklist_options(GetUsbHistoryTracklistOptionsRequest {
+            usb_root: usb_root.clone(),
+            id: "usb-h-1".to_string(),
+        })
+        .data
+        .expect("tracklist options");
+    assert_eq!(options.start_tracks.len(), 3);
+    let expected_labels = page
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, t)| format!("{}. {} - {}", index + 1, t.artist, t.title))
+        .collect::<Vec<_>>();
+    assert_eq!(options.start_tracks, expected_labels);
+    let tracklist = backend
+        .build_usb_history_tracklist(BuildUsbHistoryTracklistRequest {
+            usb_root: usb_root.clone(),
+            id: "usb-h-1".to_string(),
+            start_index: 1,
+            time_mode: TracklistTimeMode::Off,
+        })
+        .data
+        .expect("tracklist from second track");
+    assert_eq!(
+        tracklist.contents,
+        format!(
+            "{} - {}\n{} - {}",
+            page.items[1].artist, page.items[1].title, page.items[2].artist, page.items[2].title
+        )
+    );
+    let foreign_options = backend
+        .get_usb_history_tracklist_options(GetUsbHistoryTracklistOptionsRequest {
+            usb_root: usb_root.clone(),
+            id: "usb-h-2".to_string(),
+        })
+        .data
+        .expect("foreign tracklist options");
+    assert_eq!(
+        foreign_options.start_tracks,
+        [format!("1. {artist_c} - {title_c}")]
+    );
+
+    // Adding both selected occurrences from the history page adds both rows.
+    let created = backend.create_playlist(CreatePlaylistRequest {
+        name: "History Occurrence Target".to_string(),
+        folder_id: None,
+    });
+    assert!(created.ok, "create playlist failed: {created:?}");
+    let playlist_id = created.data.expect("playlist data").data.playlist_id;
+    let candidates = page
+        .items
+        .iter()
+        .filter(|t| {
+            t.entry_id.as_deref() == Some(entry_ids[0].as_str())
+                || t.entry_id.as_deref() == Some(entry_ids[2].as_str())
+        })
+        .map(|t| AddTrackCandidate {
+            track_id: Some(t.id.clone()),
+            local_track_id: t.local_track_id.clone(),
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            file_path: Some(t.file_path.clone()),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(candidates.len(), 2);
+    let added = backend.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
+        tracks: candidates,
+        usb_root: usb_root.clone(),
+        usb_root_valid: true,
+    });
+    assert!(added.ok, "add history occurrences failed: {added:?}");
+    assert_eq!(added.data.expect("add data").data.added, 2);
+    let playlist_tracks = backend
+        .get_playlist_tracks(GetPlaylistTracksRequest {
+            playlist_id,
+            limit: 150,
+            ..Default::default()
+        })
+        .data
+        .expect("playlist tracks")
+        .items;
+    assert_eq!(playlist_tracks.len(), 2);
+    assert!(playlist_tracks.iter().all(|t| t.entry_id.is_some()));
+    assert_ne!(playlist_tracks[0].entry_id, playlist_tracks[1].entry_id);
 }
 
 #[test]

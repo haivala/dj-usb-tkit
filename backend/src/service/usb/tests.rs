@@ -538,6 +538,187 @@ fn history_session_empty_in_pdb_takes_the_edb_tracks() {
 }
 
 #[test]
+fn history_sessions_assign_session_scoped_entry_ids_for_repeated_and_unknown_tracks() {
+    let (playlists, entries) = history_rows(&[
+        (1, "HISTORY 001", &[10, 10, 999, 999]),
+        (2, "HISTORY 002", &[10]),
+    ]);
+    let tracks = track_index(&[(10, "/p/10.mp3")]);
+
+    let sessions = resolve_history_sessions(&playlists, &entries, &tracks);
+    let first = &sessions[&1].tracks;
+    let second = &sessions[&2].tracks;
+
+    assert_eq!(
+        first
+            .iter()
+            .map(|track| track.entry_id.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some("usb-history-entry:1:1:1"),
+            Some("usb-history-entry:1:2:1"),
+            Some("usb-history-entry:1:3:1"),
+            Some("usb-history-entry:1:4:1"),
+        ]
+    );
+    // The unresolved entries share a track ID but are still separate events.
+    assert_eq!(first[2].id, first[3].id);
+    assert_ne!(first[2].entry_id, first[3].entry_id);
+    // The same track in another session has another key.
+    assert_eq!(
+        second[0].entry_id.as_deref(),
+        Some("usb-history-entry:2:1:1")
+    );
+    assert_ne!(first[0].entry_id, second[0].entry_id);
+}
+
+#[test]
+fn history_entry_ids_follow_stored_indices_and_duplicate_occurrence() {
+    let playlists = vec![PdbHistoryPlaylistRow {
+        id: 4,
+        name: "HISTORY 004".to_string(),
+        source_table: 11,
+    }];
+    let entries = vec![
+        PdbHistoryEntryRow {
+            track_id: Some(10),
+            playlist_id: 4,
+            entry_index: 2,
+            source_table: 12,
+        },
+        PdbHistoryEntryRow {
+            track_id: Some(20),
+            playlist_id: 4,
+            entry_index: 1,
+            source_table: 12,
+        },
+        PdbHistoryEntryRow {
+            track_id: Some(10),
+            playlist_id: 4,
+            entry_index: 2,
+            source_table: 12,
+        },
+    ];
+    let tracks = track_index(&[(10, "/p/10.mp3"), (20, "/p/20.mp3")]);
+
+    let sessions = resolve_history_sessions(&playlists, &entries, &tracks);
+    let ids = sessions[&4]
+        .tracks
+        .iter()
+        .map(|track| track.entry_id.as_deref().unwrap())
+        .collect::<Vec<_>>();
+    // Sorted by stored entry index; duplicate stored indices get occurrences
+    // in stored order. Keys do not depend on the visible page or position.
+    assert_eq!(
+        ids,
+        [
+            "usb-history-entry:4:1:1",
+            "usb-history-entry:4:2:1",
+            "usb-history-entry:4:2:2",
+        ]
+    );
+
+    // A refreshed session with an added stored entry keeps existing keys and
+    // derives the new entry's key from its own stored index.
+    let refreshed_entries = vec![
+        PdbHistoryEntryRow {
+            track_id: Some(30),
+            playlist_id: 4,
+            entry_index: 3,
+            source_table: 12,
+        },
+        PdbHistoryEntryRow {
+            track_id: Some(10),
+            playlist_id: 4,
+            entry_index: 2,
+            source_table: 12,
+        },
+        PdbHistoryEntryRow {
+            track_id: Some(20),
+            playlist_id: 4,
+            entry_index: 1,
+            source_table: 12,
+        },
+    ];
+    let mut refreshed_tracks = tracks;
+    refreshed_tracks.insert(30, make_track("30", "/p/30.mp3"));
+    let refreshed = resolve_history_sessions(&playlists, &refreshed_entries, &refreshed_tracks);
+    assert_eq!(
+        refreshed[&4]
+            .tracks
+            .iter()
+            .map(|track| track.entry_id.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some("usb-history-entry:4:1:1"),
+            Some("usb-history-entry:4:2:1"),
+            Some("usb-history-entry:4:3:1"),
+        ]
+    );
+}
+
+#[test]
+fn history_pagination_keeps_stored_entry_ids_across_pages_and_sorting() {
+    let (playlists, entries) = history_rows(&[(1, "HISTORY 001", &[10, 20, 10])]);
+    let tracks = track_index(&[(10, "/p/a.mp3"), (20, "/p/b.mp3")]);
+    let sessions = resolve_history_sessions(&playlists, &entries, &tracks);
+    let rows = sessions[&1].tracks.clone();
+    let ids = rows
+        .iter()
+        .map(|track| track.entry_id.clone().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ids,
+        [
+            "usb-history-entry:1:1:1",
+            "usb-history-entry:1:2:1",
+            "usb-history-entry:1:3:1",
+        ]
+    );
+
+    let first_page = paginate_usb_tracks(
+        rows.clone(),
+        &crate::models::FetchUsbTracksRequest {
+            limit: 1,
+            ..Default::default()
+        },
+        Vec::new(),
+    )
+    .expect("first page");
+    assert_eq!(first_page.items[0].entry_id, Some(ids[0].clone()));
+
+    let second_page = paginate_usb_tracks(
+        rows.clone(),
+        &crate::models::FetchUsbTracksRequest {
+            offset: Some(1),
+            limit: 1,
+            ..Default::default()
+        },
+        Vec::new(),
+    )
+    .expect("second page");
+    assert_eq!(second_page.items[0].entry_id, Some(ids[1].clone()));
+
+    let sorted = paginate_usb_tracks(
+        rows,
+        &crate::models::FetchUsbTracksRequest {
+            sort_by: Some("title".to_string()),
+            sort_dir: Some("desc".to_string()),
+            ..Default::default()
+        },
+        Vec::new(),
+    )
+    .expect("sorted");
+    let mut sorted_ids = sorted
+        .items
+        .iter()
+        .map(|track| track.entry_id.clone().unwrap())
+        .collect::<Vec<_>>();
+    sorted_ids.sort();
+    assert_eq!(sorted_ids, ids);
+}
+
+#[test]
 fn select_history_rows_falls_back_to_t17_t18_when_t11_t12_absent() {
     let playlists = vec![PdbHistoryPlaylistRow {
         id: 7,

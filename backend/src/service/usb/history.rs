@@ -260,6 +260,21 @@ pub(crate) fn history_session_source<T>(
     }
 }
 
+/// A history event's identity, scoped to its session and stored entry index.
+/// Duplicate stored entry indices get a 1-based occurrence in stored order so
+/// every event still has its own key. Keys depend only on stored data, never
+/// on filtering, sorting or a visible page: a refreshed session keeps the key
+/// of every stored entry whose index is unchanged, and new entries derive
+/// their key from their own stored index. The `usb-history-entry:` prefix
+/// keeps history identities distinct from playlist `usb-entry:` keys.
+pub(crate) fn history_entry_key(
+    session_number: u32,
+    entry_index: u32,
+    occurrence: usize,
+) -> String {
+    format!("usb-history-entry:{session_number}:{entry_index}:{occurrence}")
+}
+
 /// One database's history session with its tracks resolved.
 #[derive(Debug, Clone)]
 pub(super) struct HistorySession {
@@ -268,7 +283,9 @@ pub(super) struct HistorySession {
 }
 
 /// One database's [`stored_history_sessions`], each entry's track looked up
-/// in `track_by_id`, that same database's tracks.
+/// in `track_by_id`, that same database's tracks. Each track gets its
+/// session-scoped occurrence key here, before filtering, sorting or paging,
+/// including entries whose track is unresolved.
 pub(super) fn resolve_history_sessions(
     playlists: &[PdbHistoryPlaylistRow],
     entries: &[PdbHistoryEntryRow],
@@ -277,14 +294,19 @@ pub(super) fn resolve_history_sessions(
     stored_history_sessions(playlists, entries)
         .into_iter()
         .map(|(row_id, stored)| {
+            let mut occurrences = HashMap::<u32, usize>::new();
             let tracks = stored
                 .entries
                 .iter()
-                .map(|&(_, track_id)| {
-                    track_by_id
+                .map(|&(entry_index, track_id)| {
+                    let occurrence = occurrences.entry(entry_index).or_default();
+                    *occurrence += 1;
+                    let mut track = track_by_id
                         .get(&track_id)
                         .cloned()
-                        .unwrap_or_else(|| unknown_history_track(track_id))
+                        .unwrap_or_else(|| unknown_history_track(track_id));
+                    track.entry_id = Some(history_entry_key(row_id, entry_index, *occurrence));
+                    track
                 })
                 .collect::<Vec<_>>();
             (

@@ -5,8 +5,9 @@
 //
 // A pending stop reads as stopped; a pending play as its target playing.
 // The row key matches first (a USB row whose playback the backend redirected
-// to the local track), then any of `trackIds` (a row's own id and the local
-// id the backend resolved it to).
+// to the local track). When both the target and the row have a key, that key
+// is authoritative so repeated occurrences of one track don't all light up;
+// track ids are only a fallback when a row has no key.
 export function isPlaybackTarget(state, { rowKey = "", trackIds = [] } = {}) {
   if (state.playbackPendingKind === "stop") return false;
   const pending = state.playbackPendingKind === "play";
@@ -14,6 +15,6 @@ export function isPlaybackTarget(state, { rowKey = "", trackIds = [] } = {}) {
   // Ids and row keys are strings, or null when there is none.
   const targetRowKey = pending ? state.playbackPendingRowKey : state.playbackRowKey;
   const targetTrackId = pending ? state.playbackPendingTrackId : state.playbackTrackId;
-  if (targetRowKey && rowKey === targetRowKey) return true;
+  if (targetRowKey && rowKey) return rowKey === targetRowKey;
   return !!targetTrackId && trackIds.includes(targetTrackId);
 }

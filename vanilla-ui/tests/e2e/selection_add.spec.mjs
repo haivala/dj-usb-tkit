@@ -27,6 +27,15 @@ function installSelectionMock(page, mockOpts = {}) {
         ]
       : baseUsbTracks;
     const usbEntryId = (track) => String(track.entryId || track.id);
+    // `usbHistory`: an A,B,A history session whose repeated A rows carry
+    // session-scoped entry ids, like the backend's history identities.
+    const historyTracks = opts.usbHistory
+      ? [
+          { ...baseUsbTracks[0], entryId: "history-1" },
+          { ...baseUsbTracks[1], entryId: "history-2" },
+          { ...baseUsbTracks[0], entryId: "history-3" },
+        ]
+      : [];
     let usbOrder = null;
     let usbOrderChanged = false;
     const orderedUsbTracks = () => usbOrder
@@ -152,6 +161,67 @@ function installSelectionMock(page, mockOpts = {}) {
           localTracks: [],
           statusText: `Saved track details for ${r.tracks.length} ${r.tracks.length === 1 ? "track" : "tracks"} to USB`,
         });
+      }
+      if (opts.usbHistory) {
+        if (command === "fetch_usb_histories") {
+          return backend.ok({
+            items: [{
+              id: "hist-1", name: "HISTORY 001", headingText: "HISTORY 001 (PDB)",
+              createdAt: "2026-08-01", tracks: historyTracks,
+            }],
+            summaryText: "1 session, 3 tracks",
+            statusText: "USB histories loaded: 1",
+            warnings: [], warningText: "",
+          });
+        }
+        if (command === "fetch_usb_history_tracks") {
+          return backend.ok({
+            ...backend.listPage(historyTracks.map((t) => backend.track({
+              ...t, bpm: t.bpm ?? 120, key: "8A",
+              waveformPreview: [10, 60, 20, 5, 20, 30, 40, 10, 10, 10, 20, 60],
+            }))),
+            listSummaryText: "3 tracks",
+          });
+        }
+        if (command === "get_usb_history_tracklist_options") {
+          return backend.ok({
+            startTracks: historyTracks.map((t, i) => `${i + 1}. ${t.artist} - ${t.title}`),
+          });
+        }
+        if (command === "build_usb_history_tracklist") {
+          const startIndex = Number(payload?.request?.startIndex) || 0;
+          return backend.ok({
+            suggestedFileName: "history.txt",
+            contents: historyTracks.slice(startIndex)
+              .map((t, i) => `${startIndex + i + 1}. ${t.artist} - ${t.title}`).join("\n"),
+            exportedText: "Exported history tracklist",
+            cancelledText: "Cancelled history tracklist",
+          });
+        }
+        if (command === "add_track_candidates_to_playlists") {
+          const candidates = request.tracks || [];
+          const resolutions = candidates.map((t) => ({
+            previousId: t.trackId ?? null,
+            trackId: t.localTrackId || t.trackId || null,
+            resolvedBy: t.localTrackId || t.trackId ? "self" : "none",
+            materialized: false,
+          }));
+          const resolved = resolutions.filter((r) => r.trackId).length;
+          return backend.ok({
+            requested: candidates.length,
+            resolved,
+            unresolved: candidates.length - resolved,
+            added: resolved,
+            skipped: 0,
+            items: (request.playlistIds || []).map((playlistId) => ({ playlistId, added: resolved, skipped: 0 })),
+            resolutions,
+            statusText: `Added ${resolved} tracks (skipped 0)`,
+          });
+        }
+        if (command === "save_text_file") {
+          window.__savedHistory = request;
+          return true;
+        }
       }
       if (opts.usb) {
         if (command === "fetch_usb_playlists") {
@@ -995,6 +1065,75 @@ test("updating a repeated USB playlist row keeps its occurrence for selecting an
     .toMatchObject({ playlistId: "usb-1", moveEntryId: "usb-3", beforeEntryId: "usb-1" });
   await expect.poll(rowIds).toEqual(["usb-3", "usb-1", "usb-2"]);
   await expect(page.locator("#usbPlaylistTracks .td-year")).toHaveText(["2010", "2010", ""]);
+});
+
+test("USB history repeated entries keep distinct identities for selection, duration, playback, adding and tracklist order", async ({ page }) => {
+  await installSelectionMock(page, { usb: true, usbHistory: true });
+  await page.goto("/");
+  await createPlaylist(page, "History Repeats");
+  await openUsb(page, "usb-history");
+
+  const rows = page.locator("#historyTracks .track-grid-row");
+  await expect(rows).toHaveCount(3);
+  const rowIds = () => rows.evaluateAll((els) => els.map((el) => el.dataset.trackId));
+  expect(await rowIds()).toEqual(["history-1", "history-2", "history-3"]);
+  const bar = page.locator('[data-selection-bar="usbHistory"]');
+
+  // Selecting one A counts one track's duration, not both copies.
+  await rows.nth(2).locator(".td-select input").check();
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+  await expect(bar.locator(".selection-time")).toHaveText("· 3:00");
+  await expect.poll(async () => (await requestsTo(page, "get_selection_duration")).at(-1))
+    .toMatchObject({ view: "usbHistory", id: "hist-1", trackIds: ["history-3"] });
+
+  // Selecting both A occurrences counts both and adds both rows.
+  await rows.nth(0).locator(".td-select input").check();
+  await expect(bar.locator(".selection-count")).toHaveText("2 selected");
+  await expect(bar.locator(".selection-time")).toHaveText("· 6:00");
+  await expect.poll(async () => (await requestsTo(page, "get_selection_duration")).at(-1))
+    .toMatchObject({ view: "usbHistory", id: "hist-1", trackIds: expect.arrayContaining(["history-1", "history-3"]) });
+  await bar.locator('[data-selection-action="add"]').click();
+  await expect(page.locator("#statusText")).toContainText("Added 2 tracks");
+  await expect.poll(async () => (await requestsTo(page, "add_track_candidates_to_playlists")).at(-1))
+    .toMatchObject({
+      playlistIds: [expect.any(String)],
+      tracks: [
+        { trackId: "101", localTrackId: "t1", title: "Stick A" },
+        { trackId: "101", localTrackId: "t1", title: "Stick A" },
+      ],
+    });
+
+  // Shift-select sees three distinct history entries, not two.
+  await bar.locator('[data-selection-action="clear"]').click();
+  await rows.nth(0).locator(".td-select input").check();
+  await rows.nth(2).locator(".td-select input").click({ modifiers: ["Shift"] });
+  await expect(bar.locator(".selection-count")).toHaveText("3 selected");
+
+  // Playing the second A highlights its own row, not the first copy.
+  await rows.nth(0).locator(".td-select input").uncheck();
+  await rows.nth(1).locator(".td-select input").uncheck();
+  await rows.nth(2).locator('[data-action="play-history"]').click();
+  await expect.poll(async () => (await requestsTo(page, "play_resolved_track")).at(-1))
+    .toMatchObject({ trackId: "101", title: "Stick A", origin: "usb" });
+  await expect(rows.nth(2).locator(".transport-btn")).toHaveClass(/is-playing/);
+  await expect(rows.nth(0).locator(".transport-btn")).not.toHaveClass(/is-playing/);
+
+  // The tracklist keeps history order and starts where chosen.
+  await page.locator("#exportHistoryTracklistBtn").click();
+  const options = page.locator("#tracklistExportStartTrack option");
+  await expect(options).toHaveCount(3);
+  await expect(options).toHaveText([
+    "1. Stick Artist - Stick A",
+    "2. Stick Artist - Stick B",
+    "3. Stick Artist - Stick A",
+  ]);
+  await page.locator("#tracklistExportStartTrack").selectOption({ index: 1 });
+  await page.locator("#tracklistExportOkBtn").click();
+  await expect(page.locator("#statusText")).toContainText("Exported history tracklist");
+  await expect.poll(async () => (await requestsTo(page, "build_usb_history_tracklist")).at(-1))
+    .toMatchObject({ usbRoot: "/Volumes/USB-TEST", id: "hist-1", startIndex: 1, timeMode: "before" });
+  const saved = await page.evaluate(() => window.__savedHistory);
+  expect(saved.contents).toBe("2. Stick Artist - Stick B\n3. Stick Artist - Stick A");
 });
 
 test("USB rows can't be added without an active playlist, and rows the backend can't resolve aren't added", async ({ page }) => {
