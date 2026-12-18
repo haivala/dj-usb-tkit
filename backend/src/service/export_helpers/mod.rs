@@ -159,6 +159,28 @@ pub struct LocalAnalysisResult {
 // Re-export from anlz module
 pub use crate::anlz::WaveformData;
 
+/// What an eDB playlist write actually resolved and linked, for verification.
+#[derive(Debug, Clone)]
+pub struct WrittenEdbPlaylist {
+    pub playlist_id: i64,
+    pub mirror_playlist_entries: bool,
+    /// The target playlist's entries before the write, in stored order.
+    pub pre_write_content_sequence: Vec<i64>,
+    /// Each exported path key to the content row the write used for it.
+    pub content_id_by_exported_path: std::collections::HashMap<String, i64>,
+}
+
+/// What a PDB playlist write actually resolved and linked, for verification.
+#[derive(Debug, Clone)]
+pub struct WrittenPdbPlaylist {
+    pub playlist_id: u32,
+    pub mirror_playlist_entries: bool,
+    /// The target playlist's entries before the write, in stored order.
+    pub pre_write_track_sequence: Vec<u32>,
+    /// Each exported path key to the track row the write used for it.
+    pub track_id_by_exported_path: std::collections::HashMap<String, u32>,
+}
+
 #[derive(Debug, Clone)]
 pub struct WriteExportLibraryDbResult {
     pub inserted_content: usize,
@@ -167,10 +189,12 @@ pub struct WriteExportLibraryDbResult {
     pub linked_playlist_entries: usize,
     pub playlist_id: i64,
     pub sort_order: i64,
+    pub written: WrittenEdbPlaylist,
 }
 
 #[derive(Debug, Clone)]
 pub struct WriteExportPdbResult {
     pub inserted_tracks: usize,
     pub inserted_playlists: usize,
+    pub playlists: Vec<WrittenPdbPlaylist>,
 }

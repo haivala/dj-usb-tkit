@@ -3,16 +3,16 @@
 use super::export_helpers::{
     AnalysisBundlePlan, EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData,
     ExportTrackData, FileCloser, PdbPlaylistWrite, PlaylistPlacement, WriteExportPdbResult,
-    analysis_bundle_claimable, analysis_bundle_path_variants, collect_manifest_owned_paths,
-    collect_manifest_referenced_paths, copy_if_different, copy_wav_normalized_if_needed,
-    ensure_analysis_bundle_ppth, export_artwork_for_player, export_owned_files_setting_key,
-    exported_media_target_path, exported_media_target_path_with_ordinal,
-    filter_prunable_stale_paths_for_playlist, is_safe_export_owned_path,
-    normalize_owned_export_path, plan_analysis_bundle_for_track, plan_artwork_for_player,
-    prune_stale_export_owned_files, remove_orphaned_dropped_tracks_from_dbs, stable_u32_hash,
-    to_usb_relative_path, usb_path_key, usb_relative_path, verify_edb_content,
-    verify_edb_content_with_conn, verify_pdb_content, write_analysis_bundle,
-    write_edb_playlists_in, write_pdb_playlists_in,
+    WrittenEdbPlaylist, WrittenPdbPlaylist, analysis_bundle_claimable,
+    analysis_bundle_path_variants, collect_manifest_owned_paths, collect_manifest_referenced_paths,
+    copy_if_different, copy_wav_normalized_if_needed, ensure_analysis_bundle_ppth,
+    export_artwork_for_player, export_owned_files_setting_key, exported_media_target_path,
+    exported_media_target_path_with_ordinal, filter_prunable_stale_paths_for_playlist,
+    is_safe_export_owned_path, normalize_owned_export_path, plan_analysis_bundle_for_track,
+    plan_artwork_for_player, prune_stale_export_owned_files,
+    remove_orphaned_dropped_tracks_from_dbs, stable_u32_hash, to_usb_relative_path, usb_path_key,
+    usb_relative_path, verify_edb_content, verify_edb_content_with_conn, verify_pdb_content,
+    write_analysis_bundle, write_edb_playlists_in, write_pdb_playlists_in,
 };
 use super::export_log::{UsbExportLogRecord, append_export_log_record, build_export_log_record};
 use super::track_matching::{ContentFingerprint, content_fingerprint_key};
@@ -1358,7 +1358,7 @@ fn write_planned_tracks<F: crate::progress::ProgressFn>(
 /// connection (with the playlist's id) or a fresh one, and with `assets`,
 /// that the analysis and artwork files the export wrote are on the stick.
 struct EdbCheck<'a> {
-    conn: Option<(&'a rusqlite::Connection, i64)>,
+    conn: Option<(&'a rusqlite::Connection, &'a WrittenEdbPlaylist)>,
     assets: bool,
 }
 
@@ -2966,10 +2966,10 @@ impl BackendService {
                 &run.playlist,
                 &run.manifest,
                 Some(EdbCheck {
-                    conn: session.edb()?.map(|conn| (&*conn, written.playlist_id)),
+                    conn: session.edb()?.map(|conn| (&*conn, &written.written)),
                     assets: !layout.purge,
                 }),
-                false,
+                None,
             )?;
             logging::debug(
                 "export",
@@ -2999,12 +2999,19 @@ impl BackendService {
         let WriteExportPdbResult {
             inserted_tracks,
             inserted_playlists,
+            playlists: pdb_written,
         } = write_pdb_playlists_in(session, &pdb_writes)?;
-        for run in runs.iter() {
+        for (run, written) in runs.iter().zip(&pdb_written) {
             if !layout.purge {
                 warnings.extend(verify_exported_files(usb_root, &run.manifest)?);
             }
-            self.verify_export_outputs(usb_root, &run.playlist, &run.manifest, None, true)?;
+            self.verify_export_outputs(
+                usb_root,
+                &run.playlist,
+                &run.manifest,
+                None,
+                Some(written),
+            )?;
         }
         logging::debug(
             "export",
@@ -3218,23 +3225,18 @@ impl BackendService {
         playlist: &ExportPlaylistData,
         manifest: &ExportManifest,
         edb: Option<EdbCheck<'_>>,
-        verify_pdb: bool,
+        pdb: Option<&WrittenPdbPlaylist>,
     ) -> BackendResult<()> {
         if let Some(edb) = &edb {
             match edb.conn {
-                Some((conn, playlist_id)) => verify_edb_content_with_conn(
-                    usb_root,
-                    conn,
-                    playlist,
-                    Some(playlist_id),
-                    manifest,
-                    edb.assets,
+                Some((conn, written)) => verify_edb_content_with_conn(
+                    usb_root, conn, playlist, written, manifest, edb.assets,
                 )?,
                 None => verify_edb_content(usb_root, playlist, manifest)?,
             }
         }
-        if verify_pdb {
-            verify_pdb_content(usb_root, playlist, manifest)?;
+        if let Some(written) = pdb {
+            verify_pdb_content(usb_root, playlist, manifest, written)?;
         }
 
         logging::debug(
@@ -3242,7 +3244,7 @@ impl BackendService {
             format!(
                 "export verification passed (db: {}, pdb: {}, tracks: {})",
                 if edb.is_some() { "checked" } else { "skipped" },
-                if verify_pdb { "checked" } else { "skipped" },
+                if pdb.is_some() { "checked" } else { "skipped" },
                 manifest.tracks.len()
             ),
         );

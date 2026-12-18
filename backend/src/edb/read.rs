@@ -736,6 +736,19 @@ pub fn read_playlist_entries(
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// The playlist `playlist_id`'s `content_id`s in stored order.
+pub fn read_playlist_content_ids(
+    conn: &rusqlite::Connection,
+    playlist_id: i64,
+) -> EdbResult<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT pc.content_id FROM playlist_content pc \
+         WHERE pc.playlist_id = ?1 ORDER BY pc.sequenceNo, pc.rowid",
+    )?;
+    let rows = stmt.query_map(params![playlist_id], |row| row.get(0))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
 /// The `genre` rows' names; none without the table.
 pub fn read_genre_names(conn: &rusqlite::Connection) -> EdbResult<Vec<String>> {
     read_texts(conn, "genre", "name")

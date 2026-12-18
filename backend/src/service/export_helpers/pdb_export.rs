@@ -411,6 +411,7 @@ pub(crate) fn write_pdb_playlists_in(
     Ok(WriteExportPdbResult {
         inserted_tracks: build.inserted_tracks,
         inserted_playlists: build.inserted_playlists,
+        playlists: build.written_playlists,
     })
 }
 
@@ -502,6 +503,7 @@ pub(crate) struct PdbBuild {
     pub changed_tracks: usize,
     pub inserted_playlists: usize,
     pub duplicate_entries_removed: usize,
+    pub written_playlists: Vec<WrittenPdbPlaylist>,
 }
 
 /// One PDB dictionary table (artists, albums, keys, genres, labels or
@@ -680,6 +682,8 @@ struct PlaylistTarget {
     /// appending, so a newly added repeat remains a distinct entry.
     track_counts: HashMap<u32, usize>,
     next_entry_index: u32,
+    /// The target's entries before the write, in stored order.
+    pre_write_track_sequence: Vec<u32>,
 }
 
 impl PdbRows {
@@ -786,6 +790,7 @@ impl PdbRows {
                 existed: false,
                 track_counts: HashMap::new(),
                 next_entry_index: 1,
+                pre_write_track_sequence: Vec::new(),
             };
         }
         // The folder the playlist goes in: the eDB's tree for the repair, the
@@ -824,6 +829,17 @@ impl PdbRows {
                 .min_by_key(|row| row.sort_order)
                 .map(|row| row.id)
         });
+        let pre_write_track_sequence = existing_id
+            .map(|id| {
+                let mut entries: Vec<_> = self
+                    .playlist_entries
+                    .iter()
+                    .filter(|e| e.playlist_id == id)
+                    .collect();
+                entries.sort_by_key(|e| e.entry_index);
+                entries.into_iter().map(|e| e.track_id).collect()
+            })
+            .unwrap_or_default();
         let mut next_entry_index = 1u32;
         if write.mirror_playlist_entries {
             self.playlist_entries
@@ -881,6 +897,7 @@ impl PdbRows {
             existed: existing_id.is_some(),
             track_counts,
             next_entry_index,
+            pre_write_track_sequence,
         }
     }
 }
@@ -1215,6 +1232,7 @@ pub(crate) fn build_pdb_for_playlists(
         );
     }
     let mut written_playlist_ids = HashSet::<u32>::new();
+    let mut written_playlists = Vec::<WrittenPdbPlaylist>::with_capacity(writes.len());
     for write in writes {
         let export_date = write.manifest.export_date();
         let mut target = rows.playlist_target(write);
@@ -1279,6 +1297,12 @@ pub(crate) fn build_pdb_for_playlists(
                 playlist_id: target.id,
             });
         }
+        written_playlists.push(WrittenPdbPlaylist {
+            playlist_id: target.id,
+            mirror_playlist_entries: write.mirror_playlist_entries,
+            pre_write_track_sequence: target.pre_write_track_sequence,
+            track_id_by_exported_path: written_track_by_path,
+        });
     }
 
     let pdb_data = PdbData {
@@ -1364,5 +1388,6 @@ pub(crate) fn build_pdb_for_playlists(
         changed_tracks: summary.changed_tracks,
         inserted_playlists: summary.new_playlist_tree,
         duplicate_entries_removed,
+        written_playlists,
     })
 }

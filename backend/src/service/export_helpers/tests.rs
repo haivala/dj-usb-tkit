@@ -5675,6 +5675,538 @@ fn write_edb_updates_existing_content_analysis_path() {
     std::fs::remove_dir_all(&tmp).ok();
 }
 
+fn repeated_playlist_and_manifest(
+    usb_root: &std::path::Path,
+) -> (ExportPlaylistData, ExportManifest) {
+    let playlist = ExportPlaylistData {
+        id: "pl-repeated".to_string(),
+        name: "Repeated".to_string(),
+        tracks: Vec::new(),
+    };
+    let manifest = make_test_manifest(
+        "pl-repeated",
+        "Repeated",
+        usb_root,
+        &[
+            ("a1", "A", "a.mp3"),
+            ("b1", "B", "b.mp3"),
+            ("a2", "A", "a.mp3"),
+        ],
+    );
+    (playlist, manifest)
+}
+
+fn write_repeated_edb(
+    usb_root: &std::path::Path,
+) -> (ExportPlaylistData, ExportManifest, WrittenEdbPlaylist) {
+    crate::service::usb::initialize::initialize_usb(usb_root).expect("initialize usb skeleton");
+    let (playlist, manifest) = repeated_playlist_and_manifest(usb_root);
+    let mut session = UsbWriteSession::without_service(usb_root);
+    let results = write_edb_playlists_in(
+        &mut session,
+        &[EdbPlaylistWrite {
+            playlist: &playlist,
+            manifest: &manifest,
+            mirror_playlist_entries: true,
+            identity: None,
+            placement: PlaylistPlacement::MoveToFront,
+            folders: None,
+        }],
+    )
+    .expect("write repeated eDB playlist");
+    let written = results[0].written.clone();
+    session.commit().expect("commit repeated eDB playlist");
+    (playlist, manifest, written)
+}
+
+#[test]
+fn verify_edb_content_checks_exact_written_playlist_sequence() {
+    let dir = tempdir().unwrap();
+    let usb_root = dir.path();
+    let (playlist, manifest, written) = write_repeated_edb(usb_root);
+    let conn = open_edb_rw(usb_root).expect("open eDB");
+
+    verify_edb_content_with_conn(usb_root, &conn, &playlist, &written, &manifest, false)
+        .expect("exact repeated eDB playlist verifies");
+
+    let mut wrong_mapping = written.clone();
+    let a_key = usb_path_key(&manifest.tracks[0].exported_path);
+    let b_key = usb_path_key(&manifest.tracks[1].exported_path);
+    let b_id = *wrong_mapping
+        .content_id_by_exported_path
+        .get(&b_key)
+        .expect("B mapping");
+    wrong_mapping
+        .content_id_by_exported_path
+        .insert(a_key, b_id);
+    let err =
+        verify_edb_content_with_conn(usb_root, &conn, &playlist, &wrong_mapping, &manifest, false)
+            .expect_err("mapping two paths to one content row must fail");
+    let message = format!("{err:?}");
+    assert!(
+        message.contains("mapped to more than one exported path")
+            || message.contains("path does not match"),
+        "unexpected mapping error: {message}"
+    );
+}
+
+#[test]
+fn verify_edb_content_rejects_count_order_target_and_path_corruption() {
+    // Missing occurrence (count).
+    {
+        let dir = tempdir().unwrap();
+        let usb_root = dir.path();
+        let (playlist, manifest, written) = write_repeated_edb(usb_root);
+        let conn = open_edb_rw(usb_root).expect("open eDB");
+        conn.execute(
+            "DELETE FROM playlist_content WHERE rowid = (SELECT MIN(rowid) FROM playlist_content WHERE playlist_id = ?1)",
+            rusqlite::params![written.playlist_id],
+        )
+        .unwrap();
+        let err =
+            verify_edb_content_with_conn(usb_root, &conn, &playlist, &written, &manifest, false)
+                .expect_err("missing occurrence must fail");
+        assert!(format!("{err:?}").contains("entries"));
+    }
+
+    // Extra occurrence (count).
+    {
+        let dir = tempdir().unwrap();
+        let usb_root = dir.path();
+        let (playlist, manifest, written) = write_repeated_edb(usb_root);
+        let conn = open_edb_rw(usb_root).expect("open eDB");
+        let a_id = *written
+            .content_id_by_exported_path
+            .get(&usb_path_key(&manifest.tracks[0].exported_path))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (?1, ?2, 99)",
+            rusqlite::params![written.playlist_id, a_id],
+        )
+        .unwrap();
+        let err =
+            verify_edb_content_with_conn(usb_root, &conn, &playlist, &written, &manifest, false)
+                .expect_err("extra occurrence must fail");
+        assert!(format!("{err:?}").contains("entries"));
+    }
+
+    // Changed order.
+    {
+        let dir = tempdir().unwrap();
+        let usb_root = dir.path();
+        let (playlist, manifest, written) = write_repeated_edb(usb_root);
+        let conn = open_edb_rw(usb_root).expect("open eDB");
+        conn.execute(
+            "UPDATE playlist_content SET sequenceNo = CASE sequenceNo WHEN 1 THEN 2 WHEN 2 THEN 1 ELSE sequenceNo END WHERE playlist_id = ?1",
+            rusqlite::params![written.playlist_id],
+        )
+        .unwrap();
+        let err =
+            verify_edb_content_with_conn(usb_root, &conn, &playlist, &written, &manifest, false)
+                .expect_err("changed order must fail");
+        assert!(format!("{err:?}").contains("entries"));
+    }
+
+    // Entries moved to a same-name sibling playlist: the exact target row is empty.
+    {
+        let dir = tempdir().unwrap();
+        let usb_root = dir.path();
+        let (playlist, manifest, written) = write_repeated_edb(usb_root);
+        let conn = open_edb_rw(usb_root).expect("open eDB");
+        conn.execute(
+            "INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) VALUES (9001, 99, ?1, NULL, 0, 0)",
+            rusqlite::params![playlist.name],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) SELECT 9001, content_id, sequenceNo FROM playlist_content WHERE playlist_id = ?1",
+            rusqlite::params![written.playlist_id],
+        )
+        .unwrap();
+        conn.execute(
+            "DELETE FROM playlist_content WHERE playlist_id = ?1",
+            rusqlite::params![written.playlist_id],
+        )
+        .unwrap();
+        let err =
+            verify_edb_content_with_conn(usb_root, &conn, &playlist, &written, &manifest, false)
+                .expect_err("sibling same-name playlist must not satisfy target");
+        assert!(format!("{err:?}").contains("entries"));
+    }
+
+    // Corrupt the content row path behind the written mapping.
+    {
+        let dir = tempdir().unwrap();
+        let usb_root = dir.path();
+        let (playlist, manifest, written) = write_repeated_edb(usb_root);
+        let conn = open_edb_rw(usb_root).expect("open eDB");
+        let a_id = *written
+            .content_id_by_exported_path
+            .get(&usb_path_key(&manifest.tracks[0].exported_path))
+            .unwrap();
+        conn.execute(
+            "UPDATE content SET path = '/Contents/Artist/Album/wrong.mp3' WHERE content_id = ?1",
+            rusqlite::params![a_id],
+        )
+        .unwrap();
+        let err =
+            verify_edb_content_with_conn(usb_root, &conn, &playlist, &written, &manifest, false)
+                .expect_err("content path mismatch must fail");
+        assert!(format!("{err:?}").contains("path does not match"));
+    }
+}
+
+#[test]
+fn verify_edb_content_wrapper_requires_exact_manifest_sequence() {
+    let dir = tempdir().unwrap();
+    let usb_root = dir.path();
+    let (playlist, manifest, written) = write_repeated_edb(usb_root);
+    verify_edb_content(usb_root, &playlist, &manifest)
+        .expect("wrapper verifies the exact repeated sequence");
+
+    let conn = open_edb_rw(usb_root).expect("open eDB");
+    conn.execute(
+        "UPDATE playlist_content SET sequenceNo = CASE sequenceNo WHEN 1 THEN 2 WHEN 2 THEN 1 ELSE sequenceNo END WHERE playlist_id = ?1",
+        rusqlite::params![written.playlist_id],
+    )
+    .unwrap();
+    drop(conn);
+    let err = verify_edb_content(usb_root, &playlist, &manifest)
+        .expect_err("wrapper must reject a changed order");
+    assert!(format!("{err:?}").contains("entries"));
+}
+
+#[test]
+fn verify_edb_content_uses_explicit_content_row_not_path_lookup() {
+    let dir = tempdir().unwrap();
+    let usb_root = dir.path();
+    crate::service::usb::initialize::initialize_usb(usb_root).expect("initialize usb skeleton");
+    let (playlist, manifest) = repeated_playlist_and_manifest(usb_root);
+    let mut one_track = manifest.clone();
+    one_track.tracks.truncate(1);
+    let mut session = UsbWriteSession::without_service(usb_root);
+    write_edb_playlists_in(
+        &mut session,
+        &[EdbPlaylistWrite {
+            playlist: &playlist,
+            manifest: &one_track,
+            mirror_playlist_entries: true,
+            identity: None,
+            placement: PlaylistPlacement::MoveToFront,
+            folders: None,
+        }],
+    )
+    .expect("write initial eDB content");
+    session.commit().expect("commit initial eDB content");
+
+    let path = manifest.tracks[0].exported_path.clone();
+    let conn = open_edb_rw(usb_root).expect("open eDB");
+    conn.execute(
+        "INSERT INTO content (content_id, path, title, fileName) VALUES (2, ?1, 'Duplicate', 'a.mp3')",
+        rusqlite::params![path],
+    )
+    .expect("insert duplicate path content row");
+    drop(conn);
+
+    let mut hinted = one_track;
+    hinted.tracks[0].edb_content_id = Some(2);
+    let mut session = UsbWriteSession::without_service(usb_root);
+    let results = write_edb_playlists_in(
+        &mut session,
+        &[EdbPlaylistWrite {
+            playlist: &playlist,
+            manifest: &hinted,
+            mirror_playlist_entries: true,
+            identity: None,
+            placement: PlaylistPlacement::MoveToFront,
+            folders: None,
+        }],
+    )
+    .expect("rewrite with explicit content id");
+    let written = results[0].written.clone();
+    session.commit().expect("commit explicit content id");
+    let path_key = usb_path_key(&path);
+    assert_eq!(
+        written.content_id_by_exported_path.get(&path_key),
+        Some(&2),
+        "writer must keep the explicit content row"
+    );
+
+    let conn = open_edb_rw(usb_root).expect("open eDB");
+    verify_edb_content_with_conn(usb_root, &conn, &playlist, &written, &hinted, false)
+        .expect("verifier must use the explicit content row");
+
+    let mut wrong = written.clone();
+    wrong.content_id_by_exported_path.insert(path_key, 1);
+    let err = verify_edb_content_with_conn(usb_root, &conn, &playlist, &wrong, &hinted, false)
+        .expect_err("wrong explicit content row must fail");
+    assert!(format!("{err:?}").contains("entries"));
+    drop(conn);
+
+    let err = verify_edb_content(usb_root, &playlist, &hinted)
+        .expect_err("wrapper cannot disambiguate duplicate path rows");
+    assert!(format!("{err:?}").contains("multiple content rows"));
+}
+
+fn pdb_test_track(id: u32, path: &str, title: &str) -> PdbTrackRowData {
+    PdbTrackRowData {
+        composer_id: 0,
+        label_id: 0,
+        remixer_id: 0,
+        header_flags_u32: None,
+        id,
+        artist_id: 0,
+        album_id: 0,
+        artwork_id: 0,
+        key_id: 0,
+        genre_id: 0,
+        title: title.to_string(),
+        anlz_path: format!("/PIONEER/USBANLZ/P000/{id:08}/ANLZ0000.DAT"),
+        file_path: path.to_string(),
+        content_link: None,
+        sample_rate_hz: None,
+        file_size_bytes: None,
+        master_content_id: None,
+        master_db_id: None,
+        bitrate_kbps: None,
+        track_number: None,
+        bpm: None,
+        release_year: None,
+        bit_depth: None,
+        duration_seconds: Some(180),
+        file_type: None,
+        isrc: None,
+        date_added: None,
+        analyze_date: None,
+        release_date: None,
+        dj_comment: None,
+        file_name: Some(
+            std::path::Path::new(path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string(),
+        ),
+        publish_track_info_on: None,
+        autoload_hotcues_on: None,
+        color_id: None,
+        rating: None,
+    }
+}
+
+fn seed_repeated_pdb(usb_root: &std::path::Path, target_entries: &[u32], sibling_entries: &[u32]) {
+    crate::service::usb::initialize::initialize_usb(usb_root).expect("initialize usb skeleton");
+    let mut data = crate::pdb::writer::PdbData::empty();
+    data.tracks
+        .push(pdb_test_track(1, "/Contents/Artist/Album/a.mp3", "A"));
+    data.tracks
+        .push(pdb_test_track(2, "/Contents/Artist/Album/b.mp3", "B"));
+    // Duplicate track row with the same path, plus a row with a different path.
+    data.tracks.push(pdb_test_track(
+        3,
+        "/Contents/Artist/Album/a.mp3",
+        "A duplicate row",
+    ));
+    data.tracks
+        .push(pdb_test_track(4, "/Contents/Other/x.mp3", "Other"));
+    data.playlist_tree
+        .push(crate::pdb::writer::PdbPlaylistTreeRow {
+            id: 100,
+            parent_id: 0,
+            sort_order: 0,
+            is_folder: false,
+            name: "Repeated".to_string(),
+        });
+    data.playlist_tree
+        .push(crate::pdb::writer::PdbPlaylistTreeRow {
+            id: 200,
+            parent_id: 0,
+            sort_order: 1,
+            is_folder: false,
+            name: "Repeated".to_string(),
+        });
+    for (index, track_id) in target_entries.iter().enumerate() {
+        data.playlist_entries
+            .push(crate::pdb::writer::PdbPlaylistEntryRow {
+                entry_index: (index + 1) as u32,
+                track_id: *track_id,
+                playlist_id: 100,
+            });
+    }
+    for (index, track_id) in sibling_entries.iter().enumerate() {
+        data.playlist_entries
+            .push(crate::pdb::writer::PdbPlaylistEntryRow {
+                entry_index: (index + 1) as u32,
+                track_id: *track_id,
+                playlist_id: 200,
+            });
+    }
+    let pdb_path = usb_root
+        .join(USB_VENDOR_ROOT_DIR)
+        .join(USB_VENDOR_DB_DIR)
+        .join("export.pdb");
+    crate::pdb::writer::write_pdb_to_file(&pdb_path, &data).expect("write seed PDB");
+}
+
+fn written_repeated_pdb(playlist_id: u32, manifest: &ExportManifest) -> WrittenPdbPlaylist {
+    WrittenPdbPlaylist {
+        playlist_id,
+        mirror_playlist_entries: true,
+        pre_write_track_sequence: Vec::new(),
+        track_id_by_exported_path: std::collections::HashMap::from([
+            (usb_path_key(&manifest.tracks[0].exported_path), 1),
+            (usb_path_key(&manifest.tracks[1].exported_path), 2),
+        ]),
+    }
+}
+
+#[test]
+fn verify_pdb_content_checks_exact_written_playlist_sequence() {
+    let dir = tempdir().unwrap();
+    let usb_root = dir.path();
+    crate::service::usb::initialize::initialize_usb(usb_root).expect("initialize usb skeleton");
+    let (playlist, manifest) = repeated_playlist_and_manifest(usb_root);
+    let result = write_pdb(usb_root, &playlist, &manifest, true, None, None)
+        .expect("write repeated PDB playlist");
+    let written = result.playlists[0].clone();
+    verify_pdb_content(usb_root, &playlist, &manifest, &written)
+        .expect("exact repeated PDB playlist verifies");
+
+    let mut wrong_mapping = written.clone();
+    let a_key = usb_path_key(&manifest.tracks[0].exported_path);
+    let b_key = usb_path_key(&manifest.tracks[1].exported_path);
+    let b_id = *wrong_mapping
+        .track_id_by_exported_path
+        .get(&b_key)
+        .expect("B track mapping");
+    wrong_mapping.track_id_by_exported_path.insert(a_key, b_id);
+    let err = verify_pdb_content(usb_root, &playlist, &manifest, &wrong_mapping)
+        .expect_err("mapping two paths to one PDB track row must fail");
+    let message = format!("{err:?}");
+    assert!(
+        message.contains("mapped to more than one exported path")
+            || message.contains("path does not match"),
+        "unexpected mapping error: {message}"
+    );
+}
+
+#[test]
+fn verify_pdb_content_rejects_count_order_target_and_path_corruption() {
+    let dir = tempdir().unwrap();
+    let usb_root = dir.path();
+    let (playlist, manifest) = repeated_playlist_and_manifest(usb_root);
+
+    // Happy path against the synthetic PDB: duplicate track row with the same
+    // path exists, but the written mapping points at the canonical row 1.
+    seed_repeated_pdb(usb_root, &[1, 2, 1], &[2]);
+    let written = written_repeated_pdb(100, &manifest);
+    verify_pdb_content(usb_root, &playlist, &manifest, &written)
+        .expect("exact PDB sequence with duplicate path row verifies");
+
+    // Missing occurrence (count).
+    seed_repeated_pdb(usb_root, &[1, 2], &[2]);
+    let err = verify_pdb_content(usb_root, &playlist, &manifest, &written)
+        .expect_err("missing PDB occurrence must fail");
+    assert!(format!("{err:?}").contains("entries"));
+
+    // Extra occurrence (count).
+    seed_repeated_pdb(usb_root, &[1, 2, 1, 1], &[2]);
+    let err = verify_pdb_content(usb_root, &playlist, &manifest, &written)
+        .expect_err("extra PDB occurrence must fail");
+    assert!(format!("{err:?}").contains("entries"));
+
+    // Changed order.
+    seed_repeated_pdb(usb_root, &[2, 1, 1], &[2]);
+    let err = verify_pdb_content(usb_root, &playlist, &manifest, &written)
+        .expect_err("changed PDB order must fail");
+    assert!(format!("{err:?}").contains("entries"));
+
+    // Same paths, but different track row ids: path-only matching would pass.
+    seed_repeated_pdb(usb_root, &[3, 2, 3], &[2]);
+    let err = verify_pdb_content(usb_root, &playlist, &manifest, &written)
+        .expect_err("duplicate path track row must not satisfy canonical mapping");
+    assert!(format!("{err:?}").contains("entries"));
+
+    // Target row corruption: entries are on the same-name sibling playlist.
+    seed_repeated_pdb(usb_root, &[1, 2, 1], &[2]);
+    let sibling_written = written_repeated_pdb(200, &manifest);
+    let err = verify_pdb_content(usb_root, &playlist, &manifest, &sibling_written)
+        .expect_err("same-name sibling playlist must not satisfy target id");
+    assert!(format!("{err:?}").contains("entries"));
+
+    // Path mapping corruption: map to a row whose path differs.
+    seed_repeated_pdb(usb_root, &[1, 2, 1], &[2]);
+    let mut wrong_path = written.clone();
+    wrong_path
+        .track_id_by_exported_path
+        .insert(usb_path_key(&manifest.tracks[0].exported_path), 4);
+    let err = verify_pdb_content(usb_root, &playlist, &manifest, &wrong_path)
+        .expect_err("PDB track row path mismatch must fail");
+    assert!(format!("{err:?}").contains("path does not match"));
+
+    // Target playlist id missing entirely.
+    seed_repeated_pdb(usb_root, &[1, 2, 1], &[2]);
+    let missing_target = written_repeated_pdb(999, &manifest);
+    let err = verify_pdb_content(usb_root, &playlist, &manifest, &missing_target)
+        .expect_err("missing target playlist id must fail");
+    assert!(format!("{err:?}").contains("playlist not found"));
+}
+
+#[test]
+fn failed_export_verification_leaves_no_partial_edb_write() {
+    let dir = tempdir().unwrap();
+    let usb_root = dir.path();
+    crate::service::usb::initialize::initialize_usb(usb_root).expect("initialize usb skeleton");
+    let (playlist, manifest) = repeated_playlist_and_manifest(usb_root);
+
+    let mut session = UsbWriteSession::without_service(usb_root);
+    let results = write_edb_playlists_in(
+        &mut session,
+        &[EdbPlaylistWrite {
+            playlist: &playlist,
+            manifest: &manifest,
+            mirror_playlist_entries: true,
+            identity: None,
+            placement: PlaylistPlacement::MoveToFront,
+            folders: None,
+        }],
+    )
+    .expect("write repeated eDB playlist");
+    let written = results[0].written.clone();
+    {
+        let conn = session.edb().expect("staged eDB").expect("staged eDB");
+        let a_id = *written
+            .content_id_by_exported_path
+            .get(&usb_path_key(&manifest.tracks[0].exported_path))
+            .expect("A mapping");
+        conn.execute(
+            "UPDATE content SET path = '/Contents/Artist/Album/wrong.mp3' WHERE content_id = ?1",
+            rusqlite::params![a_id],
+        )
+        .expect("corrupt staged content path");
+        verify_edb_content_with_conn(usb_root, conn, &playlist, &written, &manifest, false)
+            .expect_err("staged corruption must fail verification");
+    }
+    // Simulate returning the verification error before commit.
+    drop(session);
+
+    let conn = open_edb_rw(usb_root).expect("open eDB");
+    let content_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM content", [], |row| row.get(0))
+        .unwrap();
+    let playlist_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM playlist", [], |row| row.get(0))
+        .unwrap();
+    let entry_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM playlist_content", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(content_count, 0, "staged content must be rolled back");
+    assert_eq!(playlist_count, 0, "staged playlist must be rolled back");
+    assert_eq!(entry_count, 0, "staged links must be rolled back");
+}
+
 #[test]
 fn content_name_limits_match_vendor_style_caps() {
     let artist =

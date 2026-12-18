@@ -2,7 +2,8 @@
 
 use super::pdb_export::t19_property_from_conn;
 use super::{
-    ExportManifest, ExportPlaylistData, normalize_owned_export_path, track_row_files, usb_path_key,
+    ExportManifest, ExportPlaylistData, WrittenEdbPlaylist, WrittenPdbPlaylist,
+    normalize_owned_export_path, track_row_files, usb_path_key,
 };
 use crate::edb::delete_edb_tracks;
 use crate::edb::{preferred_export_playlist_row_id, table_exists};
@@ -19,6 +20,7 @@ use crate::service::usb::text::canonicalize_playlist_name;
 use crate::utils::counted;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::Hash;
 use std::path::Path;
 
 fn verify_optional_export_asset_exists(
@@ -651,11 +653,83 @@ pub fn verify_edb_content(
                 .join(" | ")
         )));
     };
-    verify_edb_content_with_conn(usb_root, &conn, playlist, None, manifest, true)
+    let playlist_id =
+        preferred_export_playlist_row_id(&conn, &playlist.name)?.ok_or_else(|| {
+            BackendError::Internal(format!(
+                "export verification failed: playlist not found in eDB: {}",
+                playlist.name
+            ))
+        })?;
+    let rows_by_path = crate::edb::read_content_files(&conn)?
+        .into_iter()
+        .filter_map(|(content_id, path, _, _)| path.map(|path| (usb_path_key(&path), content_id)))
+        .fold(
+            HashMap::<String, Vec<i64>>::new(),
+            |mut rows, (path_key, content_id)| {
+                rows.entry(path_key).or_default().push(content_id);
+                rows
+            },
+        );
+    let mut content_id_by_exported_path = HashMap::new();
+    for track in &manifest.tracks {
+        let path_key = usb_path_key(&track.exported_path);
+        let content_ids = rows_by_path
+            .get(&path_key)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        match content_ids {
+            [] => {
+                return Err(BackendError::Internal(format!(
+                    "export verification failed: content row missing for exported path {}",
+                    track.exported_path
+                )));
+            }
+            [content_id] => {
+                content_id_by_exported_path.insert(path_key, *content_id);
+            }
+            _ => {
+                return Err(BackendError::Internal(format!(
+                    "export verification failed: multiple content rows for exported path {}",
+                    track.exported_path
+                )));
+            }
+        }
+    }
+    let written = WrittenEdbPlaylist {
+        playlist_id,
+        mirror_playlist_entries: true,
+        pre_write_content_sequence: Vec::new(),
+        content_id_by_exported_path,
+    };
+    verify_edb_content_with_conn(usb_root, &conn, playlist, &written, manifest, true)
 }
 
-/// `playlist_id`: the eDB row the export wrote (same-named playlists in other
-/// folders are other playlists); None looks it up by name.
+fn expected_sequence<T>(pre: &[T], manifest_ids: &[T], mirror: bool) -> Vec<T>
+where
+    T: Copy + Eq + Hash,
+{
+    if mirror {
+        return manifest_ids.to_vec();
+    }
+    let mut remaining = HashMap::<T, usize>::new();
+    for id in pre {
+        *remaining.entry(*id).or_default() += 1;
+    }
+    let mut sequence = pre.to_vec();
+    for id in manifest_ids {
+        if let Some(count) = remaining.get_mut(id)
+            && *count > 0
+        {
+            *count -= 1;
+        } else {
+            sequence.push(*id);
+        }
+    }
+    sequence
+}
+
+/// `written` carries the exact target playlist, resolved content rows and
+/// mirror/additive mode of the export write.
 /// With `check_assets`, also that the analysis and artwork files the export
 /// wrote are on the stick; a purge export checks its database rows before it
 /// copies them.
@@ -663,34 +737,66 @@ pub fn verify_edb_content_with_conn(
     usb_root: &Path,
     conn: &rusqlite::Connection,
     playlist: &ExportPlaylistData,
-    playlist_id: Option<i64>,
+    written: &WrittenEdbPlaylist,
     manifest: &ExportManifest,
     check_assets: bool,
 ) -> BackendResult<()> {
-    let playlist_id: i64 = match playlist_id {
-        Some(id) => Some(id),
-        None => preferred_export_playlist_row_id(conn, &playlist.name)?,
-    }
-    .ok_or_else(|| {
-        BackendError::Internal(format!(
-            "export verification failed: playlist not found in eDB: {}",
+    let playlist_id = written.playlist_id;
+    let playlist_exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM playlist WHERE playlist_id = ?1)",
+            [playlist_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    if !playlist_exists {
+        return Err(BackendError::Internal(format!(
+            "export verification failed: playlist not found in eDB: {} (id {playlist_id})",
             playlist.name
-        ))
-    })?;
+        )));
+    }
 
-    let mut expected_content_counts = HashMap::<i64, usize>::new();
+    let content_rows = crate::edb::read_content_files(conn)?
+        .into_iter()
+        .map(|row| (row.0, row))
+        .collect::<HashMap<_, _>>();
+    let mut manifest_content_ids = Vec::with_capacity(manifest.tracks.len());
+    let mut mapped_ids = HashSet::new();
+    for (path_key, content_id) in &written.content_id_by_exported_path {
+        if !mapped_ids.insert(*content_id) {
+            return Err(BackendError::Internal(format!(
+                "export verification failed: content row {content_id} mapped to more than one exported path"
+            )));
+        }
+        let Some((_, path, _, _)) = content_rows.get(content_id) else {
+            return Err(BackendError::Internal(format!(
+                "export verification failed: content row missing for exported path {path_key}"
+            )));
+        };
+        if path.as_deref().map(usb_path_key).as_deref() != Some(path_key.as_str()) {
+            return Err(BackendError::Internal(format!(
+                "export verification failed: content row {content_id} path does not match exported path {path_key}"
+            )));
+        }
+    }
     for track in &manifest.tracks {
-        let row = crate::edb::content_files_at_path(conn, &track.exported_path)?;
-
-        let Some((content_id, _, analysis_path, image_path)) = row else {
+        let path_key = usb_path_key(&track.exported_path);
+        let Some(content_id) = written.content_id_by_exported_path.get(&path_key) else {
             return Err(BackendError::Internal(format!(
                 "export verification failed: content row missing for exported path {}",
                 track.exported_path
             )));
         };
+        manifest_content_ids.push(*content_id);
+    }
 
-        *expected_content_counts.entry(content_id).or_default() += 1;
-
+    for (track, content_id) in manifest.tracks.iter().zip(&manifest_content_ids) {
+        let Some((_, _, analysis_path, image_path)) = content_rows.get(content_id) else {
+            return Err(BackendError::Internal(format!(
+                "export verification failed: content row missing for exported path {}",
+                track.exported_path
+            )));
+        };
         if check_assets && track.owns_waveform {
             verify_optional_export_asset_exists(usb_root, analysis_path.as_deref(), "analysis")?;
         }
@@ -699,35 +805,27 @@ pub fn verify_edb_content_with_conn(
         }
     }
 
-    let actual_content_counts = crate::edb::read_playlist_content_pairs(conn)?
-        .into_iter()
-        .filter(|(id, _)| *id == playlist_id)
-        .fold(
-            HashMap::<i64, usize>::new(),
-            |mut counts, (_, content_id)| {
-                *counts.entry(content_id).or_default() += 1;
-                counts
-            },
-        );
-    for (content_id, expected) in expected_content_counts {
-        let actual = actual_content_counts
-            .get(&content_id)
-            .copied()
-            .unwrap_or_default();
-        if actual < expected {
-            return Err(BackendError::Internal(format!(
-                "export verification failed: playlist_content has {actual}/{expected} entries for content_id {content_id}"
-            )));
-        }
+    let expected = expected_sequence(
+        &written.pre_write_content_sequence,
+        &manifest_content_ids,
+        written.mirror_playlist_entries,
+    );
+    let actual = crate::edb::read_playlist_content_ids(conn, playlist_id)?;
+    if actual != expected {
+        return Err(BackendError::Internal(format!(
+            "export verification failed: eDB playlist {playlist_id} entries {actual:?} != expected {expected:?}"
+        )));
     }
-
     Ok(())
 }
 
+/// `written` carries the exact target playlist, resolved track rows and
+/// mirror/additive mode of the export write.
 pub fn verify_pdb_content(
     usb_root: &Path,
     playlist: &ExportPlaylistData,
     manifest: &ExportManifest,
+    written: &WrittenPdbPlaylist,
 ) -> BackendResult<()> {
     let Some(pdb_path) = UsbDatabases::of(usb_root)?.pdb().map(Path::to_path_buf) else {
         return Err(BackendError::Internal(
@@ -736,63 +834,70 @@ pub fn verify_pdb_content(
     };
     let parsed = parse_pdb(&pdb_path)?;
 
-    let playlist_ids = parsed
-        .playlist_tree
-        .iter()
-        .filter(|node| !node.is_folder && node.name == playlist.name)
-        .map(|node| node.id)
-        .collect::<Vec<_>>();
-    if playlist_ids.is_empty() {
-        return Err(BackendError::Internal(format!(
-            "export verification failed: playlist not found in PDB: {}",
-            playlist.name
-        )));
-    }
-
     let track_path_by_id = parsed
         .tracks
         .iter()
         .map(|t| (t.id, usb_path_key(&t.track_file_path)))
         .collect::<HashMap<_, _>>();
-    let expected_path_counts = manifest
-        .tracks
-        .iter()
-        .map(|t| usb_path_key(&t.exported_path))
-        .fold(HashMap::<String, usize>::new(), |mut counts, path| {
-            *counts.entry(path).or_default() += 1;
-            counts
-        });
 
-    let mut matched_counts = HashMap::<String, usize>::new();
-    for playlist_id in playlist_ids {
-        for entry in parsed
-            .playlist_entries
-            .iter()
-            .filter(|e| e.playlist_id == playlist_id)
-        {
-            if let Some(path) = track_path_by_id.get(&entry.track_id)
-                && expected_path_counts.contains_key(path)
-            {
-                *matched_counts.entry(path.clone()).or_default() += 1;
-            }
+    let playlist_id = written.playlist_id;
+    if !parsed
+        .playlist_tree
+        .iter()
+        .any(|node| !node.is_folder && node.id == playlist_id)
+    {
+        return Err(BackendError::Internal(format!(
+            "export verification failed: playlist not found in PDB: {} (id {playlist_id})",
+            playlist.name
+        )));
+    }
+    let mut mapped_ids = HashSet::new();
+    for (path_key, track_id) in &written.track_id_by_exported_path {
+        if !mapped_ids.insert(*track_id) {
+            return Err(BackendError::Internal(format!(
+                "export verification failed: PDB track row {track_id} mapped to more than one exported path"
+            )));
+        }
+        let Some(path) = track_path_by_id.get(track_id) else {
+            return Err(BackendError::Internal(format!(
+                "export verification failed: PDB track row missing for exported path {path_key}"
+            )));
+        };
+        if path != path_key {
+            return Err(BackendError::Internal(format!(
+                "export verification failed: PDB track row {track_id} path does not match exported path {path_key}"
+            )));
         }
     }
-
-    let expected_total: usize = expected_path_counts.values().sum();
-    let matched_total: usize = expected_path_counts
+    let mut manifest_track_ids = Vec::with_capacity(manifest.tracks.len());
+    for track in &manifest.tracks {
+        let path_key = usb_path_key(&track.exported_path);
+        let Some(track_id) = written.track_id_by_exported_path.get(&path_key) else {
+            return Err(BackendError::Internal(format!(
+                "export verification failed: PDB track row missing for exported path {}",
+                track.exported_path
+            )));
+        };
+        manifest_track_ids.push(*track_id);
+    }
+    let expected = expected_sequence(
+        &written.pre_write_track_sequence,
+        &manifest_track_ids,
+        written.mirror_playlist_entries,
+    );
+    let mut entries = parsed
+        .playlist_entries
         .iter()
-        .map(|(path, expected)| {
-            matched_counts
-                .get(path)
-                .copied()
-                .unwrap_or_default()
-                .min(*expected)
-        })
-        .sum();
-    if matched_total < expected_total {
+        .filter(|entry| entry.playlist_id == playlist_id)
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|entry| entry.entry_index);
+    let actual = entries
+        .into_iter()
+        .map(|entry| entry.track_id)
+        .collect::<Vec<_>>();
+    if actual != expected {
         return Err(BackendError::Internal(format!(
-            "export verification failed: PDB playlist entries matched {}/{} exported tracks",
-            matched_total, expected_total
+            "export verification failed: PDB playlist {playlist_id} entries {actual:?} != expected {expected:?}"
         )));
     }
     Ok(())

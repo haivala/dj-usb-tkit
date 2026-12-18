@@ -114,6 +114,7 @@ pub fn write_edb_playlists_in_tx(
             }
         }
 
+        let pre_write_content_sequence = crate::edb::read_playlist_content_ids(tx, playlist_id)?;
         if mirror_playlist_entries {
             crate::edb::clear_playlist_entries(tx, playlist_id)?;
         }
@@ -169,6 +170,12 @@ pub fn write_edb_playlists_in_tx(
             linked_playlist_entries,
             playlist_id,
             sort_order,
+            written: WrittenEdbPlaylist {
+                playlist_id,
+                mirror_playlist_entries,
+                pre_write_content_sequence,
+                content_id_by_exported_path: resolved_content_by_path,
+            },
         });
     }
 
