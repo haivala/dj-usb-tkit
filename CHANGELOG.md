@@ -47,6 +47,7 @@
 ## Unreleased
 
 - **Improvement:** M3U playlist import now accepts up to 9,999 entries per file instead of 2,000, matching rekordbox's playlist limit, with the existing warning when a file lists more.
+- **Improvement:** On app start the previously selected USB folder is cleared before USB drives are detected, so a saved folder or a drive that is no longer connected no longer blocks the currently connected USB from being auto-selected.
 - **Fix:** USB playlist browsing and Edit order now keep every occurrence of a repeated track. The view used to show only the first copy, and Edit order skipped that playlist even though PDB entry patches now identify each copy by its old position.
 - **Fix:** A repeated track now stays repeated when it is added to an already-exported USB playlist. Additive export previously treated every copy of a track as the same entry, so it skipped the new copy in both the PDB and eDB; selecting both copies in an app or USB playlist now also shows their combined duration.
 - **Fix:** Repeated entries in an app playlist can now be Shift-selected and removed separately. Add to… also counts copies in its destination playlist, so one existing copy no longer makes every selected copy appear to be there already.

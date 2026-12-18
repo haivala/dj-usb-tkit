@@ -11,7 +11,6 @@ use crate::models::{
     WithPlaylists,
 };
 use crate::service::{BackendService, now};
-use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -455,52 +454,9 @@ fn diff_drives(old: &[UsbDrive], new: &[UsbDrive]) -> (Vec<UsbDrive>, Vec<UsbDri
 }
 
 impl BackendService {
-    fn load_saved_autoconnect_selection(&self) -> SelectedUsb {
-        let saved = self
-            .db
-            .connect()
-            .ok()
-            .and_then(|conn| {
-                crate::service::app_setting(&conn, crate::service::SETTING_UI_USB_ROOT).ok()
-            })
-            .flatten()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
-        let Some(root) = saved else {
-            return SelectedUsb::default();
-        };
-        let identity = self
-            .db
-            .connect()
-            .ok()
-            .and_then(|conn| {
-                // Prefer a named known row at this path; otherwise the path
-                // identity keeps reconnect from matching a different drive.
-                let key = identity::root_key(Path::new(&root));
-                conn.query_row(
-                    "SELECT label FROM usb_devices
-                     WHERE deleted_at IS NULL AND root_path_key = ?1
-                     ORDER BY name_slug IS NULL, last_seen_at DESC LIMIT 1",
-                    rusqlite::params![key],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()
-                .ok()
-                .flatten()
-                .flatten()
-                .map(|name| UsbIdentity::Name(slug(&name)))
-            })
-            .unwrap_or_else(|| UsbIdentity::Path(identity::root_key(Path::new(&root))));
-        SelectedUsb {
-            root_path: Some(root),
-            identity: Some(identity),
-            connected: false,
-            valid: false,
-        }
-    }
-
-    /// Starts the platform watcher and the single autoconnect worker, loads
-    /// the saved selection and takes the initial read-only snapshot.
+    /// Starts the platform watcher and the single autoconnect worker and
+    /// takes the initial read-only snapshot. The selection starts empty so a
+    /// saved folder cannot block the mounted drive from being auto-selected.
     pub(crate) fn start_usb_autoconnect(
         &self,
         emitter: impl Fn(UsbDrivesChangedPayload) + Send + Sync + 'static,
@@ -522,13 +478,16 @@ impl BackendService {
         if !first {
             return;
         }
-        let selected = self.load_saved_autoconnect_selection();
         {
             let mut state = self
                 .usb_autoconnect
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.selected = selected;
+            state.selected = SelectedUsb::default();
+            state.selected_name = None;
+            state.selected_device_id = None;
+            state.selection_data = None;
+            state.status_note = None;
         }
         // Initial snapshot: no event yet, the frontend hasn't subscribed.
         let _ = self.refresh_usb_drives_internal(true, false);
@@ -646,79 +605,24 @@ impl BackendService {
     }
 
     fn reconcile_usb_autoconnect_at_startup(&self) {
-        let (selected, mounted) = {
-            let state = self
+        // Always start from no selection: a saved folder (or a drive that is
+        // no longer connected) must not block the drive that is mounted now
+        // from being auto-selected.
+        let mounted = {
+            let mut state = self
                 .usb_autoconnect
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (state.selected.clone(), state.mounted.clone())
+            state.selected = SelectedUsb::default();
+            state.selected_name = None;
+            state.selected_device_id = None;
+            state.selection_data = None;
+            state.status_note = None;
+            state.mounted.clone()
         };
-        let mut action = UsbAutoconnectAction::None;
-        let mut validate_connected_root: Option<(String, UsbDrive)> = None;
-
-        if let Some(root) = selected.root_path.as_deref() {
-            let key = identity::root_key(Path::new(root));
-            if let Some(drive) = mounted
-                .iter()
-                .find(|drive| identity::root_key(Path::new(&drive.root_path)) == key)
-            {
-                validate_connected_root = Some((root.to_string(), drive.clone()));
-                {
-                    let mut state = self
-                        .usb_autoconnect
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    state.selected.identity = Some(drive_identity(drive));
-                    state.selected.connected = true;
-                    state.selected_device_id = drive.device_id.clone();
-                    state.selected_name = drive.name.clone();
-                }
-            } else {
-                {
-                    let mut state = self
-                        .usb_autoconnect
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    state.selected.connected = false;
-                }
-                action = decide_usb_autoconnect(
-                    &SelectedUsb {
-                        connected: true,
-                        ..selected.clone()
-                    },
-                    &mounted,
-                    &[UsbDrive {
-                        root_path: root.to_string(),
-                        ..UsbDrive {
-                            root_path: String::new(),
-                            device_id: None,
-                            name: None,
-                            known: false,
-                            has_dj_layout: false,
-                            is_removable: false,
-                            conflict: false,
-                        }
-                    }],
-                );
-            }
-        } else {
-            action = decide_usb_autoconnect(&selected, &mounted, &[]);
-        }
-
-        if let Some((root, drive)) = validate_connected_root {
-            let _ = self.auto_select_usb(&root, drive.device_id.as_deref(), false, None, false);
-        }
+        let action = decide_usb_autoconnect(&SelectedUsb::default(), &mounted, &[]);
         match action {
             UsbAutoconnectAction::None => {}
-            UsbAutoconnectAction::MarkDisconnected => {
-                let mut state = self
-                    .usb_autoconnect
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.selected.connected = false;
-                state.selected.valid = false;
-                state.selection_data = None;
-            }
             action => {
                 let _ = self.process_usb_autoconnect_action(action, None, false, false);
             }
@@ -1402,6 +1306,46 @@ mod tests {
             .expect("second payload");
         assert!(first.selection_data.is_some());
         assert!(second.selection_data.is_none());
+    }
+
+    #[test]
+    fn startup_clears_a_saved_folder_and_selects_the_mounted_drive() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let service = crate::service::BackendService::new(dir.path()).expect("service");
+        let usb = tempfile::tempdir().expect("usb");
+        std::fs::create_dir_all(usb.path().join("PIONEER")).expect("vendor dir");
+        std::fs::create_dir_all(usb.path().join("Contents")).expect("contents dir");
+        let root = usb.path().canonicalize().expect("canonical usb");
+        let root_text = root.to_string_lossy().into_owned();
+        {
+            let mut state = service
+                .usb_autoconnect
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.selected = selected(
+                "/old/folder",
+                Some(UsbIdentity::Path(identity::root_key(Path::new(
+                    "/old/folder",
+                )))),
+                false,
+            );
+            state.selected_name = Some("Old Folder".into());
+            state.mounted = vec![drive(&root_text, None, false, true)];
+        }
+
+        service.reconcile_usb_autoconnect_at_startup();
+
+        let state = service
+            .usb_autoconnect
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(state.startup_done);
+        assert_eq!(
+            state.selected.root_path.as_deref(),
+            Some(root_text.as_str())
+        );
+        assert!(state.selected.connected);
+        assert!(state.selected.valid);
     }
 
     #[test]
