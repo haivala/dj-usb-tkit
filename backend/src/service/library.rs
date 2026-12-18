@@ -530,19 +530,14 @@ pub(super) fn forget_removed_tracks(
 }
 
 /// Moves `from_id`'s playlist entries, USB links and recorded file copies to
-/// `into_id`, then deletes `from_id` (its cues go with it). A playlist already holding
-/// `into_id` keeps a single entry.
+/// `into_id`, then deletes `from_id` (its cues go with it). Every playlist
+/// occurrence is kept: entries already holding `into_id` stay beside the
+/// retargeted `from_id` entries, with their ids and positions unchanged.
 pub(crate) fn merge_track_into(
     tx: &rusqlite::Transaction<'_>,
     from_id: &str,
     into_id: &str,
 ) -> BackendResult<()> {
-    tx.execute(
-        "DELETE FROM playlist_tracks
-         WHERE track_id = ?1
-           AND playlist_id IN (SELECT playlist_id FROM playlist_tracks WHERE track_id = ?2)",
-        params![from_id, into_id],
-    )?;
     tx.execute(
         "UPDATE playlist_tracks SET track_id = ?1 WHERE track_id = ?2",
         params![into_id, from_id],

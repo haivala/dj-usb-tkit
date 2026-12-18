@@ -326,6 +326,24 @@ fn library_selection_is_enumerated_and_added_entirely_server_side() {
     assert_eq!(count, 6, "every track is in the playlist twice");
 }
 
+fn playlist_entry_rows(
+    data_dir: &std::path::Path,
+    playlist_id: &str,
+) -> Vec<(String, String, i64)> {
+    let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+    db.prepare(
+        "SELECT id, track_id, position FROM playlist_tracks
+         WHERE playlist_id = ?1 ORDER BY position",
+    )
+    .expect("prepare entries")
+    .query_map([playlist_id], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+    .expect("query entries")
+    .collect::<Result<_, _>>()
+    .expect("collect entries")
+}
+
 fn playlist_track_ids(backend: &BackendCommands, playlist_id: &str) -> Vec<String> {
     backend
         .get_playlist_tracks(GetPlaylistTracksRequest {
@@ -741,7 +759,11 @@ fn scan_merges_identical_tracks_already_in_the_library_into_the_one_in_more_play
     let tracks = library_tracks(&backend, &media);
     assert_eq!(tracks.len(), 1, "identical tracks merged");
     assert_eq!(tracks[0].0, b_id, "the track in more playlists is kept");
-    assert_eq!(playlist_track_ids(&backend, &both), vec![b_id.clone()]);
+    assert_eq!(
+        playlist_track_ids(&backend, &both),
+        vec![b_id.clone(), b_id.clone()],
+        "both entries stay, retargeted to the kept track"
+    );
     assert_eq!(playlist_track_ids(&backend, &only_b), vec![b_id.clone()]);
     let warnings = duplicate_warnings(&data);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
@@ -750,4 +772,204 @@ fn scan_merges_identical_tracks_already_in_the_library_into_the_one_in_more_play
         "warning names both files: {}",
         warnings[0]
     );
+}
+
+#[test]
+fn scan_merge_retargets_every_occurrence_and_keeps_entry_ids_and_positions() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    let a = media.join("A").join("A.mp3");
+    let b = media.join("B").join("B.mp3");
+    let c = media.join("C").join("C.mp3");
+    for (path, bytes) in [
+        (&a, b"audio bytes one".as_slice()),
+        (&b, b"audio bytes two".as_slice()),
+        (&c, b"audio bytes three".as_slice()),
+    ] {
+        fs::create_dir_all(path.parent().unwrap()).expect("create dir");
+        fs::write(path, bytes).expect("write track");
+    }
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    assert!(duplicate_warnings(&scan(&backend, &media)).is_empty());
+    let tracks = library_tracks(&backend, &media);
+    assert_eq!(tracks.len(), 3, "three distinct files before the merge");
+    let id_for = |path: &std::path::Path| {
+        let path = path.to_string_lossy();
+        tracks
+            .iter()
+            .find(|(_, shown)| shown == &path)
+            .map(|(id, _)| id.clone())
+            .expect("track row")
+    };
+    let (a_id, b_id, c_id) = (id_for(&a), id_for(&b), id_for(&c));
+
+    let new_playlist = |name: &str| {
+        backend
+            .create_playlist(CreatePlaylistRequest {
+                name: name.to_string(),
+                folder_id: None,
+            })
+            .data
+            .expect("playlist data")
+            .data
+            .playlist_id
+    };
+    let add_one = |playlist_id: &str, track_id: &str| {
+        library_sources::show_only(
+            &backend,
+            vec![media.to_string_lossy().to_string()],
+            false,
+            false,
+        );
+        let added =
+            backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+                playlist_ids: vec![playlist_id.to_string()],
+                track_ids: vec![track_id.to_string()],
+                ..Default::default()
+            });
+        assert!(added.ok, "add failed: {added:?}");
+    };
+    let mixed = new_playlist("Mixed");
+    for track_id in [&a_id, &b_id, &a_id, &c_id, &b_id] {
+        add_one(&mixed, track_id);
+    }
+    let only_b = new_playlist("Only B");
+    add_one(&only_b, &b_id);
+    add_one(&only_b, &b_id);
+    let only_a = new_playlist("Only A");
+    add_one(&only_a, &a_id);
+    let empty = new_playlist("Empty");
+
+    {
+        let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+        db.execute(
+            "INSERT INTO track_cues (id, track_id, position_ms, sort_order, created_at, updated_at)
+             VALUES ('cue-a', ?1, 1000, 0, 'x', 'x')",
+            [&a_id],
+        )
+        .expect("cue A");
+    }
+
+    let playlists = [&mixed, &only_b, &only_a, &empty];
+    let before: Vec<Vec<(String, String, i64)>> = playlists
+        .iter()
+        .map(|playlist_id| playlist_entry_rows(&data_dir, playlist_id))
+        .collect();
+    let before_ids_positions: Vec<Vec<(String, i64)>> = before
+        .iter()
+        .map(|entries| {
+            entries
+                .iter()
+                .map(|(id, _, position)| (id.clone(), *position))
+                .collect()
+        })
+        .collect();
+
+    fs::write(&a, b"audio bytes two").expect("make A identical to B");
+    let edited = fs::metadata(&a)
+        .expect("A's metadata")
+        .modified()
+        .expect("A's date")
+        + std::time::Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(&a)
+        .expect("open A")
+        .set_modified(edited)
+        .expect("date A's edit");
+    let _ = scan(&backend, &media);
+
+    let tracks = library_tracks(&backend, &media);
+    assert_eq!(tracks.len(), 2, "one surviving A plus C");
+    let shown_a = a.to_string_lossy().to_string();
+    let shown_c = c.to_string_lossy().to_string();
+    assert!(
+        tracks
+            .iter()
+            .any(|(id, path)| id == &a_id && path == &shown_a),
+        "A survives with its id: {tracks:?}"
+    );
+    assert!(
+        tracks
+            .iter()
+            .any(|(id, path)| id == &c_id && path == &shown_c),
+        "C is untouched: {tracks:?}"
+    );
+    assert!(
+        tracks.iter().all(|(id, _)| id != &b_id),
+        "B was merged into A"
+    );
+
+    let after: Vec<Vec<(String, String, i64)>> = playlists
+        .iter()
+        .map(|playlist_id| playlist_entry_rows(&data_dir, playlist_id))
+        .collect();
+    for (index, entries) in after.iter().enumerate() {
+        let ids_positions: Vec<(String, i64)> = entries
+            .iter()
+            .map(|(id, _, position)| (id.clone(), *position))
+            .collect();
+        assert_eq!(
+            ids_positions, before_ids_positions[index],
+            "playlist {index} keeps every entry id and position"
+        );
+    }
+    assert_eq!(
+        after[0]
+            .iter()
+            .map(|(_, track_id, _)| track_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            a_id.as_str(),
+            a_id.as_str(),
+            a_id.as_str(),
+            c_id.as_str(),
+            a_id.as_str()
+        ],
+        "A,B,A,C,B becomes A,A,A,C,A"
+    );
+    assert_eq!(
+        after[1]
+            .iter()
+            .map(|(_, track_id, _)| track_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![a_id.as_str(), a_id.as_str()],
+        "the only-source playlist keeps both occurrences"
+    );
+    assert_eq!(
+        after[2]
+            .iter()
+            .map(|(_, track_id, _)| track_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![a_id.as_str()],
+        "the only-target playlist is unchanged"
+    );
+    assert!(after[3].is_empty(), "the empty playlist stays empty");
+
+    let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+    let cue_count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM track_cues WHERE track_id = ?1 AND position_ms = 1000",
+            [&a_id],
+            |row| row.get(0),
+        )
+        .expect("count cue");
+    assert_eq!(cue_count, 1, "the surviving A keeps its cue");
+    let copy_count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM track_file_copies WHERE file_path = ?1 AND track_id = ?2",
+            rusqlite::params![b.to_string_lossy().to_string(), a_id],
+            |row| row.get(0),
+        )
+        .expect("count copy");
+    assert_eq!(copy_count, 1, "B's file is recorded as a copy of A");
+
+    let _ = scan(&backend, &media);
+    let repeated: Vec<Vec<(String, String, i64)>> = playlists
+        .iter()
+        .map(|playlist_id| playlist_entry_rows(&data_dir, playlist_id))
+        .collect();
+    assert_eq!(repeated, after, "repeating the merge changes nothing");
+    assert_eq!(library_tracks(&backend, &media).len(), 2);
 }

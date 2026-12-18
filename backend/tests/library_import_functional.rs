@@ -1952,8 +1952,8 @@ fn a_mixxx_import_keeps_one_track_for_identical_copies_of_a_file() {
     assert!(warnings[0].contains(&paths[1]) && warnings[0].contains(&paths[0]));
 
     // A library that already holds the copy as its own track (an import from
-    // before), with cues on it: the next import merges the two into the one
-    // with cues, which takes the other's playlist place.
+    // before), with cues on it, and also lists it in the playlist: the next
+    // import merges the two into the one with cues and keeps every entry.
     let db = library_db(&data_dir);
     db.execute_batch(&format!(
         "INSERT INTO tracks (id, title, artist, file_path, created_at, updated_at, mixxx_db_source)
@@ -1963,7 +1963,30 @@ fn a_mixxx_import_keeps_one_track_for_identical_copies_of_a_file() {
         paths[1]
     ))
     .unwrap();
+    db.execute(
+        "INSERT INTO playlist_tracks (id, playlist_id, track_id, position, added_at)
+         SELECT 'old-copy-entry', ?1, 'old-copy',
+                COALESCE(MAX(position), -1) + 1, 'x'
+         FROM playlist_tracks WHERE playlist_id = ?1",
+        [&imported.playlist_id],
+    )
+    .unwrap();
+    let entry_rows = |db: &Connection| -> Vec<(String, String, i64)> {
+        db.prepare(
+            "SELECT id, track_id, position FROM playlist_tracks
+             WHERE playlist_id = ?1 ORDER BY position",
+        )
+        .unwrap()
+        .query_map([&imported.playlist_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    };
+    let entries_before = entry_rows(&db);
     let alpha_id = track_id_by_title(&data_dir, "Alpha");
+    let bravo_id = track_id_by_title(&data_dir, "Bravo");
     let scanned = backend
         .scan_mixxx_db(ScanMixxxDbRequest { path: path.clone() })
         .data
@@ -1986,10 +2009,29 @@ fn a_mixxx_import_keeps_one_track_for_identical_copies_of_a_file() {
         )
         .unwrap();
     assert_eq!(gone, 0, "the copy without cues is merged away");
-    // Both entries now name the kept track, so it is listed twice.
+    // Every entry stays, including both Alpha occurrences already beside the
+    // old copy, with the same ids and positions.
+    let entries_after = entry_rows(&db);
+    assert_eq!(
+        entries_after
+            .iter()
+            .map(|(id, _, position)| (id.as_str(), *position))
+            .collect::<Vec<_>>(),
+        entries_before
+            .iter()
+            .map(|(id, _, position)| (id.as_str(), *position))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        entries_after
+            .iter()
+            .map(|(_, track_id, _)| track_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["old-copy", "old-copy", bravo_id.as_str(), "old-copy"]
+    );
     assert_eq!(
         playlist_titles(&data_dir, &imported.playlist_id),
-        vec!["Alpha copy", "Alpha copy", "Bravo"]
+        vec!["Alpha copy", "Alpha copy", "Bravo", "Alpha copy"]
     );
 }
 
