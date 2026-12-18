@@ -1141,8 +1141,11 @@ fn patch_t08_entry_indices_moves_each_copy_of_a_repeated_track() {
     // on the last new position.
     let mut bytes = build_tt8_test_page(&[(3, 100, 1), (85, 100, 1), (1, 200, 1)]);
 
-    let patched =
-        patch_t08_entry_indices_in_place(&mut bytes, &[(1, 100, 3, 2), (1, 100, 85, 84)], PAGE_SIZE);
+    let patched = patch_t08_entry_indices_in_place(
+        &mut bytes,
+        &[(1, 100, 3, 2), (1, 100, 85, 84)],
+        PAGE_SIZE,
+    );
     assert_eq!(patched, 2);
 
     let mut rows = active_tt8_rows(&bytes);

@@ -480,9 +480,11 @@ pub(crate) fn patch_t08_entry_indices_in_place(
     // current position too, so every copy moves to its own new position.
     let desired_by_row: std::collections::HashMap<(u32, u32, u32), u32> = patches
         .iter()
-        .map(|&(playlist_id, track_id, old_entry_index, new_entry_index)| {
-            ((playlist_id, track_id, old_entry_index), new_entry_index)
-        })
+        .map(
+            |&(playlist_id, track_id, old_entry_index, new_entry_index)| {
+                ((playlist_id, track_id, old_entry_index), new_entry_index)
+            },
+        )
         .collect();
 
     let mut touched_pages = std::collections::HashSet::<usize>::new();

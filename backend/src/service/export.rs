@@ -868,6 +868,10 @@ struct TrackPlanner<'a> {
     /// it rather than minting a new suffix.
     claimed_media_targets: HashMap<PathBuf, Option<ContentFingerprint>>,
     planned_bundles: HashMap<PathBuf, String>,
+    /// The first planned occurrence of each canonical exported track, so
+    /// repeated playlist links share one USB track, artwork and cue set
+    /// instead of planning/writing them again.
+    planned_occurrences: HashMap<String, ExportManifestTrack>,
 }
 
 impl<'a> TrackPlanner<'a> {
@@ -913,6 +917,7 @@ impl<'a> TrackPlanner<'a> {
             existing_analysis_by_path,
             claimed_media_targets: HashMap::new(),
             planned_bundles: HashMap::new(),
+            planned_occurrences: HashMap::new(),
         })
     }
 
@@ -930,6 +935,15 @@ impl<'a> TrackPlanner<'a> {
         for (run_idx, run) in runs.iter_mut().enumerate() {
             for (idx, track) in run.playlist.tracks.iter().enumerate() {
                 done += 1;
+                let identity_key = export_identity_key(track).into_owned();
+                if let Some(cached) = self.planned_occurrences.get(&identity_key) {
+                    let mut manifest = cached.clone();
+                    manifest.position = track.position + 1;
+                    manifest.cues = track.cues.clone();
+                    run.exported_tracks += 1;
+                    run.manifest_tracks.push(manifest);
+                    continue;
+                }
                 let Some(plan) = self.plan_track(track, warnings)? else {
                     run.skipped_tracks += 1;
                     continue;
@@ -947,6 +961,8 @@ impl<'a> TrackPlanner<'a> {
                         writes: plan.writes,
                     });
                 }
+                self.planned_occurrences
+                    .insert(identity_key, plan.manifest.clone());
                 run.manifest_tracks.push(plan.manifest);
             }
         }
@@ -2585,12 +2601,23 @@ impl BackendService {
                 &mut warnings,
             )?;
             // Not on the stick after all: the databases don't name it.
+            // The same exported track can appear in several manifest entries,
+            // so clear every link's copy and count the unique write once.
+            let mut failed_paths = HashSet::<String>::new();
             for (run, manifest) in artwork_failed {
-                let run = &mut runs[run];
-                let track = &mut run.manifest_tracks[manifest];
-                track.artwork_path = None;
-                track.owns_artwork = false;
-                run.exported_artworks -= 1;
+                let path = runs[run].manifest_tracks[manifest].exported_path.clone();
+                if !failed_paths.insert(path.clone()) {
+                    continue;
+                }
+                for run in &mut runs {
+                    for track in &mut run.manifest_tracks {
+                        if track.exported_path == path && track.owns_artwork {
+                            track.artwork_path = None;
+                            track.owns_artwork = false;
+                        }
+                    }
+                }
+                runs[run].exported_artworks = runs[run].exported_artworks.saturating_sub(1);
             }
             total_steps
         };
@@ -3443,11 +3470,13 @@ impl BackendService {
         })?;
         playlist.tracks = rows.collect::<Result<Vec<_>, _>>()?;
 
-        let track_ids: Vec<String> = playlist.tracks.iter().map(|t| t.id.clone()).collect();
-        let mut cues_by_track = crate::service::cues::load_track_cues_bulk(&conn, &track_ids)?;
+        let mut track_ids: Vec<String> = playlist.tracks.iter().map(|t| t.id.clone()).collect();
+        track_ids.sort();
+        track_ids.dedup();
+        let cues_by_track = crate::service::cues::load_track_cues_bulk(&conn, &track_ids)?;
         for track in &mut playlist.tracks {
-            if let Some(cues) = cues_by_track.remove(&track.id) {
-                track.cues = cues;
+            if let Some(cues) = cues_by_track.get(&track.id) {
+                track.cues = cues.clone();
             }
         }
 

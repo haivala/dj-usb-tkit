@@ -217,7 +217,7 @@ pub(crate) fn plan_export_files(
     facts: SourceFacts,
 ) -> BackendResult<Vec<ExportFile>> {
     let ids: Vec<&str> = tracks.iter().map(|track| track.id.as_str()).collect();
-    let mut transcodes = load_transcodes(conn, &ids)?;
+    let transcodes = load_transcodes(conn, &ids)?;
     let recorded = match facts {
         SourceFacts::Recorded => recorded_source_facts(conn, &ids)?,
         SourceFacts::OnDisk => HashMap::new(),
@@ -225,7 +225,8 @@ pub(crate) fn plan_export_files(
     Ok(tracks
         .iter()
         .map(|track| {
-            let own = transcodes.remove(&track.id).unwrap_or_default();
+            // Repeated playlist entries share the same stored transcodes.
+            let own = transcodes.get(&track.id).map(Vec::as_slice).unwrap_or(&[]);
             let (size, modified) = match facts {
                 SourceFacts::Recorded => recorded.get(&track.id).copied().unwrap_or_default(),
                 SourceFacts::OnDisk => file_facts(Path::new(&track.file_path)),
@@ -233,13 +234,13 @@ pub(crate) fn plan_export_files(
             // As the library shows it (`fill_track_transcodes`): a file that
             // can't be read doesn't make its transcodes outdated.
             let up_to_date: Vec<TranscodeFile> = own
-                .into_iter()
+                .iter()
                 .filter(|stored| {
                     size.is_none()
                         || (size == stored.source_size_bytes
                             && modified == stored.source_modified_at)
                 })
-                .map(|stored| stored.file)
+                .map(|stored| stored.file.clone())
                 .collect();
             match choose_export_file(track, &up_to_date, formats) {
                 // Nothing to convert from: export's own missing-file rule
@@ -666,6 +667,18 @@ mod tests {
             plan(&fx, &tracks[1..2], &only_alac)[0],
             ExportFile::Refused(UsbAudioFormat::Flac)
         );
+    }
+
+    #[test]
+    fn repeated_track_entries_share_the_same_transcode() {
+        let fx = fixture(&[("a", "mp3", 100)]);
+        let tracks = [
+            track("a", "/m/a.flac", Some(16)),
+            track("a", "/m/a.flac", Some(16)),
+        ];
+        let got = plan(&fx, &tracks, &no(&["flac", "aac"]));
+        assert!(matches!(got[0], ExportFile::Transcode(_)), "{:?}", got[0]);
+        assert!(matches!(got[1], ExportFile::Transcode(_)), "{:?}", got[1]);
     }
 
     #[test]

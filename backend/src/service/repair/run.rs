@@ -2526,7 +2526,9 @@ fn detect_bpm_key(
     p: &mut Proposals,
 ) -> Vec<BpmKeyMismatch> {
     let mismatches = parsed
-        .map(|parsed| detect_bpm_key_mismatches(usb_root, parsed, edb_conn, scan_anlz, app_master_db_id))
+        .map(|parsed| {
+            detect_bpm_key_mismatches(usb_root, parsed, edb_conn, scan_anlz, app_master_db_id)
+        })
         .unwrap_or_default();
     if !mismatches.is_empty() {
         p.issue(tr::repair_issue_bpm_key(mismatches.len()));

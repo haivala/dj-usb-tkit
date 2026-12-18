@@ -1136,6 +1136,313 @@ fn export_to_usb_writes_cues_into_anlz_and_edb() {
     assert_eq!(positions, vec![2_000, 6_000]);
 }
 
+/// A track repeated in a playlist (A, B, A) and shared by a second playlist
+/// is one exported USB track with one cue set and one link per occurrence,
+/// through additive re-export, mirror export and a batch export.
+#[test]
+fn repeated_playlist_occurrences_share_exported_track_and_cues() {
+    let root = tempdir().expect("temp root");
+    let data_dir = root.path().join("data");
+    let source = root.path().join("source");
+    let usb = root.path().join("usb");
+    fs::create_dir_all(&source).expect("create source dir");
+    fs::create_dir_all(&usb).expect("create usb dir");
+    write_test_pulsed_key_wav(&source.join("a.wav"), 128.0, 16_000);
+    write_test_pulsed_key_wav(&source.join("b.wav"), 132.0, 16_000);
+
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    backend.scan_library(ScanLibraryRequest {
+        source_roots: vec![source.to_string_lossy().to_string()],
+        incremental: false,
+    });
+    library_sources::show_only(
+        &backend,
+        vec![source.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let items = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: String::new(),
+            limit: 10,
+            ..Default::default()
+        })
+        .data
+        .expect("search")
+        .items;
+    let a_id = items
+        .iter()
+        .find(|t| t.file_path.ends_with("a.wav"))
+        .expect("a")
+        .id
+        .clone();
+    let b_id = items
+        .iter()
+        .find(|t| t.file_path.ends_with("b.wav"))
+        .expect("b")
+        .id
+        .clone();
+    backend.analyze_new_tracks(AnalyzeNewTracksRequest {
+        track_ids: vec![a_id.clone(), b_id.clone()],
+        ..Default::default()
+    });
+    let save = backend.save_track_analysis_edits(SaveTrackAnalysisEditsRequest {
+        track_id: a_id.clone(),
+        first_beat_ms: Some(180),
+        bpm: None,
+        key: None,
+        cues: Some(vec![
+            TrackCueInput {
+                position_ms: 1_000,
+                color_id: None,
+                name: Some("Start".to_string()),
+                playback_start: true,
+                memory: false,
+            },
+            TrackCueInput {
+                position_ms: 2_000,
+                color_id: None,
+                name: Some("Memory".to_string()),
+                playback_start: false,
+                memory: true,
+            },
+            TrackCueInput {
+                position_ms: 6_000,
+                color_id: Some(3),
+                name: Some("Hot".to_string()),
+                playback_start: false,
+                memory: false,
+            },
+        ]),
+    });
+    assert!(save.ok, "save failed: {save:?}");
+
+    backend.initialize_usb(InitializeUsbRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+    });
+    let playlist_id = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: "Repeats".to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist")
+        .data
+        .playlist_id;
+    library_sources::show_only(
+        &backend,
+        vec![source.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let add = |track_ids: Vec<String>| {
+        backend.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+            playlist_ids: vec![playlist_id.clone()],
+            tracks: track_ids
+                .into_iter()
+                .map(|id| AddTrackCandidate {
+                    track_id: Some(id.clone()),
+                    local_track_id: Some(id),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        })
+    };
+    assert!(add(vec![a_id.clone()]).ok);
+    assert!(add(vec![b_id.clone()]).ok);
+    assert!(add(vec![a_id.clone()]).ok);
+
+    let export = |prune_stale: bool| {
+        backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+                playlist_id: playlist_id.clone(),
+                options: Some(ExportToUsbOptions {
+                    include_artwork: false,
+                    include_analysis: true,
+                    prune_stale,
+                    backup_before_export: false,
+                }),
+                sort: None,
+            },
+            |_, _, _| {},
+        )
+    };
+    let check = |expected_links: i64| {
+        let parsed = parse_pdb(&pdb_path(&usb)).expect("parse pdb");
+        let wav_tracks = parsed
+            .tracks
+            .iter()
+            .filter(|t| t.track_file_path.ends_with(".wav"))
+            .count();
+        assert_eq!(wav_tracks, 2, "one PDB track row per distinct track");
+        let playlist = parsed
+            .playlist_tree
+            .iter()
+            .find(|p| !p.is_folder && p.name == "Repeats")
+            .expect("Repeats playlist");
+        let mut entries: Vec<(u32, &str)> = parsed
+            .playlist_entries
+            .iter()
+            .filter(|e| e.playlist_id == playlist.id)
+            .filter_map(|e| {
+                parsed
+                    .tracks
+                    .iter()
+                    .find(|t| t.id == e.track_id)
+                    .map(|t| (e.entry_index, t.track_file_path.as_str()))
+            })
+            .collect();
+        entries.sort_by_key(|(index, _)| *index);
+        let entries: Vec<&str> = entries.into_iter().map(|(_, path)| path).collect();
+        assert_eq!(entries.len(), expected_links as usize, "{entries:?}");
+        assert!(
+            entries[0].ends_with("a.wav")
+                && entries[1].ends_with("b.wav")
+                && entries[2].ends_with("a.wav"),
+            "playlist order must stay A,B,A: {entries:?}"
+        );
+
+        let conn = open_usb_edb(&usb);
+        let content: i64 = conn
+            .query_row(
+                "SELECT COUNT(1) FROM content WHERE path LIKE '%.wav'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count content");
+        assert_eq!(content, 2, "one eDB content row per distinct track");
+        let links: i64 = conn
+            .query_row(
+                "SELECT COUNT(1) FROM playlist_content pc JOIN playlist p ON p.playlist_id = pc.playlist_id WHERE p.name = 'Repeats'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count links");
+        assert_eq!(links, expected_links, "one eDB link per occurrence");
+        let cue_rows: i64 = conn
+            .query_row("SELECT COUNT(1) FROM cue", [], |row| row.get(0))
+            .expect("count cues");
+        let cue_positions: i64 = conn
+            .query_row("SELECT COUNT(DISTINCT inUsec) FROM cue", [], |row| {
+                row.get(0)
+            })
+            .expect("count cue positions");
+        assert_eq!(
+            cue_rows, 4,
+            "one cue set (start + memory cue + hot memory/hot pair), not cleared by the second A"
+        );
+        assert_eq!(cue_positions, 3);
+        drop(conn);
+
+        let mut ext_files = Vec::new();
+        find_files_named(
+            &usb.join("PIONEER").join("USBANLZ"),
+            "ANLZ0000.EXT",
+            &mut ext_files,
+        );
+        assert_eq!(ext_files.len(), 2, "one analysis bundle per distinct track");
+        let cue_points: usize = ext_files
+            .iter()
+            .map(|path| read_cues_from_anlz(&fs::read(path).unwrap()).len())
+            .sum();
+        assert_eq!(cue_points, 4, "one ANLZ cue set shared by both A links");
+    };
+
+    let first = export(false);
+    assert!(first.ok, "first export failed: {first:?}");
+    assert_eq!(
+        first.data.expect("export data").data.exported_tracks,
+        3,
+        "all three occurrences are exported"
+    );
+    check(3);
+
+    let additive = export(false);
+    assert!(additive.ok, "additive re-export failed: {additive:?}");
+    check(3);
+
+    let mirror = export(true);
+    assert!(mirror.ok, "mirror export failed: {mirror:?}");
+    check(3);
+
+    let second_id = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: "Repeats Second".to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("second playlist")
+        .data
+        .playlist_id;
+    library_sources::show_only(
+        &backend,
+        vec![source.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let added = backend.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+        playlist_ids: vec![second_id.clone()],
+        tracks: vec![AddTrackCandidate {
+            track_id: Some(a_id.clone()),
+            local_track_id: Some(a_id),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    assert!(added.ok, "add to second failed: {added:?}");
+    let batch = backend.export_playlists_to_usb_with_progress(
+        backend::models::ExportPlaylistsToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_ids: vec![playlist_id.clone(), second_id.clone()],
+            force_playlist_order: false,
+            force_track_order: false,
+            purge: false,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                backup_before_export: false,
+            }),
+        },
+        |_, _, _| {},
+    );
+    assert!(batch.ok, "batch export failed: {batch:?}");
+    check(3);
+    let forced = backend.export_playlists_to_usb_with_progress(
+        backend::models::ExportPlaylistsToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_ids: vec![playlist_id, second_id],
+            force_playlist_order: false,
+            force_track_order: true,
+            purge: false,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: true,
+                prune_stale: false,
+                backup_before_export: false,
+            }),
+        },
+        |_, _, _| {},
+    );
+    assert!(forced.ok, "force-track-order export failed: {forced:?}");
+    check(3);
+    let conn = open_usb_edb(&usb);
+    let second_links: i64 = conn
+        .query_row(
+            "SELECT COUNT(1) FROM playlist_content pc JOIN playlist p ON p.playlist_id = pc.playlist_id WHERE p.name = 'Repeats Second'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count second links");
+    assert_eq!(second_links, 1);
+    let cues: i64 = conn
+        .query_row("SELECT COUNT(1) FROM cue", [], |row| row.get(0))
+        .expect("count cues after batch");
+    assert_eq!(cues, 4, "the shared track keeps its one cue set");
+}
+
 /// A memory cue's colour reaches the device like a hot cue's: the ANLZ `.EXT`
 /// carries it, and the eDB's `colorTableIndex` too. A blank hot cue in the same
 /// save gets a colour nothing else on the track has, so no two cues share one.

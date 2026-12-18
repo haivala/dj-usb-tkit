@@ -702,12 +702,18 @@ pub fn verify_edb_content_with_conn(
     let actual_content_counts = crate::edb::read_playlist_content_pairs(conn)?
         .into_iter()
         .filter(|(id, _)| *id == playlist_id)
-        .fold(HashMap::<i64, usize>::new(), |mut counts, (_, content_id)| {
-            *counts.entry(content_id).or_default() += 1;
-            counts
-        });
+        .fold(
+            HashMap::<i64, usize>::new(),
+            |mut counts, (_, content_id)| {
+                *counts.entry(content_id).or_default() += 1;
+                counts
+            },
+        );
     for (content_id, expected) in expected_content_counts {
-        let actual = actual_content_counts.get(&content_id).copied().unwrap_or_default();
+        let actual = actual_content_counts
+            .get(&content_id)
+            .copied()
+            .unwrap_or_default();
         if actual < expected {
             return Err(BackendError::Internal(format!(
                 "export verification failed: playlist_content has {actual}/{expected} entries for content_id {content_id}"
@@ -775,7 +781,13 @@ pub fn verify_pdb_content(
     let expected_total: usize = expected_path_counts.values().sum();
     let matched_total: usize = expected_path_counts
         .iter()
-        .map(|(path, expected)| matched_counts.get(path).copied().unwrap_or_default().min(*expected))
+        .map(|(path, expected)| {
+            matched_counts
+                .get(path)
+                .copied()
+                .unwrap_or_default()
+                .min(*expected)
+        })
         .sum();
     if matched_total < expected_total {
         return Err(BackendError::Internal(format!(

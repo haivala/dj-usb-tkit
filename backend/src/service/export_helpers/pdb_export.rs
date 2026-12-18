@@ -1222,31 +1222,38 @@ pub(crate) fn build_pdb_for_playlists(
             written_playlist_ids.insert(target.id);
         }
 
+        let mut written_track_by_path = HashMap::<String, u32>::new();
         for (idx, track) in write.manifest.tracks.iter().enumerate() {
             // Already USB-relative (set by the export's manifest builder).
             let path_key = usb_path_key(&track.exported_path);
             let edb = edb_facts.get(&path_key);
-            let known_id = track
-                .pdb_track_id
-                .filter(|id| rows.track_index_by_id.contains_key(id))
-                .or_else(|| rows.track_id_by_path.get(&path_key).copied());
-            let pdb_track_id = if let Some(id) = known_id {
-                // Every exported member's existing row is brought up to date.
-                if let Some(&index) = rows.track_index_by_id.get(&id) {
-                    let row = &mut rows.tracks[index];
-                    rows.dictionaries.assign_ids(row, track, edb, usb_root);
-                    update_track_row(row, track, edb, usb_root);
-                }
+            let pdb_track_id = if let Some(&id) = written_track_by_path.get(&path_key) {
                 id
             } else {
-                let id = rows.next_track_id;
-                rows.next_track_id += 1;
-                let mut row =
-                    new_track_row(id, track, edb, &export_date, pdb_keeps_collection_dates);
-                rows.dictionaries.assign_ids(&mut row, track, edb, usb_root);
-                rows.track_index_by_id.insert(id, rows.tracks.len());
-                rows.tracks.push(row);
-                rows.track_id_by_path.insert(path_key, id);
+                let known_id = track
+                    .pdb_track_id
+                    .filter(|id| rows.track_index_by_id.contains_key(id))
+                    .or_else(|| rows.track_id_by_path.get(&path_key).copied());
+                let id = if let Some(id) = known_id {
+                    // Every exported member's existing row is brought up to date.
+                    if let Some(&index) = rows.track_index_by_id.get(&id) {
+                        let row = &mut rows.tracks[index];
+                        rows.dictionaries.assign_ids(row, track, edb, usb_root);
+                        update_track_row(row, track, edb, usb_root);
+                    }
+                    id
+                } else {
+                    let id = rows.next_track_id;
+                    rows.next_track_id += 1;
+                    let mut row =
+                        new_track_row(id, track, edb, &export_date, pdb_keeps_collection_dates);
+                    rows.dictionaries.assign_ids(&mut row, track, edb, usb_root);
+                    rows.track_index_by_id.insert(id, rows.tracks.len());
+                    rows.tracks.push(row);
+                    rows.track_id_by_path.insert(path_key.clone(), id);
+                    id
+                };
+                written_track_by_path.insert(path_key, id);
                 id
             };
             if write.tracks_only {

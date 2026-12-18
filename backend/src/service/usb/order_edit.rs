@@ -141,10 +141,7 @@ pub(crate) fn track_order_key(track: &UsbTrack) -> String {
 /// An occurrence-specific key for a playlist row. `occurrences` is reset for
 /// each playlist and fed in its current order, so the PDB and eDB derive the
 /// same keys for matching rows.
-pub(crate) fn playlist_entry_key(
-    path: &str,
-    occurrences: &mut HashMap<String, usize>,
-) -> String {
+pub(crate) fn playlist_entry_key(path: &str, occurrences: &mut HashMap<String, usize>) -> String {
     let path = usb_path_key(path);
     let base = format!("path:{path}");
     let occurrence = occurrences.entry(base.clone()).or_default();
@@ -917,9 +914,11 @@ impl BackendService {
                     );
                 }
                 apply_pending_order(&mut entries, order, |(_, key)| key.clone());
-                entry_patches.extend(entries.iter().zip(base..).map(|((entry, _), index)| {
-                    (pdb_id, entry.track_id, entry.entry_index, index)
-                }));
+                entry_patches.extend(
+                    entries.iter().zip(base..).map(|((entry, _), index)| {
+                        (pdb_id, entry.track_id, entry.entry_index, index)
+                    }),
+                );
             }
         }
         let mut pdb_changed = false;

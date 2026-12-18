@@ -892,7 +892,8 @@ pub(super) fn merge_strict_parity_playlists(
                     .copied()
                     .find(|r| {
                         !analysis.is_empty()
-                            && r.analysis_path.as_deref().map(usb_path_key) == Some(analysis.clone())
+                            && r.analysis_path.as_deref().map(usb_path_key)
+                                == Some(analysis.clone())
                     })
                     .or_else(|| f.edb.first().copied())
             });

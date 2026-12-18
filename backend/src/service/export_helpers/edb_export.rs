@@ -130,18 +130,26 @@ pub fn write_edb_playlists_in_tx(
             0i64
         };
         let content_columns = load_table_column_set(tx, "content")?;
+        let mut resolved_content_by_path = HashMap::<String, i64>::new();
 
         for track in &manifest.tracks {
             let track_path_key = usb_path_key(&track.exported_path);
-            let (content_id, inserted, updated) = upsert_edb_content(
-                tx,
-                track,
-                prev_content_id_by_path.get(&track_path_key).copied(),
-                &content_columns,
-                &export_date_added,
-            )?;
-            inserted_content += usize::from(inserted);
-            updated_content += usize::from(updated);
+            let content_id =
+                if let Some(&content_id) = resolved_content_by_path.get(&track_path_key) {
+                    content_id
+                } else {
+                    let (content_id, inserted, updated) = upsert_edb_content(
+                        tx,
+                        track,
+                        prev_content_id_by_path.get(&track_path_key).copied(),
+                        &content_columns,
+                        &export_date_added,
+                    )?;
+                    inserted_content += usize::from(inserted);
+                    updated_content += usize::from(updated);
+                    resolved_content_by_path.insert(track_path_key.clone(), content_id);
+                    content_id
+                };
 
             if !mirror_playlist_entries
                 && let Some(count) = existing_content_counts.get_mut(&content_id)
@@ -195,9 +203,15 @@ pub(crate) fn write_edb_tracks_in_tx(
     let export_date_added = manifest.export_date();
     let content_columns = load_table_column_set(tx, "content")?;
     let (mut inserted, mut updated) = (0, 0);
+    let mut resolved_content_by_path = HashMap::<String, i64>::new();
     for track in &manifest.tracks {
-        let (_, was_inserted, was_updated) =
+        let path_key = usb_path_key(&track.exported_path);
+        if resolved_content_by_path.contains_key(&path_key) {
+            continue;
+        }
+        let (content_id, was_inserted, was_updated) =
             upsert_edb_content(tx, track, None, &content_columns, &export_date_added)?;
+        resolved_content_by_path.insert(path_key, content_id);
         inserted += usize::from(was_inserted);
         updated += usize::from(was_updated);
     }
