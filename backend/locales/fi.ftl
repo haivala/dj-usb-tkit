@@ -635,7 +635,7 @@ diagnostics-warning-playlist-edb-only = { $playlist }: vain eDB:ssä ({ $count -
 # Event Log lines for an empty playlist folder only one database has. $folder: its path.
 diagnostics-warning-folder-pdb-only = { $folder }: tyhjä kansio vain PDB:ssä, puuttuu eDB:stä
 diagnostics-warning-folder-edb-only = { $folder }: tyhjä kansio vain eDB:ssä, puuttuu PDB:stä
-# The playlist table's matched column. $matched: tracks in both databases. $percent: their share of the larger side, such as 98.
+# The playlist table's matched column. $matched: playlist entries in both databases. $percent: their share of the larger side, such as 98.
 diagnostics-matched-percent = { $matched } ({ $percent } %)
 diagnostics-check-overall-resolution = Kappaleviittausten löytyminen
 # $resolved: the playlist rows whose track exists. $total: all playlist rows. $percent: the share, such as 98.5. $playlists: the playlists.

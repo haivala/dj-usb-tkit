@@ -257,8 +257,11 @@ pub struct PlayerPageSignal {
 #[serde(rename_all = "camelCase")]
 pub struct UsbParityPlaylistDetail {
     pub name: String,
+    /// Playlist entries, repeats included.
     pub pdb_tracks: usize,
+    /// Playlist entries, repeats included.
     pub edb_tracks: usize,
+    /// Playlist entries paired across the databases, repeats included.
     pub matched_tracks: usize,
     pub only_in_pdb: usize,
     pub only_in_edb: usize,
@@ -317,8 +320,8 @@ pub struct UsbParityPlaylistDetail {
     #[serde(default)]
     pub resolved_pdb_entries: usize,
     pub status: DiagStatus,
-    /// The playlist table's matched column: "118 (98%)", the percentage of
-    /// the larger side.
+    /// The playlist table's matched column: "118 (98%)", matched playlist
+    /// entries as a percentage of the larger side.
     #[serde(default)]
     pub matched_text: String,
 }

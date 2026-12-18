@@ -364,10 +364,13 @@ fn shown_positions<'a>(
     position
 }
 
-/// One playlist's tracks matched across the databases, repeats left out.
+/// One playlist's tracks paired across the databases. Playlist counts and
+/// matched occurrences count entries; `shared` keeps one pair per distinct
+/// matched track for metadata checks.
 struct TrackPairing {
     pdb_tracks: usize,
     edb_tracks: usize,
+    matched_tracks: usize,
     only_in_pdb: usize,
     only_in_edb: usize,
     order_mismatch: bool,
@@ -425,39 +428,55 @@ fn pair_tracks(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> TrackPairing {
             }
         }
     }
-    // The usual case is a matching identity in both databases. Count every
-    // occurrence there too: a playlist may deliberately repeat a track, and
-    // one database dropping a copy is a membership mismatch. For identities
-    // found only through the legacy fallback below, keep the established
-    // one-key pairing behavior.
-    let direct_only_in_pdb: usize = pdb_counts
+    // Every resolved pair, direct or fallback, contributes the smaller of
+    // its two occurrence counts. A playlist may deliberately repeat a track,
+    // and one database dropping a copy is a membership mismatch.
+    let partner_counts = partner
         .iter()
-        .filter_map(|(key, count)| {
-            edb_counts
-                .get(key)
-                .map(|other| count.saturating_sub(*other))
+        .map(|(pdb_key, edb_key)| {
+            (
+                pdb_key.as_str(),
+                edb_counts
+                    .get(edb_key.as_str())
+                    .copied()
+                    .unwrap_or_default(),
+            )
         })
-        .sum();
-    let direct_only_in_edb: usize = edb_counts
+        .collect::<HashMap<_, _>>();
+    let reverse_partner_counts = partner
         .iter()
-        .filter_map(|(key, count)| {
-            pdb_counts
-                .get(key)
-                .map(|other| count.saturating_sub(*other))
+        .map(|(pdb_key, edb_key)| {
+            (
+                edb_key.as_str(),
+                pdb_counts
+                    .get(pdb_key.as_str())
+                    .copied()
+                    .unwrap_or_default(),
+            )
         })
+        .collect::<HashMap<_, _>>();
+    let pdb_matched_for_key = |key: &str| {
+        let pdb_count = pdb_counts.get(key).copied().unwrap_or_default();
+        let edb_count = edb_counts
+            .get(key)
+            .copied()
+            .or_else(|| partner_counts.get(key).copied());
+        pdb_count.min(edb_count.unwrap_or_default())
+    };
+    let edb_matched_for_key = |key: &str| {
+        let edb_count = edb_counts.get(key).copied().unwrap_or_default();
+        let pdb_count = pdb_counts
+            .get(key)
+            .copied()
+            .or_else(|| reverse_partner_counts.get(key).copied());
+        edb_count.min(pdb_count.unwrap_or_default())
+    };
+    let matched_tracks: usize = pdb_unique
+        .iter()
+        .map(|key| pdb_matched_for_key(key.as_str()))
         .sum();
-    let only_in_pdb = pdb_only
-        .iter()
-        .filter(|key| !pdb_canonical.contains_key(*key))
-        .map(|key| pdb_counts.get(key.as_str()).copied().unwrap_or_default())
-        .sum::<usize>()
-        + direct_only_in_pdb;
-    let only_in_edb = edb_only
-        .iter()
-        .filter(|key| !edb_canonical.contains_key(*key))
-        .map(|key| edb_counts.get(key.as_str()).copied().unwrap_or_default())
-        .sum::<usize>()
-        + direct_only_in_edb;
+    let only_in_pdb = pdb.identity.len() - matched_tracks;
+    let only_in_edb = edb.identity.len() - matched_tracks;
 
     let pdb_common_order = pdb
         .identity
@@ -485,20 +504,27 @@ fn pair_tracks(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> TrackPairing {
     TrackPairing {
         pdb_tracks: pdb.identity.len(),
         edb_tracks: edb.identity.len(),
+        matched_tracks,
         only_in_pdb,
         only_in_edb,
         order_mismatch: pdb_common_order != edb_common_order,
-        sample_only_in_pdb: pdb_only
+        sample_only_in_pdb: pdb_unique
             .iter()
-            .filter(|k| !pdb_canonical.contains_key(*k))
+            .filter(|k| {
+                let count = pdb_counts.get(k.as_str()).copied().unwrap_or_default();
+                count > pdb_matched_for_key(k.as_str())
+            })
             .take(3)
-            .map(|k| (*k).clone())
+            .cloned()
             .collect(),
-        sample_only_in_edb: edb_only
+        sample_only_in_edb: edb_unique
             .iter()
-            .filter(|k| !edb_canonical.contains_key(*k))
+            .filter(|k| {
+                let count = edb_counts.get(k.as_str()).copied().unwrap_or_default();
+                count > edb_matched_for_key(k.as_str())
+            })
             .take(3)
-            .map(|k| (*k).clone())
+            .cloned()
             .collect(),
         shared: pdb_unique
             .iter()
@@ -768,6 +794,7 @@ fn compare_playlist(
     let TrackPairing {
         pdb_tracks,
         edb_tracks,
+        matched_tracks,
         only_in_pdb,
         only_in_edb,
         order_mismatch,
@@ -778,7 +805,6 @@ fn compare_playlist(
         pdb_info.map_or(&no_keys, |info| &info.keys),
         edb_info.map_or(&no_keys, |info| &info.keys),
     );
-    let matched_tracks = shared.len();
     let (counts, pdb_duplicate_entries) = match (pdb_info, edb_info) {
         (Some(pdb), Some(edb)) => (
             compare_shared_tracks(context, pdb, edb, &shared),

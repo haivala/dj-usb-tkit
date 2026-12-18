@@ -603,7 +603,190 @@ fn parity_counts_each_repeated_playlist_entry() {
     assert_eq!(test.matched_tracks, 3);
     assert_eq!(test.only_in_pdb, 9);
     assert_eq!(test.only_in_edb, 0);
+    assert_eq!(test.matched_text, "3 (25%)");
+    assert_eq!(test.sample_only_in_pdb.len(), 3);
+    assert!(
+        test.sample_only_in_pdb
+            .iter()
+            .any(|key| key.contains("/contents/a.mp3"))
+    );
     assert!(matches!(test.status, DiagStatus::Fail));
+}
+
+fn parity_detail_for(parsed: &ParsedPdb, edb_tracks: Vec<UsbTrack>) -> UsbParityPlaylistDetail {
+    let edb = edb_playlists_from_tracks(HashMap::from([("Test".to_string(), edb_tracks)]));
+    let (_, _, details, _) = build_usb_parity_comparison(
+        parsed,
+        &edb,
+        &RatingColourParity::default(),
+        &FieldNoteParity::default(),
+    );
+    details
+        .into_iter()
+        .find(|d| d.name == "Test")
+        .expect("test detail")
+}
+
+fn parity_test_playlist(tracks: Vec<PdbTrackRow>, entries: &[u32]) -> ParsedPdb {
+    let mut parsed = ParsedPdb {
+        tracks,
+        ..Default::default()
+    };
+    parsed.artists.insert(1, "Artist".to_string());
+    parsed.playlist_tree.push(PdbPlaylistTreeRow {
+        id: 10,
+        parent_id: 0,
+        sort_order: 1,
+        is_folder: false,
+        name: "Test".to_string(),
+    });
+    for (entry_index, track_id) in entries.iter().copied().enumerate() {
+        parsed.playlist_entries.push(PdbPlaylistEntryRow {
+            entry_index: entry_index as u32,
+            track_id,
+            playlist_id: 10,
+        });
+    }
+    parsed
+}
+
+#[test]
+fn parity_counts_equal_repeated_playlist_entries_as_matched() {
+    let parsed = parity_test_playlist(
+        vec![
+            PdbTrackRow {
+                tempo_x100: 0,
+                duration_seconds: None,
+                anlz_path: String::new(),
+                ..make_pdb_track(1, "A", 1, "/Contents/A.mp3")
+            },
+            PdbTrackRow {
+                tempo_x100: 0,
+                duration_seconds: None,
+                anlz_path: String::new(),
+                ..make_pdb_track(2, "B", 1, "/Contents/B.mp3")
+            },
+        ],
+        &[1, 2, 1],
+    );
+    let test = parity_detail_for(
+        &parsed,
+        vec![
+            make_usb_track("1", "A", "Artist", "/Contents/A.mp3"),
+            make_usb_track("2", "B", "Artist", "/Contents/B.mp3"),
+            make_usb_track("3", "A", "Artist", "/Contents/A.mp3"),
+        ],
+    );
+    assert_eq!(test.pdb_tracks, 3);
+    assert_eq!(test.edb_tracks, 3);
+    assert_eq!(test.matched_tracks, 3);
+    assert_eq!(test.only_in_pdb, 0);
+    assert_eq!(test.only_in_edb, 0);
+    assert!(!test.order_mismatch);
+    assert_eq!(test.matched_text, "3 (100%)");
+    assert!(!matches!(test.status, DiagStatus::Fail), "{test:?}");
+}
+
+#[test]
+fn parity_counts_fallback_matched_excess_occurrences_and_samples() {
+    let parsed = parity_test_playlist(
+        vec![PdbTrackRow {
+            tempo_x100: 0,
+            duration_seconds: None,
+            anlz_path: String::new(),
+            ..make_pdb_track(1, "Same", 1, "/Contents/old/Same.mp3")
+        }],
+        &[1, 1],
+    );
+    let test = parity_detail_for(
+        &parsed,
+        vec![make_usb_track(
+            "1",
+            "Same",
+            "Artist",
+            "/Contents/new/Same.mp3",
+        )],
+    );
+    let key = super::track_identity_key("/Contents/old/Same.mp3", "Same", "Artist", Some("1"));
+    assert_eq!(test.pdb_tracks, 2);
+    assert_eq!(test.edb_tracks, 1);
+    assert_eq!(test.matched_tracks, 1);
+    assert_eq!(test.only_in_pdb, 1);
+    assert_eq!(test.only_in_edb, 0);
+    assert!(test.order_mismatch);
+    assert_eq!(test.sample_only_in_pdb, vec![key]);
+}
+
+#[test]
+fn parity_fallback_equal_counts_with_changed_order_reports_order_mismatch() {
+    let parsed = parity_test_playlist(
+        vec![
+            PdbTrackRow {
+                tempo_x100: 0,
+                duration_seconds: None,
+                anlz_path: String::new(),
+                ..make_pdb_track(1, "A", 1, "/Contents/old/A.mp3")
+            },
+            PdbTrackRow {
+                tempo_x100: 0,
+                duration_seconds: None,
+                anlz_path: String::new(),
+                ..make_pdb_track(2, "B", 1, "/Contents/old/B.mp3")
+            },
+        ],
+        &[1, 2],
+    );
+    let test = parity_detail_for(
+        &parsed,
+        vec![
+            make_usb_track("1", "B", "Artist", "/Contents/new/B.mp3"),
+            make_usb_track("2", "A", "Artist", "/Contents/new/A.mp3"),
+        ],
+    );
+    assert_eq!(test.pdb_tracks, 2);
+    assert_eq!(test.edb_tracks, 2);
+    assert_eq!(test.matched_tracks, 2);
+    assert_eq!(test.only_in_pdb, 0);
+    assert_eq!(test.only_in_edb, 0);
+    assert!(test.order_mismatch);
+    assert_eq!(test.matched_text, "2 (100%)");
+    assert!(test.sample_only_in_pdb.is_empty());
+    assert!(test.sample_only_in_edb.is_empty());
+}
+
+#[test]
+fn parity_fallback_keeps_ambiguous_same_meta_candidates_unmerged() {
+    let parsed = parity_test_playlist(
+        vec![
+            PdbTrackRow {
+                tempo_x100: 0,
+                duration_seconds: None,
+                anlz_path: String::new(),
+                ..make_pdb_track(1, "Same", 1, "/Contents/old/1.mp3")
+            },
+            PdbTrackRow {
+                tempo_x100: 0,
+                duration_seconds: None,
+                anlz_path: String::new(),
+                ..make_pdb_track(2, "Same", 1, "/Contents/old/2.mp3")
+            },
+        ],
+        &[1, 2],
+    );
+    let test = parity_detail_for(
+        &parsed,
+        vec![make_usb_track(
+            "1",
+            "Same",
+            "Artist",
+            "/Contents/new/Same.mp3",
+        )],
+    );
+    let second_key = super::track_identity_key("/Contents/old/2.mp3", "Same", "Artist", Some("2"));
+    assert_eq!(test.matched_tracks, 1);
+    assert_eq!(test.only_in_pdb, 1);
+    assert_eq!(test.only_in_edb, 0);
+    assert_eq!(test.sample_only_in_pdb, vec![second_key]);
 }
 
 /// Writes `files` under `<root>/Contents` and returns `scan_audio_presence`
