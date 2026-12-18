@@ -58,8 +58,8 @@ they are and get the app's analysis like any other library track.
 
 ## Limits
 
-- The first 2000 entries of a file are taken; the rest are dropped with a
-  warning.
+- The first 9,999 entries of a file are taken, repeats included, matching
+  rekordbox; the rest are dropped with a warning.
 - A picked folder is searched three levels down.
 - A file that ends up with nothing importable (only missing files, only URLs)
   makes no playlist; the status line says so.

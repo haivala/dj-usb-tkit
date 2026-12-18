@@ -4614,6 +4614,115 @@ fn a_track_twice_in_a_playlist_exports_twice_in_mirror_and_once_in_additive() {
 }
 
 #[test]
+fn a_playlist_with_the_m3u_entry_limit_exports_every_occurrence() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    let usb = root.path().join("usb");
+    fs::create_dir_all(&media).expect("create media dir");
+    fs::create_dir_all(&usb).expect("create usb dir");
+
+    copy_audio_fixture(&media, "formats/track_format_wav.wav", "Limit.wav");
+
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    let initialized = backend.initialize_usb(InitializeUsbRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+    });
+    assert!(initialized.ok, "initialize usb failed: {initialized:?}");
+
+    let scan = backend.scan_library(ScanLibraryRequest {
+        source_roots: vec![media.to_string_lossy().to_string()],
+        incremental: false,
+    });
+    assert!(scan.ok, "scan failed: {scan:?}");
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    let track_id = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            query: String::new(),
+            limit: 20,
+            ..Default::default()
+        })
+        .data
+        .expect("search data")
+        .items
+        .into_iter()
+        .next()
+        .expect("scanned track")
+        .id;
+    seed_tracks_as_analyzed(&data_dir, std::slice::from_ref(&track_id));
+
+    let playlist_name = "Entry Limit";
+    let playlist_id = backend
+        .create_playlist(CreatePlaylistRequest {
+            name: playlist_name.to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist data")
+        .data
+        .playlist_id;
+    let candidates = (0..9_999)
+        .map(|_| AddTrackCandidate {
+            track_id: Some(track_id.clone()),
+            local_track_id: Some(track_id.clone()),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    let added = backend.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
+        tracks: candidates,
+        ..Default::default()
+    });
+    assert!(added.ok, "add tracks failed: {added:?}");
+    assert_eq!(added.data.expect("add data").data.added, 9_999);
+
+    let exported = backend.export_to_usb_with_progress(
+        ExportToUsbRequest {
+            usb_root: Some(usb.to_string_lossy().to_string()),
+            playlist_id,
+            options: Some(ExportToUsbOptions {
+                include_artwork: false,
+                include_analysis: false,
+                prune_stale: false,
+                ..Default::default()
+            }),
+            sort: None,
+        },
+        |_, _, _| {},
+    );
+    assert!(exported.ok, "export failed: {exported:?}");
+
+    let (pdb_files, distinct_indexes) = pdb_playlist_files(&usb, playlist_name);
+    assert_eq!(pdb_files.len(), 9_999);
+    assert!(distinct_indexes, "every PDB entry has its own index");
+    assert!(
+        pdb_files
+            .iter()
+            .all(|name| name.eq_ignore_ascii_case("Limit.wav")),
+        "PDB keeps every occurrence of the track"
+    );
+    let edb_files = edb_playlist_files(&usb, playlist_name);
+    assert_eq!(edb_files.len(), 9_999);
+    assert!(
+        edb_files
+            .iter()
+            .all(|name| name.eq_ignore_ascii_case("Limit.wav")),
+        "eDB keeps every occurrence of the track"
+    );
+    let audio: Vec<_> = WalkDir::new(usb.join("Contents"))
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .collect();
+    assert_eq!(audio.len(), 1, "the repeated track is exported once");
+}
+
+#[test]
 fn export_sync_mode_mirror_new_playlist_does_not_prune_existing_playlists() {
     let root = tempdir().expect("temp root");
     let media = root.path().join("media");

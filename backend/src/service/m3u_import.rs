@@ -32,8 +32,9 @@ use crate::utils::non_blank;
 const M3U_LIBRARY: &str = "m3u";
 /// The M3U's entries: one path each, `#` lines are comments.
 const PLAYLIST_EXTENSIONS: [&str; 2] = ["m3u", "m3u8"];
-/// The most entries one M3U contributes; the rest are dropped with a warning.
-const MAX_TRACKS: usize = 2000;
+/// The most playlist entries one M3U contributes, repeats included, matching
+/// rekordbox; the rest are dropped with a warning.
+const MAX_PLAYLIST_ENTRIES: usize = 9_999;
 /// How many folder levels below a picked folder the M3Us are looked for.
 const MAX_FOLDER_DEPTH: usize = 3;
 
@@ -246,11 +247,11 @@ impl super::BackendService {
                 }
                 continue;
             }
-            if tracks.len() >= MAX_TRACKS {
+            if tracks.len() >= MAX_PLAYLIST_ENTRIES {
                 warnings.push(M3uSource::log(
                     Level::Warn,
                     "capped",
-                    &tr::playlist_import_m3u_capped(MAX_TRACKS),
+                    &tr::playlist_import_m3u_capped(MAX_PLAYLIST_ENTRIES),
                 ));
                 break;
             }

@@ -272,14 +272,29 @@ fn stops_at_the_entry_cap() {
     let (_app_dir, _data_dir, backend) = app();
     let media_dir = tempdir().expect("media dir");
     let tracks = media(media_dir.path(), &["a.mp3"]);
-    let entries: Vec<&Path> = (0..2001).map(|_| tracks[0].as_path()).collect();
+    let entries: Vec<&Path> = (0..10_000).map(|_| tracks[0].as_path()).collect();
     let file = m3u(media_dir.path(), "Huge.m3u", &entries);
 
     let data = import(&backend, &[&file]);
 
-    assert_eq!(data.added, 2000);
+    assert_eq!(data.added, 9_999);
     let warnings: Vec<String> = data.warnings.iter().map(|w| w.message.clone()).collect();
-    assert!(warnings.iter().any(|w| w.contains("2000")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("9999")), "{warnings:?}");
+}
+
+#[test]
+fn takes_exactly_the_entry_cap_without_a_cap_warning() {
+    let (_app_dir, _data_dir, backend) = app();
+    let media_dir = tempdir().expect("media dir");
+    let tracks = media(media_dir.path(), &["a.mp3"]);
+    let entries: Vec<&Path> = (0..9_999).map(|_| tracks[0].as_path()).collect();
+    let file = m3u(media_dir.path(), "Exact.m3u", &entries);
+
+    let data = import(&backend, &[&file]);
+
+    assert_eq!(data.added, 9_999);
+    let warnings: Vec<String> = data.warnings.iter().map(|w| w.message.clone()).collect();
+    assert!(!warnings.iter().any(|w| w.contains("9999")), "{warnings:?}");
 }
 
 #[test]
