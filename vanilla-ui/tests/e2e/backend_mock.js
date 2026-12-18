@@ -131,7 +131,7 @@
     hidden: ["rekordboxTracks", "rekordboxLength", "mixxxTracks", "mixxxLength"]
   });
   const store = {
-    tracks: [], playlists: [], folders: [], playlistTracks: new Map(), created: 0,
+    tracks: [], playlists: [], folders: [], playlistTracks: new Map(), created: 0, entrySeq: 0,
     trackColumns: defaultTrackColumns(),
     exportPlaylistColumns: defaultExportPlaylistColumns(),
     libraryCounts: {
@@ -236,13 +236,16 @@
     return rows.filter((row) => row.kind === "playlist" || row.playlistIds.length > 0);
   };
   const tracksText = (n) => `${n} ${n === 1 ? "track" : "tracks"}`;
-  // Adds library tracks (by id) to a playlist, skipping ones already in it.
+  // Appends every requested track occurrence (even one already linked) as a
+  // fresh playlist entry; the underlying library track stays a single object.
   const addToPlaylist = (playlistId, ids) => {
     const current = store.playlistTracks.get(playlistId) || [];
-    const fresh = ids.filter((id, i) => ids.indexOf(id) === i && !current.some((t) => t.id === id))
-      .map((id) => store.tracks.find((t) => t.id === id) || { id });
+    const fresh = ids.map((id) => {
+      const track = store.tracks.find((t) => String(t.id) === String(id));
+      return { ...(track || { id }), entryId: `entry-${++store.entrySeq}` };
+    });
     store.playlistTracks.set(playlistId, [...current, ...fresh]);
-    return { playlistId, added: fresh.length, skipped: ids.length - fresh.length };
+    return { playlistId, added: fresh.length, skipped: 0 };
   };
   const addedText = (added, skipped, names) => `Added ${tracksText(added)} (skipped ${skipped}) to ${names}`;
   const candidateIds = (tracks) => (tracks || [])
@@ -398,10 +401,21 @@
       }
       case "get_playlist_membership": {
         const ids = r.trackIds || [];
+        const requested = new Map();
+        for (const id of ids) {
+          if (id === null || id === undefined || String(id).trim() === "") continue;
+          const key = String(id);
+          requested.set(key, (requested.get(key) || 0) + 1);
+        }
         // In sidebar order, with each one's folder path.
         const items = playlistsState().playlists.map((p) => {
-          const held = (store.playlistTracks.get(p.id) || []).map((t) => t.id);
-          const contained = ids.filter((id) => id && held.includes(id)).length;
+          const held = new Map();
+          for (const track of store.playlistTracks.get(p.id) || []) {
+            const key = String(track.id);
+            held.set(key, (held.get(key) || 0) + 1);
+          }
+          let contained = 0;
+          for (const [id, count] of requested) contained += Math.min(count, held.get(id) || 0);
           const state = contained === 0 ? "none" : contained >= ids.length ? "all" : "some";
           const noteText = { none: "", all: "Already in", some: `${contained} of ${ids.length} in` }[state];
           return { playlistId: p.id, name: p.name, contained, state, noteText };

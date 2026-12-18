@@ -273,8 +273,15 @@ function installSelectionMock(page, mockOpts = {}) {
       }
       // Three minutes per ticked track; "t3" has no length.
       if (command === "get_selection_duration") {
-        const ids = payload?.request?.trackIds || [];
-        const known = ids.filter((id) => id !== "t3").length;
+        const durationRequest = payload?.request || {};
+        const ids = durationRequest.trackIds || [];
+        const trackIdOf = (id) => {
+          if (durationRequest.view !== "playlist") return String(id);
+          const rows = backend.store.playlistTracks.get(durationRequest.id) || [];
+          const row = rows.find((track) => String(track.entryId || track.id) === String(id));
+          return row ? String(row.id) : String(id);
+        };
+        const known = ids.filter((id) => trackIdOf(id) !== "t3").length;
         return backend.ok({
           totalDurationMs: known * 180_000, durationUnknownCount: ids.length - known, trackCount: ids.length,
           durationUnknownText: ids.length - known
@@ -539,9 +546,8 @@ test("library selection and bulk add", async ({ page }) => {
     await bar.locator('[data-selection-action="remove"]').click();
     await expect(page.locator("#statusText")).toContainText("Removed 2 tracks from Trim");
     const removed = (await page.evaluate(() => window.__calls)).find((c) => c.command === "remove_tracks_from_playlist");
-    // Rows are entries, so the removal names entries (the seeded rows have no
-    // entryId of their own: the entry is the row's id).
-    expect(removed.request.entryIds).toEqual(["t1", "t3"]);
+    // Rows are entries: the mock gave each appended link its own fresh entry id.
+    expect(removed.request.entryIds).toEqual(["entry-1", "entry-3"]);
     await expect(page.locator("#playlistTracksBody .track-grid-row")).toHaveCount(1);
     await expect(page.locator("#playlistTracksBody")).toContainText("Sel Two");
     await expect(bar.locator(".selection-count")).toHaveText("0 selected");
@@ -639,8 +645,8 @@ test("library selection and bulk add", async ({ page }) => {
     await page.locator("#addToApplyBtn").click();
     await expect(dialog).toBeHidden();
 
-    // In sidebar order, newest first.
-    await expect(page.locator("#statusText")).toContainText("Added 3 tracks (skipped 1) to Late, Warmup");
+    // In sidebar order, newest first; both playlists append every requested link.
+    await expect(page.locator("#statusText")).toContainText("Added 4 tracks (skipped 0) to Late, Warmup");
     const request = (await requestsTo(page, "add_library_selection_to_playlists")).at(-1);
     expect(request.playlistIds).toEqual(["pl-3", "pl-1"]);
     expect(request.trackIds).toEqual(["t1", "t2"]);
@@ -846,6 +852,82 @@ test("shift-click keeps each repeated app-playlist entry selected", async ({ pag
   await page.locator('[data-selection-bar="playlist"] [data-selection-action="remove"]').click();
   await expect.poll(async () => (await requestsTo(page, "remove_tracks_from_playlist")).at(-1)?.entryIds)
     .toEqual(["repeat-1", "middle", "repeat-2"]);
+});
+
+test("repeated playlist selection compares occurrence counts and appends fresh entries", async ({ page }) => {
+  const selOne = { id: "t1", title: "Sel One", artist: "Artist", album: "Album", filePath: "/music/one.mp3" };
+  await installSelectionMock(page, {
+    playlists: [
+      {
+        id: "once", name: "Once",
+        tracks: [{ ...selOne, entryId: "once-1" }],
+      },
+      {
+        id: "twice", name: "Twice",
+        tracks: [
+          { ...selOne, entryId: "twice-1" },
+          { ...selOne, entryId: "twice-2" },
+        ],
+      },
+      {
+        id: "source", name: "Source",
+        tracks: [
+          { ...selOne, entryId: "source-1" },
+          { ...selOne, entryId: "source-2" },
+        ],
+      },
+      { id: "target", name: "Target", tracks: [] },
+    ],
+  });
+  await page.goto("/");
+  await page.locator('#navPlaylistList .nav-playlist-item[data-playlist-id="source"]').click();
+
+  const sourceRows = page.locator("#playlistTracksBody .track-grid-row");
+  await expect(sourceRows).toHaveCount(2);
+  await expect(sourceRows.locator(".track-title")).toHaveText(["Sel One", "Sel One"]);
+  await page.locator('[data-select-all="playlist"]').check();
+  await page.locator('[data-selection-bar="playlist"] [data-selection-action="add-to"]').click();
+
+  const dialog = page.locator("#addToOverlay");
+  await expect(dialog).toBeVisible();
+  expect((await requestsTo(page, "get_playlist_membership")).at(-1).trackIds).toEqual(["t1", "t1"]);
+  const row = (name) => page.locator("#addToList li", { hasText: name });
+  // One held copy of two requested copies is partial; two held copies are all.
+  await expect(row("Once").locator(".add-to-note")).toHaveText("1 of 2 in");
+  await expect(row("Once").locator("input")).toHaveJSProperty("indeterminate", true);
+  await expect(row("Twice").locator(".add-to-note")).toHaveText("Already in");
+  await expect(row("Twice").locator("input")).toBeDisabled();
+  await expect(row("Target").locator(".add-to-note")).toHaveText("");
+
+  await row("Once").locator("input").check();
+  await row("Target").locator("input").check();
+  await page.locator("#addToApplyBtn").click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#statusText")).toContainText("Added 4 tracks (skipped 0)");
+
+  // Repeated candidates are sent as-is, and each added link gets its own entry.
+  const request = (await requestsTo(page, "add_track_candidates_to_playlists")).at(-1);
+  expect(request.playlistIds).toEqual(["once", "target"]);
+  expect(request.tracks).toEqual([{ trackId: "t1" }, { trackId: "t1" }]);
+  const store = await page.evaluate(() => ({
+    libraryIds: window.__e2eBackend.store.tracks.map((track) => track.id),
+    once: window.__e2eBackend.store.playlistTracks.get("once").map((track) => track.entryId),
+    target: window.__e2eBackend.store.playlistTracks.get("target").map((track) => track.entryId),
+    targetTracks: window.__e2eBackend.store.playlistTracks.get("target").map((track) => track.id),
+  }));
+  expect(store.libraryIds).toEqual(["t1", "t2", "t3"]);
+  expect(store.once).toHaveLength(3);
+  expect(store.target).toHaveLength(2);
+  expect(store.targetTracks).toEqual(["t1", "t1"]);
+  expect(new Set([...store.once, ...store.target]).size).toBe(5);
+  expect(store.target).not.toContain("twice-1");
+
+  await page.locator('#navPlaylistList .nav-playlist-item[data-playlist-id="target"]').click();
+  const targetRows = page.locator("#playlistTracksBody .track-grid-row");
+  await expect(targetRows).toHaveCount(2);
+  await expect(targetRows.locator(".track-title")).toHaveText(["Sel One", "Sel One"]);
+  const entryIds = await targetRows.evaluateAll((els) => els.map((el) => el.dataset.trackId));
+  expect(entryIds).toEqual(store.target);
 });
 
 test("updating a repeated app-playlist entry keeps its occurrence for selecting, reordering and removing", async ({ page }) => {
