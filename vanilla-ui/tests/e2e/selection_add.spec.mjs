@@ -6,7 +6,7 @@ function installSelectionMock(page, mockOpts = {}) {
     const backend = window.__e2eBackend;
     window.__e2eSourceFolders = ["/music"];
     if (opts.usb) window.localStorage.setItem("djusbtkit.usbRoot", "/Volumes/USB-TEST");
-    const usbTracks = ["Stick A", "Stick B"].map((title, i) => ({
+    const baseUsbTracks = ["Stick A", "Stick B"].map((title, i) => ({
       id: String(101 + i),
       title,
       artist: "Stick Artist",
@@ -17,6 +17,21 @@ function installSelectionMock(page, mockOpts = {}) {
       localTrackId: i === 0 ? "t1" : null,
       bpm: i === 0 ? 128 : null,
     }));
+    // `usbRepeats`: the same stick track sits in the playlist twice, so rows
+    // are addressed by their own entry ids.
+    const usbTracks = opts.usbRepeats
+      ? [
+          { ...baseUsbTracks[0], entryId: "usb-1" },
+          { ...baseUsbTracks[1], entryId: "usb-2" },
+          { ...baseUsbTracks[0], entryId: "usb-3" },
+        ]
+      : baseUsbTracks;
+    const usbEntryId = (track) => String(track.entryId || track.id);
+    let usbOrder = null;
+    let usbOrderChanged = false;
+    const orderedUsbTracks = () => usbOrder
+      ? usbOrder.map((id) => usbTracks.find((track) => usbEntryId(track) === id)).filter(Boolean)
+      : usbTracks;
 
     const tracks = [
       { id: "t1", title: "Sel One", artist: "Artist", album: "Album", filePath: "/music/one.mp3" },
@@ -29,7 +44,7 @@ function installSelectionMock(page, mockOpts = {}) {
     if (opts.listed) {
       tracks.push({ id: "/music/four.mp3", title: "Sel Four", artist: "Artist", album: "Album", filePath: "/music/four.mp3" });
     }
-    backend.seed({ tracks });
+    backend.seed({ tracks, playlists: opts.playlists });
 
     backend.install(async (command, request, payload) => {
       if (command === "add_track_candidates_to_playlists") {
@@ -131,7 +146,9 @@ function installSelectionMock(page, mockOpts = {}) {
         if (r.releaseDate !== undefined) for (const t of saved) t.year = year;
         return backend.ok({
           items: (r.tracks || []).map((t) => ({ usbMediaPathRaw: t.usbMediaPathRaw, year: year ?? undefined })),
-          tracks: saved.map((t) => backend.track(t)),
+          // An update may carry an entry id of its own; each playlist row keeps
+          // its own occurrence id.
+          tracks: saved.map((t) => backend.track(opts.usbUpdateEntryId ? { ...t, entryId: opts.usbUpdateEntryId } : t)),
           localTracks: [],
           statusText: `Saved track details for ${r.tracks.length} ${r.tracks.length === 1 ? "track" : "tracks"} to USB`,
         });
@@ -139,13 +156,49 @@ function installSelectionMock(page, mockOpts = {}) {
       if (opts.usb) {
         if (command === "fetch_usb_playlists") {
           return backend.ok({
-            items: [{ id: "usb-1", name: "Stick Set", source: "mock", trackCount: 2, tracks: [{}, {}] }],
+            items: [{
+              id: "usb-1", name: "Stick Set", source: "mock", trackCount: usbTracks.length,
+              tracks: usbTracks.map(() => ({})),
+            }],
             playlistUsbExportStatus: [],
             warnings: [],
+            orderEdit: backend.orderEditState({
+              active: usbOrder !== null,
+              changed: usbOrderChanged,
+              editedPlaylistIds: usbOrderChanged ? ["usb-1"] : [],
+            }),
           });
         }
         if (command === "fetch_usb_playlist_tracks") {
-          return backend.ok(backend.listPage(usbTracks));
+          return backend.ok(backend.listPage(orderedUsbTracks()));
+        }
+        if (command === "begin_usb_order_edit") {
+          usbOrder = usbTracks.map(usbEntryId);
+          usbOrderChanged = false;
+          return backend.ok(backend.orderEdit({ orderEdit: { active: true, changed: false } }));
+        }
+        if (command === "move_usb_playlist_track") {
+          const moving = String(request.moveEntryId || request.moveTrackId);
+          const before = request.beforeEntryId || request.beforeTrackId;
+          usbOrder = (usbOrder || usbTracks.map(usbEntryId)).filter((id) => id !== moving);
+          const at = before ? usbOrder.indexOf(String(before)) : -1;
+          usbOrder.splice(at < 0 ? usbOrder.length : at, 0, moving);
+          usbOrderChanged = true;
+          return backend.ok(backend.orderEdit({ orderEdit: { active: true, changed: true, editedPlaylistIds: ["usb-1"] } }));
+        }
+        if (command === "cancel_usb_order_edit") {
+          usbOrder = null;
+          usbOrderChanged = false;
+          return backend.ok(backend.orderEdit({ orderEdit: { active: false, changed: false } }));
+        }
+        if (command === "commit_usb_order_edit") {
+          usbTracks.splice(0, usbTracks.length, ...orderedUsbTracks());
+          usbOrder = null;
+          usbOrderChanged = false;
+          return backend.ok(backend.orderEdit({
+            statusText: "Order saved to the USB",
+            orderEdit: { active: false, changed: false },
+          }));
         }
       }
       // Three minutes per ticked track; "t3" has no length.
@@ -160,11 +213,27 @@ function installSelectionMock(page, mockOpts = {}) {
           durationText: known ? `· ${known * 3}:00${ids.length - known ? "+" : ""}` : "",
         });
       }
-    });
+    }, { tauriRuntime: !!opts.tauriRuntime });
   }, mockOpts);
 }
 
 const libraryBar = '[data-selection-bar="library"]';
+
+// Drops on the target row's top, middle or bottom.
+async function dragViaHandle(page, fromHandleSelector, toRowSelector, dropAt) {
+  const source = page.locator(fromHandleSelector);
+  const target = page.locator(toRowSelector);
+  await source.scrollIntoViewIfNeeded();
+  await target.scrollIntoViewIfNeeded();
+  const sourceBox = await source.boundingBox();
+  const targetBox = await target.boundingBox();
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2 + 10, { steps: 5 });
+  const at = { top: 0.15, middle: 0.5, bottom: 0.85 }[dropAt];
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height * at, { steps: 10 });
+  await page.mouse.up();
+}
 
 async function tickRows(page, bodyId, count = Infinity) {
   await page.evaluate(({ bodyId, count }) => {
@@ -682,6 +751,124 @@ test("shift-click ticks or unticks every row between it and the last box clicked
   await expect(box(2)).not.toBeChecked();
 });
 
+test("shift-click keeps each repeated app-playlist entry selected", async ({ page }) => {
+  await installSelectionMock(page, {
+    playlists: [{
+      id: "repeats",
+      name: "Repeats",
+      tracks: [
+        { id: "t1", entryId: "repeat-1", title: "Sel One", artist: "Artist", album: "Album", filePath: "/music/one.mp3" },
+        { id: "t2", entryId: "middle", title: "Sel Two", artist: "Artist", album: "Album", filePath: "/music/two.mp3" },
+        { id: "t1", entryId: "repeat-2", title: "Sel One", artist: "Artist", album: "Album", filePath: "/music/one.mp3" },
+      ],
+    }],
+  });
+  await page.goto("/");
+  await page.locator('#navPlaylistList .nav-playlist-item[data-playlist-id="repeats"]').click();
+
+  const rows = page.locator("#playlistTracksBody .track-grid-row");
+  await expect(rows).toHaveCount(3);
+  const box = (i) => rows.nth(i).locator(".td-select input");
+  await box(0).click();
+  await box(2).click({ modifiers: ["Shift"] });
+  await expect(page.locator('[data-selection-bar="playlist"] .selection-count')).toHaveText("3 selected");
+
+  await page.locator('[data-selection-bar="playlist"] [data-selection-action="remove"]').click();
+  await expect.poll(async () => (await requestsTo(page, "remove_tracks_from_playlist")).at(-1)?.entryIds)
+    .toEqual(["repeat-1", "middle", "repeat-2"]);
+});
+
+test("updating a repeated app-playlist entry keeps its occurrence for selecting, reordering and removing", async ({ page }) => {
+  await installSelectionMock(page, {
+    tauriRuntime: true,
+    playlists: [{
+      id: "repeats",
+      name: "Repeats",
+      tracks: [
+        { id: "t1", entryId: "repeat-1", title: "Sel One", artist: "Artist", album: "Album", filePath: "/music/one.mp3" },
+        { id: "t2", entryId: "middle", title: "Sel Two", artist: "Artist", album: "Album", filePath: "/music/two.mp3" },
+        { id: "t1", entryId: "repeat-2", title: "Sel One", artist: "Artist", album: "Album", filePath: "/music/one.mp3" },
+      ],
+    }],
+  });
+  await page.goto("/");
+  await page.locator('#navPlaylistList .nav-playlist-item[data-playlist-id="repeats"]').click();
+  const rows = page.locator("#playlistTracksBody .track-grid-row");
+  await expect(rows).toHaveCount(3);
+  const rowIds = () => rows.evaluateAll((els) => els.map((el) => el.dataset.trackId));
+  const bar = page.locator('[data-selection-bar="playlist"]');
+  const secondA = rows.nth(2);
+  await secondA.locator(".td-select input").check();
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+
+  // Editing the second A's metadata updates both copies but keeps each row's own entry.
+  await bar.locator('[data-selection-action="edit"]').click();
+  await expect(page.locator("#groupEditTitle")).toHaveText("Edit 1 track");
+  await page.locator("#groupEditReleaseDate").fill("2010-09-14");
+  await page.locator("#groupEditReleaseDate").press("Enter");
+  await expect(page.locator("#groupEditOverlay")).toBeHidden();
+  await expect(page.locator("#playlistTracksBody .td-year")).toHaveText(["2010", "", "2010"]);
+  expect(await rowIds()).toEqual(["repeat-1", "middle", "repeat-2"]);
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+
+  // An analysis update carrying its own entryId also updates both copies and keeps each row's own entry.
+  await bar.locator('[data-selection-action="reanalyze"]').click();
+  await expect.poll(async () => (await requestsTo(page, "analyze_new_tracks")).at(-1)?.trackIds).toEqual(["t1"]);
+  await expect.poll(() => page.evaluate(() => window.__hasJobListener())).toBe(true);
+  await page.evaluate(() => {
+    const backend = window.__e2eBackend;
+    // The backend's analysis persisted the new BPM before reporting it.
+    Object.assign(backend.store.tracks.find((t) => t.id === "t1"), { bpm: 130 });
+    const job = { jobId: "job-mock", jobType: "analysis", stage: "analyze_new_tracks" };
+    window.__emitJobEvent({ ...job, event: "job.started", current: 0, total: 1, percent: 0, message: "Analyzing selected tracks" });
+    window.__emitJobEvent({
+      ...job, event: "job.progress", trackId: "t1", trackTitle: "Sel One", filePath: "/music/one.mp3",
+      current: 1, total: 1, percent: 100, message: "Analyzing 1/1: Sel One",
+      trackReady: true, failed: false, bpmAnalyzer: "mock-analyzer",
+      track: backend.track({
+        id: "t1", title: "Sel One", artist: "Artist", album: "Album", filePath: "/music/one.mp3",
+        year: 2010, bpm: 130, entryId: "from-analysis",
+      }),
+    });
+  });
+  await expect(page.locator("#playlistTracksBody .td-bpm")).toHaveText(["130.00", "-", "130.00"]);
+  expect(await rowIds()).toEqual(["repeat-1", "middle", "repeat-2"]);
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+  await page.evaluate(() => {
+    window.__emitJobEvent({
+      jobId: "job-mock", jobType: "analysis", stage: "analyze_new_tracks",
+      event: "job.completed", current: 1, total: 1, percent: 100, message: "Analysis finished: analyzed 1, failed 0",
+    });
+  });
+  expect(await rowIds()).toEqual(["repeat-1", "middle", "repeat-2"]);
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+
+  // Shift-select still sees three distinct entries after the updates.
+  await rows.nth(2).locator(".td-select input").uncheck();
+  await rows.nth(0).locator(".td-select input").check();
+  await rows.nth(2).locator(".td-select input").click({ modifiers: ["Shift"] });
+  await expect(bar.locator(".selection-count")).toHaveText("3 selected");
+
+  // The updated second A reorders and removes as its own entry without a reload.
+  await rows.nth(0).locator(".td-select input").uncheck();
+  await rows.nth(1).locator(".td-select input").uncheck();
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+  await dragViaHandle(
+    page,
+    '#playlistTracksBody .track-grid-row[data-track-id="repeat-2"] [data-playlist-track-drag-handle]',
+    '#playlistTracksBody .track-grid-row[data-track-id="repeat-1"]',
+    "top",
+  );
+  await expect.poll(async () => (await requestsTo(page, "reorder_playlist_tracks")).at(-1))
+    .toMatchObject({ playlistId: "repeats", moveEntryId: "repeat-2", beforeEntryId: "repeat-1" });
+  await expect.poll(rowIds).toEqual(["repeat-2", "repeat-1", "middle"]);
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+  await bar.locator('[data-selection-action="remove"]').click();
+  await expect.poll(async () => (await requestsTo(page, "remove_tracks_from_playlist")).at(-1)?.entryIds)
+    .toEqual(["repeat-2"]);
+  await expect.poll(rowIds).toEqual(["repeat-1", "middle"]);
+});
+
 test("USB playlist row selection", async ({ page }) => {
   await installSelectionMock(page, { usb: true });
   await page.goto("/");
@@ -762,6 +949,52 @@ test("USB playlist row selection", async ({ page }) => {
     expect(request.usbRoot).toBe("/Volumes/USB-TEST");
     expect(request.tracks.map((t) => t.title)).toEqual(["Stick A", "Stick B"]);
   }
+});
+
+test("updating a repeated USB playlist row keeps its occurrence for selecting and reordering", async ({ page }) => {
+  await installSelectionMock(page, { usb: true, usbRepeats: true, usbUpdateEntryId: "update-entry" });
+  await page.goto("/");
+  await openUsb(page, "usb-playlists");
+  const rows = page.locator("#usbPlaylistTracks .track-grid-row");
+  await expect(rows).toHaveCount(3);
+  const rowIds = () => rows.evaluateAll((els) => els.map((el) => el.dataset.trackId));
+  expect(await rowIds()).toEqual(["usb-1", "usb-2", "usb-3"]);
+  const bar = page.locator('[data-selection-bar="usbPlaylist"]');
+  await rows.nth(2).locator(".td-select input").check();
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+
+  // The update carries its own entryId; both copies of Stick A update, each keeping its own entry.
+  await bar.locator('[data-selection-action="edit"]').click();
+  await expect(page.locator("#groupEditTitle")).toHaveText("Edit 1 track");
+  await page.locator("#groupEditReleaseDate").fill("2010-09-14");
+  await page.locator("#groupEditReleaseDate").press("Enter");
+  await expect(page.locator("#groupEditOverlay")).toBeHidden();
+  await expect(page.locator("#usbPlaylistTracks .td-year")).toHaveText(["2010", "", "2010"]);
+  expect(await rowIds()).toEqual(["usb-1", "usb-2", "usb-3"]);
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+
+  // Shift-select still sees three distinct entries after the update.
+  await rows.nth(2).locator(".td-select input").uncheck();
+  await rows.nth(0).locator(".td-select input").check();
+  await rows.nth(2).locator(".td-select input").click({ modifiers: ["Shift"] });
+  await expect(bar.locator(".selection-count")).toHaveText("3 selected");
+
+  // The updated second A reorders as its own USB entry without a reload.
+  await rows.nth(0).locator(".td-select input").uncheck();
+  await rows.nth(1).locator(".td-select input").uncheck();
+  await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+  await page.locator("#usbEditOrderBtn").click();
+  await expect(page.locator("#usbPlaylistTracks [data-playlist-track-drag-handle]")).toHaveCount(3);
+  await dragViaHandle(
+    page,
+    '#usbPlaylistTracks .track-grid-row[data-track-id="usb-3"] [data-playlist-track-drag-handle]',
+    '#usbPlaylistTracks .track-grid-row[data-track-id="usb-1"]',
+    "top",
+  );
+  await expect.poll(async () => (await requestsTo(page, "move_usb_playlist_track")).at(-1))
+    .toMatchObject({ playlistId: "usb-1", moveEntryId: "usb-3", beforeEntryId: "usb-1" });
+  await expect.poll(rowIds).toEqual(["usb-3", "usb-1", "usb-2"]);
+  await expect(page.locator("#usbPlaylistTracks .td-year")).toHaveText(["2010", "2010", ""]);
 });
 
 test("USB rows can't be added without an active playlist, and rows the backend can't resolve aren't added", async ({ page }) => {

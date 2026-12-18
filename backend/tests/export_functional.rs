@@ -3899,7 +3899,7 @@ fn first_export_after_initialize_usb_writes_export_pdb_without_skip_warning() {
 }
 
 #[test]
-fn repeated_same_playlist_export_keeps_pdb_and_db_membership_stable() {
+fn repeated_track_playlist_export_keeps_pdb_and_db_membership_stable() {
     let root = tempdir().expect("temp root");
     let media = root.path().join("media");
     let usb = root.path().join("usb");
@@ -3965,13 +3965,31 @@ fn repeated_same_playlist_export_keeps_pdb_and_db_membership_stable() {
         false,
         false,
     );
-    let added = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+    let added = backend.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
         playlist_ids: vec![playlist_id.clone()],
-        track_ids,
+        // A playlist is a sequence of entries: repeat the first track and
+        // ensure both PDB and eDB preserve that occurrence on export.
+        tracks: vec![
+            AddTrackCandidate {
+                track_id: Some(track_ids[0].clone()),
+                local_track_id: Some(track_ids[0].clone()),
+                ..Default::default()
+            },
+            AddTrackCandidate {
+                track_id: Some(track_ids[1].clone()),
+                local_track_id: Some(track_ids[1].clone()),
+                ..Default::default()
+            },
+            AddTrackCandidate {
+                track_id: Some(track_ids[0].clone()),
+                local_track_id: Some(track_ids[0].clone()),
+                ..Default::default()
+            },
+        ],
         ..Default::default()
     });
     assert!(added.ok, "add tracks failed: {added:?}");
-    assert_eq!(added.data.expect("add data").data.added, 2);
+    assert_eq!(added.data.expect("add data").data.added, 3);
     library_sources::show_only(
         &backend,
         vec![media.to_string_lossy().to_string()],
@@ -4044,8 +4062,8 @@ fn repeated_same_playlist_export_keeps_pdb_and_db_membership_stable() {
         .filter(|entry| entry.playlist_id == playlist_pdb_id)
         .count();
     assert_eq!(
-        entry_count, 2,
-        "expected stable playlist entry count in PDB"
+        entry_count, 3,
+        "expected stable repeated-track playlist entry count in PDB"
     );
 
     let conn = open_edb(
@@ -4077,8 +4095,8 @@ fn repeated_same_playlist_export_keeps_pdb_and_db_membership_stable() {
         )
         .expect("count playlist_content rows by playlist name");
     assert_eq!(
-        db_entry_count, 2,
-        "expected stable playlist entry count in eDB"
+        db_entry_count, 3,
+        "expected stable repeated-track playlist entry count in eDB"
     );
 }
 

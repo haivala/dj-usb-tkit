@@ -446,6 +446,50 @@ fn add_to_picker_shows_membership_and_adds_the_selection_to_several_playlists() 
         ]
     );
 
+    // Both the selected source and destination may contain repeated entries.
+    // One destination copy satisfies only one selected occurrence, so Add to…
+    // must keep the destination available for the other copy.
+    let duplicate = backend
+        .add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+            playlist_ids: vec![warmup.clone()],
+            track_ids: vec![ids[0].clone()],
+            ..Default::default()
+        })
+        .data
+        .expect("add duplicate");
+    assert_eq!(duplicate.data.added, 1);
+    assert_eq!(
+        membership(&backend, &[Some(&ids[0]), Some(&ids[0])]),
+        vec![
+            ("Peak".to_string(), 0, Neither),
+            ("Warmup".to_string(), 2, All)
+        ]
+    );
+    // Removing one occurrence makes the two-entry selection only partly held.
+    let warmup_rows = backend
+        .get_playlist_tracks(GetPlaylistTracksRequest {
+            playlist_id: warmup.clone(),
+            ..Default::default()
+        })
+        .data
+        .expect("warmup rows")
+        .items;
+    backend
+        .remove_tracks_from_playlist(RemoveTracksFromPlaylistRequest {
+            playlist_id: warmup.clone(),
+            entry_ids: vec![warmup_rows[0].entry_id.clone().expect("entry id")],
+            track_ids: Vec::new(),
+        })
+        .data
+        .expect("remove one duplicate");
+    assert_eq!(
+        membership(&backend, &[Some(&ids[0]), Some(&ids[0])]),
+        vec![
+            ("Peak".to_string(), 0, Neither),
+            ("Warmup".to_string(), 1, Part)
+        ]
+    );
+
     // No playlist, or one that doesn't exist: nothing is added anywhere.
     library_sources::show_only(&backend, roots.clone(), false, false);
     let none = backend.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {

@@ -1081,16 +1081,20 @@ impl BackendService {
         req: GetPlaylistMembershipRequest,
     ) -> BackendResult<GetPlaylistMembershipData> {
         let selected = req.track_ids.len();
-        let ids: Vec<&str> = req
+        let requested_counts = req
             .track_ids
             .iter()
             .filter_map(|id| id.as_deref().and_then(crate::utils::non_blank))
-            .collect();
-        let wanted: HashSet<&str> = ids.iter().copied().collect();
+            .fold(HashMap::<&str, usize>::new(), |mut counts, id| {
+                *counts.entry(id).or_default() += 1;
+                counts
+            });
 
-        // playlist id -> the selected tracks it holds
-        let mut held: HashMap<String, HashSet<String>> = HashMap::new();
-        if !wanted.is_empty() {
+        // playlist id -> selected track -> number of entries. Both the
+        // selection and a destination playlist may repeat one track, so the
+        // picker must compare occurrences rather than merely membership.
+        let mut held: HashMap<String, HashMap<String, usize>> = HashMap::new();
+        if !requested_counts.is_empty() {
             let conn = self.db.connect()?;
             let mut stmt = conn.prepare("SELECT playlist_id, track_id FROM playlist_tracks")?;
             let rows = stmt.query_map([], |row| {
@@ -1098,8 +1102,12 @@ impl BackendService {
             })?;
             for row in rows {
                 let (playlist_id, track_id) = row?;
-                if wanted.contains(track_id.as_str()) {
-                    held.entry(playlist_id).or_default().insert(track_id);
+                if requested_counts.contains_key(track_id.as_str()) {
+                    *held
+                        .entry(playlist_id)
+                        .or_default()
+                        .entry(track_id)
+                        .or_default() += 1;
                 }
             }
         }
@@ -1110,7 +1118,16 @@ impl BackendService {
             .into_iter()
             .map(|playlist| {
                 let contained = held.get(&playlist.id).map_or(0, |tracks| {
-                    ids.iter().filter(|id| tracks.contains(**id)).count()
+                    requested_counts
+                        .iter()
+                        .map(|(track_id, requested)| {
+                            tracks
+                                .get(*track_id)
+                                .copied()
+                                .unwrap_or_default()
+                                .min(*requested)
+                        })
+                        .sum()
                 });
                 let state = if contained == 0 {
                     PlaylistMembershipState::None

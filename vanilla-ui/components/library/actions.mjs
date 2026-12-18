@@ -1,7 +1,7 @@
 import { createAppTrackListController } from "../track-list/track_list_controller.mjs";
 import { showTracks } from "../shared/transcodes.mjs";
 import { catchErr, cloneTemplate, cssEscape, errorText, renderEmptyState } from "../../ui_utils.mjs";
-import { fillBpmCell, fillFormatCell, fillKeyCell, fillYearCell, setCueButtonState, trackHasWaveform } from "../track-list/track_table.mjs";
+import { fillBpmCell, fillFormatCell, fillKeyCell, fillYearCell, setCueButtonState, trackHasWaveform, trackRowIdentity } from "../track-list/track_table.mjs";
 import { applyAnalyzeButtonState } from "../../track_utils.mjs";
 import { t } from "../../ui_texts.mjs";
 import { drawWaveformCanvas, invalidateWaveformCache } from "../../waveform.mjs";
@@ -37,9 +37,17 @@ export async function refreshLibrarySources(ctx) {
 export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
   if (!rawTrack) return;
   const track = normalizeTrack(ctx, rawTrack);
-  const replace = (copy) => {
+  // Each loaded row is its own occurrence. A whole-track update replaces the
+  // shared fields (and clears stale ones), but the row's own entry identity is
+  // list state, never the update's: two copies of one track must stay apart.
+  const replace = (copy, preserved = {}) => {
+    const hasEntryId = Object.prototype.hasOwnProperty.call(copy, "entryId");
+    const entryId = copy.entryId;
     for (const key of Object.keys(copy)) delete copy[key];
     Object.assign(copy, track);
+    if (hasEntryId) copy.entryId = entryId;
+    else delete copy.entryId;
+    Object.assign(copy, preserved);
   };
   if ("usbMediaPath" in rawTrack) {
     // The same file can sit in several USB playlists and the history.
@@ -48,7 +56,7 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
     if (!path) return;
     for (const ctl of [ctx.usbPlaylistTracksCtl, ctx.usbHistoryTracksCtl]) {
       const copies = (ctl?.items || []).filter((item) => item?.usbMediaPath === path);
-      copies.forEach(replace);
+      for (const copy of copies) replace(copy);
       for (const copy of copies) ctl.patchRow(copy, (body, t) => patchUsbRowsInContainer(ctx, body, t));
     }
     return;
@@ -63,11 +71,11 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
     for (const copy of playlist.tracks) {
       if (!copy || !ids.has(copy.localTrackId || copy.id)) continue;
       // Read for the selected USB with the playlist; a track update elsewhere
-      // doesn't carry it.
-      const { exportFile, fileSource } = copy;
-      replace(copy);
-      if (exportFile && !("exportFile" in rawTrack)) copy.exportFile = exportFile;
-      if (fileSource && !("fileSource" in rawTrack)) copy.fileSource = fileSource;
+      // doesn't carry them.
+      const preserved = {};
+      if (copy.exportFile && !("exportFile" in rawTrack)) preserved.exportFile = copy.exportFile;
+      if (copy.fileSource && !("fileSource" in rawTrack)) preserved.fileSource = copy.fileSource;
+      replace(copy, preserved);
     }
   }
   if (replaces && replaces !== id) renameTrackRows(ctx, replaces, id);
@@ -529,33 +537,39 @@ export async function analyzeSingleTrack(ctx, track) {
 function patchLocalRowsByTrackId(ctx, id) {
   const { state, el } = ctx;
   if (!id) return;
-  const selector = `.track-grid-row[data-track-id="${cssEscape(id)}"][data-track-origin="local"]`;
   const views = [
     [el.libraryTableBody, () => state.tracks],
     [el.playlistTracksBody, () => ctx.getCurrentPlaylist()?.tracks || []],
   ];
   for (const [body, tracks] of views) {
-    const row = body.querySelector(selector);
-    if (!row) continue;
-    const track = tracks().find((t) => (t?.localTrackId || t?.id) === id);
-    if (!track) continue;
-    patchLibraryRowCells(ctx, row, track);
-    row.classList.toggle("is-analyzing", state.analyzingTrackIds.has(id));
-    const analyzeBtn = row.querySelector("[data-action='analyze-track']");
-    if (analyzeBtn) applyAnalyzeButtonState(state, analyzeBtn, id, track.analysisReady);
+    if (!body) continue;
+    for (const track of tracks()) {
+      if (!track || (track.localTrackId || track.id) !== id) continue;
+      // A playlist copy is keyed by its entry, so every occurrence gets its
+      // own row patched, not just the first row with the track's id.
+      const rowId = trackRowIdentity(track, "local").rowTrackId;
+      const selector = `.track-grid-row[data-track-id="${cssEscape(rowId)}"][data-track-origin="local"]`;
+      for (const row of body.querySelectorAll(selector)) {
+        patchLibraryRowCells(ctx, row, track);
+        row.classList.toggle("is-analyzing", state.analyzingTrackIds.has(id));
+        const analyzeBtn = row.querySelector("[data-action='analyze-track']");
+        if (analyzeBtn) applyAnalyzeButtonState(state, analyzeBtn, id, track.analysisReady);
+      }
+    }
   }
 }
 
 // Patch every already-rendered USB row of `track` inside `container`.
 function patchUsbRowsInContainer(ctx, container, track) {
-  const trackId = track?.id;
-  if (!trackId) return false;
-  const selector = `.track-grid-row[data-track-origin="usb"][data-track-id="${cssEscape(trackId)}"]`;
+  if (!track?.id) return false;
+  // Playlist rows are keyed by their entry; history rows by their track id.
+  const rowId = trackRowIdentity(track, "usb").rowTrackId;
+  const selector = `.track-grid-row[data-track-origin="usb"][data-track-id="${cssEscape(rowId)}"]`;
   const rows = container?.querySelectorAll?.(selector) || [];
   let patched = false;
-  rows.forEach((row) => {
+  for (const row of rows) {
     if (patchLibraryRowCells(ctx, row, track)) patched = true;
-  });
+  }
   return patched;
 }
 
@@ -585,21 +599,35 @@ export function setTracksWaitingState(ctx, trackIds, tooltip, waiting) {
 // the drawn library row follow it.
 function renameTrackRows(ctx, fromId, toId) {
   const { state, el } = ctx;
-  if (state.selectedTrackIds.has(fromId)) {
-    state.selectedTrackIds.delete(fromId);
-    state.selectedTrackIds.add(toId);
+  const librarySelection = state.trackSelections?.library;
+  const ids = librarySelection?.ids || state.selectedTrackIds;
+  if (ids?.has(fromId)) {
+    ids.delete(fromId);
+    ids.add(toId);
   }
-  const row = el.libraryTableBody.querySelector(
+  if (librarySelection?.rows?.has(fromId)) {
+    const selected = librarySelection.rows.get(fromId);
+    librarySelection.rows.delete(fromId);
+    librarySelection.rows.set(toId, selected);
+  }
+  const oldRowKey = `local:${fromId}`;
+  const newRowKey = `local:${toId}`;
+  for (const row of el.libraryTableBody.querySelectorAll(
     `.track-grid-row[data-track-id="${cssEscape(fromId)}"][data-track-origin="local"]`
-  );
-  if (row) {
+  )) {
     row.dataset.trackId = toId;
-    row.querySelectorAll("[data-id]").forEach((node) => {
+    if (row.dataset.playbackRow === oldRowKey) row.dataset.playbackRow = newRowKey;
+    for (const node of row.querySelectorAll("[data-id]")) {
       if (String(node.dataset.id || "") === fromId) {
         node.dataset.id = toId;
       }
-    });
+    }
   }
+  if (state.playbackRowKey === oldRowKey) state.playbackRowKey = newRowKey;
+  if (state.playbackPendingRowKey === oldRowKey) state.playbackPendingRowKey = newRowKey;
+  if (state.lastEditedRowKey === oldRowKey) state.lastEditedRowKey = newRowKey;
+  if (state.playbackTrackId === fromId) state.playbackTrackId = toId;
+  if (state.playbackPendingTrackId === fromId) state.playbackPendingTrackId = toId;
 }
 
 // --- analysis_patch.mjs ---

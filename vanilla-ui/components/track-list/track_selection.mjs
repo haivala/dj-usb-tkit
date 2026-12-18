@@ -192,7 +192,8 @@ export function bindTrackSelection(ctx, { view, body, ctl, selectAll, actions })
     const [from, to] = anchorIndex < index ? [anchorIndex, index] : [index, anchorIndex];
     for (let i = from; i <= to; i += 1) {
       const track = ctl.view[i];
-      if (track?.id) setTicked(selection, track.id, track, box.checked);
+      const rowId = rowIdOf(track);
+      if (rowId) setTicked(selection, rowId, track, box.checked);
     }
     rerender(ctx, view).catch(catchErr(emitStatus));
   });

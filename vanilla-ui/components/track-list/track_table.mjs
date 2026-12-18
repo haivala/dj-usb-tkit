@@ -107,6 +107,16 @@ function fillTrackSource(row, track) {
   cell.append(icon);
 }
 
+// The identities a rendered row is keyed by: `renderTrackId` names the track
+// (its local id where one resolved), `rowTrackId` names this list row (its
+// playlist entry where it has one). A track may sit in a playlist twice, so
+// row-level keys must keep the copies apart.
+export function trackRowIdentity(track, origin) {
+  const renderTrackId = String(origin === "local" ? track.localTrackId || track.id : track.id);
+  const rowTrackId = String(track.entryId || renderTrackId);
+  return { renderTrackId, rowTrackId };
+}
+
 export function createTrackRow(ctx, track, options) {
   const { state } = ctx;
   const doc = ctx.document;
@@ -115,10 +125,7 @@ export function createTrackRow(ctx, track, options) {
 
   // Every row the backend sends has an id (`Track::id`, `UsbTrack::id`). A library row a
   // playlist add resolved without replacing it (a listed file) is known by its new local id.
-  const renderTrackId = String(options.origin === "local" ? track.localTrackId || track.id : track.id);
-  // A playlist row is its entry, not its track: a track may sit in the
-  // playlist twice, and the copies must not share selection or playback.
-  const rowTrackId = String(track.entryId || renderTrackId);
+  const { renderTrackId, rowTrackId } = trackRowIdentity(track, options.origin);
   const rowKey = `${options.origin || "unknown"}:${rowTrackId}`;
   const origin = options.origin || "usb";
   row.dataset.playbackRow = rowKey;
