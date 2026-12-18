@@ -33,6 +33,11 @@ a snapshot. Restoring or deleting acts on both files in the pair at once. Restor
 the current live state (protected from that same reconcile pass so it can't prune the very
 snapshot being restored from), then copies the snapshot's files over the live PDB/eDB.
 
+If older app versions already merged duplicate library tracks and dropped repeated playlist
+occurrences, restoring a backup made before that loss is the recovery path. There is no
+automatic migration that guesses where deleted rows belonged; use the Backups panel to pick the
+pre-loss snapshot (a source playlist or external backup works as well).
+
 ![The Backups panel listing snapshots on the USB and on this computer](assets/backup-view.png)
 
 Implementation: `backend/src/service/usb/backups.rs` (list/restore/delete + retention/archival

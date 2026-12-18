@@ -713,6 +713,7 @@ fn parity_counts_fallback_matched_excess_occurrences_and_samples() {
     assert_eq!(test.matched_tracks, 1);
     assert_eq!(test.only_in_pdb, 1);
     assert_eq!(test.only_in_edb, 0);
+    assert_eq!(test.pdb_duplicate_entries, 1);
     assert!(test.order_mismatch);
     assert_eq!(test.sample_only_in_pdb, vec![key]);
 }
@@ -786,6 +787,7 @@ fn parity_fallback_keeps_ambiguous_same_meta_candidates_unmerged() {
     assert_eq!(test.matched_tracks, 1);
     assert_eq!(test.only_in_pdb, 1);
     assert_eq!(test.only_in_edb, 0);
+    assert_eq!(test.pdb_duplicate_entries, 0);
     assert_eq!(test.sample_only_in_pdb, vec![second_key]);
 }
 

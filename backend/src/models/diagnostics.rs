@@ -288,6 +288,8 @@ pub struct UsbParityPlaylistDetail {
     pub pdb_sort_order: Option<u32>,
     #[serde(default)]
     pub edb_sort_order: Option<u32>,
+    /// PDB entries beyond the eDB count for a track matched directly or by
+    /// the analysis-path/title+artist fallback.
     #[serde(default)]
     pub pdb_duplicate_entries: usize,
     #[serde(default)]

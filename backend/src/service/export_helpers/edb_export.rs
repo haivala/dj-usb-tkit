@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::edb::{
-    find_content_id_by_path, insert_content_from_template, sync_property_content_count,
-    update_existing_content_row,
+    delete_edb_tracks, find_content_id_by_path, insert_content_from_template, move_content_entries,
+    read_content_files, sync_property_content_count, update_existing_content_row,
 };
 use crate::i18n::tr;
 use crate::service::cues::write_edb_cues_for_content;
@@ -242,7 +242,11 @@ fn upsert_edb_content(
         Some(content_id) if crate::edb::content_exists(tx, content_id)? => Some(content_id),
         _ => None,
     };
-    let resolved_existing = match hinted_existing.or(preferred) {
+    let preferred_existing = match preferred {
+        Some(content_id) if crate::edb::content_exists(tx, content_id)? => Some(content_id),
+        _ => None,
+    };
+    let resolved_existing = match hinted_existing.or(preferred_existing) {
         Some(content_id) => Some(content_id),
         None => find_content_id_by_path(tx, &track.exported_path)?,
     };
@@ -281,10 +285,37 @@ fn upsert_edb_content(
         }
     };
 
+    // Keep one content row per exported path: merge any older duplicate
+    // rows (including case-only path variants) into the row we kept.
+    merge_duplicate_content_rows(tx, content_id, &track.exported_path)?;
+
     // The app owns the cues of tracks it exports from its library; a
     // track carried over from the USB keeps the cue rows it has.
     if track.from_library {
         write_edb_cues_for_content(tx, content_id, &track.cues, content_columns)?;
     }
     Ok((content_id, inserted, updated))
+}
+
+/// Merges every other `content` row whose path has the same USB path key as
+/// `path` into `kept`, preserving playlist/history occurrences and other
+/// content references before deleting the duplicate rows.
+fn merge_duplicate_content_rows(
+    tx: &rusqlite::Transaction<'_>,
+    kept: i64,
+    path: &str,
+) -> BackendResult<usize> {
+    let path_key = usb_path_key(path);
+    let gone = read_content_files(tx)?
+        .into_iter()
+        .filter_map(|(content_id, path, _, _)| {
+            let row_path = path?;
+            (content_id != kept && usb_path_key(&row_path) == path_key).then_some(content_id)
+        })
+        .collect::<Vec<_>>();
+    for content_id in &gone {
+        move_content_entries(tx, *content_id, kept)?;
+        delete_edb_tracks(tx, &[*content_id])?;
+    }
+    Ok(gone.len())
 }

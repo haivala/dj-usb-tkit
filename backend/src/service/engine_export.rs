@@ -910,10 +910,12 @@ mod tests {
 
     #[test]
     fn merge_pdb_only_keeps_repeated_playlist_entries() {
-        let mut pdb = ParsedPdb::default();
-        pdb.tracks = vec![track_row(1, "/a.mp3"), track_row(2, "/b.mp3")];
-        pdb.playlist_tree = vec![playlist_row(1, "Set")];
-        pdb.playlist_entries = vec![entry(1, 1, 1), entry(1, 2, 2), entry(1, 3, 1)];
+        let pdb = ParsedPdb {
+            tracks: vec![track_row(1, "/a.mp3"), track_row(2, "/b.mp3")],
+            playlist_tree: vec![playlist_row(1, "Set")],
+            playlist_entries: vec![entry(1, 1, 1), entry(1, 2, 2), entry(1, 3, 1)],
+            ..Default::default()
+        };
 
         let merged = merge_edb_into_pdb(pdb, &ParsedPdb::default());
 
@@ -922,10 +924,12 @@ mod tests {
 
     #[test]
     fn merge_edb_only_adds_new_playlist_with_all_occurrences() {
-        let mut edb = ParsedPdb::default();
-        edb.tracks = vec![track_row(10, "/a.mp3"), track_row(20, "/b.mp3")];
-        edb.playlist_tree = vec![playlist_row(7, "Set")];
-        edb.playlist_entries = vec![entry(7, 1, 10), entry(7, 2, 20), entry(7, 3, 10)];
+        let edb = ParsedPdb {
+            tracks: vec![track_row(10, "/a.mp3"), track_row(20, "/b.mp3")],
+            playlist_tree: vec![playlist_row(7, "Set")],
+            playlist_entries: vec![entry(7, 1, 10), entry(7, 2, 20), entry(7, 3, 10)],
+            ..Default::default()
+        };
 
         let merged = merge_edb_into_pdb(ParsedPdb::default(), &edb);
 
@@ -936,23 +940,27 @@ mod tests {
 
     #[test]
     fn merge_combined_appends_only_edb_occurrence_deficits() {
-        let mut pdb = ParsedPdb::default();
-        pdb.tracks = vec![track_row(1, "/a.mp3"), track_row(2, "/b.mp3")];
-        pdb.playlist_tree = vec![playlist_row(1, "Set")];
-        pdb.playlist_entries = vec![entry(1, 1, 1), entry(1, 2, 2), entry(1, 3, 1)];
-        let mut edb = ParsedPdb::default();
-        edb.tracks = vec![
-            track_row(10, "/a.mp3"),
-            track_row(20, "/b.mp3"),
-            track_row(30, "/c.mp3"),
-        ];
-        edb.playlist_tree = vec![playlist_row(5, "Set")];
-        edb.playlist_entries = vec![
-            entry(5, 1, 20),
-            entry(5, 2, 10),
-            entry(5, 3, 30),
-            entry(5, 4, 20),
-        ];
+        let pdb = ParsedPdb {
+            tracks: vec![track_row(1, "/a.mp3"), track_row(2, "/b.mp3")],
+            playlist_tree: vec![playlist_row(1, "Set")],
+            playlist_entries: vec![entry(1, 1, 1), entry(1, 2, 2), entry(1, 3, 1)],
+            ..Default::default()
+        };
+        let edb = ParsedPdb {
+            tracks: vec![
+                track_row(10, "/a.mp3"),
+                track_row(20, "/b.mp3"),
+                track_row(30, "/c.mp3"),
+            ],
+            playlist_tree: vec![playlist_row(5, "Set")],
+            playlist_entries: vec![
+                entry(5, 1, 20),
+                entry(5, 2, 10),
+                entry(5, 3, 30),
+                entry(5, 4, 20),
+            ],
+            ..Default::default()
+        };
 
         let merged = merge_edb_into_pdb(pdb, &edb);
 
@@ -965,14 +973,18 @@ mod tests {
 
     #[test]
     fn merge_combined_does_not_duplicate_occurrences_already_in_both() {
-        let mut pdb = ParsedPdb::default();
-        pdb.tracks = vec![track_row(1, "/a.mp3"), track_row(2, "/b.mp3")];
-        pdb.playlist_tree = vec![playlist_row(1, "Set")];
-        pdb.playlist_entries = vec![entry(1, 1, 1), entry(1, 2, 2), entry(1, 3, 1)];
-        let mut edb = ParsedPdb::default();
-        edb.tracks = vec![track_row(10, "/a.mp3"), track_row(20, "/b.mp3")];
-        edb.playlist_tree = vec![playlist_row(5, "Set")];
-        edb.playlist_entries = vec![entry(5, 1, 10), entry(5, 2, 20)];
+        let pdb = ParsedPdb {
+            tracks: vec![track_row(1, "/a.mp3"), track_row(2, "/b.mp3")],
+            playlist_tree: vec![playlist_row(1, "Set")],
+            playlist_entries: vec![entry(1, 1, 1), entry(1, 2, 2), entry(1, 3, 1)],
+            ..Default::default()
+        };
+        let edb = ParsedPdb {
+            tracks: vec![track_row(10, "/a.mp3"), track_row(20, "/b.mp3")],
+            playlist_tree: vec![playlist_row(5, "Set")],
+            playlist_entries: vec![entry(5, 1, 10), entry(5, 2, 20)],
+            ..Default::default()
+        };
 
         let merged = merge_edb_into_pdb(pdb, &edb);
 
@@ -981,14 +993,18 @@ mod tests {
 
     #[test]
     fn merge_combined_adds_new_edb_playlist_with_all_occurrences() {
-        let mut pdb = ParsedPdb::default();
-        pdb.tracks = vec![track_row(1, "/a.mp3")];
-        pdb.playlist_tree = vec![playlist_row(1, "Existing")];
-        pdb.playlist_entries = vec![entry(1, 1, 1)];
-        let mut edb = ParsedPdb::default();
-        edb.tracks = vec![track_row(10, "/a.mp3"), track_row(20, "/b.mp3")];
-        edb.playlist_tree = vec![playlist_row(7, "New")];
-        edb.playlist_entries = vec![entry(7, 1, 10), entry(7, 2, 20), entry(7, 3, 10)];
+        let pdb = ParsedPdb {
+            tracks: vec![track_row(1, "/a.mp3")],
+            playlist_tree: vec![playlist_row(1, "Existing")],
+            playlist_entries: vec![entry(1, 1, 1)],
+            ..Default::default()
+        };
+        let edb = ParsedPdb {
+            tracks: vec![track_row(10, "/a.mp3"), track_row(20, "/b.mp3")],
+            playlist_tree: vec![playlist_row(7, "New")],
+            playlist_entries: vec![entry(7, 1, 10), entry(7, 2, 20), entry(7, 3, 10)],
+            ..Default::default()
+        };
 
         let merged = merge_edb_into_pdb(pdb, &edb);
 

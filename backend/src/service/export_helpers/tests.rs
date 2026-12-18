@@ -5906,6 +5906,26 @@ fn verify_edb_content_uses_explicit_content_row_not_path_lookup() {
         rusqlite::params![path],
     )
     .expect("insert duplicate path content row");
+    conn.execute(
+        "INSERT INTO content (content_id, path, title, fileName) VALUES (3, ?1, 'Case duplicate', 'a.mp3')",
+        rusqlite::params![path.to_uppercase()],
+    )
+    .expect("insert case-variant duplicate path content row");
+    conn.execute(
+        "INSERT INTO history_content (history_id, content_id, sequenceNo) VALUES (1, 1, 1)",
+        [],
+    )
+    .expect("insert history entry on merged row");
+    conn.execute(
+        "INSERT INTO cue (cue_id, content_id, kind, inUsec) VALUES (999, 1, 1, 123)",
+        [],
+    )
+    .expect("insert cue on merged row");
+    conn.execute(
+        "INSERT INTO myTag_content (myTag_id, content_id) VALUES (1, 1)",
+        [],
+    )
+    .expect("insert tag on merged row");
     drop(conn);
 
     let mut hinted = one_track;
@@ -5933,14 +5953,47 @@ fn verify_edb_content_uses_explicit_content_row_not_path_lookup() {
     );
 
     let conn = open_edb_rw(usb_root).expect("open eDB");
+    let remaining: i64 = conn
+        .query_row(
+            "SELECT COUNT(1) FROM content WHERE path = ?1 OR UPPER(path) = UPPER(?1)",
+            rusqlite::params![path],
+            |row| row.get(0),
+        )
+        .expect("count merged content rows");
+    assert_eq!(
+        remaining, 1,
+        "duplicate content rows must be merged into the kept row"
+    );
+    for (table, column) in [
+        ("history_content", "content_id"),
+        ("cue", "content_id"),
+        ("myTag_content", "content_id"),
+    ] {
+        let gone: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(1) FROM {table} WHERE {column} = 1"),
+                [],
+                |row| row.get(0),
+            )
+            .expect("count stale references");
+        assert_eq!(gone, 0, "{table} must point at the kept content row");
+    }
     verify_edb_content_with_conn(usb_root, &conn, &playlist, &written, &hinted, false)
         .expect("verifier must use the explicit content row");
+    verify_edb_content(usb_root, &playlist, &hinted)
+        .expect("wrapper succeeds after duplicate rows are merged");
 
     let mut wrong = written.clone();
     wrong.content_id_by_exported_path.insert(path_key, 1);
     let err = verify_edb_content_with_conn(usb_root, &conn, &playlist, &wrong, &hinted, false)
         .expect_err("wrong explicit content row must fail");
-    assert!(format!("{err:?}").contains("entries"));
+    assert!(format!("{err:?}").contains("content row"));
+
+    conn.execute(
+        "INSERT INTO content (content_id, path, title, fileName) VALUES (4, ?1, 'Duplicate again', 'a.mp3')",
+        rusqlite::params![path],
+    )
+    .expect("insert duplicate path content row after merge");
     drop(conn);
 
     let err = verify_edb_content(usb_root, &playlist, &hinted)

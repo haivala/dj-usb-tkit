@@ -601,8 +601,9 @@ pub fn delete_top_level_playlists_named(
     )
 }
 
-/// Points the playlist and history entries of the track `gone` at `kept`,
-/// preserving every occurrence. Returns the entries moved.
+/// Points the playlist, history, cue, tag and recommendation references of
+/// the track `gone` at `kept`, preserving every occurrence. Returns the
+/// playlist and history entries moved.
 pub fn move_content_entries(conn: &rusqlite::Connection, gone: i64, kept: i64) -> EdbResult<usize> {
     let mut moved = 0;
     if table_exists(conn, "playlist_content") {
@@ -614,6 +615,48 @@ pub fn move_content_entries(conn: &rusqlite::Connection, gone: i64, kept: i64) -
     if table_exists(conn, "history_content") {
         moved += conn.execute(
             "UPDATE history_content SET content_id = ?2 WHERE content_id = ?1",
+            params![gone, kept],
+        )?;
+    }
+    if table_exists(conn, "cue") {
+        let columns = load_table_columns(conn, "cue")?;
+        let compare = columns
+            .iter()
+            .filter(|column| column.as_str() != "cue_id" && column.as_str() != "content_id")
+            .map(|column| format!("(k.{column} IS cue.{column})"))
+            .collect::<Vec<_>>();
+        if !compare.is_empty() {
+            let sql = format!(
+                "DELETE FROM cue WHERE content_id = ?1 AND EXISTS (\
+                 SELECT 1 FROM cue k WHERE k.content_id = ?2 AND {})",
+                compare.join(" AND ")
+            );
+            conn.execute(&sql, params![gone, kept])?;
+        }
+        conn.execute(
+            "UPDATE cue SET content_id = ?2 WHERE content_id = ?1",
+            params![gone, kept],
+        )?;
+    }
+    if table_exists(conn, "myTag_content") {
+        conn.execute(
+            "DELETE FROM myTag_content WHERE content_id = ?1 AND EXISTS (\
+             SELECT 1 FROM myTag_content k WHERE k.content_id = ?2 \
+             AND k.myTag_id = myTag_content.myTag_id)",
+            params![gone, kept],
+        )?;
+        conn.execute(
+            "UPDATE myTag_content SET content_id = ?2 WHERE content_id = ?1",
+            params![gone, kept],
+        )?;
+    }
+    if table_exists(conn, "recommendedLike") {
+        conn.execute(
+            "UPDATE recommendedLike SET content_id_1 = ?2 WHERE content_id_1 = ?1",
+            params![gone, kept],
+        )?;
+        conn.execute(
+            "UPDATE recommendedLike SET content_id_2 = ?2 WHERE content_id_2 = ?1",
             params![gone, kept],
         )?;
     }

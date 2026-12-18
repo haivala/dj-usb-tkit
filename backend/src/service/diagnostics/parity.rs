@@ -377,6 +377,9 @@ struct TrackPairing {
     /// Up to three identity keys each.
     sample_only_in_pdb: Vec<String>,
     sample_only_in_edb: Vec<String>,
+    /// PDB entries beyond the eDB count for a resolved track, including
+    /// tracks resolved by the analysis-path or title+artist fallback.
+    pdb_duplicate_entries: usize,
     /// The identity keys (PDB, eDB) of each shared track, in the PDB
     /// playlist's order.
     shared: Vec<(String, String)>,
@@ -477,6 +480,18 @@ fn pair_tracks(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> TrackPairing {
         .sum();
     let only_in_pdb = pdb.identity.len() - matched_tracks;
     let only_in_edb = edb.identity.len() - matched_tracks;
+    // Count PDB surplus only for tracks resolved to an eDB track. A PDB
+    // track with no eDB counterpart is missing, not duplicated.
+    let pdb_duplicate_entries: usize = pdb_unique
+        .iter()
+        .filter(|key| {
+            edb_counts.contains_key(key.as_str()) || partner_counts.contains_key(key.as_str())
+        })
+        .map(|key| {
+            let pdb_count = pdb_counts.get(key.as_str()).copied().unwrap_or_default();
+            pdb_count.saturating_sub(pdb_matched_for_key(key.as_str()))
+        })
+        .sum();
 
     let pdb_common_order = pdb
         .identity
@@ -507,6 +522,7 @@ fn pair_tracks(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> TrackPairing {
         matched_tracks,
         only_in_pdb,
         only_in_edb,
+        pdb_duplicate_entries,
         order_mismatch: pdb_common_order != edb_common_order,
         sample_only_in_pdb: pdb_unique
             .iter()
@@ -764,22 +780,6 @@ fn compare_shared_tracks(
     counts
 }
 
-/// A playlist may list a track more than once on purpose, so a repeat
-/// is only a stale duplicate when the PDB has more rows for that track
-/// than the eDB: the app writes the eDB the same list, and the repair
-/// takes its counts from there.
-fn duplicate_entries(pdb: &PlaylistKeys, edb: &PlaylistKeys) -> usize {
-    let edb_counts = track_counts(&edb.identity);
-    track_counts(&pdb.identity)
-        .iter()
-        .filter_map(|(key, pdb_count)| {
-            edb_counts
-                .get(key)
-                .map(|edb_count| pdb_count.saturating_sub(*edb_count))
-        })
-        .sum()
-}
-
 /// One playlist, in either database or both, compared. `same_name_total`
 /// counts the playlists sharing its path, in both databases together.
 fn compare_playlist(
@@ -797,6 +797,7 @@ fn compare_playlist(
         matched_tracks,
         only_in_pdb,
         only_in_edb,
+        pdb_duplicate_entries,
         order_mismatch,
         sample_only_in_pdb,
         sample_only_in_edb,
@@ -805,12 +806,9 @@ fn compare_playlist(
         pdb_info.map_or(&no_keys, |info| &info.keys),
         edb_info.map_or(&no_keys, |info| &info.keys),
     );
-    let (counts, pdb_duplicate_entries) = match (pdb_info, edb_info) {
-        (Some(pdb), Some(edb)) => (
-            compare_shared_tracks(context, pdb, edb, &shared),
-            duplicate_entries(&pdb.keys, &edb.keys),
-        ),
-        _ => (SharedTrackCounts::default(), 0),
+    let counts = match (pdb_info, edb_info) {
+        (Some(pdb), Some(edb)) => compare_shared_tracks(context, pdb, edb, &shared),
+        _ => SharedTrackCounts::default(),
     };
     // Both databases have the playlist. Its id may differ: rekordbox
     // numbers each database's playlists separately.

@@ -1245,7 +1245,7 @@ fn usb_history_occurrences_keep_distinct_ids_for_selection_and_adding() {
         .iter()
         .find(|h| h.id == "usb-h-2")
         .expect("session 2");
-    let expected_track_ids = vec![
+    let expected_track_ids = [
         track_a.to_string(),
         track_b.to_string(),
         track_a.to_string(),
