@@ -1117,8 +1117,13 @@ fn fetch_usb_histories_reads_injected_pdb_history_rows_and_materializes_tracks()
         tracklist.suggested_file_name,
         format!("{}.txt", history.name)
     );
-    assert_eq!(tracklist.contents.lines().count(), 1);
-    assert!(tracklist.contents.starts_with("0:00 "));
+    // The one track, then a blank line, the total and the app's line.
+    let lines: Vec<&str> = tracklist.contents.lines().collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert!(lines[0].starts_with("0:00 "), "{lines:?}");
+    assert_eq!(lines[1], "");
+    assert!(lines[2].starts_with("1 track, "), "{lines:?}");
+    assert_eq!(lines[3], "Made with DJ USB Tkit");
     assert_eq!(
         tracklist.exported_text,
         format!("Tracklist exported: {}", history.name)

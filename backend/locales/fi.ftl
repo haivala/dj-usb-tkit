@@ -1449,6 +1449,11 @@ transcode-failed = { $file }: { $reason }
 # USB History's Export Tracklist, the status line after saving the file. $history: the history's name.
 tracklist-export-done = Kappaleluettelo tallennettu: { $history }
 tracklist-export-cancelled = Kappaleluettelon tallennus peruutettu
+tracklist-export-total = { $count ->
+    [one] { $count } kappale, { $duration }
+   *[other] { $count } kappaletta, { $duration }
+}
+tracklist-export-credit = Tehty DJ USB Tkit -sovelluksella
 # The native save dialog's title, and its filter for .txt files.
 tracklist-export-dialog-title = Tallenna kappaleluettelo
 tracklist-export-dialog-filter-text = Teksti

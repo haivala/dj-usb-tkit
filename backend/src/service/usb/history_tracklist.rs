@@ -49,11 +49,15 @@ fn start_track_labels(tracks: &[UsbTrack]) -> Vec<String> {
         .collect()
 }
 
-/// One line per track. The clock starts at the first track, and a track with no
-/// known length adds nothing to it.
+/// One line per track, then a blank line, the track count with their total
+/// length, and the line naming this app. The clock starts at the first track, and a track with no known
+/// length adds nothing to it or to the total.
 fn tracklist_text(tracks: &[UsbTrack], time_mode: TracklistTimeMode) -> String {
+    if tracks.is_empty() {
+        return String::new();
+    }
     let mut clock_ms = 0u64;
-    tracks
+    let mut lines = tracks
         .iter()
         .map(|track| {
             let line = track_line(track);
@@ -65,8 +69,13 @@ fn tracklist_text(tracks: &[UsbTrack], time_mode: TracklistTimeMode) -> String {
                 TracklistTimeMode::After => format!("{line} - {stamp}"),
             }
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect::<Vec<_>>();
+    lines.push(String::new());
+    lines.push(
+        tr::tracklist_export_total(tracks.len(), crate::utils::duration_text(clock_ms)).render(),
+    );
+    lines.push(tr::tracklist_export_credit().render());
+    lines.join("\n")
 }
 
 /// A session name as a `.txt` file name that's safe on every desktop system.
@@ -154,7 +163,7 @@ mod tests {
     fn tracklist_with_time_mode_off_is_plain_artist_title_lines() {
         assert_eq!(
             tracklist_text(&two_tracks(), TracklistTimeMode::Off),
-            "Artist A - Title A\nArtist B - Title B"
+            "Artist A - Title A\nArtist B - Title B\n\n2 tracks, 6:20\nMade with DJ USB Tkit"
         );
     }
 
@@ -162,7 +171,7 @@ mod tests {
     fn tracklist_with_time_mode_before_prefixes_cumulative_time() {
         assert_eq!(
             tracklist_text(&two_tracks(), TracklistTimeMode::Before),
-            "0:00 Artist A - Title A\n3:00 Artist B - Title B"
+            "0:00 Artist A - Title A\n3:00 Artist B - Title B\n\n2 tracks, 6:20\nMade with DJ USB Tkit"
         );
     }
 
@@ -170,7 +179,7 @@ mod tests {
     fn tracklist_with_time_mode_after_suffixes_cumulative_time() {
         assert_eq!(
             tracklist_text(&two_tracks(), TracklistTimeMode::After),
-            "Artist A - Title A - 0:00\nArtist B - Title B - 3:00"
+            "Artist A - Title A - 0:00\nArtist B - Title B - 3:00\n\n2 tracks, 6:20\nMade with DJ USB Tkit"
         );
     }
 
@@ -182,7 +191,7 @@ mod tests {
         ];
         assert_eq!(
             tracklist_text(&tracks, TracklistTimeMode::Before),
-            "0:00 Artist A - Title A\n0:00 Artist B - Title B"
+            "0:00 Artist A - Title A\n0:00 Artist B - Title B\n\n2 tracks, 2:00\nMade with DJ USB Tkit"
         );
     }
 
@@ -200,7 +209,7 @@ mod tests {
         ];
         assert_eq!(
             tracklist_text(&tracks, TracklistTimeMode::Before),
-            "0:00 A - Long\n1:02:05 B - Next"
+            "0:00 A - Long\n1:02:05 B - Next\n\n2 tracks, 1:02:06\nMade with DJ USB Tkit"
         );
     }
 
@@ -209,7 +218,7 @@ mod tests {
         let tracks = vec![track("", "", None)];
         assert_eq!(
             tracklist_text(&tracks, TracklistTimeMode::Off),
-            "Unknown Artist - Unknown Title"
+            "Unknown Artist - Unknown Title\n\n1 track, 0:00\nMade with DJ USB Tkit"
         );
         assert_eq!(
             start_track_labels(&tracks),

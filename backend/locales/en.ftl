@@ -1629,6 +1629,13 @@ transcode-failed = { $file }: { $reason }
 # USB History's Export Tracklist, the status line after saving the file. $history: the history's name.
 tracklist-export-done = Tracklist exported: { $history }
 tracklist-export-cancelled = Tracklist export cancelled
+# The tracklist file's last line: how many tracks it lists and their total length. $duration: like 1:02:05.
+tracklist-export-total = { $count ->
+    [one] { $count } track, { $duration }
+   *[other] { $count } tracks, { $duration }
+}
+# The line under the total: the app that made the file (the app's name, kept as it is).
+tracklist-export-credit = Made with DJ USB Tkit
 # The native save dialog's title, and its filter for .txt files.
 tracklist-export-dialog-title = Save tracklist
 tracklist-export-dialog-filter-text = Text

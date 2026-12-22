@@ -47,6 +47,7 @@
 ## Unreleased
 
 - **New feature:** The Engine DJ library can be written for Denon and Numark players on Engine 3 or 4.0, which can't read the library newer players use and show only the files. Choose the Engine DJ version under "Engine DJ library" on the USB page. Automatic, the default, keeps the version of the library already on the USB, and the play history is kept when the version changes.
+- **Improvement:** An exported history tracklist ends with the number of tracks and their total length, for example "12 tracks, 1:02:05", and a "Made with DJ USB Tkit" line.
 - **Fix:** The Engine DJ library stores each track's key and length in the layout Engine players read. The key was misread, and track lengths were rounded to whole seconds, so the overview and beat grid could end up to a second short. Write the Engine DJ library again to update a stick.
 
 ## 0.8.7

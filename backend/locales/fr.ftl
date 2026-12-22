@@ -1122,6 +1122,11 @@ transcode-failed = { $file } : { $reason }
 
 tracklist-export-done = Tracklist exportée : { $history }
 tracklist-export-cancelled = Export de la tracklist annulé
+tracklist-export-total = { $count ->
+    [one] { $count } morceau, { $duration }
+   *[other] { $count } morceaux, { $duration }
+}
+tracklist-export-credit = Créée avec DJ USB Tkit
 tracklist-export-dialog-title = Enregistrer la tracklist
 tracklist-export-dialog-filter-text = Texte
 
