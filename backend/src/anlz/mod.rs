@@ -5,6 +5,7 @@
 //! - `build`: the file header, chunk envelope and `PPTH`, whole `.DAT`,
 //!   `.EXT` and `.2EX` files, and edits to existing ones.
 //! - `grid`, `cues`, `waveform`: the beat grid, cue and waveform chunks.
+//! - `three_band`: the 3-band waveforms (`PWV6`, `PWV7`).
 //! - `read`: chunks, and the small waveform the track tables draw.
 //! - `seek`: the `PVBR` (MP3) and `PVB2` (FLAC) seek indexes from audio,
 //!   filled into a bundle.
@@ -25,6 +26,7 @@ pub mod error;
 mod grid;
 mod read;
 mod seek;
+mod three_band;
 mod waveform;
 
 pub use build::*;
@@ -34,6 +36,7 @@ pub use error::{AnlzError, AnlzResult};
 pub use grid::*;
 pub use read::*;
 pub use seek::*;
+pub use three_band::{DETAIL_ENTRIES_PER_SECOND, ThreeBandLevels};
 pub use waveform::*;
 
 #[cfg(test)]

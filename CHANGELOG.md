@@ -46,6 +46,9 @@
 
 ## Unreleased
 
+- **Fix (CRITICAL: analysis-files):** The 3-band waveforms (CDJ/XDJ "3Band" view) no longer come out mostly white. Their bass, mid and treble were stored in the wrong order, so players drew the bass as treble. They also use the same band limits as rekordbox, and hits fade out smoothly. The overview shows each track's real level, so a quiet track has a small overview; mids and highs are evened out between tracks, so hi-hats and cymbals show on a dull track too. BPM and key are unchanged. Analyze your tracks again and export them to get the new waveforms.
+- **Improvement:** The zoomed RGB waveform has stronger colours, closer to rekordbox's: bass is red instead of pink, mids teal and treble blue, for more contrast on older player screens. Loud parts use the full height. The cue editor shows the same colours. Analyze your tracks again and export them to get it.
+
 ## 0.8.6
 
 - **Improvement:** M3U playlist import now accepts up to 9,999 entries per file instead of 2,000, matching rekordbox's playlist limit, with the existing warning when a file lists more.

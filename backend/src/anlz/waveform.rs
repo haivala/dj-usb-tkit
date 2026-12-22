@@ -16,7 +16,7 @@ pub struct WaveformData {
     pub bands: Vec<u8>,
     /// Per-bin low-frequency energy (0-127), shared-reference scaled.
     /// All 3 bands use the same p95 reference so relative balance is preserved.
-    /// Used by PWV6/PWV7 (stacked 3-band rendering).
+    /// Used by PWAV and by BPM/key detection.
     pub low_energy: Vec<u8>,
     /// Per-bin mid-frequency energy (0-127), shared-reference scaled.
     pub mid_energy: Vec<u8>,
@@ -32,8 +32,10 @@ pub struct WaveformData {
     pub high_energy_full: Vec<u8>,
     /// Absolute peak level (the max bin level before normalization).
     /// Used by preview writers (PWAV, PWV2, PWV4) for absolute scaling.
-    /// Detail writers (PWV3, PWV5) use per-track normalized peaks.
+    /// The mono detail writer (PWV3) uses per-track normalized peaks.
     pub peak_level: f32,
+    /// What PWV5, PWV6 and PWV7 are drawn from.
+    pub three_band: ThreeBandLevels,
 }
 
 impl WaveformData {
@@ -48,6 +50,7 @@ impl WaveformData {
             mid_energy_full: Vec::new(),
             high_energy_full: Vec::new(),
             peak_level: 0.0,
+            three_band: ThreeBandLevels::default(),
         }
     }
 
@@ -83,6 +86,7 @@ impl WaveformData {
             mid_energy_full,
             high_energy_full,
             peak_level: 1.0, // synthetic data assumes normalized
+            three_band: ThreeBandLevels::default(),
         }
     }
 }

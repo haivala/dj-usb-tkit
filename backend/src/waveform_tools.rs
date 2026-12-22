@@ -32,11 +32,16 @@ pub fn extract_pwav_levels(dat_bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn extract_pwv6_levels(twoex_bytes: &[u8]) -> Option<Vec<u8>> {
-    let payload = crate::anlz::anlz_chunk_payload(twoex_bytes, b"PWV6")?;
-    if payload.len() < 3 {
-        return None;
-    }
-    Some(payload.to_vec())
+    three_band_payload(twoex_bytes, b"PWV6")
+}
+
+pub fn extract_pwv7_levels(twoex_bytes: &[u8]) -> Option<Vec<u8>> {
+    three_band_payload(twoex_bytes, b"PWV7")
+}
+
+fn three_band_payload(twoex_bytes: &[u8], tag: &[u8; 4]) -> Option<Vec<u8>> {
+    let payload = crate::anlz::anlz_chunk_payload(twoex_bytes, tag)?;
+    (payload.len() >= 3).then(|| payload.to_vec())
 }
 
 pub fn extract_pwv4_levels(ext_bytes: &[u8]) -> Option<Vec<u8>> {
@@ -47,18 +52,12 @@ pub fn extract_pwv4_levels(ext_bytes: &[u8]) -> Option<Vec<u8>> {
     Some(payload.to_vec())
 }
 
+/// The (low, mid, high) lanes of a `PWV6`/`PWV7` payload, in the order
+/// rekordbox stores them.
 pub fn split_three(values: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-    let mut mid = Vec::<u8>::new();
-    let mut high = Vec::<u8>::new();
-    let mut low = Vec::<u8>::new();
-    for chunk in values.chunks(3) {
-        if chunk.len() == 3 {
-            mid.push(chunk[0]);
-            high.push(chunk[1]);
-            low.push(chunk[2]);
-        }
-    }
-    (mid, high, low)
+    let (entries, _) = values.as_chunks::<3>();
+    let lane = |i: usize| entries.iter().map(|entry| entry[i]).collect();
+    (lane(0), lane(1), lane(2))
 }
 
 /// (b0, b1, b2, b3, b4, b5) waveform band data.

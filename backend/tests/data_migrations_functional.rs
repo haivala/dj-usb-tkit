@@ -30,6 +30,7 @@ fn bundle_pair(bpm: f64) -> (Bundle, Bundle) {
         mid_energy_full: band.clone(),
         high_energy_full: band,
         peak_level: 1.0,
+        three_band: backend::anlz::ThreeBandLevels::default(),
     };
     let dat = build_anlz_dat_file(&waveform, "", Some(bpm), 200_000, Some(437), &[]);
     let ext = build_anlz_ext_file(&waveform, "", Some(bpm), 200_000, Some(437), &[]);

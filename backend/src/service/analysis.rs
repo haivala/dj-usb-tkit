@@ -14,7 +14,9 @@ use crate::analysis::{
 };
 use crate::analysis::{Loudness, LoudnessMeter};
 use crate::anlz::row_waveform_from_pwv4;
-use crate::anlz::{AnlzBundlePaths, WaveformData, pwv4_payload, write_generated_anlz_bundle};
+use crate::anlz::{
+    AnlzBundlePaths, ThreeBandLevels, WaveformData, pwv4_payload, write_generated_anlz_bundle,
+};
 use crate::atomic_write::atomic_write_bytes;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
@@ -2095,6 +2097,7 @@ pub(crate) fn decode_for_detection(
         (tracker.into_samples(), start)
     };
     let bpm_window = (beat_tracker.snapshot.len > 0).then(|| beat_tracker.into_samples());
+    let loudness = meter.finish();
     let waveform = waveform.map(WaveformAccumulator::finish);
     let beat_pieces = waveform
         .as_ref()
@@ -2111,7 +2114,7 @@ pub(crate) fn decode_for_detection(
         },
         duration_ms: Some(duration_ms),
         waveform,
-        loudness: meter.finish(),
+        loudness,
     })
 }
 
@@ -2233,6 +2236,7 @@ pub(crate) struct WaveformAccumulator {
     crossings: u32,
     prev: Option<f32>,
     levels: BinLevels,
+    three_band: ThreeBandAccumulator,
 }
 
 impl WaveformAccumulator {
@@ -2243,8 +2247,8 @@ impl WaveformAccumulator {
             total,
             pos: 0,
             bin_end: Self::end_of(0, bins, total),
-            low_filter: Biquad::new(biquad_lowpass_coeffs(sr, 350.0)),
-            high_filter: Biquad::new(biquad_highpass_coeffs(sr, 1000.0)),
+            low_filter: Biquad::new(biquad_lowpass_coeffs(sr, 350.0, BIN_LEVELS_Q)),
+            high_filter: Biquad::new(biquad_highpass_coeffs(sr, 1000.0, BIN_LEVELS_Q)),
             peak: 0.0,
             sum_low: 0.0,
             sum_mid: 0.0,
@@ -2260,6 +2264,7 @@ impl WaveformAccumulator {
                 zcr: Vec::with_capacity(bins),
                 max_peak: 0.0,
             },
+            three_band: ThreeBandAccumulator::new(sample_rate),
         }
     }
 
@@ -2280,9 +2285,10 @@ impl WaveformAccumulator {
             if self.pos >= self.total || self.levels.peak.len() >= self.bins {
                 return;
             }
-            // 3 bands from 2nd-order Butterworth filters over every sample:
+            // 3 bands from 2nd-order filters over every sample:
             // low < 350 Hz, high > 1000 Hz, mid what is left. Tuned to match
             // reference-export energy distribution (see docs/WAVEFORMS.md).
+            self.three_band.push(v);
             let low = self.low_filter.step(v);
             let high = self.high_filter.step(v);
             let mid = v - low - high;
@@ -2353,7 +2359,104 @@ impl WaveformAccumulator {
         ] {
             list.resize(self.bins, 0.0);
         }
-        waveform_from_bin_levels(self.levels)
+        WaveformData {
+            three_band: self.three_band.finish(),
+            ..waveform_from_bin_levels(self.levels)
+        }
+    }
+}
+
+/// Measures [`ThreeBandLevels`] as audio streams through. It has its own
+/// filters and entries of a fixed length from the start of the audio, like
+/// rekordbox's: [`BinLevels`], which detection and the other waveforms use,
+/// stretches its bins over the track.
+struct ThreeBandAccumulator {
+    sample_rate: u64,
+    pos: u64,
+    entry_end: u64,
+    len: u32,
+    /// Filter chains for low (< 300 Hz), mid (250-1300 Hz), high (> 2 kHz).
+    filters: ([Biquad; 1], [Biquad; 2], [Biquad; 2]),
+    peak: [f32; 3],
+    full_peak: f32,
+    sum: [f32; 3],
+    levels: ThreeBandLevels,
+}
+
+impl ThreeBandAccumulator {
+    fn new(sample_rate: u32) -> Self {
+        const BUTTERWORTH_Q: f64 = std::f64::consts::FRAC_1_SQRT_2;
+        let sr = f64::from(sample_rate.max(1));
+        let mut accumulator = Self {
+            sample_rate: u64::from(sample_rate.max(1)),
+            pos: 0,
+            entry_end: 0,
+            len: 0,
+            filters: (
+                [Biquad::new(biquad_lowpass_coeffs(sr, 300.0, BUTTERWORTH_Q))],
+                [
+                    Biquad::new(biquad_highpass_coeffs(sr, 250.0, BUTTERWORTH_Q)),
+                    Biquad::new(biquad_lowpass_coeffs(sr, 1300.0, BUTTERWORTH_Q)),
+                ],
+                // A 4th-order Butterworth is two sections with these Qs.
+                [0.541_196_1, 1.306_563]
+                    .map(|q| Biquad::new(biquad_highpass_coeffs(sr, 2000.0, q))),
+            ),
+            peak: [0.0; 3],
+            full_peak: 0.0,
+            sum: [0.0; 3],
+            levels: ThreeBandLevels::default(),
+        };
+        accumulator.entry_end = accumulator.end_of(0);
+        accumulator
+    }
+
+    fn end_of(&self, entry: usize) -> u64 {
+        ((entry as u64 + 1) * self.sample_rate / u64::from(crate::anlz::DETAIL_ENTRIES_PER_SECOND))
+            .max(self.pos + 1)
+    }
+
+    /// `sample` is the channels' average. The curves are fitted to their sum at
+    /// -3 dB, which is sqrt(2) times that for stereo.
+    fn push(&mut self, sample: f32) {
+        let sample = sample * std::f32::consts::SQRT_2;
+        fn run(chain: &mut [Biquad], sample: f32) -> f32 {
+            chain.iter_mut().fold(sample, |v, filter| filter.step(v))
+        }
+        let bands = [
+            run(&mut self.filters.0, sample),
+            run(&mut self.filters.1, sample),
+            run(&mut self.filters.2, sample),
+        ];
+        self.full_peak = self.full_peak.max(sample.abs());
+        for (band, v) in bands.into_iter().enumerate() {
+            self.peak[band] = self.peak[band].max(v.abs());
+            self.sum[band] += v * v;
+        }
+        self.len += 1;
+        self.pos += 1;
+        if self.pos >= self.entry_end {
+            self.close_entry();
+        }
+    }
+
+    fn close_entry(&mut self) {
+        for band in 0..3 {
+            self.levels.peak[band].push(self.peak[band]);
+            self.levels.rms[band].push((self.sum[band] / self.len as f32).sqrt());
+        }
+        self.levels
+            .full_peak
+            .push(std::mem::take(&mut self.full_peak));
+        (self.peak, self.sum, self.len) = ([0.0; 3], [0.0; 3], 0);
+        self.entry_end = self.end_of(self.levels.peak[0].len());
+    }
+
+    fn finish(mut self) -> ThreeBandLevels {
+        if self.len > 0 {
+            self.close_entry();
+        }
+        self.levels
     }
 }
 
@@ -2390,6 +2493,7 @@ fn waveform_from_bin_levels(levels: BinLevels) -> WaveformData {
             mid_energy_full: vec![0; bins],
             high_energy_full: vec![0; bins],
             peak_level: 0.0,
+            three_band: ThreeBandLevels::default(),
         };
     }
 
@@ -2403,7 +2507,7 @@ fn waveform_from_bin_levels(levels: BinLevels) -> WaveformData {
 
     // Scale 3-band energies to bytes using one shared per-track p95 reference.
     // All bands share the same reference so relative balance is preserved.
-    // Used by PWV6/PWV7 (stacked 3-band rendering).
+    // Used by PWAV and by BPM/key detection.
     let low_ref = percentile(&raw_low, 0.95).max(1e-6);
     let mid_ref = percentile(&raw_mid, 0.95).max(1e-6);
     let high_ref = percentile(&raw_high, 0.95).max(1e-6);
@@ -2471,6 +2575,7 @@ fn waveform_from_bin_levels(levels: BinLevels) -> WaveformData {
         mid_energy_full,
         high_energy_full,
         peak_level: max_sample_peak,
+        three_band: ThreeBandLevels::default(),
     }
 }
 
@@ -2485,12 +2590,17 @@ fn percentile(values: &[f32], q: f32) -> f32 {
     sorted[idx.min(sorted.len().saturating_sub(1))]
 }
 
-/// Compute 2nd-order Butterworth low-pass biquad coefficients.
-fn biquad_lowpass_coeffs(sample_rate: f64, cutoff: f64) -> (f64, f64, f64, f64, f64) {
+/// The Q of the filters behind [`BinLevels`]. It is twice a Butterworth
+/// section's, so they peak slightly at the cutoff; detection and the blue and
+/// RGB waveforms are tuned to that, so it stays.
+const BIN_LEVELS_Q: f64 = std::f64::consts::SQRT_2;
+
+/// Compute 2nd-order low-pass biquad coefficients.
+fn biquad_lowpass_coeffs(sample_rate: f64, cutoff: f64, q: f64) -> (f64, f64, f64, f64, f64) {
     let omega = 2.0 * std::f64::consts::PI * cutoff / sample_rate;
     let cos_w = omega.cos();
     let sin_w = omega.sin();
-    let alpha = sin_w / (2.0 * std::f64::consts::SQRT_2); // Q = sqrt(2)/2 for Butterworth
+    let alpha = sin_w / (2.0 * q);
 
     let a0 = 1.0 + alpha;
     let b0 = ((1.0 - cos_w) / 2.0) / a0;
@@ -2502,12 +2612,12 @@ fn biquad_lowpass_coeffs(sample_rate: f64, cutoff: f64) -> (f64, f64, f64, f64, 
     (b0, b1, b2, a1, a2)
 }
 
-/// Compute 2nd-order Butterworth high-pass biquad coefficients.
-fn biquad_highpass_coeffs(sample_rate: f64, cutoff: f64) -> (f64, f64, f64, f64, f64) {
+/// Compute 2nd-order high-pass biquad coefficients.
+fn biquad_highpass_coeffs(sample_rate: f64, cutoff: f64, q: f64) -> (f64, f64, f64, f64, f64) {
     let omega = 2.0 * std::f64::consts::PI * cutoff / sample_rate;
     let cos_w = omega.cos();
     let sin_w = omega.sin();
-    let alpha = sin_w / (2.0 * std::f64::consts::SQRT_2);
+    let alpha = sin_w / (2.0 * q);
 
     let a0 = 1.0 + alpha;
     let b0 = ((1.0 + cos_w) / 2.0) / a0;
@@ -3625,6 +3735,23 @@ mod tests {
     }
 
     #[test]
+    fn three_band_levels_separate_bass_mid_and_treble() {
+        for (band, frequency) in [60.0, 600.0, 8_000.0].into_iter().enumerate() {
+            let samples: Vec<f32> = (0..44_100 * 2)
+                .map(|i| (i as f32 / 44_100.0 * frequency * std::f32::consts::TAU).sin() * 0.5)
+                .collect();
+            let levels = super::waveform_from_samples(&samples, 2400, 44_100).three_band;
+            // 150 entries a second, whatever the bin count.
+            assert_eq!(levels.peak[0].len(), 300);
+            let at = levels.peak.each_ref().map(|lane| lane[200]);
+            assert!(at[band] > 0.35, "{frequency} Hz: {at:?}");
+            for other in (0..3).filter(|&other| other != band) {
+                assert!(at[other] < at[band] / 2.0, "{frequency} Hz: {at:?}");
+            }
+        }
+    }
+
+    #[test]
     fn waveform_in_chunks_matches_the_waveform_of_all_samples_at_once() {
         let n = 44_100 * 3 + 17;
         let samples: Vec<f32> = (0..n)
@@ -3649,6 +3776,7 @@ mod tests {
         let chunked = acc.finish();
         assert_eq!(waveform_fields(&chunked), waveform_fields(&whole));
         assert_eq!(chunked.peak_level, whole.peak_level);
+        assert_eq!(chunked.three_band, whole.three_band);
     }
 
     /// A mono 16-bit WAV of `samples` at `rate`.

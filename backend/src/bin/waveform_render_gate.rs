@@ -129,8 +129,8 @@ fn main() {
         let mono_corr = pearson_corr(&to_f64(&ref_mono), &to_f64(&test_mono));
         let mono_mae = mae_norm(&to_f64(&ref_mono), &to_f64(&test_mono), 31.0);
 
-        let (ref_m, ref_h, ref_l) = split_three(&ref_three);
-        let (tst_m, tst_h, tst_l) = split_three(&test_three);
+        let (ref_l, ref_m, ref_h) = split_three(&ref_three);
+        let (tst_l, tst_m, tst_h) = split_three(&test_three);
         let corr_mid = pearson_corr(&to_f64(&ref_m), &to_f64(&tst_m));
         let corr_high = pearson_corr(&to_f64(&ref_h), &to_f64(&tst_h));
         let corr_low = pearson_corr(&to_f64(&ref_l), &to_f64(&tst_l));
@@ -167,7 +167,25 @@ fn main() {
             && mae_mid <= 0.20
             && mae_high <= 0.20
             && mae_low <= 0.20;
-        if !(mono_ok && pwv4_ok && three_ok) {
+        let detail = (
+            extract_pwv7_levels(&ref_twoex_bytes),
+            extract_pwv7_levels(&test_twoex_bytes),
+        );
+        let detail_lanes = match detail {
+            (Some(reference), Some(test)) => detail_lane_stats(&reference, &test),
+            _ => [(0.0, 1.0); 3],
+        };
+        let detail_ok = detail_lanes
+            .iter()
+            .all(|&(corr, mae)| corr >= 0.75 && mae <= 0.20);
+        if !detail_ok {
+            let [low, mid, high] = detail_lanes;
+            eprintln!(
+                "waveform gate fail: {path_key} 3band detail (corr,mae) low=({:.3},{:.3}) mid=({:.3},{:.3}) high=({:.3},{:.3})",
+                low.0, low.1, mid.0, mid.1, high.0, high.1
+            );
+        }
+        if !(mono_ok && pwv4_ok && three_ok && detail_ok) {
             fail_count += 1;
             eprintln!(
                 "waveform gate fail: {path_key} mono(corr={mono_corr:.3},mae={mono_mae:.3}) pwv4(corr={pwv4_corr:.3},mae={pwv4_mae:.3}) 3band(corr m/h/l={corr_mid:.3}/{corr_high:.3}/{corr_low:.3}, mae m/h/l={mae_mid:.3}/{mae_high:.3}/{mae_low:.3})"
@@ -186,4 +204,16 @@ fn main() {
     if fail_count > 0 {
         std::process::exit(1);
     }
+}
+
+/// Correlation and mean error of each `PWV7` lane (low, mid, high), over the
+/// entries both tracks have.
+fn detail_lane_stats(reference: &[u8], test: &[u8]) -> [(f64, f64); 3] {
+    let len = reference.len().min(test.len());
+    let (ref_l, ref_m, ref_h) = split_three(&reference[..len]);
+    let (tst_l, tst_m, tst_h) = split_three(&test[..len]);
+    [(ref_l, tst_l), (ref_m, tst_m), (ref_h, tst_h)].map(|(a, b)| {
+        let (a, b) = (to_f64(&a), to_f64(&b));
+        (pearson_corr(&a, &b), mae_norm(&a, &b, 127.0))
+    })
 }

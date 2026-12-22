@@ -25,6 +25,44 @@ The track tables' small waveform is read from each track's bundle, never drawn s
 
 For example, a 180 second track needs `27004` detail entries (`ceil(180 * 150) + 4`).
 
+### 3-band waveforms (`PWV6`, `PWV7`)
+
+Every entry is three bytes, `[low, mid, high]`, each 0–127. `anlz/three_band.rs` draws them from
+levels that `ThreeBandAccumulator` (`service/analysis.rs`) measures while the audio is decoded.
+Bands, decays and curves were fitted to rekordbox's:
+
+- **Bands:** low is below 300 Hz (2nd-order Butterworth), mid 250–1300 Hz (2nd-order each side),
+  high above 2 kHz (4th-order).
+- **`PWV7` (zoomed):** absolute scale, nothing scaled per track. Each band jumps to the entry's
+  peak and falls off exponentially, to 0.96 (low), 0.91 (mid) and 0.84 (high) of its level per
+  entry. A fixed curve per band turns the level into a height. Very loud masters reach the top
+  of the curves anyway; scaling them down by loudness was tried and dropped (2026-12-22).
+- **`PWV6` (overview):** the real level, the same scale for every track, so a quiet track has a
+  small overview. Each band is the mean RMS over that entry's share of the track, through its
+  own curve; the windows start 8 detail entries early. Mids and highs are first evened out
+  between tracks by how strong the band is in the track (its 75th percentile,
+  `preview_band_gain`): a dull track's highs are raised, up to 4×, and a bright track's lowered,
+  so short high-frequency hits show on every track. Bass isn't touched.
+
+The cutoffs, decays, curves and the evening-out were fitted to rekordbox's own files for the same
+audio on 11 tracks and checked on 7 others. The byte order was checked the same way: rekordbox's first byte follows the bass, its second the mids and
+its third the treble.
+
+These levels are separate from `low_energy` / `mid_energy` / `high_energy`, which `PWAV` and
+BPM/key detection use. Tuning the 3-band waveforms changes neither.
+
+Bundles written by 0.8.6 and earlier store the bytes as `[mid, high, low]`, so players draw bass
+as treble (white) in their 3-band view. Analyze the tracks again and export them to replace those.
+
+### RGB detail waveform (`PWV5`)
+
+Drawn from the same levels as the 3-band waveforms, also fitted to rekordbox's files:
+
+- **Colour:** bass is red, mids teal (green up to 5 plus some blue) and treble blue, from each
+  band's peak averaged over 3 entries and weighted (`COLOR_WEIGHTS`). Colours are relative to the
+  strongest band, so bass on its own is pure red however quiet it is.
+- **Height:** the square of the full-range peak, on an absolute scale, up to 31.
+
 ### Why `+ 4`
 
 The `+ 4` is not a rounding fudge factor — it is a verified fixed tail pad that only

@@ -17,6 +17,7 @@ pub(crate) fn varied_waveform(bins: usize, seed: usize) -> WaveformData {
         mid_energy_full: energy.clone(),
         high_energy_full: energy,
         peak_level: 1.0,
+        three_band: ThreeBandLevels::default(),
     }
 }
 
@@ -761,6 +762,7 @@ fn ext_pwv4_uses_nxs2_style_support_and_band_lanes() {
         mid_energy_full: vec![38; 200],
         high_energy_full: vec![13; 200],
         peak_level: 1.0,
+        three_band: ThreeBandLevels::default(),
     };
     let ext = build_anlz_ext_file(&waveform, "", None, 30_000, None, &[]);
     let pwv4 = anlz_chunk_payload(&ext, b"PWV4").expect("PWV4");
@@ -827,29 +829,21 @@ fn twoex_pwv6_has_1200_entries() {
 }
 
 #[test]
-fn twoex_pwv7_bass_dominant_input_uses_mid_high_low_order() {
+fn twoex_bass_is_stored_in_the_first_lane() {
+    let bass = [vec![0.8; 1504], vec![0.2; 1504], vec![0.1; 1504]];
     let waveform = WaveformData {
-        peaks: vec![80; 100],
-        bands: vec![0; 100],
-        // Bass-dominant: high low energy, moderate mid, low high
-        low_energy: vec![100; 100],
-        mid_energy: vec![25; 100],
-        high_energy: vec![10; 100],
-        low_energy_full: vec![100; 100],
-        mid_energy_full: vec![25; 100],
-        high_energy_full: vec![10; 100],
-        peak_level: 1.0,
+        three_band: ThreeBandLevels {
+            peak: bass.clone(),
+            rms: bass,
+            full_peak: vec![0.8; 1504],
+        },
+        ..WaveformData::from_peaks(vec![80; 2400])
     };
     let twoex = build_anlz_2ex_file(&waveform, "", 10_000);
     let pwv7 = anlz_chunk_payload(&twoex, b"PWV7").expect("PWV7");
-    for chunk in pwv7.chunks(3) {
-        let (mid, high, low) = (chunk[0], chunk[1], chunk[2]);
-        assert!(low >= mid, "bass input: low ({low}) should >= mid ({mid})");
-        assert!(
-            low >= high,
-            "bass input: low ({low}) should >= high ({high})"
-        );
-    }
+    assert_eq!(pwv7[300..303], [58, 16, 1]);
+    let pwv6 = anlz_chunk_payload(&twoex, b"PWV6").expect("PWV6");
+    assert_eq!(pwv6[300..303], [57, 27, 24]);
 }
 
 fn pulsed_waveform_for_band(
@@ -887,6 +881,7 @@ fn pulsed_waveform_for_band(
         mid_energy_full: mid,
         high_energy_full: high,
         peak_level: 1.0,
+        three_band: ThreeBandLevels::default(),
     }
 }
 

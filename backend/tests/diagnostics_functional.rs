@@ -43,6 +43,7 @@ fn flat_waveform(len: usize, level: u8) -> backend::anlz::WaveformData {
         mid_energy_full: band.clone(),
         high_energy_full: band,
         peak_level: 1.0,
+        three_band: backend::anlz::ThreeBandLevels::default(),
     }
 }
 
@@ -6199,6 +6200,7 @@ fn write_real_bundle(dat: &Path, track_path: &str) {
         mid_energy_full: band.clone(),
         high_energy_full: band,
         peak_level: 1.0,
+        three_band: backend::anlz::ThreeBandLevels::default(),
     };
     fs::create_dir_all(dat.parent().expect("parent")).expect("create bundle dir");
     let dat_bytes = build_anlz_dat_file(&waveform, track_path, Some(120.0), 180_000, None, &[]);
@@ -7757,6 +7759,7 @@ fn varied_waveform(bins: usize, seed: usize) -> backend::anlz::WaveformData {
         mid_energy_full: energy.clone(),
         high_energy_full: energy,
         peak_level: 1.0,
+        three_band: backend::anlz::ThreeBandLevels::default(),
     }
 }
 

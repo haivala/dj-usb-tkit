@@ -123,8 +123,8 @@ fn main() {
         let pwv4_corr = pearson_corr(&to_f64(&rb_p0), &to_f64(&our_p0));
         let pwv4_mae = mae_norm(&to_f64(&rb_p0), &to_f64(&our_p0), 127.0);
 
-        let (rb_mid, rb_high, rb_low) = split_three(&rb_3);
-        let (our_mid, our_high, our_low) = split_three(&our_3);
+        let (rb_low, rb_mid, rb_high) = split_three(&rb_3);
+        let (our_low, our_mid, our_high) = split_three(&our_3);
         let mid_corr = pearson_corr(&to_f64(&rb_mid), &to_f64(&our_mid));
         let high_corr = pearson_corr(&to_f64(&rb_high), &to_f64(&our_high));
         let low_corr = pearson_corr(&to_f64(&rb_low), &to_f64(&our_low));

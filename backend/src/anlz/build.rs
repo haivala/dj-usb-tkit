@@ -383,29 +383,8 @@ pub fn build_anlz_ext_file(
     }
 
     // 8. PWV5 — color detail waveform (2 bytes per entry)
-    {
-        let lows = resample_energy(&waveform.low_energy, detail_count as usize);
-        let mids = resample_energy(&waveform.mid_energy, detail_count as usize);
-        let highs = resample_energy(&waveform.high_energy, detail_count as usize);
-        let mut payload = Vec::<u8>::with_capacity((detail_count * 2) as usize);
-        for (((&height, &low), &mid), &high) in levels
-            .iter()
-            .zip(lows.iter())
-            .zip(mids.iter())
-            .zip(highs.iter())
-        {
-            let low_half = u16::from(low) / 2;
-            let mid_contrast = u16::from(mid).saturating_sub(low_half);
-            let high_contrast = u16::from(high).saturating_sub(low_half);
-            let r3 = u16::from((u16::from(low) / 8).saturating_sub(3).min(7) as u8);
-            let g3 = u16::from(((mid_contrast / 12) + 3).min(7) as u8);
-            let b3 = u16::from(((high_contrast / 4) + 5).min(7) as u8);
-            let h5 = u16::from((((u16::from(height) * 22) / 25).saturating_sub(4)).min(31) as u8);
-            let packed: u16 = (r3 << 13) | (g3 << 10) | (b3 << 7) | (h5 << 2);
-            payload.extend_from_slice(&packed.to_be_bytes());
-        }
-        append_anlz_chunk(&mut file, b"PWV5", &detail_header(2, 0x00960305), &payload);
-    }
+    let payload = three_band::color_detail_payload(&waveform.three_band, detail_count as usize);
+    append_anlz_chunk(&mut file, b"PWV5", &detail_header(2, 0x00960305), &payload);
 
     // 9. PWV4 — color preview waveform (6 bytes per entry, 1200 entries)
     // NXS2-style six-lane preview payload (per dysentery#9):
@@ -435,14 +414,14 @@ pub fn build_anlz_ext_file(
 //   Offset 12-15: len_entry_bytes (u32, = 3)
 //   Offset 16-19: len_entries (u32)
 //   Offset 20-23: unknown (u32, observed 0x00960000)
-//   Each entry: [mid_height, high_height, low_height]
+//   Each entry: [low_height, mid_height, high_height]
 //   Entry count = duration_seconds × 150
 //
 // PWV6: 3-band preview waveform, 3 bytes per entry
 //   len_header = 0x14 (20)
 //   Offset 12-15: len_entry_bytes (u32, = 3)
 //   Offset 16-19: len_entries (u32, = 1200)
-//   Each entry: [mid_height, high_height, low_height]
+//   Each entry: [low_height, mid_height, high_height]
 //   Display: stacked vertically — lows (dark blue) + mids (amber) + highs (white)
 
 pub fn build_anlz_2ex_file(waveform: &WaveformData, track_path: &str, duration_ms: u64) -> Vec<u8> {
@@ -454,50 +433,24 @@ pub fn build_anlz_2ex_file(waveform: &WaveformData, track_path: &str, duration_m
     append_ppth_chunk(&mut file, track_path);
 
     // 2. PWV7 — 3-band detail waveform (3 bytes per entry)
-    //    Lane order: [mid, high, low]
-    {
-        let mids = resample_energy(&waveform.mid_energy, detail_count as usize);
-        let highs = resample_energy(&waveform.high_energy, detail_count as usize);
-        let lows = resample_energy(&waveform.low_energy, detail_count as usize);
-        let mut header = Vec::<u8>::new();
-        header.extend_from_slice(&3u32.to_be_bytes()); // len_entry_bytes
-        header.extend_from_slice(&detail_count.to_be_bytes());
-        header.extend_from_slice(&0x00960000u32.to_be_bytes());
-        let mut payload = Vec::<u8>::with_capacity((detail_count * 3) as usize);
-        for i in 0..detail_count as usize {
-            let low = (((u16::from(lows[i]) * 5) + u16::from(mids[i])) / 8 + 3).min(127) as u8;
-            let mid = (((u16::from(mids[i]) * 10) + u16::from(highs[i])) / 16 + 3).min(127) as u8;
-            let high = (((u16::from(highs[i]) * 5) / 4) + (u16::from(lows[i]) / 8))
-                .saturating_sub(u16::from(mids[i]) / 8 + 13)
-                .min(127) as u8;
-            payload.extend_from_slice(&[mid, high, low]);
-        }
-        append_anlz_chunk(&mut file, b"PWV7", &header, &payload);
-    }
+    let mut header = Vec::<u8>::new();
+    header.extend_from_slice(&3u32.to_be_bytes()); // len_entry_bytes
+    header.extend_from_slice(&detail_count.to_be_bytes());
+    header.extend_from_slice(&0x00960000u32.to_be_bytes());
+    let payload = three_band::detail_payload(&waveform.three_band, detail_count as usize);
+    append_anlz_chunk(&mut file, b"PWV7", &header, &payload);
 
     // 3. PWV6 — 3-band preview waveform (3 bytes per entry, 1200 entries)
-    //    Lane order: [mid, high, low]
     //    Note: PWV6 has len_header=0x14 (20), no unknown field at offset 20-23
-    {
-        let preview_count = PREVIEW_1200_ENTRIES;
-        let mids = resample_energy(&waveform.mid_energy, preview_count);
-        let highs = resample_energy(&waveform.high_energy, preview_count);
-        let lows = resample_energy(&waveform.low_energy, preview_count);
-        let mut header = Vec::<u8>::new();
-        header.extend_from_slice(&3u32.to_be_bytes()); // len_entry_bytes
-        header.extend_from_slice(&(preview_count as u32).to_be_bytes());
-        // No unknown field — header is only 8 bytes (total header_len = 20)
-        let mut payload = Vec::<u8>::with_capacity(preview_count * 3);
-        for i in 0..preview_count {
-            let low = (u16::from(lows[i]) / 2).saturating_sub(1).min(127) as u8;
-            let mid = (((u16::from(mids[i]) * 11) + u16::from(highs[i])) / 32)
-                .saturating_add(4)
-                .min(127) as u8;
-            let high = ((u16::from(highs[i]) * 3) / 4).saturating_sub(1).min(127) as u8;
-            payload.extend_from_slice(&[mid, high, low]);
-        }
-        append_anlz_chunk(&mut file, b"PWV6", &header, &payload);
-    }
+    let mut header = Vec::<u8>::new();
+    header.extend_from_slice(&3u32.to_be_bytes()); // len_entry_bytes
+    header.extend_from_slice(&(PREVIEW_1200_ENTRIES as u32).to_be_bytes());
+    let payload = three_band::preview_payload(
+        &waveform.three_band,
+        detail_count as usize,
+        PREVIEW_1200_ENTRIES,
+    );
+    append_anlz_chunk(&mut file, b"PWV6", &header, &payload);
 
     // 4. PWVC — waveform color settings
     append_pwvc_chunk(&mut file);

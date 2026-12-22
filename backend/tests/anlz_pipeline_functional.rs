@@ -29,6 +29,7 @@ fn flat_waveform(len: usize, level: u8) -> WaveformData {
         mid_energy_full: band.clone(),
         high_energy_full: band,
         peak_level: 1.0,
+        three_band: backend::anlz::ThreeBandLevels::default(),
     }
 }
 
@@ -179,6 +180,7 @@ fn anlz_pipeline_with_generated_kick_pattern() {
         mid_energy_full: mid_energy,
         high_energy_full: high_energy,
         peak_level: 1.0,
+        three_band: backend::anlz::ThreeBandLevels::default(),
     };
     assert!(!waveform.peaks.is_empty(), "waveform should have data");
     assert!(
