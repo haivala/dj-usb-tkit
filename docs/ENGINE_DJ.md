@@ -90,7 +90,7 @@ removed first, because SQLite would otherwise replay it onto the new file.
 
 | Column | Encoding | Layout |
 |---|---|---|
-| `trackData` | qCompress | f64 BE sample rate, i64 BE sample count, f64 BE average loudness (0.5), i32 BE key |
+| `trackData` | qCompress | f64 BE sample rate, i64 BE sample count, i32 BE key, f64 BE low, mid and high average loudness (0.5 each), 24 zero bytes |
 | `beatData` | qCompress | f64 BE sample rate, f64 BE sample count, u8 1, then the default and adjusted grid (same), each i64 BE count + markers *(f64 LE sample offset, i64 LE beat number, i32 LE beats to next marker, i32 LE 0)* |
 | `overviewWaveFormData` | qCompress | i64 BE 1024, f64 BE samples per entry, 1024 × (u8 low, mid, high), then the per-band maximum |
 | `quickCues` | qCompress | i64 BE 8, 8 × (u8 label length, UTF-8 label, f64 BE sample offset or -1, ARGB), f64 BE adjusted main cue, u8 0, f64 BE default main cue |
@@ -101,6 +101,9 @@ match the device's byte for byte (unit tests in `engine/tests.rs`).
 
 Mapping from the USB:
 
+- **Sample count:** from the `.EXT`'s `PWV3` detail waveform, which has `ceil(seconds × 150) + 4`
+  entries, so it is exact to 1/150 s. The PDB length is whole seconds only and is used when
+  there is no detail waveform.
 - **Beat grid:** from the `.DAT`'s `PQTZ`. There is one marker per tempo change. The first
   marker is moved back to at or before sample 0, and a closing marker is placed at or after the
   end of the track. Engine beat numbers start at 0 on a downbeat, so a first beat that is
@@ -152,15 +155,14 @@ Playing a track on the player rewrites some of its data, and the next rebuild re
 those changes (`hm.db` history and the play state are kept):
 
 - **Main cue set on the player** is replaced by ours.
-- **`trackData`** is rewritten in a longer layout with what look like three per-band
-  loudness values; its sample count is one MPEG frame (1152 samples) more than ours on
-  LAME-tagged MP3s, so the player counts the Xing/Info frame. `beatData` (our grid) is
-  left as we wrote it.
+- **`trackData`** is rewritten with the player's own per-band loudness values. Its sample
+  count is one MPEG frame (1152 samples) more than ours on LAME-tagged MP3s, so the player
+  counts the Xing/Info frame. `beatData` (our grid) is left as we wrote it.
 
 ## Not written
 
 Loops (the ANLZ we write has none), smart lists, the prepare list, and
-`averageLoudness` (written as 0.5).
+the average loudness (0.5 in each band).
 
 ## Hardware
 

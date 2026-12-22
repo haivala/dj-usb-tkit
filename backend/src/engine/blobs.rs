@@ -14,14 +14,18 @@ fn q_compress(data: &[u8]) -> Vec<u8> {
     encoder.finish().expect("writing into a Vec cannot fail")
 }
 
-/// `PerformanceData.trackData`.
+/// `PerformanceData.trackData`, as a 3.0.2 player writes it: the key, then
+/// the low, mid and high average loudness, then 24 zero bytes.
 pub(super) fn encode_track_data(sample_rate: f64, sample_count: i64, key: Option<u8>) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(28);
+    let mut raw = Vec::with_capacity(68);
     raw.extend_from_slice(&sample_rate.to_be_bytes());
     raw.extend_from_slice(&sample_count.to_be_bytes());
-    // Average loudness 0..1; nothing we analyze maps onto it.
-    raw.extend_from_slice(&0.5f64.to_be_bytes());
     raw.extend_from_slice(&i32::from(key.unwrap_or(0)).to_be_bytes());
+    // Loudness 0..1 per band; nothing we analyze maps onto it.
+    for _ in 0..3 {
+        raw.extend_from_slice(&0.5f64.to_be_bytes());
+    }
+    raw.extend_from_slice(&[0; 24]);
     q_compress(&raw)
 }
 

@@ -510,7 +510,10 @@ fn engine_track(
     };
     let dat = std::fs::read(&dat_path).unwrap_or_default();
     let ext = std::fs::read(dat_path.with_extension("EXT")).unwrap_or_default();
-    let (Some(rate), Some(count)) = (sample_rate, sample_count) else {
+    if let Some(count) = sample_rate.and_then(|rate| detail_sample_count(&ext, rate)) {
+        track.sample_count = Some(count);
+    }
+    let (Some(rate), Some(count)) = (sample_rate, track.sample_count) else {
         return track;
     };
     let beats = pqtz_beats(&dat);
@@ -551,6 +554,14 @@ fn engine_track(
                 .map(|(_, _, ms)| to_samples(ms))
         });
     track
+}
+
+/// The track's length in samples from the `.EXT`'s `PWV3` detail waveform,
+/// which has `ceil(seconds × 150) + 4` one-byte entries (at least 400), so it
+/// is exact to 1/150 s where the PDB has whole seconds only.
+fn detail_sample_count(ext: &[u8], rate: f64) -> Option<i64> {
+    let entries = anlz_chunk_payload(ext, b"PWV3")?.len();
+    (entries > 400).then(|| ((entries - 4) as f64 / 150.0 * rate).round() as i64)
 }
 
 /// The rekordbox palette colour as ARGB. A Mixstream Pro snaps some colours

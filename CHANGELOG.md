@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+- **Fix:** The Engine DJ library stores each track's key and length in the layout Engine players read. The key was misread, and track lengths were rounded to whole seconds, so the overview and beat grid could end up to a second short. Write the Engine DJ library again to update a stick.
+
 ## 0.8.7
 
 - **Fix (CRITICAL: analysis-files):** The 3-band waveforms (CDJ/XDJ "3Band" view) no longer come out mostly white. Their bass, mid and treble were stored in the wrong order, so players drew the bass as treble. They also use the same band limits as rekordbox, and hits fade out smoothly. The overview shows each track's real level, so a quiet track has a small overview; mids and highs are evened out between tracks, so hi-hats and cymbals show on a dull track too. BPM and key are unchanged. Analyze your tracks again and export them to get the new waveforms.

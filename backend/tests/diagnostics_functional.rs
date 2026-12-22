@@ -7937,6 +7937,71 @@ fn stretched_waveforms(backend: &BackendCommands, usb: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The Engine DJ library's `trackData` is in the layout a 3.0.2 player
+/// writes (key, then three loudness bands), and its sample count is the
+/// detail waveform's length, not the PDB's whole seconds.
+#[test]
+fn engine_track_data_has_the_player_layout_and_the_waveform_length() {
+    use std::io::Read;
+    let (_root, _backend, usb, _playlist) = setup_clean_strict_parity_fixture_with_length(187_420);
+    let parsed = parse_pdb(&vendor_db_dir(&usb).join("export.pdb")).expect("parse pdb");
+    assert_eq!(parsed.tracks[0].duration_seconds, Some(187));
+    // The seeded bundle is empty: give the stick's one a grid and waveforms.
+    let dat = find_exported_anlz_dat(&usb);
+    let track_path = parsed.tracks[0].track_file_path.clone();
+    let detail = varied_waveform(28_117, 3);
+    fs::write(
+        &dat,
+        backend::anlz::build_anlz_dat_file(
+            &detail,
+            &track_path,
+            Some(120.0),
+            187_420,
+            Some(250),
+            &[],
+        ),
+    )
+    .expect("write DAT");
+    fs::write(
+        dat.with_extension("EXT"),
+        backend::anlz::build_anlz_ext_file(
+            &detail,
+            &track_path,
+            Some(120.0),
+            187_420,
+            Some(250),
+            &[],
+        ),
+    )
+    .expect("write EXT");
+
+    backend::service::rebuild_engine_library(&usb).expect("engine export");
+    let conn =
+        rusqlite::Connection::open(usb.join("Engine Library").join("Database2").join("m.db"))
+            .expect("open m.db");
+    let (blob, key): (Vec<u8>, Option<i64>) = conn
+        .query_row(
+            "SELECT p.trackData, t.key FROM PerformanceData p JOIN Track t ON t.id = p.trackId",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("trackData");
+    let mut raw = Vec::new();
+    flate2::read::ZlibDecoder::new(&blob[4..])
+        .read_to_end(&mut raw)
+        .expect("inflate trackData");
+    assert_eq!(raw.len(), 68);
+    let f64_at = |at: usize| f64::from_be_bytes(raw[at..at + 8].try_into().unwrap());
+    assert_eq!(f64_at(0), 44100.0);
+    // 187.42 s, as the detail waveform's 28,117 entries give it.
+    let sample_count = i64::from_be_bytes(raw[8..16].try_into().unwrap());
+    assert_eq!(sample_count, 8_265_222);
+    let track_data_key = i32::from_be_bytes(raw[16..20].try_into().unwrap());
+    assert_eq!(i64::from(track_data_key), key.unwrap_or(0));
+    assert_eq!([f64_at(20), f64_at(28), f64_at(36)], [0.5; 3]);
+    assert!(raw[44..].iter().all(|&b| b == 0));
+}
+
 /// The fixture with a 10-minute track, exported by this build (still called
 /// 0.6.6: its export is one whose waveform may be stretched), with a
 /// detailed waveform in the library.
