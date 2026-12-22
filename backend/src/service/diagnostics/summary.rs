@@ -280,14 +280,14 @@ pub(super) fn check_findings(facts: &CheckFacts<'_>) -> Findings {
     {
         findings.attention(tr::diagnostics_overview_drive_layout());
     }
-    // Only a stick with the setting on has the sync check; behind is not a
-    // repair, it has its own button.
+    // Only a stick with the setting on has the sync and version checks;
+    // behind is not a repair, it has its own button.
     if let Some(engine) = facts.engine
         && !matches!(engine.status, DiagStatus::Pass)
-        && engine
-            .checks
-            .iter()
-            .any(|c| is(c, tr::diagnostics_check_engine_sync))
+        && engine.checks.iter().any(|c| {
+            !matches!(c.status, DiagStatus::Pass)
+                && (is(c, tr::diagnostics_check_engine_sync) || is(c, tr::ui_usb_engine_firmware))
+        })
     {
         findings.notes.push(UsbHealthNote {
             text: tr::usb_health_engine_behind().render(),

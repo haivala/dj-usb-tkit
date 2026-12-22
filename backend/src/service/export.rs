@@ -4259,7 +4259,12 @@ mod tests {
             };
             crate::service::analysis::write_waveform_bundle_for_audio(&source, &bundle).unwrap();
             conn.execute("UPDATE tracks SET bpm=128, duration_ms=1000, waveform_peaks_path=?1 WHERE id='failure-track'", params![bundle.dat_path.to_string_lossy()]).unwrap();
-            crate::service::usb::identity::write_usb_engine_library(usb.path(), true).unwrap();
+            crate::service::usb::identity::write_usb_engine_library(
+                usb.path(),
+                true,
+                crate::models::EngineFirmware::Auto,
+            )
+            .unwrap();
             let pdb = crate::service::usb::vendor_compat::vendor_pdb_path(usb.path());
             let edb = crate::service::usb::vendor_compat::vendor_edb_path(usb.path());
             let before = (std::fs::read(&pdb).unwrap(), std::fs::read(&edb).unwrap());

@@ -1,4 +1,5 @@
 use super::*;
+use crate::blobs::*;
 
 /// `bytes` as lowercase hex, as the device dumps below are written. Not
 /// `pdb::bytes::hex`: this module stands alone.
@@ -107,7 +108,12 @@ fn beat_data_layout() {
             beats_until_next: 0,
         },
     ];
-    let raw = q_uncompress(&encode_beat_data(44100.0, 6000, &grid));
+    let raw = q_uncompress(&encode_beat_data(
+        SchemaVersion::V3_0_2,
+        44100.0,
+        6000,
+        &grid,
+    ));
     assert_eq!(raw.len(), 17 + 2 * (8 + 2 * 24));
     assert_eq!(&raw[..8], &44100.0f64.to_be_bytes());
     assert_eq!(&raw[8..16], &6000.0f64.to_be_bytes());
@@ -230,11 +236,24 @@ fn playlist_writer_folds_repeats_until_engine_format_supports_them() {
 
 #[test]
 fn writes_library_with_linked_lists() {
+    for schema in SchemaVersion::SUPPORTED {
+        writes_library_with_linked_lists_as(schema);
+    }
+}
+
+fn writes_library_with_linked_lists_as(schema: SchemaVersion) {
     let dir = tempfile::tempdir().unwrap();
     let db_dir = dir.path().join("Database2");
-    let library = sample_library();
+    let library = EngineLibrary {
+        schema,
+        ..sample_library()
+    };
     write_engine_m_db(&db_dir, &library).unwrap();
-    ensure_aux_dbs(&db_dir, &library.db_uuid).unwrap();
+    ensure_aux_dbs(&db_dir, &library.db_uuid, schema).unwrap();
+    assert_eq!(
+        read_schema_version(&db_dir.join("m.db")),
+        Some(schema.number())
+    );
 
     let conn = Connection::open(db_dir.join("m.db")).unwrap();
     let ok: String = conn
@@ -244,7 +263,7 @@ fn writes_library_with_linked_lists() {
     let user_version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(user_version, USER_VERSION);
+    assert_eq!(user_version, schema.user_version());
     let counter: i64 = conn
         .query_row(
             "SELECT lastRekordBoxLibraryImportReadCounter FROM Information",
@@ -310,7 +329,10 @@ fn writes_library_with_linked_lists() {
     assert_eq!(perf, 3);
 
     for name in ["hm.db", "sm.db", "stm.db"] {
-        assert!(compatible_db_uuid(&db_dir.join(name)).is_some(), "{name}");
+        assert!(
+            compatible_db_uuid(&db_dir.join(name), schema).is_some(),
+            "{name}"
+        );
     }
     assert!(
         db_dir
@@ -322,12 +344,21 @@ fn writes_library_with_linked_lists() {
 
 #[test]
 fn rebuild_keeps_ids_uuid_and_aux_dbs() {
+    for schema in SchemaVersion::SUPPORTED {
+        rebuild_keeps_ids_uuid_and_aux_dbs_as(schema);
+    }
+}
+
+fn rebuild_keeps_ids_uuid_and_aux_dbs_as(schema: SchemaVersion) {
     let dir = tempfile::tempdir().unwrap();
     let db_dir = dir.path().join("Database2");
-    let mut library = sample_library();
+    let mut library = EngineLibrary {
+        schema,
+        ..sample_library()
+    };
     write_engine_m_db(&db_dir, &library).unwrap();
-    ensure_aux_dbs(&db_dir, &library.db_uuid).unwrap();
-    let hm_uuid = compatible_db_uuid(&db_dir.join("hm.db")).unwrap();
+    ensure_aux_dbs(&db_dir, &library.db_uuid, schema).unwrap();
+    let hm_uuid = compatible_db_uuid(&db_dir.join("hm.db"), schema).unwrap();
     // A stale journal next to the old file must not be replayed onto the new one.
     std::fs::write(db_dir.join("m.db-journal"), b"").unwrap();
 
@@ -351,10 +382,13 @@ fn rebuild_keeps_ids_uuid_and_aux_dbs() {
         ..EngineTrack::default()
     });
     write_engine_m_db(&db_dir, &library).unwrap();
-    ensure_aux_dbs(&db_dir, &library.db_uuid).unwrap();
+    ensure_aux_dbs(&db_dir, &library.db_uuid, schema).unwrap();
 
     assert!(!db_dir.join("m.db-journal").exists());
-    assert_eq!(compatible_db_uuid(&db_dir.join("hm.db")).unwrap(), hm_uuid);
+    assert_eq!(
+        compatible_db_uuid(&db_dir.join("hm.db"), schema).unwrap(),
+        hm_uuid
+    );
     let conn = Connection::open(db_dir.join("m.db")).unwrap();
     let ids: Vec<i64> = conn
         .prepare("SELECT id FROM Track ORDER BY id")
@@ -370,4 +404,267 @@ fn rebuild_keeps_ids_uuid_and_aux_dbs() {
         [],
     );
     assert!(recycled.is_err());
+}
+
+#[test]
+fn schema_version_is_made_from_its_number() {
+    assert_eq!(SchemaVersion::new(2, 21, 0), Some(SchemaVersion::V2_21_0));
+    assert_eq!(SchemaVersion::new(3, 0, 2), Some(SchemaVersion::V3_0_2));
+    assert_eq!(SchemaVersion::new(3, 0, 1), None);
+    assert_eq!(SchemaVersion::V2_21_0.to_string(), "2.21.0");
+    assert_eq!(SchemaVersion::default(), SchemaVersion::LATEST);
+    // The newest one not newer than the library: its players read it.
+    assert_eq!(
+        SchemaVersion::for_existing(2, 21, 2),
+        SchemaVersion::V2_21_0
+    );
+    assert_eq!(SchemaVersion::for_existing(3, 0, 0), SchemaVersion::V2_21_0);
+    assert_eq!(SchemaVersion::for_existing(3, 0, 2), SchemaVersion::V3_0_2);
+    assert_eq!(SchemaVersion::for_existing(3, 1, 0), SchemaVersion::V3_0_2);
+    assert_eq!(
+        SchemaVersion::for_existing(2, 18, 0),
+        SchemaVersion::V2_21_0
+    );
+}
+
+fn analyzed_library(schema: SchemaVersion) -> EngineLibrary {
+    let mut library = EngineLibrary {
+        schema,
+        ..sample_library()
+    };
+    let track = &mut library.tracks[0];
+    track.sample_rate = Some(44100.0);
+    track.sample_count = Some(441_000);
+    track.key = Some(3);
+    track.grid = vec![
+        GridMarker {
+            sample_offset: 0.0,
+            beat_number: 0,
+            beats_until_next: 20,
+        },
+        GridMarker {
+            sample_offset: 441_000.0,
+            beat_number: 20,
+            beats_until_next: 0,
+        },
+    ];
+    track.overview = Some(vec![[1, 2, 3]; OVERVIEW_ENTRIES]);
+    library
+}
+
+/// The uncompressed blobs of track `id`, read through `PerformanceData`
+/// (a table in 3.x, a view over `Track` in 2.x).
+fn performance_blobs(conn: &Connection, id: i64) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    conn.query_row(
+        "SELECT trackData, overviewWaveFormData, beatData FROM PerformanceData
+         WHERE trackId = ?1",
+        params![id],
+        |row| {
+            Ok((
+                q_uncompress(&row.get::<_, Vec<u8>>(0)?),
+                q_uncompress(&row.get::<_, Vec<u8>>(1)?),
+                q_uncompress(&row.get::<_, Vec<u8>>(2)?),
+            ))
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn blobs_have_each_versions_device_layout() {
+    for (schema, track_len, overview_len, beat_extra) in [
+        (SchemaVersion::V2_21_0, 44, 3099, 9),
+        (SchemaVersion::V3_0_2, 68, 3091, 0),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let library = analyzed_library(schema);
+        let id = library.tracks[0].id;
+        write_engine_m_db(dir.path(), &library).unwrap();
+        let conn = Connection::open(dir.path().join("m.db")).unwrap();
+        let (track, overview, beat) = performance_blobs(&conn, id);
+
+        assert_eq!(track.len(), track_len, "{schema}");
+        assert_eq!(&track[16..20], &3i32.to_be_bytes(), "{schema}: key");
+        assert!(track[44..].iter().all(|b| *b == 0), "{schema}");
+
+        assert_eq!(overview.len(), overview_len, "{schema}");
+        assert_eq!(&overview[..8], &1024i64.to_be_bytes(), "{schema}");
+        let per_entry_at = if schema.is_v2() {
+            assert_eq!(&overview[8..16], &1024i64.to_be_bytes(), "{schema}");
+            16
+        } else {
+            8
+        };
+        assert_eq!(
+            &overview[per_entry_at..per_entry_at + 8],
+            &(441_000.0f64 / 1024.0).to_be_bytes(),
+            "{schema}"
+        );
+        assert_eq!(&overview[overview.len() - 3..], &[1, 2, 3], "{schema}");
+
+        assert_eq!(beat.len(), 17 + 2 * (8 + 2 * 24) + beat_extra, "{schema}");
+        if schema.is_v2() {
+            // The blobs are `Track` columns; the view only shows them.
+            let in_track: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM Track WHERE trackData IS NOT NULL",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(in_track, 1);
+        }
+        let analyzed: Vec<i64> = conn
+            .prepare("SELECT isAnalyzed FROM Track ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        // Track 3 is the analyzed one.
+        assert_eq!(analyzed, [0, 0, 1], "{schema}");
+    }
+}
+
+#[test]
+fn previous_library_is_read_from_either_version() {
+    for schema in SchemaVersion::SUPPORTED {
+        let dir = tempfile::tempdir().unwrap();
+        let library = EngineLibrary {
+            schema,
+            ..sample_library()
+        };
+        write_engine_m_db(dir.path(), &library).unwrap();
+        let previous = read_previous_library(&dir.path().join("m.db")).unwrap();
+        assert_eq!(previous.db_uuid, library.db_uuid, "{schema}");
+        assert_eq!(previous.track_seq, 3, "{schema}");
+        assert_eq!(
+            read_pdb_import_counter(&dir.path().join("m.db")),
+            Some(1476),
+            "{schema}"
+        );
+    }
+}
+
+/// One history session in `hm.db`: a played track with its blobs, a list
+/// and the list's entry.
+fn add_history(hm: &Path) {
+    let conn = Connection::open(hm).unwrap();
+    conn.execute(
+        "INSERT INTO Track (id, path, title, originDatabaseUuid, originTrackId)
+         VALUES (5, '../Contents/a.mp3', 'Played', 'library-uuid', 1)",
+        [],
+    )
+    .unwrap();
+    let blob = encode_track_data(SchemaVersion::LATEST, 44100.0, 441_000, Some(3));
+    conn.execute(
+        "UPDATE PerformanceData SET trackData = ?1, isAnalyzed = 1 WHERE trackId = 5",
+        params![blob],
+    )
+    .unwrap_or_else(|_| {
+        // 3.x: `isAnalyzed` is a `Track` column only.
+        conn.execute(
+            "UPDATE PerformanceData SET trackData = ?1 WHERE trackId = 5",
+            params![blob],
+        )
+        .unwrap()
+    });
+    conn.execute(
+        "INSERT INTO Historylist (id, sessionId, title, startTime, originDriveName,
+           originDatabaseUuid, originListId, isDeleted, editTime)
+         VALUES (2, 'session', 'Friday', 1700000000, 'Player', 'hm-uuid', 2, 0, 1700000000)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO HistorylistEntity (id, listId, trackId, startTime)
+         VALUES (7, 2, 5, 1700000100)",
+        [],
+    )
+    .unwrap();
+}
+
+fn history(hm: &Path) -> (String, i64, Vec<u8>, (String, i64, i64)) {
+    let conn = Connection::open(hm).unwrap();
+    let title: String = conn
+        .query_row("SELECT title FROM Track WHERE id = 5", [], |row| row.get(0))
+        .unwrap();
+    let start: i64 = conn
+        .query_row(
+            "SELECT startTime FROM HistorylistEntity WHERE id = 7 AND listId = 2 AND trackId = 5",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let track_data: Vec<u8> = conn
+        .query_row(
+            "SELECT trackData FROM PerformanceData WHERE trackId = 5",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let list = conn
+        .query_row(
+            "SELECT title, startTime, editTime FROM Historylist WHERE id = 2",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    (title, start, track_data, list)
+}
+
+#[test]
+fn a_version_switch_converts_the_history_and_keeps_its_uuid() {
+    for (from, to) in [
+        (SchemaVersion::V3_0_2, SchemaVersion::V2_21_0),
+        (SchemaVersion::V2_21_0, SchemaVersion::V3_0_2),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let db_dir = dir.path();
+        ensure_aux_dbs(db_dir, "library-uuid", from).unwrap();
+        let hm = db_dir.join("hm.db");
+        add_history(&hm);
+        let before = history(&hm);
+        let uuids: Vec<String> = ["hm.db", "sm.db", "stm.db"]
+            .iter()
+            .map(|name| compatible_db_uuid(&db_dir.join(name), from).unwrap())
+            .collect();
+
+        ensure_aux_dbs(db_dir, "library-uuid", to).unwrap();
+        assert_eq!(history(&hm), before, "{from} to {to}");
+        for (name, uuid) in ["hm.db", "sm.db", "stm.db"].iter().zip(&uuids) {
+            assert_eq!(
+                compatible_db_uuid(&db_dir.join(name), to).as_ref(),
+                Some(uuid),
+                "{from} to {to}: {name}"
+            );
+        }
+        let conn = Connection::open(&hm).unwrap();
+        let user_version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(user_version, to.user_version());
+        let ok: String = conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(ok, "ok");
+        // The new version's triggers are in place: a new track gets its
+        // `PerformanceData` row (3.x) or view row (2.x).
+        conn.execute("INSERT INTO Track (path) VALUES ('../Contents/b.mp3')", [])
+            .unwrap();
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM PerformanceData", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 2, "{from} to {to}");
+        drop(conn);
+
+        // And back, with nothing lost on the way.
+        ensure_aux_dbs(db_dir, "library-uuid", from).unwrap();
+        let (title, start, track_data, list) = history(&hm);
+        assert_eq!(
+            (title, start, track_data),
+            (before.0.clone(), before.1, before.2.clone())
+        );
+        assert_eq!(list, before.3);
+    }
 }

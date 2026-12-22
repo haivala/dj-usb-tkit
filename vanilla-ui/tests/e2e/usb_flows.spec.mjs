@@ -125,9 +125,16 @@ function installTauriMock(page, mode) {
     // The USB's Engine DJ library setting, and whether it's written for the
     // stick's PDB; the health card's Engine note follows both.
     window.__engineLibraryCalls = [];
-    const engineLibrary = { enabled: false, written: false };
+    const engineLibrary = { enabled: false, written: false, firmware: "auto" };
+    const firmwareHints = {
+      auto: "Automatic writes for Engine 4.1 and newer",
+      "engine-4.1": "Players on Engine 3 or 4.0 can't read it",
+      "engine-3": "A player on Engine 4.1 or newer converts it",
+    };
     const engineLibraryData = () => ({
       enabled: engineLibrary.enabled,
+      firmware: engineLibrary.firmware,
+      firmwareHint: firmwareHints[engineLibrary.firmware],
       writable: true,
       hint: "Rebuilt whenever this app changes this USB",
     });
@@ -213,7 +220,8 @@ function installTauriMock(page, mode) {
       }
       if (command === "set_usb_engine_library") {
         window.__engineLibraryCalls.push(payload.request);
-        engineLibrary.enabled = !!payload.request.enabled;
+        engineLibrary.enabled = payload.request.enabled;
+        engineLibrary.firmware = payload.request.firmware;
         return backend.ok(engineLibraryData());
       }
       if (command === "write_usb_engine_library") {
@@ -766,6 +774,9 @@ test("the USB's Engine DJ library setting, and the diagnostics' button that writ
   await expect(page.locator("#usbEngineLibraryHint")).toHaveText("Rebuilt whenever this app changes this USB");
   await expect(page.locator("#usbEngineLibraryRow .usb-cfg-setting-name")).toHaveText("Denon Prime / Numark Mixstream");
   await expect(box).not.toBeChecked();
+  // The Engine DJ version is chosen only for a library this app writes.
+  const firmware = page.locator("#usbEngineFirmwareRow");
+  await expect(firmware).toBeHidden();
   await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
   const notes = page.locator("#diagSections .usb-health-note");
   await expect(notes).toHaveCount(0);
@@ -774,8 +785,21 @@ test("the USB's Engine DJ library setting, and the diagnostics' button that writ
   // it now rather than at the next export.
   await box.check();
   await expect.poll(() => page.evaluate(() => window.__engineLibraryCalls)).toEqual([
-    { usbRoot: "/Volumes/USB-TEST", enabled: true },
+    { usbRoot: "/Volumes/USB-TEST", enabled: true, firmware: "auto" },
   ]);
+  await expect(box).toBeChecked();
+  await expect(firmware).toBeVisible();
+  await expect(firmware.locator("input[value=auto]")).toBeChecked();
+  await expect(page.locator("#usbEngineFirmwareHint")).toHaveText("Automatic writes for Engine 4.1 and newer");
+
+  // For older players: saved with the checkbox as it is, and the backend's
+  // hint for the choice shown.
+  await firmware.getByText("Engine 3 or 4.0").click();
+  await expect.poll(() => page.evaluate(() => window.__engineLibraryCalls.at(-1))).toEqual(
+    { usbRoot: "/Volumes/USB-TEST", enabled: true, firmware: "engine-3" },
+  );
+  await expect(firmware.locator("input[value='engine-3']")).toBeChecked();
+  await expect(page.locator("#usbEngineFirmwareHint")).toHaveText("A player on Engine 4.1 or newer converts it");
   await expect(box).toBeChecked();
   await page.locator("#usbHealthCard").evaluate((node) => { node.open = true; });
   await expect(notes).toContainText("The Engine DJ library is behind");

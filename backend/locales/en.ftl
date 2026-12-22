@@ -330,6 +330,11 @@ usb-engine-library-hint = Rebuilt whenever this app changes this USB, so these p
 usb-engine-library-error-read-only = The USB is read-only, so its Engine DJ library setting can't be changed
 # The status line when the setting can't be saved. $error: why it failed.
 usb-engine-library-save-failed = Save the Engine DJ library setting failed: { $error }
+# The line under the USB's Engine DJ version choice. $players: ui-usb-engine-firmware-new or -old.
+usb-engine-firmware-auto-found = Automatic keeps the version of the library on this USB: { $players }
+usb-engine-firmware-auto-new = Automatic writes for Engine 4.1 and newer. Choose Engine 3 or 4.0 for players not updated to 4.1
+usb-engine-firmware-new-hint = Players on Engine 3 or 4.0 can't read it
+usb-engine-firmware-old-hint = A player on Engine 4.1 or newer converts it the first time it reads it; then Engine 3 and 4.0 players can't read it until this app writes it again
 # The warning when the stick was written but its app-version stamp couldn't be, so the next
 # version can't tell which app last wrote it. $error: why it failed.
 usb-app-version-stamp-failed = The USB was written, but the app version that wrote it couldn't be recorded: { $error }
@@ -810,6 +815,10 @@ diagnostics-check-engine-sync-no-pdb = Written without a PDB: the USB has none f
 diagnostics-check-engine-not-written = Not written yet: the next export writes it
 # $library: the counter the library was written for. $pdb: the PDB's. Either can be "?".
 diagnostics-check-engine-sync-behind = Written for PDB #{ $library }, the USB has #{ $pdb }. The player may import the PDB again and analyze the tracks itself. The next export updates it
+# $players: ui-usb-engine-firmware-new or -old.
+diagnostics-check-engine-version-ok = Written for { $players }
+# $written: the players the library on the USB is for; $wanted: the ones the USB is set to (ui-usb-engine-firmware-new or -old).
+diagnostics-check-engine-version-other = Written for { $written }, and this USB is set to { $wanted }. The next export writes it again
 # The USB drive's partition layout and filesystem, compared with one MBR partition with FAT32 (or HFS+).
 diagnostics-check-drive-layout = Partition layout
 # $fs: FAT32 or HFS+.
@@ -3410,7 +3419,12 @@ ui-tracklist-export-title = Export Tracklist
 ui-usb-settings = USB settings
 ui-usb-audio-formats = Audio formats
 ui-usb-engine-library = Engine DJ library
-# The section's one checkbox: the players the library is for (product names, kept as they are).
+# The Engine DJ versions the USB's library is written for: the choice and its options.
+ui-usb-engine-firmware = Engine DJ version
+ui-usb-engine-firmware-auto = Automatic
+ui-usb-engine-firmware-new = Engine 4.1 and newer
+ui-usb-engine-firmware-old = Engine 3 or 4.0
+# The checkbox: the players the library is for (product names, kept as they are).
 ui-usb-engine-library-players = Denon Prime / Numark Mixstream
 ui-usb-backups-tooltip = List, restore and delete backups of this USB's databases
 ui-usb-diag-log-link = → event log

@@ -1,5 +1,5 @@
 [workspace]
-members = ["backend", "desktop/src-tauri"]
+members = ["backend", "desktop/src-tauri", "enginedb"]
 resolver = "2"
 
 [workspace.package]

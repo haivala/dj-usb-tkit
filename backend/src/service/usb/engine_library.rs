@@ -5,7 +5,9 @@
 //! change this app makes to the stick rewrite the library while it's on
 //! (`refresh_engine_library`); "Write Engine DJ Library Now" writes it at once.
 
-use super::identity::{read_usb_engine_library, write_usb_engine_library};
+use super::identity::{
+    read_usb_engine_firmware, read_usb_engine_library, write_usb_engine_library,
+};
 use super::root::{can_write_file_at, has_write_access, resolve_usb_root};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -21,6 +23,8 @@ pub(crate) fn engine_library_data(usb_root: &Path) -> UsbEngineLibraryData {
     let writable = has_write_access(usb_root);
     UsbEngineLibraryData {
         enabled: read_usb_engine_library(usb_root),
+        firmware: read_usb_engine_firmware(usb_root),
+        firmware_hint: crate::service::engine_firmware_hint(usb_root).render(),
         writable,
         hint: if writable {
             tr::usb_engine_library_hint()
@@ -44,7 +48,7 @@ impl BackendService {
                 tr::usb_engine_library_error_read_only(),
             ));
         }
-        write_usb_engine_library(&usb_root, req.enabled).map_err(|err| {
+        write_usb_engine_library(&usb_root, req.enabled, req.firmware).map_err(|err| {
             BackendError::Internal(format!(
                 "failed to write the USB's Engine DJ library setting: {err}"
             ))
@@ -87,6 +91,7 @@ impl BackendService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::EngineFirmware;
 
     #[test]
     fn the_setting_defaults_to_whether_the_stick_has_an_engine_folder_and_round_trips() {
@@ -99,7 +104,7 @@ mod tests {
             "no Engine folder: off"
         );
 
-        std::fs::create_dir_all(usb.path().join(crate::engine::ENGINE_LIBRARY_DIR)).unwrap();
+        std::fs::create_dir_all(usb.path().join(enginedb::ENGINE_LIBRARY_DIR)).unwrap();
         assert!(
             engine_library_data(usb.path()).enabled,
             "an Engine folder: on"
@@ -109,18 +114,27 @@ mod tests {
             .set_usb_engine_library(SetUsbEngineLibraryRequest {
                 usb_root: root.clone(),
                 enabled: false,
+                firmware: EngineFirmware::Auto,
             })
             .unwrap();
         assert!(!saved.enabled, "the user's choice wins over the folder");
         assert!(saved.writable);
         assert!(!engine_library_data(usb.path()).enabled);
 
-        service
+        let saved = service
             .set_usb_engine_library(SetUsbEngineLibraryRequest {
                 usb_root: root,
                 enabled: true,
+                firmware: EngineFirmware::Engine3,
             })
             .unwrap();
-        assert!(engine_library_data(usb.path()).enabled);
+        assert_eq!(saved.firmware, EngineFirmware::Engine3);
+        let data = engine_library_data(usb.path());
+        assert!(data.enabled);
+        assert_eq!(data.firmware, EngineFirmware::Engine3);
+        assert_eq!(
+            crate::service::engine_export::engine_schema(usb.path()),
+            enginedb::SchemaVersion::V2_21_0
+        );
     }
 }

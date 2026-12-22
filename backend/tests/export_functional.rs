@@ -14,13 +14,13 @@ use backend::error::ErrorCode;
 use backend::models::{
     AddLibrarySelectionToPlaylistsRequest, AddTrackCandidate, AddTrackCandidatesToPlaylistsRequest,
     AddTracksToPlaylistData, BrowseSourceFilesRequest, CreatePlaylistRequest, DiagStatus,
-    ExportToUsbOptions, ExportToUsbRequest, FetchUsbPlaylistsRequest, FetchUsbTracksRequest,
-    GetPlaylistExportSpaceRequest, GetPlaylistTracksRequest, InitializeUsbRequest,
-    ListUsbBackupsRequest, MoveUsbPlaylistRequest, MoveUsbPlaylistTrackRequest, PlaylistTrackSort,
-    PlaylistsState, RemoveTracksFromPlaylistRequest, RenamePlaylistRequest,
-    ReorderPlaylistTracksRequest, ResolveTrackIdentityRequest, RunUsbDiagnosticsRequest,
-    ScanLibraryRequest, SelectUsbRequest, SetExportSyncModeRequest, SortUsbPlaylistTracksRequest,
-    UsbOrderEditRequest,
+    EngineFirmware, ExportToUsbOptions, ExportToUsbRequest, FetchUsbPlaylistsRequest,
+    FetchUsbTracksRequest, GetPlaylistExportSpaceRequest, GetPlaylistTracksRequest,
+    InitializeUsbRequest, ListUsbBackupsRequest, MoveUsbPlaylistRequest,
+    MoveUsbPlaylistTrackRequest, PlaylistTrackSort, PlaylistsState,
+    RemoveTracksFromPlaylistRequest, RenamePlaylistRequest, ReorderPlaylistTracksRequest,
+    ResolveTrackIdentityRequest, RunUsbDiagnosticsRequest, ScanLibraryRequest, SelectUsbRequest,
+    SetExportSyncModeRequest, SortUsbPlaylistTracksRequest, UsbOrderEditRequest,
 };
 use backend::pdb::reader::parse_pdb;
 use tempfile::tempdir;
@@ -5469,14 +5469,18 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
     };
 
     let usb_root_text = usb.to_string_lossy().to_string();
-    let set_engine_library = |on: bool| {
+    let set_engine_firmware = |on: bool, firmware: EngineFirmware| {
         let saved = backend.set_usb_engine_library(backend::models::SetUsbEngineLibraryRequest {
             usb_root: usb_root_text.clone(),
             enabled: on,
+            firmware,
         });
         assert!(saved.ok, "save setting failed: {saved:?}");
-        assert_eq!(saved.data.expect("setting").enabled, on);
+        let saved = saved.data.expect("setting");
+        assert_eq!((saved.enabled, saved.firmware), (on, firmware));
+        saved.firmware_hint
     };
+    let set_engine_library = |on: bool| set_engine_firmware(on, EngineFirmware::Auto);
 
     set_engine_library(false);
     export();
@@ -5533,7 +5537,10 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
     let section = engine_section().expect("Engine library section");
     let statuses: Vec<_> = section.checks.iter().map(|c| c.status.clone()).collect();
     assert!(
-        matches!(statuses.as_slice(), [DiagStatus::Pass, DiagStatus::Warn]),
+        matches!(
+            statuses.as_slice(),
+            [DiagStatus::Pass, DiagStatus::Pass, DiagStatus::Warn]
+        ),
         "{section:?}"
     );
     let action = engine_note()
@@ -5619,6 +5626,91 @@ fn export_writes_engine_library_and_keeps_history_on_re_export() {
     );
     assert_eq!(track_after, track, "track id must stay stable for history");
     assert_eq!(fs::read(db_dir.join("hm.db")).unwrap(), history);
+
+    // For Engine 3 and 4.0 players: until it's written again, the check says
+    // the library is for newer players, with the button that writes it now.
+    let schema = |db: &str| -> (i64, i64, i64) {
+        rusqlite::Connection::open(db_dir.join(db))
+            .unwrap()
+            .query_row(
+                "SELECT schemaVersionMajor, schemaVersionMinor, schemaVersionPatch
+                 FROM Information",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+    };
+    let history_titles = || -> Vec<String> {
+        rusqlite::Connection::open(db_dir.join("hm.db"))
+            .unwrap()
+            .prepare("SELECT title FROM Historylist")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let version_check = || {
+        engine_section()
+            .expect("Engine library section")
+            .checks
+            .into_iter()
+            .find(|check| check.label == "Engine DJ version")
+            .expect("version check")
+    };
+    assert_eq!(schema("m.db"), (3, 0, 2));
+    assert_eq!(version_check().detail, "Written for Engine 4.1 and newer");
+    let hint = set_engine_firmware(true, EngineFirmware::Engine3);
+    assert!(
+        hint.starts_with("A player on Engine 4.1 or newer converts it"),
+        "{hint}"
+    );
+    let check = version_check();
+    assert!(matches!(check.status, DiagStatus::Warn), "{check:?}");
+    assert_eq!(
+        check.detail,
+        "Written for Engine 4.1 and newer, and this USB is set to Engine 3 or 4.0. \
+         The next export writes it again"
+    );
+    assert_eq!(
+        engine_note()
+            .and_then(|note| note.action)
+            .map(|action| action.id),
+        Some("write_usb_engine_library".to_string())
+    );
+
+    // Written again: every database in 2.21, the same track ids, and the
+    // player's history kept.
+    export();
+    for db in ["m.db", "hm.db", "sm.db", "stm.db"] {
+        assert_eq!(schema(db), (2, 21, 0), "{db}");
+    }
+    assert_eq!(library_state().1, track);
+    assert_eq!(history_titles(), ["set"]);
+    assert!(engine_note().is_none());
+    assert_eq!(version_check().detail, "Written for Engine 3 or 4.0");
+
+    // Automatic follows the library on the stick, as a player left it.
+    let hint = set_engine_library(true);
+    assert_eq!(
+        hint,
+        "Automatic keeps the version of the library on this USB: Engine 3 or 4.0"
+    );
+    export();
+    assert_eq!(schema("m.db"), (2, 21, 0));
+    rusqlite::Connection::open(db_dir.join("m.db"))
+        .unwrap()
+        .execute(
+            "UPDATE Information SET schemaVersionMajor = 3, schemaVersionMinor = 0,
+               schemaVersionPatch = 2",
+            [],
+        )
+        .unwrap();
+    export();
+    assert_eq!(schema("m.db"), (3, 0, 2));
+    assert_eq!(schema("hm.db"), (3, 0, 2));
+    assert_eq!(library_state().1, track);
+    assert_eq!(history_titles(), ["set"]);
 }
 
 #[test]
@@ -9351,6 +9443,7 @@ fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
     let engine = backend.set_usb_engine_library(backend::models::SetUsbEngineLibraryRequest {
         usb_root: usb.to_string_lossy().to_string(),
         enabled: true,
+        firmware: EngineFirmware::Auto,
     });
     assert!(engine.ok, "{engine:?}");
     let exported = export_batch(

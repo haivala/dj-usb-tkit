@@ -14,12 +14,30 @@ on, the app rebuilds that library whenever it changes the stick's rekordbox
 data: export, playlist reorder or removal, cue edits, backup restore, repairs
 and player-menu changes. Turning it on writes nothing yet.
 
+Under the checkbox, "Engine DJ version" sets which players the library is for,
+also in `drive.json`:
+
+- **Automatic** (the default) keeps the version of the library already on the
+  stick, so a stick a player has converted stays converted and one for older
+  players stays readable to them. A stick without a library gets the newest
+  version.
+- **Engine 4.1 and newer** writes schema 3.0.2.
+- **Engine 3 or 4.0** writes schema 2.21.0. A player on Engine 4.1 or newer
+  converts it to its own version the first time it reads it, and then older
+  players can't read it until the app writes it again.
+
+A player refuses a library newer than its own version: it says the database is
+from a newer version of Engine and shows the files only, without playlists or
+performance data. It doesn't fall back to importing the PDB.
+
 Health & Diagnostics shows an "Engine DJ Library" section. Off, it's a passing
 note (to turn it on before using the stick in an Engine player when the stick
 has no library). On, it warns when the library isn't written yet or is behind
 `export.pdb` (for example after an export from rekordbox itself), says the next
 export updates it, and the "Denon / Numark players" row has a "Write Engine DJ
-Library Now" button (`write_usb_engine_library`). It's not a repair fix.
+Library Now" button (`write_usb_engine_library`). It's not a repair fix. Its
+"Engine DJ version" check says which players the library on the stick is for,
+and warns, with the same button, when the stick is set to the other ones.
 `write_engine_db` does the same rebuild from the command line. All build it
 from what is already on the stick:
 tracks and playlists from the PDB and the eDB merged, and beat grid, cues and
@@ -37,22 +55,45 @@ database is not created.
 cargo run -p backend --bin write_engine_db -- /run/media/$USER/USB
 ```
 
-Code: `backend/src/engine/` (format) and
-`backend/src/service/engine_export.rs` (reading the USB, `rebuild_engine_library`).
+Code: the `enginedb` crate (format, MIT-licensed, in this workspace) and
+`backend/src/service/engine_export.rs` (reading the USB, `rebuild_engine_library`,
+the version choice).
 
 ## Files
 
 | File | Written | Notes |
 |---|---|---|
 | `m.db` | rebuilt every run | the library |
-| `hm.db` | only when missing or not schema 3.0.2 | play history; kept otherwise |
-| `sm.db`, `stm.db` | only when missing or not schema 3.0.2 | empty as the device leaves them |
+| `hm.db` | when missing, unreadable or of the other schema version | play history; kept otherwise |
+| `sm.db`, `stm.db` | likewise | empty as the device leaves them |
 | `OverviewData/<uuid>/` | created for m, hm and stm | empty, as on a device-written stick |
 
-The schema is **3.0.2**: `PRAGMA user_version = 4194305` and page size 4096.
-`backend/src/engine/schema/*.sql` is the `sqlite_master` DDL of a library a
-Mixstream Pro wrote, verbatim. A fresh database built from it has a `.schema`
-identical to the device's.
+## Schema versions
+
+| Schema | Written by | `user_version` | Blobs |
+|---|---|---|---|
+| 2.21.0 | Engine DJ 3.1–3.4 (4.0 reads it) | 0 | `Track` columns; `PerformanceData` is a view over them, written through `INSTEAD OF` triggers |
+| 3.0.2 | Engine DJ 4.5 and 5.0 | 4194305 | the `PerformanceData` table, one row per track made by a `Track` insert trigger; `Track.albumArtSourceHash` added |
+
+Engine DJ 4.1–4.3 write 3.0.0 and 3.0.1, which the crate doesn't write. In
+Automatic a stick with one of those gets 2.21.0, the newest version not newer
+than the stick's, which those players convert. Page size is 4096 in both.
+
+`enginedb/src/schema/<version>/*.sql` is the `sqlite_master` DDL of a library
+an Engine player wrote, verbatim: 2.21.0 from Engine OS 3.4, 3.0.2 from a
+Mixstream Pro. A fresh database built from it has a `.schema` identical to the
+device's. `sm.db` and `stm.db` share one DDL.
+
+The crate takes the version as its number (`SchemaVersion::new(major, minor,
+patch)`, `SchemaVersion::for_existing` for the one to write over an existing
+library); each supported number has its DDL and `user_version` in one table.
+
+A rebuild reads the previous `m.db` of either version (uuid, track ids, play
+state). When `hm.db`, `sm.db` or `stm.db` is of the other version, it is
+rebuilt in the new one with every row of the tables both versions have, in the
+columns both have, and the same uuid: the tables are filled before the new
+schema's triggers exist, and going to 2.21 the blobs move from the
+`PerformanceData` table into `Track`.
 
 `m.db` is built on the local disk, copied to the stick as `m.db.tmp`, flushed
 and renamed into place. Any `m.db-journal` is
@@ -86,7 +127,11 @@ removed first, because SQLite would otherwise replay it onto the new file.
 
 ## PerformanceData blobs
 
-`qCompress` = u32 BE uncompressed length + zlib stream.
+`qCompress` = u32 BE uncompressed length + zlib stream. In 2.21 these are
+`Track` columns. The layouts below are 3.0.2's; 2.21 differs as the 2.21 player
+writes them: `trackData` has no 24 zero bytes at the end (44 bytes),
+`beatData` has 9 zero bytes more, and the overview has the entry count twice
+(i64 BE 1024, i64 BE 1024, then samples per entry).
 
 | Column | Encoding | Layout |
 |---|---|---|
@@ -97,7 +142,7 @@ removed first, because SQLite would otherwise replay it onto the new file.
 | `loops` | raw, LE | i64 8, 8 × (u8 label length, label, f64 start, f64 end, u8 start set, u8 end set, ARGB) |
 
 The empty `quickCues` and `loops` blobs, and the two-cue blob of a test track,
-match the device's byte for byte (unit tests in `engine/tests.rs`).
+match the device's byte for byte (unit tests in `enginedb/src/tests.rs`).
 
 Mapping from the USB:
 
@@ -174,5 +219,9 @@ The player used our beat grid without analyzing again, and hot cues worked. A pl
 on the player survived a re-run after another export: `hm.db` byte for byte, the track's id
 and its play state in `m.db`.
 
+An Engine OS 3.4 player refuses a 3.0.2 library (files only, see above).
+
 Still to check: whether the grid lines up by ear on LAME MP3s, given the player's one-frame
-longer sample count (see above).
+longer sample count (see above); a 2.21.0 library on an Engine 3.4 player; and what an
+Engine 4.1 or newer player keeps of a 2.21.0 library when it converts it (grid, cues,
+overview, and whether it imports the PDB again).

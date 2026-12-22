@@ -58,11 +58,11 @@ impl From<crate::anlz::AnlzError> for BackendError {
     }
 }
 
-impl From<crate::engine::EngineError> for BackendError {
-    fn from(err: crate::engine::EngineError) -> Self {
+impl From<enginedb::EngineError> for BackendError {
+    fn from(err: enginedb::EngineError) -> Self {
         match err {
-            crate::engine::EngineError::Io(err) => Self::Io(err),
-            crate::engine::EngineError::Sql(err) => Self::Db(err),
+            enginedb::EngineError::Io(err) => Self::Io(err),
+            enginedb::EngineError::Sql(err) => Self::Db(err),
         }
     }
 }

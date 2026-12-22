@@ -3,24 +3,20 @@
 //! beat grid, cues and waveform from each
 //! track's ANLZ bundle, artwork from `PIONEER/Artwork`. Rebuilds `m.db`
 //! every time; keeps the player's history (`hm.db`) and the track ids it
-//! refers to. Format layer: [`crate::engine`].
+//! refers to. Format layer: [`enginedb`].
 
 use super::BackendService;
 use super::cues::{DEFAULT_HOTCUE_COLOR_ID, collapse_anlz_cues, palette_entry};
 use super::key_notation::camelot_position;
-use super::usb::identity::read_usb_engine_library;
+use super::usb::identity::{read_usb_engine_firmware, read_usb_engine_library};
 use super::usb::staging;
 use crate::anlz::anlz_chunk_payload;
 use crate::anlz::pqtz_beats;
-use crate::engine::{
-    EngineAlbumArt, EngineCue, EngineLibrary, EnginePlaylist, EngineTrack, GridMarker,
-    HOT_CUE_SLOTS, OVERVIEW_ENTRIES, engine_db_dir, engine_key_from_camelot, engine_m_db_path,
-    ensure_aux_dbs, read_pdb_import_counter, read_previous_library, write_engine_m_db,
-};
 use crate::error::{BackendError, BackendResult};
+use crate::i18n::Text;
 use crate::i18n::tr;
 use crate::logging::{self, Level};
-use crate::models::{DiagCheck, DiagSection, DiagStatus, TrackCue, WarningEntry};
+use crate::models::{DiagCheck, DiagSection, DiagStatus, EngineFirmware, TrackCue, WarningEntry};
 use crate::pdb::reader::{
     ParsedPdb, PdbPlaylistEntryRow, PdbPlaylistTreeRow, PdbTrackRow, parse_pdb_bytes,
 };
@@ -28,6 +24,12 @@ use crate::service::diagnostics::usb_path_key;
 use crate::service::export_helpers::artwork_size_variants;
 use crate::service::usb::root::resolve_usb_side_path;
 use crate::service::usb::text::canonicalize_playlist_name;
+use enginedb::{
+    EngineAlbumArt, EngineCue, EngineLibrary, EnginePlaylist, EngineTrack, GridMarker,
+    HOT_CUE_SLOTS, OVERVIEW_ENTRIES, SchemaVersion, engine_db_dir, engine_key_from_camelot,
+    engine_m_db_path, ensure_aux_dbs, read_pdb_import_counter, read_previous_library,
+    read_schema_version, write_engine_m_db,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -88,6 +90,7 @@ impl BackendService {
                     DiagStatus::Pass,
                     tr::diagnostics_check_engine_upkeep_on(),
                 ),
+                engine_version_check(usb_root, status.schema),
                 match (status.library_counter, status.pdb_sequence) {
                     (None, None) => DiagCheck::new(
                         tr::diagnostics_check_engine_sync(),
@@ -151,6 +154,42 @@ pub(crate) fn write_engine_library_logged(usb_root: &Path) -> Vec<WarningEntry> 
 pub(crate) struct EngineLibraryStatus {
     pub library_counter: Option<i64>,
     pub pdb_sequence: Option<u32>,
+    /// The library's schema version; `None` when it can't be read.
+    pub schema: Option<(i64, i64, i64)>,
+}
+
+/// Whether the library on the stick is for the Engine DJ versions the stick
+/// is set to. In Automatic it always is: the setting follows the library.
+fn engine_version_check(usb_root: &Path, written: Option<(i64, i64, i64)>) -> DiagCheck {
+    let written =
+        written.map(|(major, minor, patch)| SchemaVersion::for_existing(major, minor, patch));
+    let wanted = match read_usb_engine_firmware(usb_root) {
+        EngineFirmware::Auto => written,
+        _ => Some(engine_schema(usb_root)),
+    };
+    match (written, wanted) {
+        (Some(written), Some(wanted)) if written.major() != wanted.major() => DiagCheck::new(
+            tr::ui_usb_engine_firmware(),
+            DiagStatus::Warn,
+            tr::diagnostics_check_engine_version_other(
+                engine_players(written).render(),
+                engine_players(wanted).render(),
+            ),
+        ),
+        (Some(written), _) => DiagCheck::new(
+            tr::ui_usb_engine_firmware(),
+            DiagStatus::Pass,
+            tr::diagnostics_check_engine_version_ok(engine_players(written).render()),
+        ),
+        (None, _) => DiagCheck::new(
+            tr::ui_usb_engine_firmware(),
+            DiagStatus::Warn,
+            tr::diagnostics_check_engine_version_other(
+                "?".to_string(),
+                engine_players(engine_schema(usb_root)).render(),
+            ),
+        ),
+    }
 }
 
 /// `None` when the USB has no Engine library (`Database2/m.db`).
@@ -168,7 +207,44 @@ pub(crate) fn engine_library_status(usb_root: &Path) -> Option<EngineLibraryStat
     Some(EngineLibraryStatus {
         library_counter: read_pdb_import_counter(&m_db),
         pdb_sequence,
+        schema: read_schema_version(&m_db),
     })
+}
+
+/// The schema version the stick's library is written in, by its setting
+/// ([`read_usb_engine_firmware`]): in Automatic, the one for the library
+/// already on the stick, so a library a player converted stays converted and
+/// one written for older players stays readable to them.
+pub(crate) fn engine_schema(usb_root: &Path) -> SchemaVersion {
+    match read_usb_engine_firmware(usb_root) {
+        EngineFirmware::Engine41 => SchemaVersion::V3_0_2,
+        EngineFirmware::Engine3 => SchemaVersion::V2_21_0,
+        EngineFirmware::Auto => read_schema_version(&engine_m_db_path(usb_root))
+            .map_or(SchemaVersion::LATEST, |(major, minor, patch)| {
+                SchemaVersion::for_existing(major, minor, patch)
+            }),
+    }
+}
+
+/// The Engine DJ versions that read `schema`.
+fn engine_players(schema: SchemaVersion) -> Text {
+    if schema.major() >= 3 {
+        tr::ui_usb_engine_firmware_new()
+    } else {
+        tr::ui_usb_engine_firmware_old()
+    }
+}
+
+/// The line under the stick's Engine DJ version choice: what it writes.
+pub(crate) fn engine_firmware_hint(usb_root: &Path) -> Text {
+    match read_usb_engine_firmware(usb_root) {
+        EngineFirmware::Auto => match read_schema_version(&engine_m_db_path(usb_root)) {
+            Some(_) => tr::usb_engine_firmware_auto_found(engine_players(engine_schema(usb_root))),
+            None => tr::usb_engine_firmware_auto_new(),
+        },
+        EngineFirmware::Engine41 => tr::usb_engine_firmware_new_hint(),
+        EngineFirmware::Engine3 => tr::usb_engine_firmware_old_hint(),
+    }
 }
 
 /// Regenerate `Engine Library/Database2/m.db` (and any missing companion
@@ -179,6 +255,7 @@ pub fn rebuild_engine_library(usb_root: &Path) -> BackendResult<EngineLibrarySum
     let (pdb, pdb_sequence) = engine_source(usb_root, &mut warnings)?;
 
     let db_dir = engine_db_dir(usb_root);
+    let schema = engine_schema(usb_root);
     let previous = read_previous_library(&engine_m_db_path(usb_root)).unwrap_or_default();
     let db_uuid = if previous.db_uuid.is_empty() {
         uuid::Uuid::new_v4().to_string()
@@ -232,6 +309,7 @@ pub fn rebuild_engine_library(usb_root: &Path) -> BackendResult<EngineLibrarySum
 
     let playlists = engine_playlists(&pdb, &engine_ids);
     let library = EngineLibrary {
+        schema,
         db_uuid,
         pdb_sequence,
         current_played_indicator: previous.current_played_indicator,
@@ -241,7 +319,7 @@ pub fn rebuild_engine_library(usb_root: &Path) -> BackendResult<EngineLibrarySum
         album_art: art.into_rows(),
     };
     write_engine_m_db(&db_dir, &library)?;
-    ensure_aux_dbs(&db_dir, &library.db_uuid)?;
+    ensure_aux_dbs(&db_dir, &library.db_uuid, schema)?;
 
     Ok(EngineLibrarySummary {
         tracks: library.tracks.len(),

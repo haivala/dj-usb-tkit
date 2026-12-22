@@ -306,6 +306,10 @@ usb-engine-library-hint = Luodaan uudelleen aina, kun sovellus muuttaa USB-tikku
 usb-engine-library-error-read-only = USB-tikku on kirjoitussuojattu, joten sen Engine DJ -kirjaston asetusta ei voi muuttaa
 # The status line when the setting can't be saved. $error: why it failed.
 usb-engine-library-save-failed = Engine DJ -kirjaston asetuksen tallennus epäonnistui: { $error }
+usb-engine-firmware-auto-found = Automaattinen säilyttää tikulla olevan kirjaston version: { $players }
+usb-engine-firmware-auto-new = Automaattinen kirjoittaa Engine 4.1:lle ja uudemmille. Valitse Engine 3 tai 4.0 soittimille, joita ei ole päivitetty 4.1:een
+usb-engine-firmware-new-hint = Engine 3- ja 4.0-soittimet eivät pysty lukemaan sitä
+usb-engine-firmware-old-hint = Engine 4.1 tai uudempi soitin muuntaa sen, kun se lukee sen ensimmäisen kerran. Sen jälkeen Engine 3- ja 4.0-soittimet eivät pysty lukemaan sitä, ennen kuin tämä sovellus kirjoittaa sen uudelleen
 # The warning when the stick was written but its app-version stamp couldn't be, so the next
 # version can't tell which app last wrote it. $error: why it failed.
 usb-app-version-stamp-failed = USB-tikku kirjoitettiin, mutta siihen ei voitu merkitä kirjoittanutta sovellusversiota: { $error }
@@ -708,6 +712,8 @@ diagnostics-check-engine-sync-no-pdb = Kirjoitettu ilman PDB:tä: USB-tikulla ei
 diagnostics-check-engine-not-written = Ei vielä kirjoitettu: luodaan seuraavan tikulle kopioinnin yhteydessä
 # $library: the counter the library was written for. $pdb: the PDB's. Either can be "?".
 diagnostics-check-engine-sync-behind = Kirjoitettu PDB:lle #{ $library }, USB-tikulla on #{ $pdb }. Soitin saattaa tuoda PDB:n uudelleen ja analysoida kappaleet itse. Kirjasto päivitetään seuraavan tikulle kopioinnin yhteydessä.
+diagnostics-check-engine-version-ok = Kirjoitettu: { $players }
+diagnostics-check-engine-version-other = Kirjoitettu: { $written }, mutta tikun asetus on { $wanted }. Seuraava tikulle kopiointi kirjoittaa sen uudelleen
 # The USB drive's partition layout and filesystem, compared with one MBR partition with FAT32 (or HFS+).
 diagnostics-check-drive-layout = Osiointi
 # $fs: FAT32 or HFS+.
@@ -3120,6 +3126,10 @@ ui-tracklist-export-title = Tallenna kappaleluettelo
 ui-usb-settings = USB-tikun asetukset
 ui-usb-audio-formats = Äänimuodot
 ui-usb-engine-library = Engine DJ -kirjasto
+ui-usb-engine-firmware = Engine DJ -versio
+ui-usb-engine-firmware-auto = Automaattinen
+ui-usb-engine-firmware-new = Engine 4.1 ja uudemmat
+ui-usb-engine-firmware-old = Engine 3 tai 4.0
 # The section's one checkbox: the players the library is for (product names, kept as they are).
 ui-usb-engine-library-players = Denon Prime / Numark Mixstream
 ui-usb-backups-tooltip = Näytä, palauta ja poista tämän USB-tikun tietokantojen varmuuskopioita

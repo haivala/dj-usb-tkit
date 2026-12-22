@@ -48,6 +48,8 @@ stratum-dsp = "2.2"
 tauri = { version = "2", optional = true, features = ["protocol-asset"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"], optional = true }
 flate2 = "1"
+# The Engine DJ library (Denon Prime, Numark Mixstream), in this workspace.
+enginedb = { path = "../enginedb" }
 # The text catalog (src/i18n.rs, locales/*.ftl). build.rs parses it with fluent-syntax.
 fluent-bundle = "0.16"
 # Reads the `ui-` messages' patterns for `get_ui_texts` (i18n::ui_texts); build.rs uses it too.

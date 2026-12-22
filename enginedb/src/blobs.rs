@@ -14,9 +14,14 @@ fn q_compress(data: &[u8]) -> Vec<u8> {
     encoder.finish().expect("writing into a Vec cannot fail")
 }
 
-/// `PerformanceData.trackData`, as a 3.0.2 player writes it: the key, then
-/// the low, mid and high average loudness, then 24 zero bytes.
-pub(super) fn encode_track_data(sample_rate: f64, sample_count: i64, key: Option<u8>) -> Vec<u8> {
+/// `trackData`: the sample rate and count, the key, then the low, mid and
+/// high average loudness; a 3.x player adds 24 zero bytes.
+pub(crate) fn encode_track_data(
+    schema: SchemaVersion,
+    sample_rate: f64,
+    sample_count: i64,
+    key: Option<u8>,
+) -> Vec<u8> {
     let mut raw = Vec::with_capacity(68);
     raw.extend_from_slice(&sample_rate.to_be_bytes());
     raw.extend_from_slice(&sample_count.to_be_bytes());
@@ -25,13 +30,16 @@ pub(super) fn encode_track_data(sample_rate: f64, sample_count: i64, key: Option
     for _ in 0..3 {
         raw.extend_from_slice(&0.5f64.to_be_bytes());
     }
-    raw.extend_from_slice(&[0; 24]);
+    if !schema.is_v2() {
+        raw.extend_from_slice(&[0; 24]);
+    }
     q_compress(&raw)
 }
 
-/// `PerformanceData.beatData`: the same grid as default and adjusted grid.
-/// Header fields are big-endian, the markers little-endian.
-pub(super) fn encode_beat_data(
+/// `beatData`: the same grid as default and adjusted grid. Header fields are
+/// big-endian, the markers little-endian; a 2.x player adds 9 zero bytes.
+pub(crate) fn encode_beat_data(
+    schema: SchemaVersion,
     sample_rate: f64,
     sample_count: i64,
     grid: &[GridMarker],
@@ -49,14 +57,25 @@ pub(super) fn encode_beat_data(
             raw.extend_from_slice(&0i32.to_le_bytes());
         }
     }
+    if schema.is_v2() {
+        raw.extend_from_slice(&[0; 9]);
+    }
     q_compress(&raw)
 }
 
-/// `PerformanceData.overviewWaveFormData`: [`OVERVIEW_ENTRIES`] (low, mid,
-/// high) entries, then the per-band maximum.
-pub(super) fn encode_overview(sample_count: i64, entries: &[[u8; 3]]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(16 + (entries.len() + 1) * 3);
+/// `overviewWaveFormData`: the entry count, samples per entry, then
+/// [`OVERVIEW_ENTRIES`] (low, mid, high) entries and the per-band maximum. A
+/// 2.x player writes the count twice.
+pub(crate) fn encode_overview(
+    schema: SchemaVersion,
+    sample_count: i64,
+    entries: &[[u8; 3]],
+) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(24 + (entries.len() + 1) * 3);
     raw.extend_from_slice(&(entries.len() as i64).to_be_bytes());
+    if schema.is_v2() {
+        raw.extend_from_slice(&(entries.len() as i64).to_be_bytes());
+    }
     let per_entry = if entries.is_empty() {
         0.0
     } else {
@@ -74,9 +93,9 @@ pub(super) fn encode_overview(sample_count: i64, entries: &[[u8; 3]]) -> Vec<u8>
     q_compress(&raw)
 }
 
-/// `PerformanceData.quickCues`: [`HOT_CUE_SLOTS`] pads (unset = offset -1),
+/// `quickCues`, the same in both versions: [`HOT_CUE_SLOTS`] pads (unset = offset -1),
 /// then the main cue.
-pub(super) fn encode_quick_cues(cues: &[Option<EngineCue>], main_cue: Option<f64>) -> Vec<u8> {
+pub(crate) fn encode_quick_cues(cues: &[Option<EngineCue>], main_cue: Option<f64>) -> Vec<u8> {
     let mut raw = Vec::with_capacity(160);
     raw.extend_from_slice(&(HOT_CUE_SLOTS as i64).to_be_bytes());
     for slot in 0..HOT_CUE_SLOTS {
@@ -100,9 +119,9 @@ pub(super) fn encode_quick_cues(cues: &[Option<EngineCue>], main_cue: Option<f64
     q_compress(&raw)
 }
 
-/// `PerformanceData.loops`: not compressed, little-endian. Always the empty
+/// `loops`, the same in both versions: not compressed, little-endian. Always the empty
 /// [`LOOP_SLOTS`] slots (the ANLZ we write carries no loops).
-pub(super) fn encode_empty_loops() -> Vec<u8> {
+pub(crate) fn encode_empty_loops() -> Vec<u8> {
     let mut raw = Vec::with_capacity(8 + LOOP_SLOTS * 23);
     raw.extend_from_slice(&(LOOP_SLOTS as i64).to_le_bytes());
     for _ in 0..LOOP_SLOTS {
@@ -116,7 +135,7 @@ pub(super) fn encode_empty_loops() -> Vec<u8> {
 }
 
 /// A u8-length-prefixed UTF-8 label, cut at a char boundary to fit.
-pub(super) fn push_label(out: &mut Vec<u8>, label: &str) {
+pub(crate) fn push_label(out: &mut Vec<u8>, label: &str) {
     let mut end = label.len().min(255);
     while !label.is_char_boundary(end) {
         end -= 1;

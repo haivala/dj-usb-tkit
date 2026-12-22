@@ -9,7 +9,6 @@ pub mod cli_support;
 pub mod commands;
 pub mod db;
 pub mod edb;
-pub mod engine;
 pub mod error;
 pub mod essentia_runtime;
 #[cfg(test)]

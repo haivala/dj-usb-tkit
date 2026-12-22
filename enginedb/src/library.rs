@@ -2,14 +2,7 @@
 //! other databases the player expects, and removing a library.
 
 use super::*;
-
-pub(super) const M_DB_SCHEMA: &str = include_str!("schema/m.sql");
-const HM_DB_SCHEMA: &str = include_str!("schema/hm.sql");
-const STM_DB_SCHEMA: &str = include_str!("schema/stm.sql");
-
-pub(super) const SCHEMA_VERSION: (i64, i64, i64) = (3, 0, 2);
-/// `PRAGMA user_version` of a device-written 3.0.2 library.
-pub(super) const USER_VERSION: i64 = 4_194_305;
+use crate::blobs::*;
 
 /// The library database, in [`engine_db_dir`].
 const M_DB: &str = "m.db";
@@ -32,12 +25,12 @@ fn open_existing(path: &Path) -> Option<Connection> {
     Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
 }
 
-pub(super) fn close_db(conn: Connection) -> EngineResult<()> {
+pub(crate) fn close_db(conn: Connection) -> EngineResult<()> {
     conn.close().map_err(|(_, err)| EngineError::from(err))
 }
 
-/// Read what a rebuild keeps from an existing `m.db`; `None` when there is
-/// none or it isn't a 3.x library this writer understands.
+/// Read what a rebuild keeps from an existing `m.db`, of either schema
+/// version; `None` when there is none or it isn't a 2.x or 3.x library.
 pub fn read_previous_library(m_db: &Path) -> Option<PreviousLibrary> {
     let conn = open_existing(m_db)?;
     let (db_uuid, major, current_played_indicator): (String, i64, Option<i64>) = conn
@@ -47,7 +40,7 @@ pub fn read_previous_library(m_db: &Path) -> Option<PreviousLibrary> {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .ok()?;
-    if major != SCHEMA_VERSION.0 || db_uuid.is_empty() {
+    if !(2..=3).contains(&major) || db_uuid.is_empty() {
         return None;
     }
     let track_seq = conn
@@ -103,6 +96,19 @@ pub fn read_pdb_import_counter(m_db: &Path) -> Option<i64> {
         .flatten()
 }
 
+/// An existing database's schema version (`Information`), as a player or
+/// this crate wrote it; `None` when there is no readable database.
+pub fn read_schema_version(db: &Path) -> Option<(i64, i64, i64)> {
+    open_existing(db)?
+        .query_row(
+            "SELECT schemaVersionMajor, schemaVersionMinor, schemaVersionPatch
+             FROM Information LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .ok()
+}
+
 /// Write `library` as `<dir>/m.db`, replacing any existing one. The database
 /// is built next to it and renamed into place, so a failed write leaves the old
 /// library intact.
@@ -110,18 +116,24 @@ pub fn write_engine_m_db(dir: &Path, library: &EngineLibrary) -> EngineResult<()
     std::fs::create_dir_all(dir)?;
     // Built on the local disk and copied over whole: SQLite's many small
     // writes and journal syncs take minutes on a USB stick.
-    let local = std::env::temp_dir().join(format!("engine-m-{}.db", uuid::Uuid::new_v4()));
+    let local = local_db_path("m");
     let built = build_m_db(&local, library);
-    let copied = built.and_then(|()| copy_m_db(&local, dir));
+    let copied = built.and_then(|()| copy_db(&local, &dir.join(M_DB)));
     remove_db_files(&local)?;
     copied
 }
 
-pub(super) fn build_m_db(path: &Path, library: &EngineLibrary) -> EngineResult<()> {
-    let mut conn = create_db(path, M_DB_SCHEMA)?;
+/// A new database file's path in the temporary folder.
+fn local_db_path(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("engine-{name}-{}.db", uuid::Uuid::new_v4()))
+}
+
+pub(crate) fn build_m_db(path: &Path, library: &EngineLibrary) -> EngineResult<()> {
+    let mut conn = create_db(path, library.schema, library.schema.m_schema())?;
     let tx = conn.transaction()?;
     insert_information(
         &tx,
+        library.schema,
         &library.db_uuid,
         library.current_played_indicator,
         library.pdb_sequence.map(i64::from),
@@ -133,39 +145,57 @@ pub(super) fn build_m_db(path: &Path, library: &EngineLibrary) -> EngineResult<(
     close_db(conn)
 }
 
-pub(super) fn copy_m_db(local: &Path, dir: &Path) -> EngineResult<()> {
-    let target = dir.join(M_DB);
-    let tmp = dir.join(format!("{M_DB}.tmp"));
+/// Put the database built at `local` in place of `target`: copied next to
+/// it, its bytes synced to the drive, then renamed over it.
+pub(crate) fn copy_db(local: &Path, target: &Path) -> EngineResult<()> {
+    let mut tmp_name = target.as_os_str().to_owned();
+    tmp_name.push(".tmp");
+    let tmp = PathBuf::from(tmp_name);
     remove_db_files(&tmp)?;
-    crate::atomic_write::copy_synced(local, &tmp)?;
+    std::fs::copy(local, &tmp)?;
+    // Before the rename, so it can't reach the drive ahead of the bytes.
+    // Windows flushes only through a handle opened for writing.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&tmp)?
+        .sync_all()?;
     // A leftover journal would be replayed onto the new file.
-    remove_db_files(&target)?;
-    std::fs::rename(&tmp, &target)?;
+    remove_db_files(target)?;
+    std::fs::rename(&tmp, target)?;
     Ok(())
 }
 
-/// Create `hm.db`, `sm.db` and `stm.db` when missing or not schema 3.0.2,
-/// leaving compatible ones (play history) alone, and the `OverviewData/<uuid>`
-/// folders the player keeps per database.
-pub fn ensure_aux_dbs(dir: &Path, m_db_uuid: &str) -> EngineResult<()> {
+/// Make `hm.db`, `sm.db` and `stm.db` `schema`, with the `OverviewData/<uuid>`
+/// folders the player keeps per database. One already at `schema` is left
+/// alone; one at the other version is converted, keeping its rows (the play
+/// history) and uuid; a missing or unreadable one is created empty.
+pub fn ensure_aux_dbs(dir: &Path, m_db_uuid: &str, schema: SchemaVersion) -> EngineResult<()> {
     std::fs::create_dir_all(dir)?;
     let mut overview_uuids = vec![m_db_uuid.to_string()];
-    for (name, schema, overview) in [
-        ("hm.db", HM_DB_SCHEMA, true),
-        ("sm.db", STM_DB_SCHEMA, false),
-        ("stm.db", STM_DB_SCHEMA, true),
+    for (name, ddl, overview) in [
+        ("hm.db", schema.hm_schema(), true),
+        ("sm.db", schema.stm_schema(), false),
+        ("stm.db", schema.stm_schema(), true),
     ] {
         let path = dir.join(name);
-        let uuid = match compatible_db_uuid(&path) {
+        let uuid = match compatible_db_uuid(&path, schema) {
             Some(uuid) => uuid,
-            None => {
-                let uuid = uuid::Uuid::new_v4().to_string();
-                remove_db_files(&path)?;
-                let conn = create_db(&path, schema)?;
-                insert_information(&conn, &uuid, None, None)?;
-                close_db(conn)?;
-                uuid
-            }
+            None => match db_uuid(&path).filter(|_| {
+                read_schema_version(&path).is_some_and(|number| (2..=3).contains(&number.0))
+            }) {
+                Some(uuid) => {
+                    convert_db(&path, schema, ddl)?;
+                    uuid
+                }
+                None => {
+                    let uuid = uuid::Uuid::new_v4().to_string();
+                    remove_db_files(&path)?;
+                    let conn = create_db(&path, schema, ddl)?;
+                    insert_information(&conn, schema, &uuid, None, None)?;
+                    close_db(conn)?;
+                    uuid
+                }
+            },
         };
         if overview {
             overview_uuids.push(uuid);
@@ -201,7 +231,7 @@ pub fn remove_library_and_history(dir: &Path) -> EngineResult<bool> {
 }
 
 /// A database's `Information.uuid`, whatever its schema version.
-pub(super) fn db_uuid(path: &Path) -> Option<String> {
+pub(crate) fn db_uuid(path: &Path) -> Option<String> {
     open_existing(path)?
         .query_row("SELECT uuid FROM Information LIMIT 1", [], |row| {
             row.get::<_, String>(0)
@@ -210,7 +240,124 @@ pub(super) fn db_uuid(path: &Path) -> Option<String> {
         .filter(|uuid| !uuid.is_empty() && !uuid.contains(['/', '\\', '.']))
 }
 
-pub(super) fn compatible_db_uuid(path: &Path) -> Option<String> {
+/// Rewrite the database at `path` as `schema` (DDL `ddl`), every row of the
+/// old one in the tables both versions have, in the columns both have.
+/// Built in the temporary folder, then put in place whole.
+fn convert_db(path: &Path, schema: SchemaVersion, ddl: &str) -> EngineResult<()> {
+    let local = local_db_path("convert");
+    let converted = build_converted_db(path, &local, schema, ddl);
+    let copied = converted.and_then(|()| copy_db(&local, path));
+    remove_db_files(&local)?;
+    copied
+}
+
+fn build_converted_db(
+    old: &Path,
+    local: &Path,
+    schema: SchemaVersion,
+    ddl: &str,
+) -> EngineResult<()> {
+    // The schema's statements, in order, from a scratch copy of it. Tables
+    // are made first and filled before the triggers exist: the new schema's
+    // triggers would add rows (3.0.2 makes a `PerformanceData` row per track)
+    // and change timestamps the old rows already carry.
+    let scratch = Connection::open_in_memory()?;
+    scratch.execute_batch(ddl)?;
+    let mut statements = Vec::<(String, String, String)>::new();
+    {
+        let mut stmt = scratch.prepare(
+            "SELECT type, name, sql FROM sqlite_master
+             WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid",
+        )?;
+        for row in stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))? {
+            statements.push(row?);
+        }
+    }
+    let mut conn = Connection::open(local)?;
+    conn.execute_batch(&format!(
+        "PRAGMA page_size = 4096; PRAGMA journal_mode = DELETE; PRAGMA user_version = {};",
+        schema.user_version()
+    ))?;
+    conn.execute("ATTACH DATABASE ?1 AS old", params![old.to_string_lossy()])?;
+    let tx = conn.transaction()?;
+    let tables: Vec<&String> = statements
+        .iter()
+        .filter(|(kind, _, _)| kind == "table")
+        .map(|(_, name, sql)| tx.execute_batch(sql).map(|()| name))
+        .collect::<Result<_, _>>()?;
+    for table in tables {
+        let shared: Vec<String> = table_columns(&tx, "old", table)?
+            .into_iter()
+            .filter(|column| {
+                table_columns(&tx, "main", table).is_ok_and(|new| new.contains(column))
+            })
+            .collect();
+        if shared.is_empty() {
+            continue;
+        }
+        let columns = shared
+            .iter()
+            .map(|column| format!("\"{column}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        tx.execute(
+            &format!(
+                "INSERT INTO main.\"{table}\" ({columns}) SELECT {columns} FROM old.\"{table}\""
+            ),
+            [],
+        )?;
+    }
+    if schema.is_v2() && !table_columns(&tx, "old", "PerformanceData")?.is_empty() {
+        // From 3.x: the blobs move from the `PerformanceData` table into `Track`.
+        // (`isAnalyzed` is a `Track` column in both.)
+        let blobs = [
+            "trackData",
+            "overviewWaveFormData",
+            "beatData",
+            "quickCues",
+            "loops",
+            "thirdPartySourceId",
+            "activeOnLoadLoops",
+        ];
+        let set = blobs
+            .iter()
+            .map(|column| format!("{column} = p.{column}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        tx.execute(
+            &format!(
+                "UPDATE main.Track SET {set} FROM old.PerformanceData p WHERE p.trackId = Track.id"
+            ),
+            [],
+        )?;
+    }
+    let (major, minor, patch) = schema.number();
+    tx.execute(
+        "UPDATE main.Information SET schemaVersionMajor = ?1, schemaVersionMinor = ?2,
+           schemaVersionPatch = ?3",
+        params![major, minor, patch],
+    )?;
+    for (kind, _, sql) in &statements {
+        if kind != "table" {
+            tx.execute_batch(sql)?;
+        }
+    }
+    tx.commit()?;
+    conn.execute("DETACH DATABASE old", [])?;
+    close_db(conn)
+}
+
+/// The columns of `table` in the attached database `db`; empty when there
+/// is no such table or view.
+fn table_columns(conn: &Connection, db: &str, table: &str) -> EngineResult<Vec<String>> {
+    let mut stmt = conn.prepare(&format!("PRAGMA {db}.table_info(\"{table}\")"))?;
+    let columns = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<_, _>>()?;
+    Ok(columns)
+}
+
+pub(crate) fn compatible_db_uuid(path: &Path, schema: SchemaVersion) -> Option<String> {
     let conn = open_existing(path)?;
     let (uuid, version): (String, (i64, i64, i64)) = conn
         .query_row(
@@ -220,10 +367,10 @@ pub(super) fn compatible_db_uuid(path: &Path) -> Option<String> {
             |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?))),
         )
         .ok()?;
-    (version == SCHEMA_VERSION && !uuid.is_empty()).then_some(uuid)
+    (version == schema.number() && !uuid.is_empty()).then_some(uuid)
 }
 
-pub(super) fn remove_db_files(db: &Path) -> EngineResult<()> {
+pub(crate) fn remove_db_files(db: &Path) -> EngineResult<()> {
     for suffix in ["", "-journal", "-wal", "-shm"] {
         let mut name = db.as_os_str().to_owned();
         name.push(suffix);
@@ -235,17 +382,19 @@ pub(super) fn remove_db_files(db: &Path) -> EngineResult<()> {
     Ok(())
 }
 
-pub(super) fn create_db(path: &Path, schema: &str) -> EngineResult<Connection> {
+pub(crate) fn create_db(path: &Path, schema: SchemaVersion, ddl: &str) -> EngineResult<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch(&format!(
-        "PRAGMA page_size = 4096; PRAGMA journal_mode = DELETE; PRAGMA user_version = {USER_VERSION};"
+        "PRAGMA page_size = 4096; PRAGMA journal_mode = DELETE; PRAGMA user_version = {};",
+        schema.user_version()
     ))?;
-    conn.execute_batch(schema)?;
+    conn.execute_batch(ddl)?;
     Ok(conn)
 }
 
-pub(super) fn insert_information(
+pub(crate) fn insert_information(
     conn: &Connection,
+    schema: SchemaVersion,
     uuid: &str,
     current_played_indicator: Option<i64>,
     pdb_sequence: Option<i64>,
@@ -258,9 +407,9 @@ pub(super) fn insert_information(
          VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             uuid,
-            SCHEMA_VERSION.0,
-            SCHEMA_VERSION.1,
-            SCHEMA_VERSION.2,
+            schema.number().0,
+            schema.number().1,
+            schema.number().2,
             indicator,
             pdb_sequence
         ],
@@ -268,7 +417,7 @@ pub(super) fn insert_information(
     Ok(())
 }
 
-pub(super) fn insert_album_art(conn: &Connection, art: &[EngineAlbumArt]) -> EngineResult<()> {
+pub(crate) fn insert_album_art(conn: &Connection, art: &[EngineAlbumArt]) -> EngineResult<()> {
     let mut stmt = conn.prepare("INSERT INTO AlbumArt (id, hash, albumArt) VALUES (?1, ?2, ?3)")?;
     let mut sorted: Vec<&EngineAlbumArt> = art.iter().collect();
     sorted.sort_by_key(|a| a.id);
@@ -278,7 +427,7 @@ pub(super) fn insert_album_art(conn: &Connection, art: &[EngineAlbumArt]) -> Eng
     Ok(())
 }
 
-pub(super) fn insert_tracks(conn: &Connection, library: &EngineLibrary) -> EngineResult<()> {
+pub(crate) fn insert_tracks(conn: &Connection, library: &EngineLibrary) -> EngineResult<()> {
     let mut tracks: Vec<&EngineTrack> = library.tracks.iter().collect();
     // The schema rejects an id at or below the highest one so far.
     tracks.sort_by_key(|t| t.id);
@@ -293,6 +442,8 @@ pub(super) fn insert_tracks(conn: &Connection, library: &EngineLibrary) -> Engin
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
            ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?25, 1, 0, 0, ?26, 1, ?27, 0, ?28, ?1, 0, 0)",
     )?;
+    // Through the `PerformanceData` view's triggers in 2.x, into the rows
+    // the `Track` insert trigger made in 3.x.
     let mut performance = conn.prepare(
         "UPDATE PerformanceData SET trackData = ?2, overviewWaveFormData = ?3, beatData = ?4,
            quickCues = ?5, loops = ?6, thirdPartySourceId = 1, activeOnLoadLoops = 0
@@ -333,9 +484,11 @@ pub(super) fn insert_tracks(conn: &Connection, library: &EngineLibrary) -> Engin
         ])?;
         let (track_data, overview, beat_data) = match (t.sample_rate, t.sample_count) {
             (Some(rate), Some(count)) if t.is_analyzed() => (
-                Some(encode_track_data(rate, count, t.key)),
-                t.overview.as_deref().map(|o| encode_overview(count, o)),
-                Some(encode_beat_data(rate, count, &t.grid)),
+                Some(encode_track_data(library.schema, rate, count, t.key)),
+                t.overview
+                    .as_deref()
+                    .map(|o| encode_overview(library.schema, count, o)),
+                Some(encode_beat_data(library.schema, rate, count, &t.grid)),
             ),
             _ => (None, None, None),
         };
@@ -366,7 +519,7 @@ pub(super) fn insert_tracks(conn: &Connection, library: &EngineLibrary) -> Engin
     Ok(())
 }
 
-pub(super) fn insert_playlists(conn: &Connection, library: &EngineLibrary) -> EngineResult<()> {
+pub(crate) fn insert_playlists(conn: &Connection, library: &EngineLibrary) -> EngineResult<()> {
     // Siblings form a linked list through `nextListId` (0 = last).
     let mut next_sibling: HashMap<i64, i64> = HashMap::new();
     let mut last_by_parent: HashMap<i64, i64> = HashMap::new();

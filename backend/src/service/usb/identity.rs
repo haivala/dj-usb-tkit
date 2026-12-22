@@ -23,6 +23,7 @@ use super::root::resolve_usb_root;
 use crate::atomic_write::atomic_write_bytes;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
+use crate::models::EngineFirmware;
 use crate::service::{BackendService, now};
 use crate::track_formats::UsbAudioFormat;
 use rusqlite::{OptionalExtension, params};
@@ -48,6 +49,10 @@ struct DriveMarker {
     /// changes it (see [`read_usb_engine_library`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     engine_library: Option<bool>,
+    /// The Engine DJ versions the library is written for; unset is
+    /// [`EngineFirmware::Auto`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine_firmware: Option<EngineFirmware>,
     /// The app version that last wrote to the stick, set by every write (see
     /// [`super::app_version`]). Empty on a stick no app version stamped.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -322,12 +327,27 @@ pub(crate) fn write_usb_audio_formats(
 pub(crate) fn read_usb_engine_library(root: &Path) -> bool {
     read_marker(root)
         .and_then(|marker| marker.engine_library)
-        .unwrap_or_else(|| root.join(crate::engine::ENGINE_LIBRARY_DIR).is_dir())
+        .unwrap_or_else(|| root.join(enginedb::ENGINE_LIBRARY_DIR).is_dir())
+}
+
+/// The Engine DJ versions the stick's library is written for, as set on
+/// the USB page; [`EngineFirmware::Auto`] until then.
+pub(crate) fn read_usb_engine_firmware(root: &Path) -> EngineFirmware {
+    read_marker(root)
+        .and_then(|marker| marker.engine_firmware)
+        .unwrap_or_default()
 }
 
 /// Write the stick's Engine DJ library setting, keeping the rest of `drive.json`.
-pub(crate) fn write_usb_engine_library(root: &Path, enabled: bool) -> std::io::Result<()> {
-    update_marker(root, |marker| marker.engine_library = Some(enabled))
+pub(crate) fn write_usb_engine_library(
+    root: &Path,
+    enabled: bool,
+    firmware: EngineFirmware,
+) -> std::io::Result<()> {
+    update_marker(root, |marker| {
+        marker.engine_library = Some(enabled);
+        marker.engine_firmware = (firmware != EngineFirmware::Auto).then_some(firmware);
+    })
 }
 
 /// The stick's export stamps; none in a missing or corrupt `drive.json`.

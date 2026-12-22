@@ -244,6 +244,17 @@
                   <div class="usb-cfg-setting-list">
                     <label data-action-group="usb" class="usb-cfg-setting-label"><input type="checkbox" class="usb-cfg-setting-check" id="usbEngineLibraryCheckbox"><span class="usb-cfg-setting-name" data-text="ui-usb-engine-library-players"></span></label>
                   </div>
+                  <div class="usb-engine-firmware hidden" id="usbEngineFirmwareRow">
+                    <div class="usb-cfg-setting-head">
+                      <span class="usb-cfg-setting-title" id="usbEngineFirmwareLabel" data-text="ui-usb-engine-firmware"></span>
+                      <span class="muted usb-cfg-setting-hint" id="usbEngineFirmwareHint"></span>
+                    </div>
+                    <div class="segmented" id="usbEngineFirmwareChoice" role="radiogroup" aria-labelledby="usbEngineFirmwareLabel">
+                      <label data-action-group="usb"><input type="radio" name="usbEngineFirmware" value="auto"><span data-text="ui-usb-engine-firmware-auto"></span></label>
+                      <label data-action-group="usb"><input type="radio" name="usbEngineFirmware" value="engine-4.1"><span data-text="ui-usb-engine-firmware-new"></span></label>
+                      <label data-action-group="usb"><input type="radio" name="usbEngineFirmware" value="engine-3"><span data-text="ui-usb-engine-firmware-old"></span></label>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

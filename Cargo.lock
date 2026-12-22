@@ -244,6 +244,7 @@ dependencies = [
  "block2",
  "chrono",
  "encoding_rs",
+ "enginedb",
  "flate2",
  "fluent-bundle",
  "fluent-syntax",
@@ -1039,6 +1040,16 @@ name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
+
+[[package]]
+name = "enginedb"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rusqlite",
+ "tempfile",
+ "uuid",
+]
 
 [[package]]
 name = "enumflags2"

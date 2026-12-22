@@ -4124,6 +4124,21 @@ td button[data-action]:disabled,
   margin: 0;
 }
 
+/* The Engine DJ version choice under its checkbox: the settings' segmented
+   control at the USB settings' size. */
+.usb-engine-firmware {
+  margin-top: 10px;
+}
+
+.usb-engine-firmware .segmented > label {
+  flex: 0 0 auto;
+}
+
+.usb-engine-firmware .segmented > label > span {
+  height: 26px;
+  font-size: 11px;
+}
+
 .usb-cfg-setting-list.is-readonly .drag-handle {
   cursor: not-allowed;
   opacity: 0.4;

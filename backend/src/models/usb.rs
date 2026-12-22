@@ -38,11 +38,32 @@ pub struct SetUsbAudioFormatsRequest {
     pub formats: Vec<UsbAudioFormatSetting>,
 }
 
-/// Whether this app writes a stick's Engine DJ library (`drive.json`).
+/// The Engine DJ versions a stick's Engine DJ library is written for
+/// (`drive.json`): which library schema version this app writes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EngineFirmware {
+    /// The version of the library already on the stick (a player converts
+    /// it to its own); Engine 4.1 and newer on a stick without one.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    /// Engine 4.1 and newer: schema 3.x.
+    #[serde(rename = "engine-4.1")]
+    Engine41,
+    /// Engine 3 and 4.0: schema 2.x, which newer players convert.
+    #[serde(rename = "engine-3")]
+    Engine3,
+}
+
+/// Whether this app writes a stick's Engine DJ library, and for which
+/// players (`drive.json`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsbEngineLibraryData {
     pub enabled: bool,
+    pub firmware: EngineFirmware,
+    /// The line under the Engine DJ version choice: what it writes.
+    pub firmware_hint: String,
     /// False on a read-only stick: the setting can't be changed.
     pub writable: bool,
     /// The line next to the checkbox.
@@ -55,6 +76,7 @@ pub struct UsbEngineLibraryData {
 pub struct SetUsbEngineLibraryRequest {
     pub usb_root: String,
     pub enabled: bool,
+    pub firmware: EngineFirmware,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

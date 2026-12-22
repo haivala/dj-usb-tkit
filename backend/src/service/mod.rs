@@ -70,6 +70,7 @@ use track_matching::{
 // Re-export functions used by commands.rs via crate::service::*
 use crate::anlz::load_waveform_preview_from_analysis_path;
 pub use diagnostics::track_identity_key;
+pub(crate) use engine_export::engine_firmware_hint;
 pub use engine_export::{EngineLibrarySummary, rebuild_engine_library};
 pub use repair::{pdb_shape_problems, pdb_write_problems};
 #[cfg(test)]

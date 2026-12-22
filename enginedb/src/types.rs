@@ -5,6 +5,9 @@ use super::*;
 /// One library (`m.db`) to write.
 #[derive(Debug, Clone, Default)]
 pub struct EngineLibrary {
+    /// The schema to write; the companion databases follow it
+    /// ([`crate::ensure_aux_dbs`]).
+    pub schema: SchemaVersion,
     pub db_uuid: String,
     /// `export.pdb` header sequence. The player imports the PDB again when it
     /// differs from `Information.lastRekordBoxLibraryImportReadCounter`.

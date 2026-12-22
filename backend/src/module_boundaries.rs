@@ -9,7 +9,6 @@ const MODULES: &[(&str, &[&str])] = &[
     ("anlz", &["mp3_frame", "atomic_write"]),
     ("mp3_frame", &[]),
     ("atomic_write", &[]),
-    ("engine", &["atomic_write"]),
     ("analysis", &[]),
     ("audio", &["mp3_frame"]),
 ];
