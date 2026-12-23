@@ -2279,6 +2279,10 @@ td.num, th.num {
   gap: 6px;
 }
 
+.track-columns-btn[hidden] {
+  display: none;
+}
+
 .track-columns-btn svg {
   width: 15px;
   height: 15px;
@@ -3382,9 +3386,97 @@ ul[data-loaded]:empty::before {
   white-space: nowrap;
 }
 
-.export-playlists-usb-start {
+/* The USB section's header starts with a muted chevron, so the section row
+   reads "App playlist › USB": the export's direction, wherever the USB
+   section's columns sit. Drawn like the select arrow: two thin strokes. */
+.export-playlists-section-cell[data-section-group="usb"] {
+  padding-left: 18px;
+  background-image:
+    linear-gradient(45deg, transparent 40%, var(--muted) 42%, var(--muted) 58%, transparent 60%),
+    linear-gradient(135deg, transparent 40%, var(--muted) 42%, var(--muted) 58%, transparent 60%);
+  /* "\" (45deg) on top, "/" (135deg) below: a chevron pointing right. */
+  background-position: 4px calc(50% - 2px), 4px calc(50% + 2px);
+  background-size: 6px 4px, 6px 4px;
+  background-repeat: no-repeat;
+}
+
+/* The source choice: a muted label and one joined track whose chosen
+   segment is filled, set apart from the header's action buttons by its own
+   divider, so it reads as "which playlists" rather than another action. */
+.export-playlists-source-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   border-left: 1px solid var(--line);
-  padding-left: 14px;
+  padding-left: 16px;
+}
+
+.export-playlists-source-field[hidden] {
+  display: none;
+}
+
+.export-playlists-source-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.export-playlists-source {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: calc(8px * var(--corner));
+  background: var(--bg, transparent);
+}
+
+.export-playlists-source > label {
+  display: flex;
+  position: relative;
+}
+
+.export-playlists-source input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+
+.export-playlists-source > label > span {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: calc(6px * var(--corner));
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.export-playlists-source > label:hover > span {
+  color: var(--ink);
+  background: var(--card-hover);
+}
+
+/* The chosen source: a raised, neutral segment (no accent outline, which
+   the header's buttons use). */
+.export-playlists-source input:checked + span {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--card-hover);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--line);
+}
+
+.export-playlists-source input:focus-visible + span {
+  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 .export-playlists-status {

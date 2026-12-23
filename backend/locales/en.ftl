@@ -1567,6 +1567,7 @@ migration-beat-grids = Upgrading cached beat grids
 migration-mp3-seek = Adding MP3 seek data
 migration-flac-seek = Adding FLAC seek data
 migration-bpm-ranges = Reading tempo ranges
+migration-forget-export-owned-files = Forgetting old export records
 migration-file-modified-at = Storing file modification times as numbers
 migration-usb-drive-names = Keying USB devices by their drive name
 migration-long-track-waveforms = Redrawing the waveforms of long tracks
@@ -1858,6 +1859,14 @@ batch-export-status-new-short = Not on USB
 batch-export-status-on-stick-short = Same
 batch-export-status-changed-short = Differs
 batch-export-removed-short = −{ $count }
+# A Mixxx list's tracks the export analyzes before it copies them. $count: those tracks.
+batch-export-analyzes = { $count ->
+    [one] Export analyzes { $count } track first
+   *[other] Export analyzes { $count } tracks first
+}
+batch-export-analyzes-short = { $count } to analyze
+# The Export playlists page's source switch: the app's own playlists.
+batch-export-source-app = App
 # A folder's status when only some of its playlists are on the USB. $count: those on it.
 # $total: all its playlists.
 batch-export-folder-status-partly = { $count } of { $total } on USB
@@ -1895,6 +1904,8 @@ export-progress-purging = USB: Deleting files nothing uses any more
 export-progress-waiting-for-writes = USB: Waiting for files to finish writing
 # $file: the track's file name. Here and below.
 export-progress-copying = USB: Copying { $file }
+# Analyzing a Mixxx list's track before the export copies it. $title: the track's title.
+export-progress-analyzing = USB: Analyzing { $title }
 # export-progress-copying ($step) while several playlists are exported. $playlist: its name.
 export-progress-batch-playlist = { $step } for { $playlist }
 # Lossless tracks converted for this USB's formats.
@@ -2778,6 +2789,17 @@ ui-export-playlists-col-last-exported-tooltip = When the playlist was last expor
 ui-export-playlists-section-app = App playlist
 ui-export-playlists-section-rekordbox = rekordbox
 ui-export-playlists-section-mixxx = Mixxx
+ui-export-playlists-section-compare-rekordbox = In rekordbox
+ui-export-playlists-section-compare-mixxx = In Mixxx
+ui-export-playlists-section-compare-rekordbox-tooltip = The rekordbox playlist matching each app playlist, to compare them. These columns aren't exported
+ui-export-playlists-section-compare-mixxx-tooltip = The Mixxx playlist matching each app playlist, to compare them. These columns aren't exported
+ui-export-playlists-group-compare-rekordbox = In rekordbox (compared with the app playlist)
+ui-export-playlists-group-compare-mixxx = In Mixxx (compared with the app playlist)
+# The Export playlists page's source switch (App | rekordbox | Mixxx), for screen readers.
+ui-export-playlists-source = Export from
+ui-export-playlists-source-app-tooltip = Export the app's playlists
+ui-export-playlists-source-rekordbox-tooltip = Export rekordbox's playlists straight from its library, with rekordbox's analysis, cues and artwork, without importing them
+ui-export-playlists-source-mixxx-tooltip = Export Mixxx's playlists and crates without importing them. Tracks the app hasn't analyzed are analyzed during the export
 ui-export-playlists-col-state = State
 # The external track-count columns' tooltips. $library: the external library's name;
 # $playlist: its playlist's name; $count: its track count.

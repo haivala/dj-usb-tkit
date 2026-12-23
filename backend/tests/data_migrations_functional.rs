@@ -148,6 +148,7 @@ fn startup_migrations_are_recorded_when_the_service_opens() {
             "0.8.0-bpm-ranges",
             "0.8.0-file-modified-at-integer",
             "0.8.0-key-usb-devices-by-name",
+            "0.8.9-forget-export-owned-files",
         ]
     );
 }

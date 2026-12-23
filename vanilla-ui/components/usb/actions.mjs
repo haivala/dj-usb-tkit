@@ -1046,8 +1046,9 @@ export async function exportPlaylistToUsb(ctx, playlistId) {
 
 // The Export playlists page's export: the chosen playlists as one job. True
 // once it succeeded.
-export async function exportPlaylistsToUsb(ctx, { playlistIds, forcePlaylistOrder, forceTrackOrder, purge = false }) {
+export async function exportPlaylistsToUsb(ctx, { source = "app", playlistIds, forcePlaylistOrder, forceTrackOrder, purge = false }) {
   const data = await runExportCommand(ctx, "export_playlists_to_usb", {
+    source,
     usbRoot: ctx.state.usbRoot,
     playlistIds,
     forcePlaylistOrder,

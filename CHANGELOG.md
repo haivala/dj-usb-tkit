@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+- **New feature:** Export playlists can export rekordbox's and Mixxx's playlists straight to the USB without importing them first: pick rekordbox or Mixxx at the top of the page. rekordbox lists go with rekordbox's own analysis, cues and artwork, and rekordbox's folders become folders on the USB. Mixxx tracks the app hasn't analyzed yet are analyzed during the export. A mirror export now removes the tracks a playlist dropped by reading the USB itself, whichever playlist or library put them there.
+
 ## 0.8.8
 
 **Severity:** feature

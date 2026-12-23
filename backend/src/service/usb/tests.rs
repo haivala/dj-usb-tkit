@@ -1191,6 +1191,8 @@ fn make_export_track(
         beatgrid_from_rekordbox: false,
         position: 0,
         transcode_format: None,
+        library_identity: None,
+        analysis_as_is: false,
     }
 }
 

@@ -3107,7 +3107,7 @@ fn export_import_add_roundtrip_for_noart_fixture_keeps_exact_track_without_key_o
 }
 
 #[test]
-fn export_to_usb_option_matrix_controls_artwork_analysis_and_prune_behavior() {
+fn export_to_usb_option_matrix_controls_artwork_and_analysis_and_keeps_files_rows_still_name() {
     let root = tempdir().expect("temp root");
     let media = root.path().join("media");
     let usb = root.path().join("usb");
@@ -3288,13 +3288,15 @@ fn export_to_usb_option_matrix_controls_artwork_analysis_and_prune_behavior() {
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_file())
         .count();
+    // With artwork and analysis off the export has neither for the track, so
+    // its rewritten row keeps naming the files on the stick: they are in use.
     assert_eq!(
-        artwork_count_after, 0,
-        "expected stale artwork to be pruned"
+        artwork_count_after, artwork_count_before,
+        "the artwork the track's row still names stays"
     );
     assert_eq!(
-        analysis_count_after, 0,
-        "expected stale analysis bundles to be pruned"
+        analysis_count_after, analysis_count_before,
+        "the analysis bundle the track's row still names stays"
     );
 }
 
@@ -8605,6 +8607,7 @@ fn export_batch(
 > {
     backend.export_playlists_to_usb_with_progress(
         backend::models::ExportPlaylistsToUsbRequest {
+            source: Default::default(),
             usb_root: Some(usb.to_string_lossy().to_string()),
             playlist_ids,
             force_playlist_order,
@@ -9000,6 +9003,7 @@ fn batch_export_overview_shows_each_playlists_place_and_state_on_the_stick() {
 
     let space = backend
         .get_playlists_export_space(backend::models::GetPlaylistsExportSpaceRequest {
+            source: Default::default(),
             playlist_ids: vec![ids["Batch B"].clone(), ids["Batch C"].clone()],
             usb_root: usb.to_string_lossy().to_string(),
             purge: false,
@@ -9609,6 +9613,7 @@ fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
     // The confirmation says what goes, and the space check counts it as room.
     let space = backend
         .get_playlists_export_space(backend::models::GetPlaylistsExportSpaceRequest {
+            source: Default::default(),
             playlist_ids: vec![ids["Keep"].clone()],
             usb_root: usb.to_string_lossy().to_string(),
             purge: true,
@@ -9630,6 +9635,7 @@ fn purge_export_leaves_only_the_chosen_playlists_and_reuses_their_files() {
 
     let purged = backend.export_playlists_to_usb_with_progress(
         backend::models::ExportPlaylistsToUsbRequest {
+            source: Default::default(),
             usb_root: usb_root.clone(),
             playlist_ids: vec![ids["Keep"].clone()],
             force_playlist_order: false,
@@ -9757,6 +9763,7 @@ fn purge_export_deletes_before_it_copies_new_tracks() {
     let mut messages = Vec::<String>::new();
     let purged = backend.export_playlists_to_usb_with_progress(
         backend::models::ExportPlaylistsToUsbRequest {
+            source: Default::default(),
             usb_root: Some(usb.to_string_lossy().to_string()),
             playlist_ids: vec![ids["New"].clone()],
             force_playlist_order: false,

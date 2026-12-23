@@ -29,6 +29,7 @@ mod wine_paths;
 #[cfg(test)]
 mod anomaly_stick_tests;
 mod column_layout;
+mod export_library;
 mod export_library_counts;
 mod export_playlist_columns;
 mod library;

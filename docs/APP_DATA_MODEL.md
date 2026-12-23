@@ -96,7 +96,13 @@ row per path. So sticks that share a mount path (one drive letter on Windows,
 one volume label on Linux) each keep their own row once named.
 `track_usb_links` records which local track row corresponds to a given
 media path on a drive, and `usb_device_exports` records per-drive playlist
-export history even when that drive is not currently mounted.
+export history even when that drive is not currently mounted. A rekordbox or
+Mixxx list exported without importing it has no app playlist: its record has
+`playlist_id` `NULL` and the list's key in `external_playlist_key`
+(`rekordbox:playlist:42`, `mixxx:crate:4`), from which the Export playlists
+page reads its "Last exported". What a mirror export removes is read from the
+stick itself; the per-playlist record of written files the app kept before
+(`export_owned_files_v1:` settings) is deleted by a data migration.
 
 A named drive's row holds its user-assigned name (`label`, shown while the
 drive isn't plugged in), its size and this computer's last export to it, to tell it

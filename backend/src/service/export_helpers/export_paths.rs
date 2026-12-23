@@ -1,6 +1,5 @@
 //! File path utilities: sanitization, artwork/analysis export, pruning, manifest paths.
 
-use super::super::SETTING_EXPORT_OWNED_FILES_PREFIX;
 use super::super::usb::vendor_compat::{
     USB_ARTWORK_DIR, USB_CONTENTS_PREFIX, VendorDir, vendor_root_dir,
 };
@@ -16,7 +15,7 @@ use crate::pdb::reader::parse_pdb;
 use crate::pdb::text::{MAX_GRAPHEME_CLUSTER_CHARS, cap_grapheme_clusters, cap_script_diversity};
 use crate::service::usb::root::{resolve_usb_side_path, resolve_usb_side_path_lexical};
 use crate::service::usb::staging::{UsbDatabases, UsbDatabasesExt};
-use crate::service::usb::text::{canonicalize_playlist_name, sanitize_text};
+use crate::service::usb::text::sanitize_text;
 use crate::utils::counted;
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
@@ -420,12 +419,19 @@ fn write_file(target: &Path, bytes: &[u8], closer: &FileCloser) -> BackendResult
     Ok(())
 }
 
+/// Writes `bytes` to `target` unless it already holds them: a file of
+/// another size differs without being read; one of the same size is
+/// compared byte for byte.
 fn write_bytes_if_different(target: &Path, bytes: &[u8], closer: &FileCloser) -> BackendResult<()> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let should_write = match std::fs::read(target) {
-        Ok(existing) => existing != bytes,
+    let should_write = match std::fs::metadata(target) {
+        Ok(meta) if meta.len() != bytes.len() as u64 => true,
+        Ok(_) => match std::fs::read(target) {
+            Ok(existing) => existing != bytes,
+            Err(err) => return Err(BackendError::Io(err)),
+        },
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
         Err(err) => return Err(BackendError::Io(err)),
     };
@@ -627,7 +633,27 @@ pub fn plan_analysis_bundle_for_track(
     })
 }
 
+/// A bundle from `track`'s own analysis files written over the bundle
+/// already on the stick at `existing` (a `.DAT`): for a track whose bundle
+/// goes as it is (`ExportTrackData::analysis_as_is`), so the stick's bundle
+/// becomes the source's whichever export wrote it. `None`, with a warning,
+/// when the track has no analysis files.
+pub fn plan_analysis_bundle_onto(
+    track: &ExportTrackData,
+    usb_root: &Path,
+    existing: &str,
+    warnings: &mut Vec<WarningEntry>,
+) -> Option<AnalysisBundlePlan> {
+    let target = AnlzBundlePaths::from_dat(resolve_usb_side_path(usb_root, existing)?);
+    let mut planned = HashMap::new();
+    let mut plan = plan_analysis_bundle_for_track(track, usb_root, existing, &mut planned, warnings)?;
+    plan.target = target;
+    Some(plan)
+}
+
 /// Writes the bundle `plan` picked for `track` (exported at `track_path`).
+/// A bundle that goes as it is (`ExportTrackData::analysis_as_is`) gets only
+/// its `PPTH`, as rekordbox's own export does.
 pub fn write_analysis_bundle(
     plan: &AnalysisBundlePlan,
     track: &ExportTrackData,
@@ -642,18 +668,19 @@ pub fn write_analysis_bundle(
     // "bpm is always set at export" invariant.
     let cues = anlz_cues_from_track_cues(&track.cues);
     let edits = anlz_edits_from_export_track(track, cues.as_slice());
+    let edits = (!track.analysis_as_is).then_some(&edits);
     write_anlz_with_export_path(
         &plan.local_dat,
         &plan.target.dat_path,
         track_path,
-        Some(&edits),
+        edits,
         closer,
     )?;
     write_anlz_with_export_path(
         &plan.local_ext,
         &plan.target.ext_path,
         track_path,
-        Some(&edits),
+        edits,
         closer,
     )?;
     if let Some(local_twoex) = &plan.local_twoex {
@@ -759,11 +786,6 @@ pub fn usb_relative_path(usb_root: &Path, path: &Path) -> Option<String> {
     };
     let rel = abs.strip_prefix(usb_root).ok()?;
     Some(format!("/{}", rel.to_string_lossy().replace('\\', "/")))
-}
-
-pub fn export_owned_files_setting_key(usb_root: &Path, playlist_id: &str) -> String {
-    let root_key = canonicalize_playlist_name(&usb_root.to_string_lossy());
-    format!("{SETTING_EXPORT_OWNED_FILES_PREFIX}:{root_key}:{playlist_id}")
 }
 
 fn as_usb_relative_path(trimmed: &str) -> String {

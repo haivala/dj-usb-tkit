@@ -303,6 +303,9 @@ pub struct GetPlaylistExportSpaceRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GetPlaylistsExportSpaceRequest {
+    /// Where `playlist_ids` come from (`ExportPlaylistsToUsbRequest::source`).
+    #[serde(default)]
+    pub source: crate::models::ExportSource,
     pub playlist_ids: Vec<String>,
     pub usb_root: String,
     /// The export purges the stick (`ExportPlaylistsToUsbRequest::purge`): what it

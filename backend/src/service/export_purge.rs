@@ -23,7 +23,7 @@ use super::usb::vendor_compat::{USB_CONTENTS_DIR, USB_CONTENTS_PREFIX, VendorDir
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::logging;
-use crate::models::{Playlist, WarningEntry};
+use crate::models::WarningEntry;
 use crate::pdb::reader::ParsedPdb;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -136,12 +136,12 @@ pub(crate) fn tracks_purged(
 }
 
 impl BackendService {
-    /// What a purge export of `chosen` (their tracks: `tracks`) deletes from
-    /// the stick, from its staged databases.
+    /// What a purge export of `chosen` (each list's name and folders; their
+    /// tracks: `tracks`) deletes from the stick, from its staged databases.
     pub(crate) fn purge_summary(
         &self,
         usb_root: &Path,
-        chosen: &[&Playlist],
+        chosen: &[(String, Option<String>)],
         tracks: &[ExportTrackData],
     ) -> BackendResult<PurgeSummary> {
         let databases = UsbDatabases::present(usb_root)?;
@@ -159,7 +159,7 @@ impl BackendService {
         let names = self.usb_playlist_names(usb_root);
         let chosen_on_stick = chosen
             .iter()
-            .filter(|playlist| names.contains(&playlist.name, playlist.folder_path.as_deref()))
+            .filter(|(name, folder_path)| names.contains(name, folder_path.as_deref()))
             .count();
         Ok(PurgeSummary {
             other_playlists: names.len().saturating_sub(chosen_on_stick),
@@ -394,31 +394,4 @@ pub(crate) fn forget_engine_history(usb_root: &Path) -> BackendResult<()> {
         );
     }
     Ok(())
-}
-
-impl BackendService {
-    /// Forgets which files the playlists not in `kept` owned on this stick:
-    /// the purge deleted them with their playlists.
-    pub(crate) fn forget_purged_owned_files(
-        &self,
-        usb_root: &Path,
-        kept: &[String],
-    ) -> BackendResult<()> {
-        let prefix = super::export_helpers::export_owned_files_setting_key(usb_root, "");
-        let kept = kept
-            .iter()
-            .map(|id| super::export_helpers::export_owned_files_setting_key(usb_root, id))
-            .collect::<HashSet<_>>();
-        let conn = self.db.connect()?;
-        let keys = {
-            let mut stmt =
-                conn.prepare("SELECT key FROM app_settings WHERE substr(key, 1, length(?1)) = ?1")?;
-            stmt.query_map([&prefix], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        for key in keys.iter().filter(|key| !kept.contains(*key)) {
-            crate::service::delete_app_setting(&conn, key)?;
-        }
-        Ok(())
-    }
 }

@@ -3,7 +3,10 @@
 // lazy rekordbox/Mixxx playlist-count columns. Availability of the external
 // columns comes from the startup detection snapshot in
 // `state.exportPlaylistLibraries`, so a missing library has no toggle and no
-// section, and its saved layout is kept for the next session.
+// section, and its saved layout is kept for the next session. A library's
+// mode (the page's source switch on rekordbox or Mixxx) has no app playlists
+// to compare, so there every count column is unavailable the same way, and
+// their saved layout is kept for App mode.
 
 import { t } from "../../ui_texts.mjs";
 import { formatDurationMs } from "../../track_utils.mjs";
@@ -43,11 +46,16 @@ function pageState(ctx) {
   return ctx.state.exportPlaylistsPage || null;
 }
 
+function libraryMode(ctx) {
+  const source = pageState(ctx)?.source;
+  return !!source && source !== "app";
+}
+
 function unavailableColumns(ctx) {
   const libraries = ctx.state.exportPlaylistLibraries || {};
   const unavailable = new Set();
   for (const [column, { library }] of Object.entries(EXTERNAL_COLUMNS)) {
-    if (libraries[library] !== true) unavailable.add(column);
+    if (libraryMode(ctx) || libraries[library] !== true) unavailable.add(column);
   }
   return unavailable;
 }
@@ -160,7 +168,7 @@ function renderExternalCell(ctx, cell, column, playlistId, appTrackCount) {
 
 function updateLibraryCountCells(ctx) {
   const grid = ctx.document.querySelector(".export-playlists-grid");
-  if (!grid) return;
+  if (!grid || libraryMode(ctx)) return;
   for (const item of grid.querySelectorAll(".export-playlists-row")) {
     const playlistId = item.dataset.playlistId;
     if (!playlistId) continue;
@@ -204,7 +212,7 @@ function refreshCountsAfterLoad(ctx) {
 // and only for libraries not already cached (or in flight) this session.
 export function ensureLibraryCounts(ctx) {
   const current = pageState(ctx);
-  if (!current) return;
+  if (!current || libraryMode(ctx)) return;
   current.libraryCounts ??= { rekordbox: null, mixxx: null };
   current.libraryCountsInFlight ??= new Set();
   const hidden = new Set(effectiveExportPlaylistLayout(ctx).hidden);

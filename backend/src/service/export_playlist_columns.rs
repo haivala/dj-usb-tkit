@@ -125,11 +125,11 @@ pub(crate) const GROUPS: [ColumnGroupSpec; 4] = [
     },
     ColumnGroupSpec {
         id: GROUP_REKORDBOX,
-        label_key: "ui-export-playlists-section-rekordbox",
+        label_key: "ui-export-playlists-group-compare-rekordbox",
     },
     ColumnGroupSpec {
         id: GROUP_MIXXX,
-        label_key: "ui-export-playlists-section-mixxx",
+        label_key: "ui-export-playlists-group-compare-mixxx",
     },
     ColumnGroupSpec {
         id: GROUP_USB,

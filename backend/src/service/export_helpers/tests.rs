@@ -1410,6 +1410,8 @@ fn export_analysis_copies_internal_cache_anlz_even_when_invalid() {
         beatgrid_from_rekordbox: false,
         position: 1,
         transcode_format: None,
+        library_identity: None,
+        analysis_as_is: false,
     };
 
     let mut warnings = Vec::new();
@@ -1506,6 +1508,8 @@ fn export_analysis_copies_local_anlz_and_rewrites_ppth_path() {
         beatgrid_from_rekordbox: false,
         position: 1,
         transcode_format: None,
+        library_identity: None,
+        analysis_as_is: false,
     };
 
     let exported_path = "/Contents/Fixture Ö Artist/Fixture Ä Album/03 - Entä jos Fixture.flac";
@@ -1807,6 +1811,8 @@ fn export_analysis_does_not_regenerate_when_local_dat_missing() {
         beatgrid_from_rekordbox: false,
         position: 1,
         transcode_format: None,
+        library_identity: None,
+        analysis_as_is: false,
     };
 
     let mut warnings = Vec::new();
@@ -2123,6 +2129,8 @@ fn remove_playlist_and_tracks_from_pdb_allows_removing_last_playlist() {
             beatgrid_from_rekordbox: false,
             position: 0,
             transcode_format: None,
+            library_identity: None,
+            analysis_as_is: false,
         }],
     };
     let manifest = ExportManifest {
@@ -4517,6 +4525,8 @@ fn make_test_track(id: &str, title: &str, filename: &str) -> ExportTrackData {
         beatgrid_from_rekordbox: false,
         position: 0,
         transcode_format: None,
+        library_identity: None,
+        analysis_as_is: false,
     }
 }
 
@@ -5208,6 +5218,8 @@ fn genre_and_label_tables_preserved_through_export_roundtrip() {
             beatgrid_from_rekordbox: false,
             position: 0,
             transcode_format: None,
+            library_identity: None,
+            analysis_as_is: false,
         }],
     };
     let manifest = super::ExportManifest {

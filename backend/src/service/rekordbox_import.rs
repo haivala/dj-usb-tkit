@@ -824,6 +824,237 @@ impl BackendService {
     }
 }
 
+/// A `djmdContent` row as the export reads it (see
+/// `export_library::RekordboxLibrary`): what the stick gets for the track,
+/// straight from rekordbox, never from the app's library.
+pub(crate) struct RbExportTrack {
+    pub content_id: String,
+    pub file_path: PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub genre: Option<String>,
+    pub bpm: Option<f64>,
+    pub key: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub file_size_bytes: Option<i64>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub bitrate_kbps: Option<u32>,
+    pub comment: Option<String>,
+    pub subtitle: Option<String>,
+    pub isrc: Option<String>,
+    pub release_year: Option<u32>,
+    pub release_date: Option<String>,
+    pub color_id: Option<u32>,
+    pub dj_play_count: Option<u32>,
+    pub anlz_path: Option<String>,
+    pub image_path: Option<String>,
+}
+
+/// Every track of `master.db` the export can read, by `djmdContent.ID`.
+/// Older libraries lack some columns; they read as NULL.
+pub(crate) fn load_rekordbox_export_tracks(
+    conn: &Connection,
+    master_path: &Path,
+) -> BackendResult<HashMap<String, RbExportTrack>> {
+    use crate::edb::{column_or_null, load_table_columns};
+    let wine_prefix = wine_prefix_of(master_path);
+    let dropbox_roots = dropbox_roots();
+    let cols = load_table_columns(conn, "djmdContent")?;
+    let col = |name: &str| column_or_null(&cols, "c", name);
+    let (genre_col, genre_join) = if table_exists(conn, "djmdGenre") && cols.iter().any(|c| c == "GenreID") {
+        ("g.Name", "LEFT JOIN djmdGenre g ON g.ID = c.GenreID")
+    } else {
+        ("NULL", "")
+    };
+    let sql = format!(
+        r#"
+        SELECT CAST(c.ID AS TEXT), c.FolderPath, c.Title,
+               COALESCE(ar.Name, c.SrcArtistName, ''), al.Name, {genre_col},
+               c.BPM, k.ScaleName, c.Length, {file_size}, {track_no}, {disc_no},
+               {sample_rate}, {bit_depth}, {bit_rate}, {comment}, {subtitle}, {isrc},
+               {release_year}, {release_date}, {color}, {play_count},
+               c.AnalysisDataPath, c.ImagePath
+        FROM djmdContent c
+        LEFT JOIN djmdArtist ar ON ar.ID = c.ArtistID
+        LEFT JOIN djmdAlbum  al ON al.ID = c.AlbumID
+        LEFT JOIN djmdKey    k  ON k.ID  = c.KeyID
+        {genre_join}
+        WHERE IFNULL(c.rb_local_deleted, 0) = 0 AND c.FolderPath IS NOT NULL
+        "#,
+        file_size = col("FileSize"),
+        track_no = col("TrackNo"),
+        disc_no = col("DiscNo"),
+        sample_rate = col("SampleRate"),
+        bit_depth = col("BitDepth"),
+        bit_rate = col("BitRate"),
+        comment = col("Commnt"),
+        subtitle = col("Subtitle"),
+        isrc = col("ISRC"),
+        release_year = col("ReleaseYear"),
+        release_date = col("ReleaseDate"),
+        color = col("ColorID"),
+        play_count = col("DJPlayCount"),
+    );
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| BackendError::Validation(tr::library_error_rekordbox_query(e)))?;
+    let text = |value: Option<String>| value.as_deref().and_then(non_blank).map(str::to_string);
+    let positive = |value: Option<i64>| value.filter(|v| *v > 0);
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(RbExportTrack {
+                content_id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                file_path: PathBuf::from(row.get::<_, String>(1)?),
+                title: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                artist: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                album: text(row.get(4)?),
+                genre: text(row.get(5)?),
+                // centiBPM; 0 = not analyzed in rekordbox.
+                bpm: positive(row.get(6)?).map(|b| b as f64 / 100.0),
+                key: text(row.get(7)?),
+                duration_ms: positive(row.get(8)?).map(|s| s as u64 * 1000),
+                file_size_bytes: positive(row.get(9)?),
+                track_number: positive(row.get(10)?).and_then(|v| u32::try_from(v).ok()),
+                disc_number: positive(row.get(11)?).and_then(|v| u32::try_from(v).ok()),
+                sample_rate_hz: positive(row.get(12)?).and_then(|v| u32::try_from(v).ok()),
+                bit_depth: positive(row.get(13)?).and_then(|v| u8::try_from(v).ok()),
+                bitrate_kbps: positive(row.get(14)?).and_then(|v| u32::try_from(v).ok()),
+                comment: text(row.get(15)?),
+                subtitle: text(row.get(16)?),
+                isrc: text(row.get(17)?),
+                release_year: positive(row.get(18)?).and_then(|v| u32::try_from(v).ok()),
+                release_date: text(row.get(19)?),
+                color_id: positive(row.get(20)?).and_then(|v| u32::try_from(v).ok()),
+                dj_play_count: positive(row.get(21)?).and_then(|v| u32::try_from(v).ok()),
+                anlz_path: text(row.get(22)?),
+                image_path: text(row.get(23)?),
+            })
+        })
+        .map_err(|e| BackendError::Validation(tr::library_error_rekordbox_row(e)))?;
+    let mut tracks = HashMap::new();
+    for track in rows.filter_map(|r| r.ok()) {
+        if track.file_path.to_string_lossy().trim().is_empty() || track.content_id.is_empty() {
+            continue;
+        }
+        let mut track = track;
+        if let Some(path) = wine_prefix.and_then(|p| translate_wine_path(p, &track.file_path)) {
+            track.file_path = path;
+        } else if let Some(path) = resolve_in_dropbox(&track.file_path, &dropbox_roots) {
+            track.file_path = path;
+        }
+        tracks.insert(track.content_id.clone(), track);
+    }
+    Ok(tracks)
+}
+
+/// One rekordbox list as the Export playlists page shows it: its kind and
+/// id, name, folders (outermost first; none for a history session) and
+/// content ids in play order.
+pub(crate) struct RbExportList {
+    pub kind: ExternalPlaylistKind,
+    pub id: String,
+    pub name: String,
+    pub folders: Vec<String>,
+    pub content_ids: Vec<String>,
+}
+
+/// Every rekordbox playlist (tree order) and history session (newest
+/// first) with tracks, and the playlists' tree (`rb_playlist_tree`, ids as
+/// rekordbox has them).
+pub(crate) fn list_rekordbox_export_lists(
+    conn: &Connection,
+) -> BackendResult<(Vec<RbExportList>, Vec<PlaylistListRow>)> {
+    let (items, tree) = list_rekordbox_playlists_from(conn)?;
+    let mut lists = Vec::with_capacity(items.len());
+    for item in items {
+        let (name, folders, content_ids) = load_rb_list_entries(conn, item.kind, &item.id)?;
+        lists.push(RbExportList {
+            kind: item.kind,
+            id: item.id,
+            name: name.trim().to_string(),
+            folders,
+            content_ids,
+        });
+    }
+    Ok((lists, tree))
+}
+
+/// One rekordbox list by kind and id (see [`list_rekordbox_export_lists`]).
+pub(crate) fn load_rekordbox_export_list(
+    conn: &Connection,
+    kind: ExternalPlaylistKind,
+    id: &str,
+) -> BackendResult<RbExportList> {
+    let (name, folders, content_ids) = load_rb_list_entries(conn, kind, id)?;
+    Ok(RbExportList {
+        kind,
+        id: id.to_string(),
+        name: name.trim().to_string(),
+        folders,
+        content_ids,
+    })
+}
+
+/// rekordbox's own database id (`djmdProperty.DBID`), which its USB export
+/// writes as each track's `masterDbId`; `None` when the library has none.
+pub(crate) fn rekordbox_db_id(conn: &Connection) -> Option<i64> {
+    if !table_exists(conn, "djmdProperty") {
+        return None;
+    }
+    conn.query_row("SELECT DBID FROM djmdProperty LIMIT 1", [], |row| {
+        row.get::<_, Option<String>>(0)
+    })
+    .ok()
+    .flatten()
+    .and_then(|id| id.trim().parse::<i64>().ok())
+    .filter(|id| *id > 0)
+}
+
+/// A rekordbox track's analysis file (the `.EXT` first, as the import
+/// stores it), its first beat, and its artwork file, as they are in
+/// rekordbox's `share` folder; and its cues from `djmdCue`.
+pub(crate) struct RbExportExtras {
+    pub analysis_path: Option<PathBuf>,
+    pub first_beat_ms: Option<u32>,
+    pub artwork_path: Option<PathBuf>,
+    pub cues: Vec<TrackCue>,
+}
+
+pub(crate) fn rekordbox_export_extras(
+    conn: &Connection,
+    master_path: &Path,
+    track: &RbExportTrack,
+) -> BackendResult<RbExportExtras> {
+    let analysis_path = track.anlz_path.as_deref().and_then(|rel| {
+        rekordbox_db_analysis_file_candidates(master_path, rel)
+            .into_iter()
+            .find(|p| p.is_file())
+    });
+    let first_beat_ms = analysis_path
+        .as_deref()
+        .and_then(read_rekordbox_grid)
+        .and_then(|(first_beat, _)| first_beat);
+    let artwork_path = track
+        .image_path
+        .as_deref()
+        .and_then(|rel| resolve_rekordbox_db_resource_path(master_path, rel, |p| p.is_file()));
+    let cues = if table_exists(conn, "djmdCue") {
+        rekordbox_cues_to_track_cues(&load_rb_cues(conn, &track.content_id)?)
+    } else {
+        Vec::new()
+    };
+    Ok(RbExportExtras {
+        analysis_path,
+        first_beat_ms,
+        artwork_path,
+        cues,
+    })
+}
+
 /// A grid read: the first beat, and the tempo range of a grid that changes
 /// tempo within the track.
 type RekordboxGrid = (Option<u32>, Option<(f64, f64)>);

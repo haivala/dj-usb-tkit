@@ -8,7 +8,7 @@
 //! (they only need a position, not analysis), and the first beat of Mixxx's
 //! beat grid becomes the track's first beat, as rekordbox's does.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::cues::{KEY_OPTIONS, MAX_HOT_CUES, nearest_palette_color_id};
 use super::external_import::{
-    ExternalSource, SourceArtwork, SourceExtras, SourceTrack, external_db_path,
+    ExternalSource, SourceArtwork, SourceExtras, SourceTrack, TrackImporter, external_db_path,
 };
 use super::key_notation::camelot_position;
 use super::{BackendService, annotate_imported_playlists};
@@ -303,24 +303,24 @@ fn resolve_mixxx_cover_file(track_path: &str, location: &str) -> Option<PathBuf>
     candidate.is_file().then_some(candidate)
 }
 
-struct MixxxTrack {
-    mixxx_id: i64,
-    file_path: String,
-    title: String,
-    artist: String,
-    album: String,
-    bpm: Option<f64>,
-    key: Option<String>,
-    duration_ms: Option<i64>,
+pub(crate) struct MixxxTrack {
+    pub(crate) mixxx_id: i64,
+    pub(crate) file_path: String,
+    pub(crate) title: String,
+    pub(crate) artist: String,
+    pub(crate) album: String,
+    pub(crate) bpm: Option<f64>,
+    pub(crate) key: Option<String>,
+    pub(crate) duration_ms: Option<i64>,
     sample_rate: Option<u32>,
     cover_location: Option<String>,
-    genre: Option<String>,
+    pub(crate) genre: Option<String>,
     first_beat_ms: Option<u32>,
 }
 
 /// Older Mixxx versions lack some of the optional columns this reads: they
 /// read as NULL ([`column_or_null`]).
-fn load_mixxx_tracks(conn: &Connection) -> BackendResult<Vec<MixxxTrack>> {
+pub(crate) fn load_mixxx_tracks(conn: &Connection) -> BackendResult<Vec<MixxxTrack>> {
     let library_cols = load_table_columns(conn, "library")?;
     let location_cols = load_table_columns(conn, "track_locations")?;
     let sql = format!(
@@ -706,6 +706,75 @@ impl ExternalSource for MixxxSource<'_> {
                 format!("cover files copied: {artwork_ok}"),
             );
         }
+    }
+}
+
+/// One Mixxx playlist (Auto DJ included), crate or history set log as the
+/// Export playlists page shows it: its kind, id, name and Mixxx track ids in
+/// play order (a crate's by artist and title, as on import).
+pub(crate) struct MixxxExportList {
+    pub kind: ExternalPlaylistKind,
+    pub id: String,
+    pub name: String,
+    pub track_ids: Vec<i64>,
+}
+
+/// Every Mixxx list with tracks, in the order Mixxx's sidebar shows them.
+pub(crate) fn list_mixxx_export_lists(mixxx: &Connection) -> BackendResult<Vec<MixxxExportList>> {
+    let mut lists = Vec::new();
+    for item in list_mixxx_playlists_from(mixxx)? {
+        lists.push(load_mixxx_export_list(mixxx, item.kind, &item.id)?);
+    }
+    Ok(lists)
+}
+
+/// One Mixxx list by kind and id (see [`list_mixxx_export_lists`]).
+pub(crate) fn load_mixxx_export_list(
+    mixxx: &Connection,
+    kind: ExternalPlaylistKind,
+    id: &str,
+) -> BackendResult<MixxxExportList> {
+    let numeric: i64 = id
+        .trim()
+        .parse()
+        .map_err(|_| BackendError::Internal(format!("invalid Mixxx playlist id: {id:?}")))?;
+    let (name, track_ids) = load_mixxx_playlist_entries(mixxx, kind, numeric)?;
+    Ok(MixxxExportList {
+        kind,
+        id: id.trim().to_string(),
+        name: name.trim().to_string(),
+        track_ids,
+    })
+}
+
+impl BackendService {
+    /// Imports `tracks` into the library as the playlist import does
+    /// (`TrackImporter`, so Mixxx's BPM, key, first beat and cues are kept),
+    /// without asking about conflicts: an export of a Mixxx list does this
+    /// for the tracks it still has to analyze. Returns each imported file's
+    /// track id and the import's log entries.
+    pub(crate) fn import_mixxx_tracks_quietly(
+        &self,
+        mixxx: &Connection,
+        tracks: &[&MixxxTrack],
+    ) -> BackendResult<(HashMap<String, String>, Vec<WarningEntry>)> {
+        let mut db_conn = self.db.connect()?;
+        let tx = db_conn.transaction()?;
+        let mut importer = TrackImporter::new(MixxxSource::new(mixxx), &tx, &self.db.data_dir())?;
+        let mut ids = HashMap::new();
+        for track in tracks {
+            if let Some(id) = importer.upsert(&tx, track)? {
+                ids.insert(track.file_path.clone(), id);
+            }
+        }
+        let merged = importer.copies.merge(&tx, &self.db.data_dir())?;
+        tx.commit()?;
+        for id in ids.values_mut() {
+            if let Some(kept) = merged.get(id) {
+                *id = kept.clone();
+            }
+        }
+        Ok((ids, importer.finish_warnings()))
     }
 }
 

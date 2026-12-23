@@ -257,6 +257,11 @@ export function bindUsbEvents(ctx) {
   el.exportPlaylistsList.addEventListener("click", (event) => ctx.clickExportPlaylistRow(event.target));
   el.exportPlaylistsSelectAll.addEventListener("change", () => ctx.selectExportPlaylists("all"));
   el.exportPlaylistsSelectChangedBtn.addEventListener("click", () => ctx.selectExportPlaylists("changed"));
+  el.exportPlaylistsSource.addEventListener("change", (event) => {
+    if (event.target.matches("input[name='exportPlaylistsSource']")) {
+      ctx.setExportPlaylistsSource(event.target.value).catch(catchErr(emitStatus));
+    }
+  });
   // A purge counts what it deletes as room: the size line is asked for again.
   // The export button names the purge.
   el.exportPlaylistsPurge.addEventListener("change", () => {

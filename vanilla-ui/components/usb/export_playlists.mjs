@@ -5,6 +5,9 @@
 // from its playlists) and whether it can be exported (`get_batch_export_overview`); the page keeps only the selection.
 // A purge export asks first, with the backend's text of what it deletes
 // (`get_playlists_export_space` with `purge`).
+// The source switch picks where the rows come from: the app's playlists, or
+// a detected library's lists (rekordbox, Mixxx), exported without importing
+// them. The backend remembers the choice; a row's id is opaque here.
 import { t, tCount } from "../../ui_texts.mjs";
 import { cloneTemplate, errorText } from "../../ui_utils.mjs";
 import { exportPlaylistsToUsb } from "./actions.mjs";
@@ -19,7 +22,8 @@ import {
 function page(ctx) {
   ctx.state.exportPlaylistsPage ??= {
     overview: null, selected: new Set(), spaceSeq: 0, space: null, spaceTimer: null, loading: false, loadSeq: 0,
-    sort: null, libraryCounts: { rekordbox: null, mixxx: null }, libraryCountsInFlight: new Set()
+    sort: null, libraryCounts: { rekordbox: null, mixxx: null }, libraryCountsInFlight: new Set(),
+    source: null
   };
   return ctx.state.exportPlaylistsPage;
 }
@@ -41,6 +45,21 @@ function allSelected(ctx) {
 // Open the page before waiting for its overview. Refreshes after analysis keep
 // the selection; a newly opened page starts with every eligible playlist.
 export async function openExportPlaylistsPage(ctx) {
+  await loadExportPlaylistsPage(ctx, false);
+}
+
+// The source the page shows: the switch's choice, else the backend's
+// remembered one (`null` asks for that).
+export function exportPlaylistsSource(ctx) {
+  return page(ctx).source;
+}
+
+// The switch: another source's rows, its selection starting over.
+export async function setExportPlaylistsSource(ctx, source) {
+  const current = page(ctx);
+  if (current.source === source) return;
+  current.source = source;
+  current.sort = null;
   await loadExportPlaylistsPage(ctx, false);
 }
 
@@ -67,9 +86,10 @@ async function loadExportPlaylistsPage(ctx, preserveSelection) {
 
   const isCurrent = () => seq === current.loadSeq && usbRoot === state.usbRoot && hasUsb(state);
   try {
-    const overview = await ctx.command("get_batch_export_overview", {});
+    const overview = await ctx.command("get_batch_export_overview", current.source ? { source: current.source } : {});
     if (!isCurrent()) return;
     current.overview = overview;
+    current.source = overview?.source || "app";
     current.selected = new Set(selectableRows(overview)
       .map((row) => row.playlistId)
       .filter((id) => !preserveSelection || selected.has(id) || !wasSelectable.has(id)));
@@ -195,6 +215,48 @@ function sortedExportRows(ctx, rows, sort) {
     .map(({ row }) => row);
 }
 
+const SECTION_TEXT = {
+  app: "ui-export-playlists-section-app",
+  rekordbox: "ui-export-playlists-section-rekordbox",
+  mixxx: "ui-export-playlists-section-mixxx"
+};
+
+const SOURCE_TOOLTIP = {
+  app: "ui-export-playlists-source-app-tooltip",
+  rekordbox: "ui-export-playlists-source-rekordbox-tooltip",
+  mixxx: "ui-export-playlists-source-mixxx-tooltip"
+};
+
+// The App | rekordbox | Mixxx switch, from the sources the overview reports;
+// hidden with nothing but the app to choose.
+function renderSourceSwitch(ctx) {
+  const { el, document } = ctx;
+  const { overview, source } = page(ctx);
+  const sources = overview?.sources || [];
+  if (!overview) return;
+  el.exportPlaylistsSourceField.hidden = sources.length < 2;
+  // A library's lists show the App layout's own columns: nothing to choose
+  // there, and a change would carry over to App mode.
+  const columnsButton = el.exportPlaylistsTitle.closest(".panel-header")?.querySelector("[data-export-columns-button]");
+  if (columnsButton) columnsButton.hidden = (source || overview.source) !== "app";
+  el.exportPlaylistsSource.replaceChildren(...sources.map((option) => {
+    const label = cloneTemplate(document, "tplExportPlaylistsSourceOption");
+    const input = label.querySelector("input");
+    input.value = option.source;
+    input.checked = option.source === (source || overview.source);
+    label.querySelector("span").textContent = option.label;
+    if (SOURCE_TOOLTIP[option.source]) label.dataset.tooltip = t(SOURCE_TOOLTIP[option.source]);
+    return label;
+  }));
+  // The first section names where the rows come from (its text key, so a
+  // language change keeps it).
+  const section = document.querySelector('.export-playlists-section-row > [data-section-group="app"]');
+  if (section) {
+    section.dataset.text = SECTION_TEXT[overview.source] || SECTION_TEXT.app;
+    section.textContent = t(section.dataset.text);
+  }
+}
+
 function folderPathsByPlaylist(overview) {
   const paths = new Map();
   const folders = [];
@@ -219,6 +281,7 @@ export function renderExportPlaylistsPage(ctx) {
   const visibleIds = visibleExportPlaylistColumnIds(ctx, layout);
   if (current.sort && !visibleIds.has(current.sort.key)) current.sort = null;
   const sort = current.sort;
+  renderSourceSwitch(ctx);
   el.exportPlaylistsTitle.textContent = overview?.usbName
     ? t("ui-export-playlists-title-usb", { name: overview.usbName })
     : t("ui-export-playlists-title");
@@ -406,6 +469,7 @@ export function refreshExportPlaylistsSpace(ctx) {
 // what the purge deletes (`purgeConfirmText`).
 async function fetchExportPlaylistsSpace(ctx) {
   const data = await ctx.command("get_playlists_export_space", {
+    source: page(ctx).source || "app",
     playlistIds: [...page(ctx).selected],
     usbRoot: ctx.state.usbRoot,
     purge: ctx.el.exportPlaylistsPurge.checked
@@ -478,6 +542,7 @@ export async function runExportPlaylists(ctx) {
     if (!confirmed) return;
   }
   const exported = await exportPlaylistsToUsb(ctx, {
+    source: page(ctx).source || "app",
     playlistIds,
     forcePlaylistOrder: el.exportPlaylistsForceOrder.checked && allSelected(ctx),
     forceTrackOrder: el.exportPlaylistsForceTrackOrder.checked,

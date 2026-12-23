@@ -25,7 +25,7 @@ ignore	app_context.mjs:110	"applyPlaylistUsbExportStatus\n    clearUsbDiagnostic
 ignore	app_context.mjs:122	"applyUsbAudioFormats renderUsbAudioFormats"
 ignore	app_context.mjs:123	"applyUsbAutoconnectState syncUsbAutoconnect refreshUsbAutoconnect\n    registerUsbAutoconnectEvents unregisterUsbAutoconnectEvents"
 ignore	app_context.mjs:123	"applyUsbEngineLibrary renderUsbEngineLibrary writeUsbEngineLibrary"
-ignore	app_context.mjs:128	"openExportPlaylistsPage renderExportPlaylistsPage renderExportPlaylistsControls\n    selectExportPlaylists toggleExportPlaylist clickExportPlaylistRow runExportPlaylists refreshExportPlaylistsPage\n    analyzeExportPlaylistsMissing refreshExportPlaylistsSpace"
+ignore	app_context.mjs:128	"openExportPlaylistsPage renderExportPlaylistsPage renderExportPlaylistsControls\n    selectExportPlaylists toggleExportPlaylist clickExportPlaylistRow runExportPlaylists refreshExportPlaylistsPage\n    analyzeExportPlaylistsMissing refreshExportPlaylistsSpace setExportPlaylistsSource"
 ignore	app_context.mjs:128	"buildTrackTableRow renderEmptyTrackTable finishTrackRows"
 ignore	app_context.mjs:130	"applyTrackColumns renderTrackColumnsButtons"
 ignore	components/event-log/actions.mjs:149	".event-log-message"

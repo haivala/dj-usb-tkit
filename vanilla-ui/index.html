@@ -433,11 +433,17 @@
       <section class="panel" id="panel-export-playlists" role="tabpanel" aria-hidden="true">
         <div class="panel-header">
           <h2 id="exportPlaylistsTitle" data-text="ui-export-playlists-title"></h2>
+          <!-- Where the rows come from: the app, or a detected library
+               (`tplExportPlaylistsSourceOption` per choice). A labelled
+               choice, apart from the actions, so it doesn't read as a button. -->
+          <div class="export-playlists-source-field" id="exportPlaylistsSourceField" hidden>
+            <span class="export-playlists-source-label" id="exportPlaylistsSourceLabel" data-text="ui-export-playlists-source"></span>
+            <div class="export-playlists-source" id="exportPlaylistsSource" role="radiogroup" aria-labelledby="exportPlaylistsSourceLabel"></div>
+          </div>
           <div class="panel-header-actions">
             <button type="button" class="export-playlists-head-btn" id="exportPlaylistsSelectChangedBtn" data-text="ui-export-playlists-select-changed" data-text-tooltip="ui-export-playlists-select-changed-tooltip"></button>
             <button type="button" class="track-columns-btn" data-export-columns-button data-text-tooltip="ui-track-columns-button-tooltip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg><span data-text="ui-track-columns-title"></span></button>
           </div>
-          <span class="muted panel-header-meta playlist-export-space hidden" id="exportPlaylistsSpace"></span>
         </div>
         <p class="muted hidden" id="exportPlaylistsEmpty" data-text="ui-export-playlists-empty"></p>
         <div class="table-wrap export-playlists-wrap">
@@ -447,8 +453,8 @@
               <div class="track-grid-row export-playlists-section-row" role="row">
                 <div class="track-grid-cell export-playlists-section-blank" data-column-id="section-select" data-width="44px" role="columnheader"></div>
                 <div class="track-grid-cell export-playlists-section-cell" data-column-id="section-app" data-section-group="app" data-width="minmax(140px, 1.6fr)" role="columnheader" data-text="ui-export-playlists-section-app"></div>
-                <div class="track-grid-cell export-playlists-section-cell" data-column-id="section-rekordbox" data-section-group="rekordbox" data-width="7ch" role="columnheader" data-text="ui-export-playlists-section-rekordbox"></div>
-                <div class="track-grid-cell export-playlists-section-cell" data-column-id="section-mixxx" data-section-group="mixxx" data-width="7ch" role="columnheader" data-text="ui-export-playlists-section-mixxx"></div>
+                <div class="track-grid-cell export-playlists-section-cell" data-column-id="section-rekordbox" data-section-group="rekordbox" data-width="7ch" role="columnheader" data-text="ui-export-playlists-section-compare-rekordbox" data-text-tooltip="ui-export-playlists-section-compare-rekordbox-tooltip"></div>
+                <div class="track-grid-cell export-playlists-section-cell" data-column-id="section-mixxx" data-section-group="mixxx" data-width="7ch" role="columnheader" data-text="ui-export-playlists-section-compare-mixxx" data-text-tooltip="ui-export-playlists-section-compare-mixxx-tooltip"></div>
                 <div class="track-grid-cell export-playlists-section-cell" data-column-id="section-usb" data-section-group="usb" data-width="minmax(260px, 1.6fr)" role="columnheader" data-text="ui-common-usb"></div>
                 <div class="track-grid-cell export-playlists-section-blank" data-column-id="section-action" data-width="44px" role="columnheader"></div>
               </div>
@@ -462,7 +468,7 @@
                 <div class="track-grid-cell export-playlists-num sortable" data-column-id="rekordboxLength" data-column-group="rekordbox" data-width="10ch" role="columnheader" data-sort-key="rekordboxLength"><span class="sort-label" data-text="ui-track-table-length"></span></div>
                 <div class="track-grid-cell export-playlists-num sortable" data-column-id="mixxxTracks" data-column-group="mixxx" data-width="7ch" role="columnheader" data-sort-key="mixxxTracks"><span class="sort-label" data-text="ui-export-playlists-col-tracks"></span></div>
                 <div class="track-grid-cell export-playlists-num sortable" data-column-id="mixxxLength" data-column-group="mixxx" data-width="10ch" role="columnheader" data-sort-key="mixxxLength"><span class="sort-label" data-text="ui-track-table-length"></span></div>
-                <div class="track-grid-cell export-playlists-usb-start sortable" data-column-id="status" data-column-group="usb" data-width="minmax(260px, 1.6fr)" role="columnheader" data-sort-key="status"><span class="sort-label" data-text="ui-export-playlists-col-state"></span></div>
+                <div class="track-grid-cell sortable" data-column-id="status" data-column-group="usb" data-width="minmax(260px, 1.6fr)" role="columnheader" data-sort-key="status"><span class="sort-label" data-text="ui-export-playlists-col-state"></span></div>
                 <div class="track-grid-cell sortable" data-column-id="last" data-column-group="usb" data-width="minmax(180px, 1.2fr)" role="columnheader" data-sort-key="last"><span class="sort-label" data-text="ui-export-playlists-col-last-exported"></span></div>
                 <div class="track-grid-cell export-playlists-action" data-column-id="action" data-width="44px" role="columnheader"></div>
               </div>
@@ -473,6 +479,8 @@
         </div>
         <div class="playlist-footer">
           <p class="muted export-playlists-count" id="exportPlaylistsCount"></p>
+          <!-- What the selection copies against the free space. -->
+          <p class="muted export-playlists-count playlist-export-space hidden" id="exportPlaylistsSpace"></p>
         </div>
         <!-- Order options on the left; Purge (it deletes from the USB) apart
              from them on the right. -->
@@ -1176,6 +1184,10 @@
   <template id="tplUsbFolderItem">
     <li class="usb-folder-li"><button type="button" class="usb-folder-item" tabindex="-1"><span class="drag-handle" data-usb-drag-handle draggable="true" data-text-tooltip="ui-common-drag-to-reorder" data-text-aria-label="ui-common-drag-to-reorder">&#10495;</span><span class="nav-folder-toggle is-open" aria-hidden="true"></span><span class="playlist-label"></span></button></li>
   </template>
+  <!-- A choice of the Export playlists page's source switch. -->
+  <template id="tplExportPlaylistsSourceOption">
+    <label><input type="radio" name="exportPlaylistsSource" /><span></span></label>
+  </template>
   <template id="tplExportPlaylistsRow">
     <div class="track-grid-row export-playlists-row" role="row">
       <div class="track-grid-cell td-select" data-column-id="select" role="cell"><input type="checkbox" class="export-playlists-check"></div>
@@ -1187,7 +1199,7 @@
       <div class="track-grid-cell export-playlists-num export-playlists-external export-playlists-rekordbox-length" data-column-id="rekordboxLength" data-column-group="rekordbox" role="cell"></div>
       <div class="track-grid-cell export-playlists-num export-playlists-external export-playlists-mixxx-tracks" data-column-id="mixxxTracks" data-column-group="mixxx" role="cell"></div>
       <div class="track-grid-cell export-playlists-num export-playlists-external export-playlists-mixxx-length" data-column-id="mixxxLength" data-column-group="mixxx" role="cell"></div>
-      <div class="track-grid-cell export-playlists-status export-playlists-usb-start" data-column-id="status" data-column-group="usb" role="cell"></div>
+      <div class="track-grid-cell export-playlists-status" data-column-id="status" data-column-group="usb" role="cell"></div>
       <div class="track-grid-cell export-playlists-last" data-column-id="last" data-column-group="usb" role="cell"></div>
       <div class="track-grid-cell export-playlists-action" data-column-id="action" role="cell"></div>
     </div>
@@ -1208,7 +1220,7 @@
       <div class="track-grid-cell export-playlists-num export-playlists-external export-playlists-rekordbox-length" data-column-id="rekordboxLength" data-column-group="rekordbox" role="cell"></div>
       <div class="track-grid-cell export-playlists-num export-playlists-external export-playlists-mixxx-tracks" data-column-id="mixxxTracks" data-column-group="mixxx" role="cell"></div>
       <div class="track-grid-cell export-playlists-num export-playlists-external export-playlists-mixxx-length" data-column-id="mixxxLength" data-column-group="mixxx" role="cell"></div>
-      <div class="track-grid-cell export-playlists-status export-playlists-usb-start" data-column-id="status" data-column-group="usb" role="cell"></div>
+      <div class="track-grid-cell export-playlists-status" data-column-id="status" data-column-group="usb" role="cell"></div>
       <div class="track-grid-cell export-playlists-last" data-column-id="last" data-column-group="usb" role="cell"></div>
       <div class="track-grid-cell export-playlists-action" data-column-id="action" role="cell"></div>
     </div>

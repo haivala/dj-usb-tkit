@@ -1387,6 +1387,7 @@ migration-beat-grids = Päivitetään välimuistin beatgridejä
 migration-mp3-seek = Lisätään MP3-tiedostojen hakutietoja
 migration-flac-seek = Lisätään FLAC-tiedostojen hakutietoja
 migration-bpm-ranges = Luetaan tempoalueita
+migration-forget-export-owned-files = Poistetaan vanhoja vientitietoja
 migration-file-modified-at = Tallennetaan tiedostojen muokkausaikoja numeroina
 migration-usb-drive-names = Muutetaan USB-laitteiden tunnistus perustumaan aseman nimeen
 migration-long-track-waveforms = Piirretään pitkien kappaleiden aaltomuodot uudelleen
@@ -1653,6 +1654,14 @@ batch-export-status-new-short = Ei tikulla
 batch-export-status-on-stick-short = Sama
 batch-export-status-changed-short = Eri sisältö
 batch-export-removed-short = −{ $count }
+# A Mixxx list's tracks the export analyzes before it copies them. $count: those tracks.
+batch-export-analyzes = { $count ->
+    [one] Vienti analysoi ensin { $count } kappaleen
+   *[other] Vienti analysoi ensin { $count } kappaletta
+}
+batch-export-analyzes-short = { $count } analysoitavana
+# The Export playlists page's source switch: the app's own playlists.
+batch-export-source-app = Sovellus
 # A folder's status when only some of its playlists are on the USB. $count: those on it.
 # $total: all its playlists.
 batch-export-folder-status-partly = { $count }/{ $total } USB-tikulla
@@ -1687,6 +1696,8 @@ export-progress-purging = USB: Poistetaan tiedostoja, joita ei enää käytetä
 export-progress-waiting-for-writes = USB: Odotetaan tiedostojen kirjoittamisen valmistumista
 # $file: the track's file name. Here and below.
 export-progress-copying = USB: Kopioidaan tiedostoa { $file }
+# Analyzing a Mixxx list's track before the export copies it. $title: the track's title.
+export-progress-analyzing = USB: Analysoidaan { $title }
 # export-progress-copying ($step) while several playlists are exported. $playlist: its name.
 export-progress-batch-playlist = { $step } — { $playlist }
 # Lossless tracks converted for this USB's formats.
@@ -2503,6 +2514,17 @@ ui-export-playlists-col-last-exported-tooltip = Milloin soittolista on viimeksi 
 ui-export-playlists-section-app = Sovelluksen soittolista
 ui-export-playlists-section-rekordbox = rekordbox
 ui-export-playlists-section-mixxx = Mixxx
+ui-export-playlists-section-compare-rekordbox = rekordboxissa
+ui-export-playlists-section-compare-mixxx = Mixxxissä
+ui-export-playlists-section-compare-rekordbox-tooltip = Kutakin sovelluksen soittolistaa vastaava rekordboxin soittolista vertailua varten. Näitä sarakkeita ei viedä
+ui-export-playlists-section-compare-mixxx-tooltip = Kutakin sovelluksen soittolistaa vastaava Mixxxin soittolista vertailua varten. Näitä sarakkeita ei viedä
+ui-export-playlists-group-compare-rekordbox = rekordboxissa (verrataan sovelluksen soittolistaan)
+ui-export-playlists-group-compare-mixxx = Mixxxissä (verrataan sovelluksen soittolistaan)
+# The Export playlists page's source switch (App | rekordbox | Mixxx), for screen readers.
+ui-export-playlists-source = Vie lähteestä
+ui-export-playlists-source-app-tooltip = Vie sovelluksen soittolistat
+ui-export-playlists-source-rekordbox-tooltip = Vie rekordboxin soittolistat suoraan sen kirjastosta rekordboxin analyyseineen, cueineen ja kansikuvineen tuomatta niitä sovellukseen
+ui-export-playlists-source-mixxx-tooltip = Vie Mixxxin soittolistat ja cratet tuomatta niitä sovellukseen. Kappaleet, joita sovellus ei ole analysoinut, analysoidaan viennin aikana
 ui-export-playlists-col-state = Tila
 ui-export-playlists-count-source-tooltip = Tuotu tästä { $library }-soittolistasta: { $playlist } ({ $count } kpl)
 ui-export-playlists-count-same-name-tooltip = Samanniminen kuin tämä { $library }-soittolista: { $playlist } ({ $count } kpl)

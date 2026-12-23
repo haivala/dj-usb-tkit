@@ -1076,6 +1076,7 @@ migration-beat-grids = Mise à niveau des beatgrids en cache
 migration-mp3-seek = Ajout des données de recherche MP3
 migration-flac-seek = Ajout des données de recherche FLAC
 migration-bpm-ranges = Lecture des plages de tempo
+migration-forget-export-owned-files = Suppression des anciens relevés d'export
 migration-file-modified-at = Stockage des dates de modification des fichiers en nombres
 migration-usb-drive-names = Identification des périphériques USB par nom de lecteur
 migration-long-track-waveforms = Nouveau tracé des formes d’onde des longs morceaux
@@ -1285,6 +1286,14 @@ batch-export-status-new-short = Pas sur la clé
 batch-export-status-on-stick-short = Identique
 batch-export-status-changed-short = Différent
 batch-export-removed-short = −{ $count }
+# A Mixxx list's tracks the export analyzes before it copies them. $count: those tracks.
+batch-export-analyzes = { $count ->
+    [one] L'export analyse d'abord { $count } morceau
+   *[other] L'export analyse d'abord { $count } morceaux
+}
+batch-export-analyzes-short = { $count } à analyser
+# The Export playlists page's source switch: the app's own playlists.
+batch-export-source-app = Application
 batch-export-folder-status-partly = Sur la clé : { $count } sur { $total }
 batch-export-force-track-order-tooltip = Les playlists déjà sur la clé USB reçoivent les morceaux de l'application dans l'ordre de l'application. Les morceaux présents seulement sur la clé quittent ces playlists ; leurs fichiers restent. Sans cette option, les nouveaux morceaux vont à la fin et les autres gardent leur ordre.
 batch-export-force-track-order-mirror-tooltip = L'export miroir écrit toujours l'ordre des morceaux de l'application.
@@ -1311,6 +1320,8 @@ export-progress-writing-engine-dj-library = USB : écriture de la bibliothèque
 export-progress-purging = USB : suppression des fichiers qui ne servent plus
 export-progress-waiting-for-writes = USB : attente de la fin de l'écriture des fichiers
 export-progress-copying = USB : copie de { $file }
+# Analyzing a Mixxx list's track before the export copies it. $title: the track's title.
+export-progress-analyzing = USB : analyse de { $title }
 export-progress-batch-playlist = { $step } pour { $playlist }
 export-progress-converting = USB : conversion de { $file }
 
@@ -1935,6 +1946,17 @@ ui-export-playlists-col-last-exported-tooltip = Date du dernier export de la pla
 ui-export-playlists-section-app = Playlist de l'application
 ui-export-playlists-section-rekordbox = rekordbox
 ui-export-playlists-section-mixxx = Mixxx
+ui-export-playlists-section-compare-rekordbox = Dans rekordbox
+ui-export-playlists-section-compare-mixxx = Dans Mixxx
+ui-export-playlists-section-compare-rekordbox-tooltip = La playlist rekordbox correspondant à chaque playlist de l'app, pour les comparer. Ces colonnes ne sont pas exportées
+ui-export-playlists-section-compare-mixxx-tooltip = La playlist Mixxx correspondant à chaque playlist de l'app, pour les comparer. Ces colonnes ne sont pas exportées
+ui-export-playlists-group-compare-rekordbox = Dans rekordbox (comparé à la playlist de l'app)
+ui-export-playlists-group-compare-mixxx = Dans Mixxx (comparé à la playlist de l'app)
+# The Export playlists page's source switch (App | rekordbox | Mixxx), for screen readers.
+ui-export-playlists-source = Exporter depuis
+ui-export-playlists-source-app-tooltip = Exporter les playlists de l'app
+ui-export-playlists-source-rekordbox-tooltip = Exporter les playlists de rekordbox directement depuis sa bibliothèque, avec ses analyses, cues et pochettes, sans les importer
+ui-export-playlists-source-mixxx-tooltip = Exporter les playlists et crates de Mixxx sans les importer. Les morceaux que l'app n'a pas analysés le sont pendant l'export
 ui-export-playlists-col-state = État
 ui-export-playlists-count-source-tooltip = Importée de cette playlist { $library } : { $playlist } ({ $count } morceaux)
 ui-export-playlists-count-same-name-tooltip = Même nom que cette playlist { $library } : { $playlist } ({ $count } morceaux)

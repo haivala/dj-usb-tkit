@@ -96,6 +96,10 @@ pub struct ExportToUsbData {
 pub struct ExportPlaylistsToUsbRequest {
     #[serde(default)]
     pub usb_root: Option<String>,
+    /// Where `playlist_ids` come from: the app's playlists, or a library's
+    /// lists (their `BatchExportRow::playlist_id`).
+    #[serde(default)]
+    pub source: ExportSource,
     /// The chosen playlists; exported in the app's order whatever order they come in.
     pub playlist_ids: Vec<String>,
     /// The chosen playlists go on top of the stick's list in the app's order. Only with
@@ -130,9 +134,53 @@ pub struct ExportPlaylistsToUsbData {
     pub warning_text: String,
 }
 
+/// Where the Export playlists page takes its lists from: the app's own
+/// playlists, or a library's own lists, exported without importing them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportSource {
+    #[default]
+    App,
+    Rekordbox,
+    Mixxx,
+}
+
+impl ExportSource {
+    /// The stored setting's value, as serde writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Rekordbox => "rekordbox",
+            Self::Mixxx => "mixxx",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "app" => Some(Self::App),
+            "rekordbox" => Some(Self::Rekordbox),
+            "mixxx" => Some(Self::Mixxx),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GetBatchExportOverviewRequest {}
+pub struct GetBatchExportOverviewRequest {
+    /// The source to list; the remembered one when not given. A library
+    /// that wasn't detected falls back to the app.
+    #[serde(default)]
+    pub source: Option<ExportSource>,
+}
+
+/// One choice of the Export playlists page's source switch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchExportSourceOption {
+    pub source: ExportSource,
+    pub label: String,
+}
 
 /// Whether the connected USB has the playlist, by its content (tracks and
 /// their order); independent of when it was last exported.
@@ -211,11 +259,25 @@ pub struct BatchExportRow {
     /// Why it can't be exported now; `None` when it can.
     #[serde(default)]
     pub disabled_reason: Option<String>,
+    /// A library list's tracks the export analyzes first (Mixxx); 0 for
+    /// the app's playlists and rekordbox's lists.
+    #[serde(default)]
+    pub analyze_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchExportOverviewData {
+    /// The source these rows come from.
+    #[serde(default)]
+    pub source: ExportSource,
+    /// The source switch's choices: the app, then each library detected at
+    /// startup. A single choice hides the switch.
+    #[serde(default)]
+    pub sources: Vec<BatchExportSourceOption>,
+    /// The first section header's label: "App playlist", "rekordbox" or "Mixxx".
+    #[serde(default)]
+    pub source_label: String,
     pub rows: Vec<BatchExportRow>,
     /// The page's rows: `rows` by playlist id, under their folders.
     pub tree: Vec<crate::models::PlaylistListRow>,

@@ -1113,7 +1113,7 @@ fn export_to_usb_copies_anlz_bundle_for_fixture_mp3() {
 }
 
 #[test]
-fn export_to_usb_prunes_stale_owned_assets_when_enabled() {
+fn mirror_export_without_artwork_keeps_the_artwork_the_track_row_still_names() {
     let root = tempdir().expect("temp root");
     let media = root.path().join("media");
     let usb = root.path().join("usb");
@@ -1232,9 +1232,11 @@ fn export_to_usb_prunes_stale_owned_assets_when_enabled() {
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_file())
         .count();
+    // With artwork off the export has no artwork for the track, so its
+    // rewritten row keeps naming the one on the stick: the file is in use.
     assert_eq!(
-        artwork_files_after, 0,
-        "expected stale artwork to be pruned"
+        artwork_files_after, artwork_files_before,
+        "the artwork the track's row still names stays"
     );
 
     let copied_media_count = WalkDir::new(usb.join("Contents"))

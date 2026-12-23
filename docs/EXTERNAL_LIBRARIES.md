@@ -190,6 +190,21 @@ fills in, see above.)
 - waveform: rekordbox's analysis file
 - cover image: whichever import copied one last
 
+### Exporting a list without importing it
+
+The Export playlists page's **App | rekordbox | Mixxx** switch shows a found
+library's lists, to export to the USB without importing them as app playlists
+(see `docs/USB_EXPORT.md`'s "Exporting rekordbox and Mixxx lists"):
+
+- a rekordbox list goes straight from `master.db`, with rekordbox's values,
+  cues, artwork and analysis files, and rekordbox's own ids on the USB. Its
+  tracks don't become app tracks
+- a Mixxx list's tracks that the app hasn't analyzed are imported (as a
+  library scan imports them, without a playlist) and analyzed inside the export
+  job, keeping Mixxx's BPM, key, first beat and cues as an import does, since
+  Mixxx's waveforms can't be read. They are app tracks from then on; a track
+  the app already has exports with its app values
+
 ## Deep technical details
 
 ### Where the databases are looked for
@@ -220,6 +235,10 @@ See `backend/src/service/wine_paths.rs`.
   `scan_mixxx_db`, `list_mixxx_playlists`, `import_mixxx_playlist`
 - `backend/src/service/playlists.rs`: `import_external_playlists`, the
   command the playlist import dialog calls, running the two above per list
+- `backend/src/service/export_library.rs`: a library's lists for the Export
+  playlists page and its export (`OpenLibrary`, `RekordboxExport`,
+  `MixxxExport`), with list keys in `import_source`'s form
+  (`rekordbox:playlist:42`)
 - `backend/src/service/import_conflicts.rs`: which values differ in a way the
   user decides (`differing_fields`), what happens to a track's cues
   (`cue_action`), the dialog's question (`ImportConflicts`), and

@@ -155,6 +155,20 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         label: tr::migration_bpm_ranges,
         run: fill_bpm_ranges,
     },
+    Migration {
+        id: "0.8.9-forget-export-owned-files",
+        phase: Phase::Startup,
+        label: tr::migration_forget_export_owned_files,
+        run: |svc, _| {
+            // A mirror export reads what a playlist dropped from the stick
+            // now; the per-playlist record of the files it wrote is unused.
+            svc.db.connect()?.execute(
+                "DELETE FROM app_settings WHERE substr(key, 1, length(?1)) = ?1",
+                [format!("{}:", super::SETTING_EXPORT_OWNED_FILES_PREFIX)],
+            )?;
+            Ok(Outcome::Done)
+        },
+    },
 ];
 
 impl BackendService {

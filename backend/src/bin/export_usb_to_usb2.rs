@@ -288,6 +288,7 @@ fn main() {
     // One export of everything, in the app's (the source's) order.
     let export = backend.export_playlists_to_usb_with_progress(
         ExportPlaylistsToUsbRequest {
+            source: Default::default(),
             usb_root: Some(target_root.to_string_lossy().to_string()),
             playlist_ids,
             force_playlist_order: true,

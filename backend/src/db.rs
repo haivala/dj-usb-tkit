@@ -184,6 +184,7 @@ impl Db {
               track_count INTEGER NOT NULL,
               track_fingerprints TEXT NOT NULL,
               created_at TEXT NOT NULL,
+              external_playlist_key TEXT,
               FOREIGN KEY(usb_device_id) REFERENCES usb_devices(id) ON DELETE CASCADE,
               FOREIGN KEY(playlist_id) REFERENCES playlists(id) ON DELETE SET NULL
             );
@@ -402,6 +403,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("track_cues", "is_memory", "INTEGER NOT NULL DEFAULT 0"),
     ("tracks", "waveform_generation", "INTEGER"),
     ("track_transcodes", "waveform_generation", "INTEGER"),
+    // A rekordbox or Mixxx list exported without importing it.
+    ("usb_device_exports", "external_playlist_key", "TEXT"),
 ];
 
 /// Idempotent `ALTER TABLE {table} ADD COLUMN`. Names and definitions are

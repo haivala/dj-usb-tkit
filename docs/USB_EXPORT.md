@@ -81,6 +81,34 @@ choice copies against the free space, and the chosen playlists export as one job
 Playlists are listed in the sidebar's tree, every folder open and indented as in the sidebar; a
 folder's box chooses all its playlists.
 
+#### Exporting rekordbox and Mixxx lists
+
+When rekordbox's or Mixxx's library is found, an **App | rekordbox | Mixxx** switch at the top of
+the page picks where the rows come from; the choice is kept between runs, and falls back to App
+when that library is gone. A library's lists export straight from its database, without importing
+them as app playlists:
+
+- **rekordbox**: playlists in rekordbox's folders (which become USB folders), and its history
+  sessions at the top level. Each track goes with rekordbox's own values, cues, artwork and analysis
+  files: the analysis bundle is copied as it is apart from the track's path in it (`PPTH`), and the
+  USB rows carry rekordbox's database id and `ContentID` (`masterDbId`, `masterContentId`), as
+  rekordbox's own export writes. No app track, playlist or identity row is made. A track whose
+  format needs converting for the USB is left out with a warning.
+- **Mixxx**: playlists, crates and set logs, all at the top level. Mixxx's waveforms can't be read,
+  so a track the app hasn't analyzed is imported quietly and analyzed inside the export job, then
+  exported as that app track; the row says how many tracks the export analyzes first ("Export
+  analyzes 3 tracks first") and can be chosen as it is. A file Mixxx lists but that is gone is left
+  out with a warning; one retagged since Mixxx's last scan is sized from disk.
+
+A file that is both an app track and a library track goes to the USB with the values of the source
+being exported; the app track isn't changed. Its USB track is matched as any other (path, then
+size, title and artist), so a rekordbox export rewrites the analysis bundle an app export wrote for
+the same file, and the next export of either source sends its own again. A library list is matched
+to a USB playlist by name in its folder, as an app playlist is: exporting rekordbox's "Friday"
+updates the USB "Friday" an app export made, and in mirror mode leaves it exactly as rekordbox's
+list. "Last exported" for a library list comes from the app's export log, keyed by the list
+(`usb_device_exports.external_playlist_key`).
+
 With every playlist chosen, "Use the app's playlist order" puts them on top of the USB's list in
 the app's order. In additive mode, "Use the app's track order" also reorders the tracks of
 playlists already on the USB. Without these, playlists already on the USB keep their place and
@@ -115,10 +143,17 @@ Tracks count differs from the app playlist's own track count, a warning triangle
 beside it. No match shows `—`, and an unreadable or missing library shows `—` without blocking
 the page.
 
+In a library's mode the first section is named after the library and the table has only the
+list's Tracks, Length and Size and the USB's State and Last: the rekordbox and Mixxx count columns
+compare an app playlist with a library list, so they and their sections go. The Columns button is
+hidden there: those columns keep the App layout's order and visibility, and a change made there
+would carry over to App mode. The section row's USB heading starts
+with a `›` chevron in every mode, so it reads "rekordbox › USB".
+
 #### Purge
 
 "Purge: leave only these playlists on the USB" makes the export leave the USB holding only the
-chosen playlists. Everything else is deleted: the other playlists, the play history (the
+chosen playlists (app playlists or library lists, whichever the switch shows). Everything else is deleted: the other playlists, the play history (the
 players' and Engine DJ's), and every track, analysis file and artwork none of the chosen
 playlists use, including copies another app (such as rekordbox) wrote of tracks the chosen
 playlists also have. A track already on the USB is matched first and kept where it is, so it is
@@ -143,12 +178,12 @@ still puts every playlist at the top level.
 
 ![Export playlists: every playlist, what exporting it would copy, and whether the USB has it](assets/export-playlists.png)
 
-Export is designed for deterministic re-runs. Re-exporting the same playlist should produce predictable results, and optional cleanup can prune stale export-owned files when enabled.
+Export is designed for deterministic re-runs. Re-exporting the same playlist should produce predictable results, and mirror mode prunes the tracks a playlist dropped.
 
 Each export also records local bookkeeping for the selected USB device. The
 backend updates the `usb_devices` row for the root and appends a
 `usb_device_exports` record with playlist name, export timestamp, track count,
-and track fingerprints. This history is local app state; it does not change
+and track fingerprints (for a library list, its key instead of an app playlist id). This history is local app state; it does not change
 the player-visible USB database.
 
 ## Backup
@@ -415,17 +450,22 @@ said at each step.
 | 6. Commit | same | same | same |
 | 7. After the commit | nothing deleted | stale files deleted | unused files deleted, then the copy, Engine DJ library and its history deleted |
 | 8. Engine DJ library | rebuilt when on | rebuilt when on | rebuilt when on |
-| 9. Bookkeeping | same | same | also forgets the other playlists' files |
+| 9. Bookkeeping | same | same | same |
 
-1. **Check.** Nothing is written yet. Each playlist is loaded (an empty one is refused), tracks in a
+1. **Check.** Nothing is written yet. A Mixxx list's tracks the app lacks are imported and analyzed
+   first (`OpenLibrary::prepare` in `export_library.rs`); a rekordbox list is read from master.db
+   as it is. Each playlist is loaded (an empty one is refused), tracks in a
    format the players don't play are left off with a warning, and the export is refused when a
-   library source folder is missing or a track lacks analysis (`ensure_playlist_tracks_analysis_ready`).
+   library source folder is missing or a track lacks analysis (`ensure_playlist_tracks_analysis_ready`;
+   a rekordbox track's analysis is rekordbox's).
    Missing transcodes are made (the progress bar shows "Converting"). Last, what the export copies
    is checked against the free space (`ensure_usb_has_space_for_export`); for a purge, the size of
    the tracks it deletes counts as free (`tracks_purged`).
 2. **Plan.** Each track gets its USB path ("Tracks already on the USB" above: names, `-N` suffixes,
    a file already on the stick reused by its fingerprint), its artwork (reused, or a new file) and
-   its analysis bundle (a claimable one on the stick reused, else a new one). The result is the
+   its analysis bundle (a claimable one on the stick reused, else a new one). A rekordbox track's
+   bundle goes as it is: one already on the stick is compared with it, size first, and rewritten
+   when it differs. The result is the
    manifest, what the databases will say, and the list of writes to the stick. Nothing is written yet.
 3. **Copy files** (additive and mirror). The planned audio, artwork and analysis files are written
    track by track (`write_planned_tracks`); these are the progress bar's steps. An artwork that
@@ -441,10 +481,13 @@ said at each step.
    tracks to a playlist already on the USB; mirror, and "Use the app's track order", replace its
    entries with the app's. After each database, the export checks the rows it wrote, and except in a
    purge, that the files they name are on the stick.
-5. **Stale tracks** (mirror). The files this playlist owned on an earlier export and no longer uses,
-   and that no playlist of this export uses, are stale; a track still in another USB playlist or in
-   a play history is not. The stale tracks' rows are removed from both databases
-   (`remove_orphaned_dropped_tracks_from_dbs`). See "Mirror vs additive behavior" below.
+5. **Stale tracks** (mirror). The tracks the target USB playlist held before the write and the new
+   list dropped, read from the stick whichever source or playlist wrote them, are stale unless a
+   playlist of this export uses them or another USB playlist or a play history holds them
+   (`HeldElsewhere`). The stale tracks' rows are removed from both databases
+   (`remove_orphaned_dropped_tracks_from_dbs`); a file a track left on the stick still names
+   (shared artwork, a shared analysis bundle) isn't stale (`settle_mirror_drops`). See "Mirror vs
+   additive behavior" below.
 6. **Commit.** Both staged databases go to the stick, both or neither. A failure before this point
    leaves the stick's databases and every file the export didn't write as they were.
 7. **After the commit.**
@@ -459,10 +502,9 @@ said at each step.
 8. **Engine DJ library.** Rebuilt when the stick's Engine DJ library setting is on
    (`refresh_engine_library`, see [ENGINE_DJ.md](ENGINE_DJ.md)). A failure here only warns: the
    rekordbox side is already written.
-9. **Bookkeeping**, in the app's own database: the files each exported playlist owns on the stick
-   (what a later mirror export may prune), its "last exported" line, and the export log; and the
-   drive's export stamps. A purge
-   also forgets the files the other playlists owned on the stick, since it deleted them.
+9. **Bookkeeping**, in the app's own database: each exported playlist's "last exported" line and
+   the export log (a library list has only its log entry, keyed by the list); and the drive's
+   export stamps.
 
 The progress bar counts the tracks to copy, plus one step for the databases. In additive and mirror
 the copy comes first and the databases last; in a purge the databases come first and the copy fills
@@ -535,8 +577,8 @@ They differ only in:
   stay).
 - **Entry order** — mirror writes entry order from the local playlist; additive
   keeps the existing on-USB order and appends missing occurrences after it.
-- **Pruning** — only mirror deletes anything (stale export-owned files, plus the
-  eDB/PDB rows for tracks dropped from the playlist and referenced nowhere else).
+- **Pruning** — only mirror deletes anything (the files of tracks dropped from the playlist and
+  held nowhere else, plus their eDB/PDB rows).
   Additive never removes a row or a file.
 
 The mechanics of each difference:
@@ -544,7 +586,8 @@ The mechanics of each difference:
 - Mirror mode (`pruneStale = true`):
   - eDB path deletes existing `playlist_content` rows for the target playlist ID before relinking manifest members.
   - PDB path removes target playlist-entry rows in place, preserving table chains and inactive/tombstone state.
-  - stale export-owned files from previous runs can be pruned when no longer part of the current manifest.
+  - the tracks the USB playlist held before the write and the new list dropped are read from the
+    stick, so a mirror export prunes the same way whichever source or app playlist wrote them.
   - When a track drops out of the exported playlist and the prune step is about to delete its
     media file, the exporter also removes that track's eDB `content` row and PDB `tt=0` track row
     in place (plus any `tt=13` artwork row / eDB `image` row that no other track still uses), so
@@ -554,8 +597,8 @@ The mechanics of each difference:
     and `filter_prunable_stale_paths_for_playlist` use. Track rows are tombstoned with the same
     in-place `remove_rows_inplace` + sentinel-rebuild path as the "remove USB playlist" feature;
     no table chain is relocated.
-  - A reused analysis bundle or artwork asset (one this app wrote on an earlier export and is not
-    regenerating this run) counts as still owned by the exported playlist for prune purposes, so
+  - A file any track of this export uses, or any track left on the stick names (artwork shared
+    between tracks, an analysis bundle shared after a path-hash collision), is never pruned, so
     re-exporting an unchanged playlist in mirror mode does not delete its own waveform/artwork
     files.
 - Additive mode (`pruneStale = false`):

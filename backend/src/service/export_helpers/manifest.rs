@@ -64,6 +64,23 @@ pub struct ExportTrackData {
     /// (`"mp3"`): it is a USB track of its own, with its own
     /// masterContentId (see `export_identity_key`).
     pub transcode_format: Option<&'static str>,
+    /// Exported straight from rekordbox's `master.db`: the ids rekordbox's
+    /// own export writes, in place of the app's (see `LibraryIdentity`).
+    pub library_identity: Option<LibraryIdentity>,
+    /// The analysis bundle is rekordbox's own and goes on the stick as it is:
+    /// only its `PPTH` is set to the track's USB path. The app's cues, grid
+    /// and waveforms are not applied to it.
+    pub analysis_as_is: bool,
+}
+
+/// A rekordbox track's ids, as rekordbox's own USB export writes them: its
+/// library's database id (`djmdProperty.DBID`) as `masterDbId` and its
+/// `djmdContent.ID` as `masterContentId`. Only rekordbox reads them, to link
+/// the stick's track to its own library entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LibraryIdentity {
+    pub master_db_id: i64,
+    pub master_content_id: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

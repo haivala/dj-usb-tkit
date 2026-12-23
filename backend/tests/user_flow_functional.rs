@@ -1394,6 +1394,7 @@ fn repeated_playlist_occurrences_share_exported_track_and_cues() {
     assert!(added.ok, "add to second failed: {added:?}");
     let batch = backend.export_playlists_to_usb_with_progress(
         backend::models::ExportPlaylistsToUsbRequest {
+            source: Default::default(),
             usb_root: Some(usb.to_string_lossy().to_string()),
             playlist_ids: vec![playlist_id.clone(), second_id.clone()],
             force_playlist_order: false,
@@ -1412,6 +1413,7 @@ fn repeated_playlist_occurrences_share_exported_track_and_cues() {
     check(3);
     let forced = backend.export_playlists_to_usb_with_progress(
         backend::models::ExportPlaylistsToUsbRequest {
+            source: Default::default(),
             usb_root: Some(usb.to_string_lossy().to_string()),
             playlist_ids: vec![playlist_id, second_id],
             force_playlist_order: false,

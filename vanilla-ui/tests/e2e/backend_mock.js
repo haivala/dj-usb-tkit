@@ -155,8 +155,8 @@
   ];
   const exportPlaylistColumnGroups = () => [
     { id: "app", labelKey: "ui-export-playlists-section-app" },
-    { id: "rekordbox", labelKey: "ui-export-playlists-section-rekordbox" },
-    { id: "mixxx", labelKey: "ui-export-playlists-section-mixxx" },
+    { id: "rekordbox", labelKey: "ui-export-playlists-group-compare-rekordbox" },
+    { id: "mixxx", labelKey: "ui-export-playlists-group-compare-mixxx" },
     { id: "usb", labelKey: "ui-common-usb" }
   ];
   const trackColumnCatalog = () => [

@@ -37,11 +37,12 @@ pub use export_paths::{
     analysis_bundle_path_variants, analysis_bundle_paths_for_track, artwork_size_variants,
     canonical_analysis_bundle_paths, canonical_artwork_target_paths, collect_manifest_owned_paths,
     collect_manifest_referenced_paths, copy_if_different, copy_wav_normalized_if_needed,
-    ensure_analysis_bundle_ppth, export_artwork_for_player, export_owned_files_setting_key,
+    ensure_analysis_bundle_ppth, export_artwork_for_player,
     exported_media_target_path, exported_media_target_path_with_ordinal,
     filter_prunable_stale_paths_for_playlist, is_safe_export_owned_path,
     limit_contents_file_name_with_suffix, normalize_owned_export_path,
-    plan_analysis_bundle_for_track, plan_artwork_for_player, prune_stale_export_owned_files,
+    plan_analysis_bundle_for_track, plan_analysis_bundle_onto, plan_artwork_for_player,
+    prune_stale_export_owned_files,
     sanitize_contents_component, sanitize_contents_file_name, sanitize_filename_component,
     stable_u32_hash, to_usb_relative_path, track_row_files, truncate_component, usb_relative_path,
     write_analysis_bundle,
@@ -54,6 +55,7 @@ pub use pdb_menu::{
 };
 #[cfg(test)]
 pub(crate) use playlist_ops::remove_playlist_and_tracks_from_pdb;
+pub(crate) use playlist_ops::HeldElsewhere;
 pub use playlist_ops::{
     MirrorOrphanCleanup, PdbTrackRemoval, PlaylistRemoval, remove_orphaned_dropped_tracks_from_dbs,
     remove_playlists_in, remove_tracks_from_pdb, verify_edb_content, verify_edb_content_with_conn,
