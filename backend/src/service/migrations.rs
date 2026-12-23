@@ -156,7 +156,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         run: fill_bpm_ranges,
     },
     Migration {
-        id: "0.8.9-forget-export-owned-files",
+        id: "0.8.x-forget-export-owned-files",
         phase: Phase::Startup,
         label: tr::migration_forget_export_owned_files,
         run: |svc, _| {
