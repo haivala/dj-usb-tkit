@@ -370,6 +370,12 @@ impl<S: ExternalSource> TrackImporter<S> {
                     sample_rate_hz = COALESCE(sample_rate_hz, ?7),
                     waveform_peaks_path = CASE WHEN ?19 THEN COALESCE(waveform_peaks_path, ?18)
                                                ELSE COALESCE(?18, waveform_peaks_path) END,
+                    -- The app didn't draw an imported bundle.
+                    waveform_generation = CASE
+                        WHEN (CASE WHEN ?19 THEN COALESCE(waveform_peaks_path, ?18)
+                                   ELSE COALESCE(?18, waveform_peaks_path) END)
+                             IS waveform_peaks_path
+                        THEN waveform_generation END,
                     artwork_path = CASE WHEN ?19 THEN COALESCE(artwork_path, ?8)
                                         ELSE COALESCE(?8, artwork_path) END,
                     format_ext = COALESCE(format_ext, ?9),

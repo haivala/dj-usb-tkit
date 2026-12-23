@@ -918,6 +918,7 @@ fn save_result(
             local.key_source,
             local.loudness.map(|l| l.lufs),
             local.loudness.map(|l| l.peak_dbfs),
+            crate::anlz::WAVEFORM_GENERATION,
         ])?;
     Ok(())
 }

@@ -701,6 +701,8 @@ impl BackendService {
                   file_size_bytes = COALESCE(excluded.file_size_bytes, tracks.file_size_bytes),
                   artwork_path = excluded.artwork_path,
                   waveform_peaks_path = COALESCE(tracks.waveform_peaks_path, excluded.waveform_peaks_path),
+                  waveform_generation = CASE WHEN tracks.waveform_peaks_path IS NOT NULL
+                                             THEN tracks.waveform_generation END,
                   duration_ms = COALESCE(excluded.duration_ms, tracks.duration_ms),
                   match_fingerprint = COALESCE(excluded.match_fingerprint, tracks.match_fingerprint),
                   format_ext = COALESCE(tracks.format_ext, excluded.format_ext),

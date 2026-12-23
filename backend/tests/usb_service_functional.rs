@@ -1408,7 +1408,7 @@ fn usb_history_occurrences_keep_distinct_ids_for_selection_and_adding() {
     assert_eq!(
         tracklist.contents,
         format!(
-            "{} - {}\n{} - {}",
+            "{} - {}\n{} - {}\n\n2 tracks, 6:00\nMade with DJ USB Tkit",
             page.items[1].artist, page.items[1].title, page.items[2].artist, page.items[2].title
         )
     );

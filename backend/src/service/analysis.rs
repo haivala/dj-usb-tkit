@@ -80,6 +80,9 @@ const TRACK_ANALYSIS_UPDATE_SQL: &str = r#"
                     duration_ms = COALESCE(?3, duration_ms),
                     artwork_path = COALESCE(?4, artwork_path),
                     waveform_peaks_path = COALESCE(?5, waveform_peaks_path),
+                    -- The pipeline that drew the bundle just written.
+                    waveform_generation = CASE WHEN ?5 IS NOT NULL THEN ?13
+                                               ELSE waveform_generation END,
                     bpm_analyzer = COALESCE(?8, bpm_analyzer),
                     -- A new BPM comes with a new, constant grid, so the tempo
                     -- range of the old one goes with it.
@@ -2676,6 +2679,7 @@ mod tests {
               duration_ms INTEGER,
               artwork_path TEXT,
               waveform_peaks_path TEXT,
+              waveform_generation INTEGER,
               first_beat_ms INTEGER,
               first_beat_ms_source TEXT,
               loudness_lufs REAL,
@@ -2864,6 +2868,7 @@ mod tests {
                     Option::<String>::None,
                     Option::<f64>::None,
                     Option::<f64>::None,
+                    crate::anlz::WAVEFORM_GENERATION,
                 ],
             )
             .expect("persist analysis");
@@ -2883,6 +2888,51 @@ mod tests {
         assert_eq!(beat("same"), (250, "estimated".to_string()));
         assert_eq!(beat("imported"), (200, "estimated".to_string()));
         assert_eq!(beat("kept"), (300, "rekordbox".to_string()));
+    }
+
+    #[test]
+    fn analysis_records_the_waveform_generation_with_a_new_bundle() {
+        let conn = Connection::open_in_memory().expect("open db");
+        setup_tracks_table(&conn);
+        conn.execute_batch(
+            "INSERT INTO tracks (id, title, file_path, waveform_peaks_path, waveform_generation, updated_at)
+             VALUES ('drawn', 'Drawn', '/m/d.mp3', '/cache/old.DAT', 3, '1'),
+                    ('key-only', 'Key only', '/m/k.mp3', '/cache/k.DAT', 3, '1');",
+        )
+        .expect("insert tracks");
+        // A run that writes a bundle records the current pipeline; a run
+        // that writes none leaves the old bundle's generation.
+        for (id, bundle) in [("drawn", Some("/cache/new.DAT")), ("key-only", None)] {
+            conn.execute(
+                TRACK_ANALYSIS_UPDATE_SQL,
+                rusqlite::params![
+                    Option::<f64>::None,
+                    "Am",
+                    10_000,
+                    Option::<String>::None,
+                    bundle,
+                    "2",
+                    id,
+                    Option::<String>::None,
+                    Option::<u32>::None,
+                    "stratum-v4",
+                    Option::<f64>::None,
+                    Option::<f64>::None,
+                    crate::anlz::WAVEFORM_GENERATION,
+                ],
+            )
+            .expect("persist analysis");
+        }
+        let generation = |id: &str| {
+            conn.query_row(
+                "SELECT waveform_generation FROM tracks WHERE id = ?1",
+                [id],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect("read generation")
+        };
+        assert_eq!(generation("drawn"), crate::anlz::WAVEFORM_GENERATION);
+        assert_eq!(generation("key-only"), 3);
     }
 
     #[test]
@@ -2913,6 +2963,7 @@ mod tests {
                 Option::<String>::None,
                 Option::<f64>::None,
                 Option::<f64>::None,
+                crate::anlz::WAVEFORM_GENERATION,
             ],
         )
         .expect("persist analysis");
@@ -2931,6 +2982,7 @@ mod tests {
                 Option::<String>::None,
                 Option::<f64>::None,
                 Option::<f64>::None,
+                crate::anlz::WAVEFORM_GENERATION,
             ],
         )
         .expect("persist key-only analysis");
@@ -2977,6 +3029,7 @@ mod tests {
                     source,
                     Option::<f64>::None,
                     Option::<f64>::None,
+                    crate::anlz::WAVEFORM_GENERATION,
                 ],
             )
             .expect("persist analysis");

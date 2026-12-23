@@ -789,11 +789,15 @@ impl BackendService {
             }
         }
         // Transcodes whose waveform bundle is gone: drawn from their file.
+        let conn = self.db.connect()?;
         for update in &mut updates {
             let Some((fault, WaveformSource::Transcode { dir, file })) = &update.waveform else {
                 continue;
             };
-            if crate::service::transcode::write_transcode_waveform_bundle(dir, file) {
+            if matches!(
+                crate::service::transcode::write_transcode_waveform_bundle(&conn, dir, file),
+                Ok(true)
+            ) {
                 let dat = crate::service::transcode::transcode_waveform_bundle(dir).dat_path;
                 update.waveform = Some((*fault, WaveformSource::Library(dat)));
             } else {

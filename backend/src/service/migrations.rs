@@ -402,7 +402,7 @@ fn cached_bundles(
 /// deletes its cached bundle once no track uses it.
 fn drop_cached_bundle(conn: &rusqlite::Connection, bundle: &CachedBundle) -> BackendResult<()> {
     conn.execute(
-        "UPDATE tracks SET waveform_peaks_path = NULL WHERE id = ?1",
+        "UPDATE tracks SET waveform_peaks_path = NULL, waveform_generation = NULL WHERE id = ?1",
         params![bundle.track_id],
     )?;
     super::remove_cache_bundle_if_unused(conn, &bundle.dat)

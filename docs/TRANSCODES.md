@@ -130,7 +130,9 @@ converted keep their files; a half-written file is deleted.
 
 - Table `track_transcodes` (local DB): one row per track and format, with the
   file path and size, the audio facts, and the source file's size and modified
-  time when the transcode was made (the out-of-date check).
+  time when the transcode was made (the out-of-date check), and the
+  `waveform_generation` of its waveform bundle, recorded whenever the app
+  draws that bundle (see `docs/LIBRARY_ANALYSIS.md`).
 - `Track.transcodes` is filled on every track read (`service/transcode.rs`,
   `fill_track_transcodes`).
 - The MP3's start offset is stored (`offset_ms`): an MP3 starts later than its

@@ -99,7 +99,10 @@ analysis keeps (step 1).
    and its version, such as `stratum-v4` or `essentia`; see "stratum
    versions" below), key with `key_source`, first
    beat with `first_beat_ms_source = 'estimated'` when this run placed it,
-   length, cover, the analysis files' path, and the loudness and peak
+   length, cover, the analysis files' path with `waveform_generation` (how
+   the app drew the waveforms, `anlz::WAVEFORM_GENERATION`, raised with every
+   change to the drawing; an imported or cleared bundle has none), and the
+   loudness and peak
    (`loudness_lufs`, `peak_dbfs`; the FMT badge's tooltip shows them). A kept value keeps its source,
    so the app always knows whether a value is its own detection, yours or an
    import's. The row then gets its BPM and key.

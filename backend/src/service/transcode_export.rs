@@ -427,6 +427,7 @@ pub(crate) fn estimated_transcode_bytes(track: &ExportTrackData, format: Transco
 /// missing (a transcode made before export used them). Returns the `.DAT`
 /// path; `None` when either bundle can't be had.
 pub(crate) fn prepare_transcode_bundle(
+    conn: &rusqlite::Connection,
     data_dir: &Path,
     track_bundle: &str,
     transcode: &TranscodeFile,
@@ -435,7 +436,10 @@ pub(crate) fn prepare_transcode_bundle(
     let dir = transcode_bundle_dir(data_dir, &transcode_path);
     let waveform = transcode_waveform_bundle(&dir);
     if (!waveform.dat_path.is_file() || !waveform.ext_path.is_file())
-        && !write_transcode_waveform_bundle(&dir, &transcode_path)
+        && !matches!(
+            write_transcode_waveform_bundle(conn, &dir, &transcode_path),
+            Ok(true)
+        )
     {
         return None;
     }

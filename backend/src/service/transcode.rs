@@ -103,10 +103,31 @@ pub(crate) fn transcode_export_bundle(dir: &Path) -> AnlzBundlePaths {
     bundle_paths(dir, EXPORT_BUNDLE_STEM)
 }
 
-/// Draws the transcode's waveform bundle from its file. A failure is logged
-/// and leaves no bundle, so export draws it again when it needs it instead
-/// of using one drawn from an earlier file at this path.
-pub(crate) fn write_transcode_waveform_bundle(dir: &Path, transcode: &Path) -> bool {
+/// Draws the transcode's waveform bundle from its file and records its
+/// `waveform_generation`. A failure is logged and leaves no bundle, so
+/// export draws it again when it needs it instead of using one drawn from an
+/// earlier file at this path.
+pub(crate) fn write_transcode_waveform_bundle(
+    conn: &rusqlite::Connection,
+    dir: &Path,
+    transcode: &Path,
+) -> BackendResult<bool> {
+    if !draw_transcode_waveform_bundle(dir, transcode) {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE track_transcodes SET waveform_generation = ?1 WHERE file_path = ?2",
+        params![
+            crate::anlz::WAVEFORM_GENERATION,
+            transcode.to_string_lossy()
+        ],
+    )?;
+    Ok(true)
+}
+
+/// [`write_transcode_waveform_bundle`]'s drawing, for a transcode whose row
+/// isn't written yet (`record_transcode` records the generation).
+fn draw_transcode_waveform_bundle(dir: &Path, transcode: &Path) -> bool {
     let paths = transcode_waveform_bundle(dir);
     match super::analysis::write_waveform_bundle_for_audio(transcode, &paths) {
         Ok(()) => true,
@@ -492,7 +513,7 @@ fn run_job(job: &Job, cancel: &AtomicBool) -> JobResult {
     if result.is_err() {
         remove_file_if_present(&part);
     } else if let Some(dir) = &job.bundle_dir {
-        write_transcode_waveform_bundle(dir, &job.output);
+        draw_transcode_waveform_bundle(dir, &job.output);
     }
     result
 }
@@ -686,17 +707,25 @@ fn record_transcode(
     let format = job.format;
     let previous = existing_transcode_path(conn, &job.track.id, format)?;
     let size = file_facts(&job.output).0.unwrap_or(0);
+    // `run_job` drew the waveform bundle; a failed drawing left none.
+    let waveform_generation = job
+        .bundle_dir
+        .as_deref()
+        .map(transcode_waveform_bundle)
+        .filter(|bundle| bundle.dat_path.is_file() && bundle.ext_path.is_file())
+        .map(|_| crate::anlz::WAVEFORM_GENERATION);
     conn.execute(
         "INSERT INTO track_transcodes (track_id, format, file_path, file_size_bytes,
            sample_rate_hz, bit_depth, bitrate_kbps, duration_ms, offset_ms,
-           source_size_bytes, source_modified_at, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+           source_size_bytes, source_modified_at, created_at, waveform_generation)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(track_id, format) DO UPDATE SET
            file_path = excluded.file_path, file_size_bytes = excluded.file_size_bytes,
            sample_rate_hz = excluded.sample_rate_hz, bit_depth = excluded.bit_depth,
            bitrate_kbps = excluded.bitrate_kbps, duration_ms = excluded.duration_ms,
            offset_ms = excluded.offset_ms, source_size_bytes = excluded.source_size_bytes,
-           source_modified_at = excluded.source_modified_at, created_at = excluded.created_at",
+           source_modified_at = excluded.source_modified_at, created_at = excluded.created_at,
+           waveform_generation = excluded.waveform_generation",
         params![
             job.track.id,
             format.as_str(),
@@ -710,6 +739,7 @@ fn record_transcode(
             job.source_size,
             job.source_modified_at,
             now(),
+            waveform_generation,
         ],
     )?;
     if let Some(previous) = previous
@@ -921,7 +951,7 @@ mod tests {
         let not_audio = dir.path().join("broken.mp3");
         std::fs::write(&not_audio, b"not audio").unwrap();
 
-        assert!(!write_transcode_waveform_bundle(dir.path(), &not_audio));
+        assert!(!draw_transcode_waveform_bundle(dir.path(), &not_audio));
         assert!(!bundle.dat_path.exists());
         assert!(!bundle.ext_path.exists());
         assert!(!bundle.twoex_path.exists());
@@ -1030,9 +1060,29 @@ mod tests {
             transcodes[0].tooltip
         );
 
+        // Its waveform bundle is drawn with it, and so is the pipeline that
+        // drew it; drawing it again (export, repair) records it again.
+        let conn = s.service.db.connect().expect("connect");
+        let generation = || {
+            conn.query_row(
+                "SELECT waveform_generation FROM track_transcodes WHERE track_id = ?1",
+                params![id],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .expect("transcode row")
+        };
+        assert_eq!(generation(), Some(crate::anlz::WAVEFORM_GENERATION));
+        conn.execute("UPDATE track_transcodes SET waveform_generation = NULL", [])
+            .expect("clear generation");
+        let bundle_dir = transcode_bundle_dir(&s.service.db.data_dir(), &expected);
+        assert!(
+            write_transcode_waveform_bundle(&conn, &bundle_dir, &expected).expect("record"),
+            "redraw"
+        );
+        assert_eq!(generation(), Some(crate::anlz::WAVEFORM_GENERATION));
+
         // Not a library track: a scan doesn't index it.
         scan(&s.service);
-        let conn = s.service.db.connect().expect("connect");
         let tracks: i64 = conn
             .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
             .expect("count");

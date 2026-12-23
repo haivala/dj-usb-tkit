@@ -3322,6 +3322,7 @@ impl BackendService {
         };
 
         let data_dir = self.db.data_dir();
+        let conn = self.db.connect()?;
         let mut kept = Vec::with_capacity(playlist.tracks.len());
         let mut dropped = 0usize;
         let mut unplayable = Vec::new();
@@ -3329,10 +3330,9 @@ impl BackendService {
             match file {
                 ExportFile::Source => kept.push(track),
                 ExportFile::Transcode(file) => {
-                    let bundle = track
-                        .waveform_peaks_path
-                        .as_deref()
-                        .and_then(|bundle| prepare_transcode_bundle(&data_dir, bundle, &file));
+                    let bundle = track.waveform_peaks_path.as_deref().and_then(|bundle| {
+                        prepare_transcode_bundle(&conn, &data_dir, bundle, &file)
+                    });
                     if bundle.is_none() {
                         warnings.push(logging::log_text(
                             Level::Warn,

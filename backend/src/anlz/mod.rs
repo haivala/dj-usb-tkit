@@ -39,5 +39,14 @@ pub use seek::*;
 pub use three_band::{DETAIL_ENTRIES_PER_SECOND, ThreeBandLevels};
 pub use waveform::*;
 
+/// How the app draws waveforms, stored with every waveform it draws for the
+/// library (`tracks.waveform_generation`) or a transcode
+/// (`track_transcodes.waveform_generation`): 3 is the whole-track waveforms
+/// of stratum-v3, 4 the 3-band waveforms in rekordbox's band order and the
+/// RGB colours of 0.8.7. Raise it with every change to how waveforms are
+/// drawn, so bundles drawn before it can be told apart. BPM and key engines
+/// don't change it.
+pub const WAVEFORM_GENERATION: i64 = 4;
+
 #[cfg(test)]
 pub(crate) mod tests;

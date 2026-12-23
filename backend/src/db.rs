@@ -99,6 +99,7 @@ impl Db {
               duration_ms INTEGER,
               artwork_path TEXT,
               waveform_peaks_path TEXT,
+              waveform_generation INTEGER,
               title_for_search TEXT,
               kuvo_delivery_comment TEXT,
               dj_play_count INTEGER,
@@ -203,6 +204,7 @@ impl Db {
               offset_ms REAL NOT NULL DEFAULT 0,
               source_size_bytes INTEGER,
               source_modified_at INTEGER,
+              waveform_generation INTEGER,
               created_at TEXT NOT NULL,
               PRIMARY KEY (track_id, format)
             );
@@ -398,6 +400,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
         "INTEGER NOT NULL DEFAULT 0",
     ),
     ("track_cues", "is_memory", "INTEGER NOT NULL DEFAULT 0"),
+    ("tracks", "waveform_generation", "INTEGER"),
+    ("track_transcodes", "waveform_generation", "INTEGER"),
 ];
 
 /// Idempotent `ALTER TABLE {table} ADD COLUMN`. Names and definitions are
