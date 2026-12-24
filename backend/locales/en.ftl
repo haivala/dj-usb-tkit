@@ -2606,6 +2606,17 @@ format-compat-outside-lossless = Outside { $format } support (16/24-bit, 44.1/48
 # A track row's title and artist when the file has none.
 track-row-unknown-title = Unknown Title
 track-row-unknown-artist = Unknown Artist
+# The cue button's tooltip on a row that has cues, a beat grid set by hand, or both.
+# $count: the track's cues.
+track-row-edit-mark-cues = { $count ->
+    [one] { $count } cue
+   *[other] { $count } cues
+}. Edit cue points & beat grid
+track-row-edit-mark-grid = Beat grid set by hand. Edit cue points & beat grid
+track-row-edit-mark-cues-grid = { $count ->
+    [one] { $count } cue
+   *[other] { $count } cues
+}, beat grid set by hand. Edit cue points & beat grid
 
 ## ui-add-to
 

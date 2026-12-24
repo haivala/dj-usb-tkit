@@ -121,6 +121,29 @@ pub struct Track {
     /// available, for the row's icon (see `service::playlists::track_file_source`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_source: Option<TrackFileSource>,
+    /// The track's cues in the library, whoever made them. Backend only: the
+    /// frontend gets `edit_mark`.
+    #[serde(skip)]
+    pub cue_count: u32,
+    /// The BPM or first beat was set by hand. Backend only, like `cue_count`.
+    #[serde(skip)]
+    pub grid_edited: bool,
+    /// The row's cue button is lit: the track has cues, or a beat grid set by
+    /// hand. Absent for neither. Display only; set by
+    /// `service::apply_frontend_track_fields`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_mark: Option<TrackEditMark>,
+}
+
+/// What a row's lit cue button shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackEditMark {
+    /// The number on the button, "∞" above 9; empty with no cues (only the
+    /// grid was set).
+    pub count_text: String,
+    /// The button's whole tooltip.
+    pub tooltip: String,
 }
 
 /// The source icon on a playlist row.

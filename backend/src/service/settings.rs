@@ -4,7 +4,7 @@ use super::*;
 use crate::i18n::tr;
 use crate::models::{
     ReorderPlaylistTracksRequest, SetExportSyncModeData, SetExportSyncModeRequest, SetLanguageData,
-    SetLanguageRequest,
+    SetLanguageRequest, TrackEditMark,
 };
 
 impl BackendService {
@@ -352,6 +352,7 @@ impl UsbPathCheck {
 /// - `bpm_source_text` / `key_source_text`: the BPM and key pills' tooltips,
 ///   from `bpm_analyzer` / `key_source`.
 /// - `duration_text`: the Length cell.
+/// - `edit_mark`: the lit cue button, from `cue_count` / `grid_edited`.
 /// - An empty title or artist reads "Unknown Title" / "Unknown Artist".
 pub(crate) fn apply_frontend_track_fields(
     conn: &rusqlite::Connection,
@@ -364,6 +365,7 @@ pub(crate) fn apply_frontend_track_fields(
         track.bpm_source_text = value_source_text(track.bpm_analyzer.as_deref());
         track.key_source_text = value_source_text(track.key_source.as_deref());
         track.duration_text = Some(crate::utils::track_length_text(track.duration_ms));
+        track.edit_mark = edit_mark(track.cue_count, track.grid_edited);
         if track.title.trim().is_empty() {
             track.title = tr::track_row_unknown_title().render();
         }
@@ -375,6 +377,26 @@ pub(crate) fn apply_frontend_track_fields(
     }
     super::transcode::fill_track_transcodes(conn, tracks)?;
     Ok(())
+}
+
+/// A row's lit cue button for a track with `cues` cues; `None` when it has
+/// none and its beat grid wasn't set by hand.
+fn edit_mark(cues: u32, grid_edited: bool) -> Option<TrackEditMark> {
+    let tooltip = match (cues, grid_edited) {
+        (0, false) => return None,
+        (0, true) => tr::track_row_edit_mark_grid(),
+        (_, false) => tr::track_row_edit_mark_cues(cues),
+        (_, true) => tr::track_row_edit_mark_cues_grid(cues),
+    };
+    Some(TrackEditMark {
+        // One character: the button has room for no more.
+        count_text: match cues {
+            0 => String::new(),
+            1..=9 => cues.to_string(),
+            _ => "∞".to_string(),
+        },
+        tooltip: tooltip.render(),
+    })
 }
 
 /// The BPM or key pill's tooltip for a value from `source`

@@ -11,6 +11,9 @@ export WINIT_UNIX_BACKEND=wayland
 # on the CPU. NVIDIA's explicit sync is what breaks it on Wayland (Error 71);
 # other drivers ignore this variable.
 export __NV_DISABLE_EXPLICIT_SYNC=1
+# Set, even if empty, so Tauri doesn't warn that its GStreamer plugin for
+# asset:// audio is missing: only covers load that way, the backend plays audio.
+export GST_PLUGIN_PATH="${GST_PLUGIN_PATH-}"
 
 node "${SCRIPT_DIR}/../scripts/sync_versions.mjs" >/dev/null
 

@@ -135,6 +135,8 @@ function installTrackDetailMock(page, opts = {}) {
             keyColor: opts.camelot && r.key === "F#m" ? 10 : t.keyColor,
           });
           const cues = r.cues ?? [];
+          // A null cue list leaves the track's mark as it is.
+          if (r.cues) t.editMark = cues.length ? { countText: String(cues.length), tooltip: `${cues.length} cues, edit` } : undefined;
           return backend.ok({
             track: backend.track(withKeyLabel(t)),
             statusText: `Saved ${cues.length} ${cues.length === 1 ? "cue" : "cues"}`,
@@ -1325,7 +1327,13 @@ test("adding, editing and saving cues", async ({ page }) => {
     await page.locator("#trackDetailWaveform").dblclick({ position: { x: 300, y: 100 } });
     await expect(page.locator("#trackDetailCueList .cue-row")).toHaveCount(1);
 
+    // The row's cue button lights up with the number of cues.
+    const cueButton = page.locator('#libraryTableBody [data-action="edit-track-detail"]').first();
+    await expect(cueButton).not.toHaveClass(/is-marked/);
     await page.locator("#trackDetailSaveBtn").click();
+    await expect(cueButton).toHaveClass(/is-marked/);
+    await expect(cueButton.locator(".cue-count")).toHaveText("1");
+    await expect(cueButton).toHaveAttribute("data-tooltip", "1 cues, edit");
     const saveCall = await page.evaluate(() =>
       window.__calls.find((c) => c.command === "save_track_analysis_edits")
     );

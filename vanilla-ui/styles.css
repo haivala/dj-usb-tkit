@@ -2091,7 +2091,28 @@ button.primary-action[data-danger]:hover {
   stroke: currentColor;
   fill: none;
 }
+/* Outranks the row buttons' side padding, which would squeeze the icon. */
+.track-grid-cell .waveform-detail-btn { padding: 0; }
 .waveform-detail-btn:hover { color: var(--accent); }
+/* The track has cues or a beat grid set by hand: filled, and with cues their
+   number under the icon's flag, beside its pole. `.track-grid-cell` and
+   `[data-action]` outrank the row buttons' generic tint. */
+.track-grid-cell .waveform-detail-btn[data-action].is-marked {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--ink-on-accent);
+}
+.track-grid-cell .waveform-detail-btn[data-action].is-marked:hover { background: var(--accent-hover); }
+.waveform-detail-btn { position: relative; }
+.waveform-detail-btn .cue-count {
+  position: absolute;
+  left: calc(50% - 1px);
+  top: calc(50% + 2px);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+}
 .waveform-detail-btn:disabled {
   opacity: 0.3;
   cursor: default;

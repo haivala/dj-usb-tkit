@@ -2332,6 +2332,17 @@ format-compat-outside-lossless = Muodon { $format } tuen ulkopuolella (16/24 bit
 # A track row's title and artist when the file has none.
 track-row-unknown-title = Unknown Title
 track-row-unknown-artist = Unknown Artist
+# The cue button's tooltip on a row that has cues, a beat grid set by hand, or both.
+# $count: the track's cues.
+track-row-edit-mark-cues = { $count ->
+    [one] { $count } cue-piste
+   *[other] { $count } cue-pistettä
+}. Muokkaa cue-pisteitä ja beatgridiä
+track-row-edit-mark-grid = Beatgrid asetettu käsin. Muokkaa cue-pisteitä ja beatgridiä
+track-row-edit-mark-cues-grid = { $count ->
+    [one] { $count } cue-piste
+   *[other] { $count } cue-pistettä
+}, beatgrid asetettu käsin. Muokkaa cue-pisteitä ja beatgridiä
 
 ## ui-add-to
 

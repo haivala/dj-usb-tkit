@@ -747,7 +747,7 @@ function patchLibraryRowCells(ctx, row, track) {
       const cueButton = waveformTd.querySelector(".waveform-detail-btn");
       if (cueButton) {
         const ready = row.dataset.trackOrigin === "local" ? !!track.analysisReady : undefined;
-        setCueButtonState(cueButton, { ready, hasWaveform: hasRenderableWaveform });
+        setCueButtonState(cueButton, { ready, hasWaveform: hasRenderableWaveform, mark: track.editMark });
       }
     }
   }

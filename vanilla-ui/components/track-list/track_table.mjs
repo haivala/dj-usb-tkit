@@ -70,11 +70,18 @@ export function fillRatingCell(cell, track) {
 // its row has a waveform to edit on -- a reanalysis clears the waveform, so
 // the button waits for the new one. `ready` is kept on the button, because
 // live patches of USB rows get the library track, which has no USB analysis.
-export function setCueButtonState(button, { ready = button.dataset.cueReady === "true", hasWaveform }) {
+// `mark` (`track.editMark`, library tracks only): the track has cues or a beat
+// grid set by hand; the button is lit, with the backend's number and tooltip.
+export function setCueButtonState(button, { ready = button.dataset.cueReady === "true", hasWaveform, mark }) {
   button.dataset.cueReady = String(ready);
   const enabled = ready && hasWaveform;
   button.disabled = !enabled;
-  button.dataset.tooltip = t(enabled ? "ui-track-row-edit-cues-tooltip" : "ui-track-row-edit-cues-analyze-first-tooltip");
+  button.classList.toggle("is-marked", !!mark);
+  button.querySelector(".cue-count").textContent = mark?.countText ?? "";
+  button.setAttribute("aria-label", mark?.tooltip ?? t("ui-track-row-edit-cues-aria-label"));
+  button.dataset.tooltip = enabled
+    ? mark?.tooltip ?? t("ui-track-row-edit-cues-tooltip")
+    : t("ui-track-row-edit-cues-analyze-first-tooltip");
 }
 
 // The key cell. The backend sends the label in the user's key notation
@@ -210,7 +217,7 @@ export function createTrackRow(ctx, track, options) {
   const cueReady = options.origin === "usb" ? !!track.usbAnalysisPath : track.analysisReady;
   cueButton.dataset.index = String(options.index);
   cueButton.dataset.id = renderTrackId;
-  setCueButtonState(cueButton, { ready: cueReady, hasWaveform });
+  setCueButtonState(cueButton, { ready: cueReady, hasWaveform, mark: track.editMark });
 
   row.querySelector(".track-title").textContent = track.title;
   row.querySelector(".track-artist").textContent = track.artist;

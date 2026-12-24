@@ -1046,6 +1046,43 @@ fn save_track_analysis_edits_persists_cues_and_first_beat_and_validates() {
         }
     }
 
+    // The library row's cue button: (number, tooltip), or not lit.
+    let mark = || {
+        backend
+            .browse_source_files(BrowseSourceFilesRequest {
+                query: String::new(),
+                limit: 10,
+                ..Default::default()
+            })
+            .data
+            .expect("library page")
+            .items
+            .remove(0)
+            .edit_mark
+            .map(|mark| (mark.count_text, mark.tooltip))
+    };
+    let lit = |count: &str, tooltip: &str| Some((count.to_string(), tooltip.to_string()));
+    assert_eq!(mark(), None);
+
+    // A cue alone, whoever made it, then none again.
+    for (cues, expected) in [
+        (
+            vec![cue(5_000, None, None)],
+            lit("1", "1 cue. Edit cue points & beat grid"),
+        ),
+        (Vec::new(), None),
+    ] {
+        let saved = backend.save_track_analysis_edits(SaveTrackAnalysisEditsRequest {
+            track_id: track_id.clone(),
+            first_beat_ms: None,
+            bpm: None,
+            key: None,
+            cues: Some(cues),
+        });
+        assert!(saved.ok, "cue save failed: {saved:?}");
+        assert_eq!(mark(), expected);
+    }
+
     // Save three cue points and a first beat.
     let save = backend.save_track_analysis_edits(SaveTrackAnalysisEditsRequest {
         track_id: track_id.clone(),
@@ -1059,6 +1096,18 @@ fn save_track_analysis_edits_persists_cues_and_first_beat_and_validates() {
         ]),
     });
     assert!(save.ok, "save failed: {save:?}");
+    let both = lit(
+        "3",
+        "3 cues, beat grid set by hand. Edit cue points & beat grid",
+    );
+    assert_eq!(mark(), both);
+    // The save's own row has it too, for the tables.
+    assert_eq!(
+        save.data
+            .and_then(|data| data.track.edit_mark)
+            .map(|mark| (mark.count_text, mark.tooltip)),
+        both
+    );
 
     // get_track_detail round-trips them in insert order.
     let track_detail = || {
@@ -1136,6 +1185,14 @@ fn save_track_analysis_edits_persists_cues_and_first_beat_and_validates() {
         with_memory.ok,
         "8 hot + 20 memory cues failed: {with_memory:?}"
     );
+    // More than 9 cues: the exact number is in the tooltip.
+    assert_eq!(
+        mark(),
+        lit(
+            "∞",
+            "28 cues, beat grid set by hand. Edit cue points & beat grid"
+        )
+    );
     let saved = track_detail().cues;
     assert_eq!(saved.iter().filter(|c| c.memory).count(), 20);
     assert_eq!(saved.iter().filter(|c| c.is_hot()).count(), 8);
@@ -1163,6 +1220,20 @@ fn save_track_analysis_edits_persists_cues_and_first_beat_and_validates() {
         .data
         .expect("bpm/key save");
     assert_eq!(tempo.track.id, track_id);
+
+    // No cues left, the grid still set by hand: lit, without a number.
+    let cleared = backend.save_track_analysis_edits(SaveTrackAnalysisEditsRequest {
+        track_id: track_id.clone(),
+        first_beat_ms: None,
+        bpm: None,
+        key: None,
+        cues: Some(Vec::new()),
+    });
+    assert!(cleared.ok, "clearing cues failed: {cleared:?}");
+    assert_eq!(
+        mark(),
+        lit("", "Beat grid set by hand. Edit cue points & beat grid")
+    );
     assert_eq!(
         (
             tempo.track.bpm,

@@ -3,10 +3,13 @@
 ## How it works
 
 The cue editor sets a track's cue points, its beat grid (BPM + first beat), its
-key, its genre, star rating and release date, and where a CDJ starts playback. Open it with the magnifier button next to
+key, its genre, star rating and release date, and where a CDJ starts playback. Open it with the flag button next to
 a track's waveform ("Edit cue points & beat grid") in the library, an app
 playlist, a USB playlist, or USB history. The button is disabled until the track
-is analyzed. Opened from a USB row, a save writes both the USB and the local
+is analyzed. In the library and app playlists it is lit once the track has cues,
+with their number, or ∞ above 9 with the number in the tooltip (hot cues, memory cues and the start marker, imported ones
+too), or without a number when only the beat grid was set by hand. USB rows
+don't show this. Opened from a USB row, a save writes both the USB and the local
 library (see `save_usb_track_analysis_edits` in `docs/COMMANDS.md`). On the USB
 that is the ANLZ bundle, `exportLibrary.db` and `export.pdb` (tempo and key), so
 every CDJ reads the same values. Opened from the library or an app playlist, a

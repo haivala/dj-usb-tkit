@@ -658,6 +658,9 @@ pub(super) fn sample_track(id: &str, file_path: &str) -> Track {
         transcodes: Vec::new(),
         export_file: None,
         file_source: None,
+        cue_count: 0,
+        grid_edited: false,
+        edit_mark: None,
     }
 }
 

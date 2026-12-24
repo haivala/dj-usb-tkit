@@ -1805,6 +1805,15 @@ format-compat-outside-lossless = Hors de la prise en charge { $format } (16/24 b
 
 track-row-unknown-title = Titre inconnu
 track-row-unknown-artist = Artiste inconnu
+track-row-edit-mark-cues = { $count ->
+    [one] { $count } cue
+   *[other] { $count } cues
+}. Modifier les points de cue et la beatgrid
+track-row-edit-mark-grid = Beatgrid réglée à la main. Modifier les points de cue et la beatgrid
+track-row-edit-mark-cues-grid = { $count ->
+    [one] { $count } cue
+   *[other] { $count } cues
+}, beatgrid réglée à la main. Modifier les points de cue et la beatgrid
 
 ## ui-add-to
 

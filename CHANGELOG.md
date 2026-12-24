@@ -46,10 +46,11 @@
 
 ## Unreleased
 
-- **Fix:** The space shown on the export page and the export's own check now use one calculation. It counts audio, analysis, artwork and the databases' growth, and what a mirror or purge export deletes first counts as free space. An export that doesn't fit is refused before anything is written to the USB. A mirror export now deletes the dropped tracks' files before it copies the new ones. Mirror and purge exports write the databases last, so one that stops halfway is finished by the next export.
 - **New feature:** Export playlists can export rekordbox's and Mixxx's playlists straight to the USB without importing them first: pick rekordbox or Mixxx at the top of the page. rekordbox lists go with rekordbox's own analysis, cues and artwork, and rekordbox's folders become folders on the USB. Mixxx tracks the app hasn't analyzed yet are analyzed during the export. A mirror export now removes the tracks a playlist dropped by reading the USB itself, whichever playlist or library put them there.
-- **Fix:** Tracks sent to analysis just as a paused analysis finished its last track no longer stay waiting until Resume is pressed. They start as a new analysis.
 - **New feature:** The track lists have a Rating column showing each track's stars, which also sorts the list. It is hidden until you tick it in the column editor. Ratings are still set in the cue editor or with Edit in the selection bar.
+- **New feature:** The cue button on library and app playlist rows shows which tracks you've already prepared. It is lit with the number of cues (∞ above 9, with the exact number in the tooltip) once a track has any, imported ones included, and lit without a number when only the beat grid was set by hand.
+- **Fix:** The space shown on the export page and the export's own check now use one calculation. It counts audio, analysis, artwork and the databases' growth, and what a mirror or purge export deletes first counts as free space. An export that doesn't fit is refused before anything is written to the USB. A mirror export now deletes the dropped tracks' files before it copies the new ones. Mirror and purge exports write the databases last, so one that stops halfway is finished by the next export.
+- **Fix:** Tracks sent to analysis just as a paused analysis finished its last track no longer stay waiting until Resume is pressed. They start as a new analysis.
 - **Fix:** Editing a track's genre updates the Genre column right away. Rows already on screen used to keep the old genre until the list was drawn again.
 
 ## 0.8.8

@@ -769,6 +769,9 @@ fn listed_file_track(scanned: ScannedTrack) -> Track {
         transcodes: Vec::new(),
         export_file: None,
         file_source: None,
+        cue_count: 0,
+        grid_edited: false,
+        edit_mark: None,
     }
 }
 
@@ -2239,6 +2242,9 @@ pub(crate) fn row_to_track(
         transcodes: Vec::new(),
         export_file: None,
         file_source: None,
+        cue_count: row.get("cue_count").unwrap_or(0),
+        grid_edited: row.get("grid_edited").unwrap_or(false),
+        edit_mark: None,
     };
     if include_previews {
         load_waveform_previews(&mut track);
