@@ -21,14 +21,14 @@ const MAX_BACKGROUND_COLOR: u8 = 8;
 /// colors are in `styles.css`.
 const BACKGROUND_COLORS: [fn() -> Text; MAX_BACKGROUND_COLOR as usize + 1] = [
     tr::usb_background_color_default,
-    tr::usb_background_color_pink,
-    tr::usb_background_color_red,
-    tr::usb_background_color_orange,
-    tr::usb_background_color_yellow,
-    tr::usb_background_color_green,
-    tr::usb_background_color_aqua,
-    tr::usb_background_color_blue,
-    tr::usb_background_color_purple,
+    tr::ui_colour_pink,
+    tr::ui_colour_red,
+    tr::ui_colour_orange,
+    tr::ui_colour_yellow,
+    tr::ui_colour_green,
+    tr::ui_colour_aqua,
+    tr::ui_colour_blue,
+    tr::ui_colour_purple,
 ];
 
 fn background_color_name(color: u8) -> String {

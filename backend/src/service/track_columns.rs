@@ -23,6 +23,7 @@ pub(crate) enum TrackColumn {
     Bpm,
     Key,
     Rating,
+    Color,
     Length,
     Format,
     Action,
@@ -30,7 +31,7 @@ pub(crate) enum TrackColumn {
 
 impl TrackColumn {
     /// Every column, in the default order.
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Drag,
         Self::Select,
         Self::Cover,
@@ -42,6 +43,7 @@ impl TrackColumn {
         Self::Bpm,
         Self::Key,
         Self::Rating,
+        Self::Color,
         Self::Length,
         Self::Format,
         Self::Action,
@@ -60,6 +62,7 @@ impl TrackColumn {
             Self::Bpm => "bpm",
             Self::Key => "key",
             Self::Rating => "rating",
+            Self::Color => "color",
             Self::Length => "length",
             Self::Format => "format",
             Self::Action => "action",
@@ -76,6 +79,7 @@ impl TrackColumn {
             Self::Bpm => Some("bpm"),
             Self::Key => Some("key"),
             Self::Rating => Some("rating"),
+            Self::Color => Some("color"),
             Self::Length => Some("durationMs"),
             Self::Format => Some("format"),
             Self::Drag | Self::Select | Self::Cover | Self::Waveform | Self::Action => None,
@@ -91,6 +95,7 @@ impl TrackColumn {
             Self::Bpm => Some("ui-track-table-bpm"),
             Self::Key => Some("ui-track-table-key"),
             Self::Rating => Some("ui-track-table-rating"),
+            Self::Color => Some("ui-track-table-color"),
             Self::Length => Some("ui-track-table-length"),
             Self::Format => Some("ui-track-table-fmt"),
             Self::Drag | Self::Select | Self::Cover | Self::Waveform | Self::Action => None,
@@ -109,7 +114,7 @@ impl TrackColumn {
 
     /// Hidden until the user shows it: what a column added later starts as.
     fn hidden_by_default(self) -> bool {
-        matches!(self, Self::Genre | Self::Rating)
+        matches!(self, Self::Genre | Self::Rating | Self::Color)
     }
 }
 
@@ -206,9 +211,9 @@ mod tests {
             cleaned,
             layout(
                 &[
-                    "album", "genre", "bpm", "key", "rating", "length", "format", "year"
+                    "album", "genre", "bpm", "key", "rating", "color", "length", "format", "year"
                 ],
-                &["album", "genre", "rating"],
+                &["album", "genre", "rating", "color"],
             )
         );
     }
@@ -219,10 +224,10 @@ mod tests {
         assert_eq!(
             cleaned.order,
             [
-                "format", "key", "rating", "length", "album", "genre", "year", "bpm"
+                "format", "key", "rating", "color", "length", "album", "genre", "year", "bpm"
             ]
         );
-        assert_eq!(cleaned.hidden, ["rating", "genre"]);
+        assert_eq!(cleaned.hidden, ["rating", "color", "genre"]);
         assert_eq!(normalize(&TrackColumnLayout::default()), default_layout());
     }
 
@@ -232,13 +237,16 @@ mod tests {
             &["format", "album", "year", "bpm", "key", "length"],
             &["album", "format"],
         ));
-        assert_eq!(cleaned.hidden, ["format", "album", "genre", "rating"]);
+        assert_eq!(
+            cleaned.hidden,
+            ["format", "album", "genre", "rating", "color"]
+        );
     }
 
     #[test]
-    fn genre_and_rating_start_hidden_and_stay_shown_once_shown() {
-        assert_eq!(default_layout().hidden, ["genre", "rating"]);
-        // A layout saved before Genre and Rating existed: they come in hidden, in
+    fn genre_rating_and_colour_start_hidden_and_stay_shown_once_shown() {
+        assert_eq!(default_layout().hidden, ["genre", "rating", "color"]);
+        // A layout saved before Genre, Rating and Colour existed: they come in hidden, in
         // their default places.
         let older = normalize(&layout(
             &["album", "year", "bpm", "key", "length", "format"],
@@ -247,7 +255,7 @@ mod tests {
         assert_eq!(older, default_layout());
         let shown = layout(
             &[
-                "genre", "album", "year", "bpm", "key", "rating", "length", "format",
+                "genre", "album", "year", "bpm", "key", "rating", "color", "length", "format",
             ],
             &[],
         );

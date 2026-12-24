@@ -1,4 +1,4 @@
-// Genre / rating / release-date saves -- the cue editor's (one track) and
+// Genre / rating / colour / release-date saves -- the cue editor's (one track) and
 // the selection bar's Edit (many) -- and the track-table updates after them.
 // Library and app-playlist tracks save by local id; USB playlist / history
 // rows save to the stick (and the matched library tracks) by their media
@@ -31,6 +31,19 @@ export function toggledRating(current, clicked) {
   return n === current ? 0 : n;
 }
 
+// The colour dots the two share, "no colour" (0) first: `mountColorDots` fills
+// an empty radiogroup, `renderColorDots` marks `colorId`'s dot (null: none of
+// them, the tracks differ).
+export function mountColorDots(container) {
+  container.replaceChildren(...cloneTemplate(container.ownerDocument, "tplColorDots").children);
+}
+
+export function renderColorDots(container, colorId) {
+  for (const dot of container.querySelectorAll("[data-color]")) {
+    dot.setAttribute("aria-checked", String(Number(dot.dataset.color) === colorId));
+  }
+}
+
 // The shape of a release date the editors send: YYYY, YYYY-MM or YYYY-MM-DD
 // (month and day may have one digit). The backend checks it is a real date
 // in range.
@@ -48,7 +61,7 @@ function usbEditTrack(row) {
   };
 }
 
-// `edits`: { genre?, rating?, releaseDate? } -- only the fields to change;
+// `edits`: { genre?, rating?, colorId?, releaseDate? } -- only the fields to change;
 // an empty genre or release date clears it.
 export async function saveLibraryMetadataEdits(ctx, trackIds, edits) {
   const saved = await ctx.command("save_track_metadata_edits", { trackIds, ...edits });
@@ -98,16 +111,18 @@ export async function editTrackSelection(ctx, view, ids, rows) {
 
 // The Edit dialog. `open(summary)` shows each field's shared value, or
 // "Mixed"; it resolves with only the fields the user changed (`{ genre?,
-// releaseDate?, rating? }`; an empty genre / release date clears it), or null
+// releaseDate?, rating?, colorId? }`; an empty genre / release date clears it), or null
 // on cancel.
 export function createGroupEditDialogController(el, document) {
   const dialog = createDialogLifecycle(el.groupEditOverlay);
   const { close } = dialog;
   let touched = new Set();
   let rating = 0;
+  let colorId = null;
 
   mountRatingStars(el.groupEditRating);
   const renderRating = () => renderRatingStars(el.groupEditRating, rating);
+  mountColorDots(el.groupEditColor);
 
   function apply() {
     const edits = {};
@@ -122,6 +137,7 @@ export function createGroupEditDialogController(el, document) {
       edits.releaseDate = text;
     }
     if (touched.has("rating")) edits.rating = rating;
+    if (touched.has("colorId")) edits.colorId = colorId;
     close(edits);
   }
 
@@ -137,6 +153,14 @@ export function createGroupEditDialogController(el, document) {
     touched.add("rating");
     el.groupEditRatingMixed.hidden = true;
     renderRating();
+  });
+  el.groupEditColor.addEventListener("click", (event) => {
+    const dot = event.target.closest("[data-color]");
+    if (!dot) return;
+    colorId = Number(dot.dataset.color);
+    touched.add("colorId");
+    el.groupEditColorMixed.hidden = true;
+    renderColorDots(el.groupEditColor, colorId);
   });
   el.groupEditApplyBtn.addEventListener("click", apply);
   el.groupEditCancelBtn.addEventListener("click", () => close(null));
@@ -169,6 +193,9 @@ export function createGroupEditDialogController(el, document) {
       rating = summary.rating.mixed ? 0 : summary.rating.value ?? 0;
       el.groupEditRatingMixed.hidden = !summary.rating.mixed;
       renderRating();
+      colorId = summary.colorId.mixed ? null : summary.colorId.value;
+      el.groupEditColorMixed.hidden = !summary.colorId.mixed;
+      renderColorDots(el.groupEditColor, colorId);
       return dialog.open(el.groupEditGenre);
     },
   };

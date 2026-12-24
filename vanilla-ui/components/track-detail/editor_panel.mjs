@@ -1,9 +1,9 @@
 // The track-detail editor's controls beside the waveform: the cue list (A–H
 // slots, the playback-start row, the memory-cue slot), "Playback starts at",
-// the key / genre / release date / rating fields and the tool toggles.
+// the key / genre / release date / rating / colour fields and the tool toggles.
 
 import { colorCssForId, formatMs, hasOwnColor, byPosition } from "./cue_model.mjs";
-import { renderRatingStars } from "../shared/track_metadata_edits.mjs";
+import { renderColorDots, renderRatingStars } from "../shared/track_metadata_edits.mjs";
 import { cloneTemplate } from "../../ui_utils.mjs";
 import { t } from "../../ui_texts.mjs";
 import { formatBpm, formatBpmRange } from "../../track_utils.mjs";
@@ -215,7 +215,7 @@ export function createEditorPanel({ el, working, model, metronome, prefs }) {
     }
   }
 
-  /// The beat grid, key, genre, release date and rating fields.
+  /// The beat grid, key, genre, release date, rating and colour fields.
   function renderFields() {
     el.trackDetailFirstBeatMs.value =
       working.firstBeatMs == null ? "" : String(working.firstBeatMs);
@@ -227,6 +227,7 @@ export function createEditorPanel({ el, working, model, metronome, prefs }) {
     renderGenre();
     renderReleaseDate();
     if (el.trackDetailRating) renderRatingStars(el.trackDetailRating, working.rating);
+    if (el.trackDetailColor) renderColorDots(el.trackDetailColor, working.colorId);
   }
 
   return {

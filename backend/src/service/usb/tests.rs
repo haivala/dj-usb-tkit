@@ -109,6 +109,7 @@ fn make_track(id: &str, file_path: &str) -> UsbTrack {
         year: None,
         genre: None,
         rating: 0,
+        color_id: 0,
         track_number: None,
         bpm: None,
         key: None,
@@ -965,6 +966,7 @@ fn build_usb_track_index_resolves_metadata_and_paths() {
     };
 
     parsed.tracks[0].rating = 3;
+    parsed.tracks[0].color_id = 6;
 
     let index = build_usb_track_index(&parsed, usb_root);
     let track = index.get(&1).expect("track present");
@@ -974,7 +976,7 @@ fn build_usb_track_index_resolves_metadata_and_paths() {
     assert_eq!(track.key.as_deref(), Some("8A"));
     assert_eq!(track.track_number, Some(5));
     assert_eq!(track.bpm, Some(125.0));
-    assert_eq!(track.rating, 3);
+    assert_eq!((track.rating, track.color_id), (3, 6));
     assert!(track.artwork_path.is_some());
     assert!(track.file_path.ends_with("Song One.mp3"));
     assert_eq!(track.format_ext.as_deref(), Some("mp3"));

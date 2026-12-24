@@ -560,6 +560,7 @@
           </div>
           <!-- Right of the title; under it on a narrow window. -->
           <div class="track-detail-meta">
+            <div class="color-dots" id="trackDetailColor" role="radiogroup" data-text-aria-label="ui-common-colour"></div>
             <div class="track-detail-rating" id="trackDetailRating" role="radiogroup" data-text-aria-label="ui-common-rating" data-text-tooltip="ui-rating-tooltip"></div>
             <input type="text" id="trackDetailGenre" class="track-detail-genre" list="trackDetailGenreOptions" maxlength="64" autocomplete="off" spellcheck="false" data-text-placeholder="ui-common-genre" data-text-aria-label="ui-common-genre" data-text-tooltip="ui-track-detail-genre-tooltip" />
             <datalist id="trackDetailGenreOptions"><!-- from the track detail's genreOptions --></datalist>
@@ -878,7 +879,7 @@
     </div>
   </div>
 
-  <!-- Selection bar "Edit…": one genre / release date / rating edit for every selected track -->
+  <!-- Selection bar "Edit…": one genre / release date / rating / colour edit for every selected track -->
   <div class="confirm-overlay" id="groupEditOverlay" hidden>
     <div class="confirm-dialog group-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="groupEditTitle">
       <h3 id="groupEditTitle" data-text="ui-group-edit-title"></h3>
@@ -892,6 +893,11 @@
         <div class="group-edit-rating-row">
           <div class="track-detail-rating" id="groupEditRating" role="radiogroup" data-text-aria-label="ui-common-rating" data-text-tooltip="ui-rating-tooltip"></div>
           <span class="muted" id="groupEditRatingMixed" hidden data-text="ui-group-edit-mixed"></span>
+        </div>
+        <span data-text="ui-common-colour"></span>
+        <div class="group-edit-rating-row">
+          <div class="color-dots" id="groupEditColor" role="radiogroup" data-text-aria-label="ui-common-colour"></div>
+          <span class="muted" id="groupEditColorMixed" hidden data-text="ui-group-edit-mixed"></span>
         </div>
       </div>
       <p class="muted group-edit-hint" data-text="ui-group-edit-intro"></p>
@@ -1050,6 +1056,7 @@
         <div class="track-grid-cell td-bpm sortable" data-width="78px" role="columnheader" data-sort-key="bpm"><span class="sort-label" data-text="ui-track-table-bpm"></span></div>
         <div class="track-grid-cell td-key sortable" data-width="58px" role="columnheader" data-sort-key="key"><span class="sort-label" data-text="ui-track-table-key"></span></div>
         <div class="track-grid-cell td-rating sortable" data-width="84px" role="columnheader" data-sort-key="rating" hidden><span class="sort-label" data-text="ui-track-table-rating"></span></div>
+        <div class="track-grid-cell td-color sortable" data-width="80px" role="columnheader" data-sort-key="color" hidden><span class="sort-label" data-text="ui-track-table-color"></span></div>
         <div class="track-grid-cell td-length sortable" data-width="8ch" role="columnheader" data-sort-key="durationMs"><span class="sort-label" data-text="ui-track-table-length"></span></div>
         <div class="track-grid-cell td-format sortable" data-width="72px" role="columnheader" data-sort-key="format"><span class="sort-label" data-text="ui-track-table-fmt"></span></div>
         <div class="track-grid-cell td-action" data-width="minmax(5ch, 14ch)" role="columnheader"><button type="button" class="track-columns-btn" data-track-columns-button data-text-tooltip="ui-track-columns-button-tooltip" data-text-aria-label="ui-track-columns-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg></button></div>
@@ -1075,6 +1082,7 @@
       <div role="cell" class="track-grid-cell td-bpm"></div>
       <div role="cell" class="track-grid-cell td-key"></div>
       <div role="cell" class="track-grid-cell td-rating" hidden></div>
+      <div role="cell" class="track-grid-cell td-color" hidden></div>
       <div role="cell" class="track-grid-cell td-length"></div>
       <div role="cell" class="track-grid-cell td-format"><span class="format-badge"></span></div>
       <div role="cell" class="track-grid-cell td-action"><div class="action-buttons"><button class="track-add-btn"></button><button data-action-group="analyze" data-action="analyze-track"></button></div></div>
@@ -1107,13 +1115,16 @@
     <div role="row" class="track-grid-row track-grid-row-skeleton" aria-busy="true"><div role="cell" class="track-grid-cell track-grid-skeleton"></div></div>
   </template>
   <template id="tplTrackRowFallback">
-    <div role="row" class="track-grid-row"><div role="cell" class="track-grid-cell td-drag">-</div><div role="cell" class="track-grid-cell td-select">-</div><div role="cell" class="track-grid-cell td-cover">-</div><div role="cell" class="track-grid-cell td-waveform">-</div><div role="cell" class="track-grid-cell td-track"></div><div role="cell" class="track-grid-cell td-album">-</div><div role="cell" class="track-grid-cell td-genre" hidden>-</div><div role="cell" class="track-grid-cell td-year">-</div><div role="cell" class="track-grid-cell td-bpm">-</div><div role="cell" class="track-grid-cell td-key">-</div><div role="cell" class="track-grid-cell td-rating" hidden>-</div><div role="cell" class="track-grid-cell td-length">-</div><div role="cell" class="track-grid-cell td-format">-</div><div role="cell" class="track-grid-cell td-action">-</div></div>
+    <div role="row" class="track-grid-row"><div role="cell" class="track-grid-cell td-drag">-</div><div role="cell" class="track-grid-cell td-select">-</div><div role="cell" class="track-grid-cell td-cover">-</div><div role="cell" class="track-grid-cell td-waveform">-</div><div role="cell" class="track-grid-cell td-track"></div><div role="cell" class="track-grid-cell td-album">-</div><div role="cell" class="track-grid-cell td-genre" hidden>-</div><div role="cell" class="track-grid-cell td-year">-</div><div role="cell" class="track-grid-cell td-bpm">-</div><div role="cell" class="track-grid-cell td-key">-</div><div role="cell" class="track-grid-cell td-rating" hidden>-</div><div role="cell" class="track-grid-cell td-color" hidden>-</div><div role="cell" class="track-grid-cell td-length">-</div><div role="cell" class="track-grid-cell td-format">-</div><div role="cell" class="track-grid-cell td-action">-</div></div>
   </template>
   <template id="tplCoverImg"><img class="cover-thumb" data-text-alt="ui-cover-img-alt" loading="lazy" /></template>
   <template id="tplCoverPlaceholder"><div class="cover-thumb" aria-hidden="true"></div></template>
   <template id="tplWaveformCanvas"><canvas class="waveform-canvas-el" aria-hidden="true"></canvas></template>
   <!-- The 1-5 star rating of the cue editor and the selection bar's Edit -->
   <template id="tplRatingStars"><div><button type="button" role="radio" aria-checked="false" data-rating="1" data-text-aria-label="ui-rating-1-star-aria-label">&#9733;</button><button type="button" role="radio" aria-checked="false" data-rating="2" data-text-aria-label="ui-rating-2-stars-aria-label">&#9733;</button><button type="button" role="radio" aria-checked="false" data-rating="3" data-text-aria-label="ui-rating-3-stars-aria-label">&#9733;</button><button type="button" role="radio" aria-checked="false" data-rating="4" data-text-aria-label="ui-rating-4-stars-aria-label">&#9733;</button><button type="button" role="radio" aria-checked="false" data-rating="5" data-text-aria-label="ui-rating-5-stars-aria-label">&#9733;</button></div></template>
+  <!-- A track's colour: the picker of the cue editor and the selection bar's Edit, and a row's dot -->
+  <template id="tplColorDots"><div><button type="button" role="radio" class="color-dot" data-color="0" data-text-aria-label="ui-colour-none" data-text-tooltip="ui-colour-none"></button><button type="button" role="radio" class="color-dot" data-color="1" data-text-aria-label="ui-colour-pink" data-text-tooltip="ui-colour-pink"></button><button type="button" role="radio" class="color-dot" data-color="2" data-text-aria-label="ui-colour-red" data-text-tooltip="ui-colour-red"></button><button type="button" role="radio" class="color-dot" data-color="3" data-text-aria-label="ui-colour-orange" data-text-tooltip="ui-colour-orange"></button><button type="button" role="radio" class="color-dot" data-color="4" data-text-aria-label="ui-colour-yellow" data-text-tooltip="ui-colour-yellow"></button><button type="button" role="radio" class="color-dot" data-color="5" data-text-aria-label="ui-colour-green" data-text-tooltip="ui-colour-green"></button><button type="button" role="radio" class="color-dot" data-color="6" data-text-aria-label="ui-colour-aqua" data-text-tooltip="ui-colour-aqua"></button><button type="button" role="radio" class="color-dot" data-color="7" data-text-aria-label="ui-colour-blue" data-text-tooltip="ui-colour-blue"></button><button type="button" role="radio" class="color-dot" data-color="8" data-text-aria-label="ui-colour-purple" data-text-tooltip="ui-colour-purple"></button></div></template>
+  <template id="tplColorDot"><span class="color-dot" role="img"></span></template>
   <template id="tplBpmPill"><span class="bpm-pill"></span></template>
   <template id="tplKeyPill"><span class="key-pill"></span></template>
   <template id="tplIconPlay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12l10-6z"></path></svg></template>
@@ -1323,7 +1334,7 @@
     <div class="cue-slot-empty" aria-hidden="true"><button type="button" class="cue-row-play" disabled tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12l10-6z"></path></svg></button><span class="cue-row-pos">–</span><span class="cue-row-color" translate="no"></span><input type="text" class="cue-row-name" data-text-placeholder="ui-track-detail-name-placeholder" disabled tabindex="-1" /></div>
   </template>
   <template id="tplCueColorSwatch"><button type="button" class="cue-color-swatch"></button></template>
-  <template id="tplCueColorSwatchNone"><button type="button" class="cue-color-swatch is-none" data-text-aria-label="ui-track-detail-no-colour" data-text-tooltip="ui-track-detail-no-colour"></button></template>
+  <template id="tplCueColorSwatchNone"><button type="button" class="cue-color-swatch is-none" data-text-aria-label="ui-colour-none" data-text-tooltip="ui-colour-none"></button></template>
   <template id="tplMemorySlot">
     <div class="cue-row memory-slot"><button type="button" class="memory-step" data-action="memory-prev" data-text-aria-label="ui-track-detail-previous-memory-cue" data-text-tooltip="ui-track-detail-previous-memory-cue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button><button type="button" class="memory-step" data-action="memory-next" data-text-aria-label="ui-track-detail-next-memory-cue" data-text-tooltip="ui-track-detail-next-memory-cue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"></path></svg></button><button type="button" class="cue-row-play" data-action="cue-play" data-text-aria-label="ui-track-detail-play-from-memory-cue-aria-label" data-text-tooltip="ui-common-play-from-here-tooltip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12l10-6z"></path></svg></button><span class="cue-row-pos"></span><button type="button" class="cue-row-color" data-action="cue-color" data-text-aria-label="ui-track-detail-memory-cue-colour-aria-label">&#9660;</button><input type="text" class="cue-row-name" data-action="cue-name" data-text-placeholder="ui-track-detail-name-placeholder" /><button type="button" class="cue-row-delete" data-action="cue-delete" data-text-aria-label="ui-track-detail-delete-memory-cue-aria-label">×</button><span class="memory-slot-count"></span><button type="button" class="memory-add" data-action="memory-add" data-text-aria-label="ui-track-detail-add-memory-cue-aria-label" data-text-tooltip="ui-track-detail-add-memory-cue-tooltip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button></div>
   </template>

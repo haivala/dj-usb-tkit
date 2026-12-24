@@ -184,8 +184,8 @@ pub fn update_existing_content_row(
     want("contentLink", int(track.content_link));
     want("masterContentId", int(track.master_content_id));
     want("masterDbId", int(track.master_db_id));
-    // Rating and colour only when the library has one: the app doesn't set
-    // them, so a rekordbox row's own values stay (and match its PDB row).
+    // Rating and colour only when the library has one (set by an edit), so a
+    // rekordbox row's own values stay (and match its PDB row).
     want("rating", int(track.rating.map(i64::from)));
     want("color_id", int(track.color_id.map(i64::from)));
     want("djPlayCount", int(track.dj_play_count.map(i64::from)));
@@ -696,11 +696,12 @@ pub fn set_reexport_update_counts(
     Ok(())
 }
 
-/// A `content` row's genre name, rating and release, as stored.
+/// A `content` row's genre name, rating, colour and release, as stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EdbGenreRatingRelease {
     pub genre: Option<String>,
     pub rating: Option<i64>,
+    pub color_id: Option<i64>,
     pub release_date: Option<String>,
     pub release_year: Option<i64>,
 }
@@ -720,15 +721,17 @@ pub fn read_content_genre_rating_release(
         "NULL".to_string()
     };
     let sql = format!(
-        "SELECT {genre}, {rating}, {date}, {year} FROM content c WHERE c.content_id = ?1",
+        "SELECT {genre}, {rating}, {date}, {year}, {color} FROM content c WHERE c.content_id = ?1",
         rating = content_column_or_null(conn, "rating"),
         date = content_column_or_null(conn, "releaseDate"),
         year = content_column_or_null(conn, "releaseYear"),
+        color = content_column_or_null(conn, "color_id"),
     );
     Ok(conn.query_row(&sql, params![content_id], |row| {
         Ok(EdbGenreRatingRelease {
             genre: row.get(0)?,
             rating: row.get(1)?,
+            color_id: row.get(4)?,
             release_date: row.get(2)?,
             release_year: row.get(3)?,
         })

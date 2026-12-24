@@ -1,7 +1,7 @@
 import { createAppTrackListController } from "../track-list/track_list_controller.mjs";
 import { showTracks } from "../shared/transcodes.mjs";
 import { catchErr, cloneTemplate, cssEscape, errorText, renderEmptyState } from "../../ui_utils.mjs";
-import { fillBpmCell, fillFormatCell, fillKeyCell, fillRatingCell, fillYearCell, setCueButtonState, trackHasWaveform, trackRowIdentity } from "../track-list/track_table.mjs";
+import { fillBpmCell, fillColorCell, fillFormatCell, fillKeyCell, fillRatingCell, fillYearCell, setCueButtonState, trackHasWaveform, trackRowIdentity } from "../track-list/track_table.mjs";
 import { applyAnalyzeButtonState } from "../../track_utils.mjs";
 import { t } from "../../ui_texts.mjs";
 import { drawWaveformCanvas, invalidateWaveformCache } from "../../waveform.mjs";
@@ -697,6 +697,9 @@ function patchLibraryRowCells(ctx, row, track) {
 
   const ratingTd = row.querySelector(".td-rating");
   if (ratingTd) fillRatingCell(ratingTd, track);
+
+  const colorTd = row.querySelector(".td-color");
+  if (colorTd) fillColorCell(colorTd, track);
 
   const yearTd = row.querySelector(".td-year");
   if (yearTd) fillYearCell(yearTd, track);

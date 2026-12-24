@@ -17,7 +17,7 @@
 #   both:     job (also the progress bar), update, playback
 #   shared:   common (a text with the same role in several areas: dialog buttons, actions
 #             such as Remove, page names, track fields); markup repeated on
-#             several pages: selection-bar, track-table, rating; and one area per
+#             several pages: selection-bar, track-table, rating, colour; and one area per
 #             <template> used on more than one page, named from its id
 #             (tplTrackRow is track-row): track-row, track-row-empty, cover-img
 #   status:   the status line's shared parts (the warning count), on every page
@@ -284,16 +284,8 @@ usb-player-menu-warning-edb-write-failed = eDB write failed ({ $error }); restor
 
 ## usb-background-color
 
-# The background colours rekordbox offers, as the chips name them.
+# The first background colour chip; the others are the ui-colour names.
 usb-background-color-default = Default
-usb-background-color-pink = Pink
-usb-background-color-red = Red
-usb-background-color-orange = Orange
-usb-background-color-yellow = Yellow
-usb-background-color-green = Green
-usb-background-color-aqua = Aqua
-usb-background-color-blue = Blue
-usb-background-color-purple = Purple
 # A colour number with no name. $color: the number.
 usb-background-color-numbered = colour { $color }
 # The note when the two databases hold different colours. $pdb, $edb: the colours' names.
@@ -2643,6 +2635,19 @@ ui-backups-refresh = Refresh
 ui-backups-restore = Restore
 ui-backups-restore-title = Restore Backup
 
+## ui-colour
+
+# rekordbox's colours, for tracks and a USB's background.
+ui-colour-pink = Pink
+ui-colour-red = Red
+ui-colour-orange = Orange
+ui-colour-yellow = Yellow
+ui-colour-green = Green
+ui-colour-aqua = Aqua
+ui-colour-blue = Blue
+ui-colour-purple = Purple
+ui-colour-none = No colour
+
 ## ui-common
 
 # A remove action: a button, or the × on a chip or list row (its tooltip and aria-label).
@@ -2679,6 +2684,7 @@ ui-common-update-restart = Update & restart
 ui-common-genre = Genre
 ui-common-release-date = Release date
 ui-common-rating = Rating
+ui-common-colour = Colour
 # The pages' names, wherever a page is named: its title, the button or link that opens it.
 ui-common-backups = Backups
 ui-common-event-log = Event Log
@@ -3162,7 +3168,7 @@ ui-selection-bar-convert-tooltip = Make AIFF, WAV or MP3 files of the selected l
 ui-selection-bar-count-none = 0 selected
 ui-selection-bar-edit-details = Edit details…
 ui-selection-bar-edit-short = Edit…
-ui-selection-bar-edit-tooltip = Edit genre, release date and rating of the selected tracks
+ui-selection-bar-edit-tooltip = Edit genre, release date, rating and colour of the selected tracks
 ui-selection-bar-hint-library = Select tracks to add, reanalyze, convert or edit them
 ui-selection-bar-hint-playlist = Select tracks to add, remove, reanalyze, convert or edit them
 ui-selection-bar-hint-usb = Select tracks to add to a playlist or edit them
@@ -3321,7 +3327,6 @@ ui-track-detail-metronome-tooltip = Metronome: click on every beat while playing
 ui-track-detail-ms = ms
 ui-track-detail-name-placeholder = Name
 ui-track-detail-next-memory-cue = Next memory cue
-ui-track-detail-no-colour = No colour
 ui-track-detail-overview-aria-label = Whole track: click or drag to move the view
 ui-track-detail-play-from-cue-aria-label = Play from this cue
 ui-track-detail-play-from-memory-cue-aria-label = Play from this memory cue
@@ -3422,6 +3427,7 @@ ui-track-row-waveform-preview-aria-label = waveform preview
 
 ui-track-table-album = Album
 ui-track-table-bpm = BPM
+ui-track-table-color = Colour
 ui-track-table-fmt = Fmt
 ui-track-table-genre = Genre
 ui-track-table-key = Key

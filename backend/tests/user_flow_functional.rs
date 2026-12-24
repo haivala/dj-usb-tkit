@@ -2580,13 +2580,13 @@ fn steam_deck_memory_cue_only_save_preserves_device_grid_and_key() {
     assert_eq!(local_after, local_before);
 }
 
-/// A genre / rating / release date edit made from a USB view reaches the PDB,
+/// A genre / rating / colour / release date edit made from a USB view reaches the PDB,
 /// the eDB and the library track, and nothing else: the analysis bundle and
 /// the library's BPM / key / first beat are left exactly as they were. A
 /// year alone completes to a full date on the stick; a full date is kept as
 /// it is, through a rescan and a re-export.
 #[test]
-fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
+fn save_usb_track_metadata_edits_writes_only_genre_rating_colour_and_release_date() {
     let root = tempdir().expect("temp root");
     let (backend, data_dir, usb, track_id, playlist_id) =
         export_one_track_with_cues(root.path(), Vec::new());
@@ -2626,7 +2626,10 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
         })
         .data
         .expect("usb detail");
-    assert_eq!((detail.genre.as_deref(), detail.rating), (None, 0));
+    assert_eq!(
+        (detail.genre.as_deref(), detail.rating, detail.color_id),
+        (None, 0, 0)
+    );
 
     let edit_track = UsbMetadataEditTrack {
         usb_media_path_raw: media_raw.clone(),
@@ -2641,6 +2644,7 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
             tracks: vec![edit_track.clone()],
             genre: Some("  Glitch Polka ".to_string()),
             rating: Some(4),
+            color_id: Some(5),
             release_date: Some("2016".to_string()),
         },
         |_, _, _| {},
@@ -2660,17 +2664,17 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
         saved
             .tracks
             .iter()
-            .map(|t| (t.usb_media_path.as_deref(), t.year, t.rating))
+            .map(|t| (t.usb_media_path.as_deref(), t.year, t.rating, t.color_id))
             .collect::<Vec<_>>(),
-        [(Some(media_raw.as_str()), Some(2016), 4)]
+        [(Some(media_raw.as_str()), Some(2016), 4, 5)]
     );
     assert_eq!(
         saved
             .local_tracks
             .iter()
-            .map(|t| (t.id.as_str(), t.year, t.rating))
+            .map(|t| (t.id.as_str(), t.year, t.rating, t.color_id))
             .collect::<Vec<_>>(),
-        [(track_id.as_str(), Some(2016), 4)]
+        [(track_id.as_str(), Some(2016), 4, 5)]
     );
 
     let parsed = parse_pdb(&pdb_path(&usb)).expect("parse pdb");
@@ -2683,7 +2687,7 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
         parsed.genres.get(&pdb_row.genre_id).map(String::as_str),
         Some("Glitch Polka")
     );
-    assert_eq!(pdb_row.rating, 4);
+    assert_eq!((pdb_row.rating, pdb_row.color_id), (4, 5));
     let pdb_year_date = || {
         let parsed = parse_pdb(&pdb_path(&usb)).expect("parse pdb");
         let row = parsed
@@ -2726,31 +2730,36 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
             Some("user".to_string())
         )
     );
-    let edb_genre_rating = || -> (Option<String>, i64) {
+    let edb_genre_rating_colour = || -> (Option<String>, i64, i64) {
         open_usb_edb(&usb)
             .query_row(
-                "SELECT g.name, c.rating FROM content c LEFT JOIN genre g ON g.genre_id = c.genre_id
+                "SELECT g.name, c.rating, c.color_id FROM content c LEFT JOIN genre g ON g.genre_id = c.genre_id
                   WHERE c.path = ?1",
                 [&media_raw],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
-            .expect("edb genre/rating")
-    };
-    assert_eq!(edb_genre_rating(), (Some("Glitch Polka".to_string()), 4));
-    let library_genre_rating = || -> (Option<String>, Option<String>, Option<i64>) {
-        db.query_row(
-            "SELECT genre, genre_source, rating FROM tracks WHERE id = ?1",
-            [&track_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .expect("library genre/rating")
+            .expect("edb genre/rating/colour")
     };
     assert_eq!(
-        library_genre_rating(),
+        edb_genre_rating_colour(),
+        (Some("Glitch Polka".to_string()), 4, 5)
+    );
+    type LibraryTags = (Option<String>, Option<String>, Option<i64>, Option<i64>);
+    let library_genre_rating_colour = || -> LibraryTags {
+        db.query_row(
+            "SELECT genre, genre_source, rating, color_id FROM tracks WHERE id = ?1",
+            [&track_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .expect("library genre/rating/colour")
+    };
+    assert_eq!(
+        library_genre_rating_colour(),
         (
             Some("Glitch Polka".to_string()),
             Some("user".to_string()),
-            Some(4)
+            Some(4),
+            Some(5)
         )
     );
     assert_eq!(fs::read(only_exported_ext(&usb)).unwrap(), ext_before);
@@ -2768,9 +2777,10 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
         (
             detail.genre.as_deref(),
             detail.rating,
+            detail.color_id,
             detail.release_date.as_deref()
         ),
-        (Some("Glitch Polka"), 4, Some("2016-01-01"))
+        (Some("Glitch Polka"), 4, 5, Some("2016-01-01"))
     );
     assert!(detail.genre_options.iter().any(|g| g == "Glitch Polka"));
 
@@ -2794,7 +2804,10 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
         Some("user".to_string()),
     );
     assert_eq!(library_date(), user_date);
-    assert_eq!(edb_genre_rating(), (Some("Glitch Polka".to_string()), 4));
+    assert_eq!(
+        edb_genre_rating_colour(),
+        (Some("Glitch Polka".to_string()), 4, 5)
+    );
 
     // A rescan of the changed file keeps the edited genre and release date
     // over its (empty) tags.
@@ -2811,11 +2824,12 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
         incremental: false,
     });
     assert_eq!(
-        library_genre_rating(),
+        library_genre_rating_colour(),
         (
             Some("Glitch Polka".to_string()),
             Some("user".to_string()),
-            Some(4)
+            Some(4),
+            Some(5)
         )
     );
     assert_eq!(library_date(), user_date);
@@ -2846,8 +2860,11 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
         parsed.genres.get(&pdb_row.genre_id).map(String::as_str),
         Some("Glitch Polka")
     );
-    assert_eq!(pdb_row.rating, 4);
-    assert_eq!(edb_genre_rating(), (Some("Glitch Polka".to_string()), 4));
+    assert_eq!((pdb_row.rating, pdb_row.color_id), (4, 5));
+    assert_eq!(
+        edb_genre_rating_colour(),
+        (Some("Glitch Polka".to_string()), 4, 5)
+    );
     assert_eq!(pdb_year_date(), full_date);
     assert_eq!(edb_year_date(), (2016, Some("2016-05-03".to_string())));
 }
@@ -2876,6 +2893,7 @@ fn save_track_metadata_edits_leaves_analysis_alone() {
         track_ids: vec![track_id.clone()],
         genre: Some("Doom Swing".to_string()),
         rating: Some(2),
+        color_id: Some(3),
         release_date: Some("1994".to_string()),
     });
     assert!(saved.ok, "metadata save failed: {saved:?}");
@@ -2895,10 +2913,11 @@ fn save_track_metadata_edits_leaves_analysis_alone() {
         (
             saved.genre.as_deref(),
             saved.rating,
+            saved.color_id,
             saved.year,
             saved.release_date.as_deref()
         ),
-        (Some("Doom Swing"), 2, Some(1994), Some("1994-01-01"))
+        (Some("Doom Swing"), 2, 3, Some(1994), Some("1994-01-01"))
     );
     assert_eq!(analysis(), before);
 
@@ -2912,9 +2931,10 @@ fn save_track_metadata_edits_leaves_analysis_alone() {
         (
             detail.genre.as_deref(),
             detail.rating,
+            detail.color_id,
             detail.release_date.as_deref()
         ),
-        (Some("Doom Swing"), 2, Some("1994-01-01"))
+        (Some("Doom Swing"), 2, 3, Some("1994-01-01"))
     );
     assert!(detail.genre_options.iter().any(|g| g == "Doom Swing"));
 
@@ -2933,12 +2953,18 @@ fn save_track_metadata_edits_leaves_analysis_alone() {
         track_ids: vec![track_id.clone()],
         genre: Some(" ".to_string()),
         rating: None,
+        color_id: Some(0),
         release_date: Some(String::new()),
     });
     let cleared = cleared.data.expect("cleared").items.remove(0);
     assert_eq!(
-        (cleared.genre, cleared.rating, cleared.year),
-        (None, 2, None)
+        (
+            cleared.genre,
+            cleared.rating,
+            cleared.color_id,
+            cleared.year
+        ),
+        (None, 2, 0, None)
     );
     // Export still dates it, from the file timestamp alone.
     assert!(
@@ -2949,11 +2975,16 @@ fn save_track_metadata_edits_leaves_analysis_alone() {
 
     let too_high = backend.save_track_metadata_edits(SaveTrackMetadataEditsRequest {
         track_ids: vec![track_id.clone()],
-        genre: None,
         rating: Some(6),
-        release_date: None,
+        ..Default::default()
     });
     assert!(!too_high.ok, "rating 6 must be rejected");
+    let no_such_colour = backend.save_track_metadata_edits(SaveTrackMetadataEditsRequest {
+        track_ids: vec![track_id.clone()],
+        color_id: Some(9),
+        ..Default::default()
+    });
+    assert!(!no_such_colour.ok, "colour 9 must be rejected");
 
     for bad in ["999", "1994-02-30"] {
         let rejected = backend.save_track_metadata_edits(SaveTrackMetadataEditsRequest {
@@ -4427,6 +4458,7 @@ fn assert_one_database_stick_reads_and_edits(keep: OnlyDb) {
             }],
             genre: Some("Glitch Polka".to_string()),
             rating: Some(4),
+            color_id: Some(5),
             release_date: Some("2016".to_string()),
         },
         |_, _, _| {},
@@ -4434,8 +4466,12 @@ fn assert_one_database_stick_reads_and_edits(keep: OnlyDb) {
     assert!(saved.ok, "{keep:?}: metadata save failed: {saved:?}");
     let after = summary(vec![media_raw.clone()]);
     assert_eq!(
-        (after.genre.value.as_deref(), after.rating.value),
-        (Some("Glitch Polka"), Some(4)),
+        (
+            after.genre.value.as_deref(),
+            after.rating.value,
+            after.color_id.value
+        ),
+        (Some("Glitch Polka"), Some(4), Some(5)),
         "{keep:?}: metadata read back"
     );
 

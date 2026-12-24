@@ -281,6 +281,7 @@ fn make_usb_track(id: &str, title: &str, artist: &str, file_path: &str) -> UsbTr
         year: None,
         genre: None,
         rating: 0,
+        color_id: 0,
         track_number: None,
         bpm: None,
         key: None,

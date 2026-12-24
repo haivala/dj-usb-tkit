@@ -336,6 +336,7 @@ fn run_every_write(rekordbox_shaped: bool) {
             tracks: edited,
             genre: Some("Gate Genre With A Much Longer Name".to_string()),
             rating: Some(4),
+            color_id: Some(2),
             release_date: Some("2001-02-03".to_string()),
         },
         |_, _, _| {},

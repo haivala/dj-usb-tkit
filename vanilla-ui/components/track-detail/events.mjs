@@ -613,6 +613,10 @@ export function bindTrackDetailEvents(ctx) {
     const star = event.target.closest?.("[data-rating]");
     if (star) trackDetailDialog.setRating(Number(star.dataset.rating));
   });
+  el.trackDetailColor.addEventListener("click", (event) => {
+    const dot = event.target.closest?.("[data-color]");
+    if (dot) trackDetailDialog.setColor(Number(dot.dataset.color));
+  });
 
   // Cue rows: play / name / colour / delete (event-delegated). The hot cues
   // live in the list, the playback-start cue in the "Playback starts at" row,

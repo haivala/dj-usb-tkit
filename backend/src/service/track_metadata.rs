@@ -1,4 +1,4 @@
-//! Genre, star-rating and release-date edits from the cue editor. Saved on
+//! Genre, star-rating, colour and release-date edits from the cue editor. Saved on
 //! their own, so these changes leave the beat grid, key and cues exactly as
 //! they are (no ANLZ rewrite, no BPM/key marked as user-edited).
 
@@ -28,6 +28,10 @@ use std::path::Path;
 
 /// Highest star rating (the PDB row byte and the eDB column are 0–5).
 const MAX_RATING: u8 = 5;
+
+/// Highest track colour: 0 is none, 1 to 8 are rekordbox's pink, red, orange,
+/// yellow, green, aqua, blue and purple, in both databases.
+const MAX_COLOR_ID: u8 = 8;
 
 /// A requested genre edit: `None` leaves the genre alone, `Some(None)` clears
 /// it (an empty or blank name), `Some(Some(name))` sets the trimmed name.
@@ -118,10 +122,10 @@ fn date_or_year(date: Option<String>, year: Option<i64>) -> Option<String> {
         .or_else(|| year.filter(|y| *y > 0).map(|y| format!("{y:04}")))
 }
 
-fn validate_rating(rating: Option<u8>) -> BackendResult<Option<u8>> {
-    match rating {
-        Some(r) if r > MAX_RATING => Err(BackendError::Internal(format!(
-            "rating must be 0 to {MAX_RATING}"
+fn validate_up_to(field: &str, value: Option<u8>, max: u8) -> BackendResult<Option<u8>> {
+    match value {
+        Some(v) if v > max => Err(BackendError::Internal(format!(
+            "{field} must be 0 to {max}"
         ))),
         other => Ok(other),
     }
@@ -157,12 +161,14 @@ pub(super) struct EditableMetadata {
     pub genre: Option<String>,
     /// Star rating, 0 to 5.
     pub rating: u8,
+    /// Colour, 0 to 8.
+    pub color_id: u8,
     /// The release date export writes for the track (`YYYY-MM-DD`), or as
     /// much of one as the track has.
     pub release_date: Option<String>,
 }
 
-/// A library track's genre, star rating and the release date export writes
+/// A library track's genre, star rating, colour and the release date export writes
 /// for it: the date the track has, completed from its file timestamp like
 /// export does.
 pub(super) fn library_metadata(
@@ -173,7 +179,8 @@ pub(super) fn library_metadata(
         .query_row(
             "SELECT genre, rating, release_date, release_year,
                     MIN(COALESCE(file_created_at, file_modified_at),
-                        COALESCE(file_modified_at, file_created_at))
+                        COALESCE(file_modified_at, file_created_at)),
+                    color_id
              FROM tracks WHERE id = ?1",
             params![track_id],
             |row| {
@@ -183,6 +190,7 @@ pub(super) fn library_metadata(
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<u32>>(3)?,
                     row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
                 ))
             },
         )
@@ -191,6 +199,7 @@ pub(super) fn library_metadata(
     Ok(EditableMetadata {
         genre: row.0.as_deref().and_then(non_blank).map(str::to_string),
         rating: rating_byte(row.1),
+        color_id: color_byte(row.5),
         release_date: resolve_release_date(row.2.as_deref(), row.3.filter(|y| *y > 0), row.4),
     })
 }
@@ -200,7 +209,15 @@ pub(super) fn rating_byte(rating: Option<i64>) -> u8 {
     rating.unwrap_or(0).clamp(0, i64::from(MAX_RATING)) as u8
 }
 
-/// A USB track's genre, star rating and release date as its PDB row has
+/// A stored track colour, 1 to 8; anything else is 0 (none).
+pub(crate) fn color_byte(color_id: Option<i64>) -> u8 {
+    color_id
+        .and_then(|id| u8::try_from(id).ok())
+        .filter(|id| *id <= MAX_COLOR_ID)
+        .unwrap_or(0)
+}
+
+/// A USB track's genre, star rating, colour and release date as its PDB row has
 /// them, else as its eDB `content` row has them, plus every genre name in
 /// that database.
 pub(super) fn usb_metadata(
@@ -211,7 +228,7 @@ pub(super) fn usb_metadata(
     Ok((source.metadata(media_path)?, source.genres()?))
 }
 
-/// What a USB track's genre, rating and release date are read from: the
+/// What a USB track's genre, rating, colour and release date are read from: the
 /// stick's PDB, else its eDB.
 struct UsbMetadataSource {
     databases: UsbDatabases,
@@ -262,23 +279,25 @@ impl UsbMetadataSource {
     }
 }
 
-/// An eDB `content` row's genre, rating and release date: the date string,
+/// An eDB `content` row's genre, rating, colour and release date: the date string,
 /// else just the year, as [`pdb_row_metadata`] reads a PDB row.
 fn edb_content_metadata(conn: &Connection, content_id: i64) -> BackendResult<EditableMetadata> {
     let crate::edb::EdbGenreRatingRelease {
         genre,
         rating,
+        color_id,
         release_date: date,
         release_year: year,
     } = crate::edb::read_content_genre_rating_release(conn, content_id)?;
     Ok(EditableMetadata {
         genre: genre.as_deref().and_then(non_blank).map(str::to_string),
         rating: rating_byte(rating),
+        color_id: color_byte(color_id),
         release_date: date_or_year(date, year),
     })
 }
 
-/// A PDB track row's genre, rating and release date: the date string, else
+/// A PDB track row's genre, rating, colour and release date: the date string, else
 /// just the year.
 fn pdb_row_metadata(
     parsed: &crate::pdb::reader::ParsedPdb,
@@ -291,52 +310,62 @@ fn pdb_row_metadata(
             .and_then(|genre| non_blank(genre))
             .map(str::to_string),
         rating: row.rating.min(MAX_RATING),
+        color_id: color_byte(Some(i64::from(row.color_id))),
         release_date: date_or_year(row.release_date.clone(), row.release_year.map(i64::from)),
     }
 }
 
-/// Write a genre / rating / release-date edit onto a library track. The date
+/// Write an edit onto a library track. The date
 /// is stored as entered (export completes a year or month as it does a
 /// tag's) with its year. The genre and the date are marked as the user's, so
 /// a rescan or import keeps them over the file's tags.
 fn apply_local_metadata_edits_tx(
     tx: &rusqlite::Transaction<'_>,
     track_id: &str,
-    genre: &GenreEdit,
-    rating: Option<u8>,
-    release_date: &ReleaseDateEdit,
+    edits: &MetadataEdits,
     now: &str,
 ) -> BackendResult<()> {
-    if let Some(genre) = genre {
+    if let Some(genre) = &edits.genre {
         tx.execute(
             "UPDATE tracks SET genre = ?1, genre_source = 'user' WHERE id = ?2",
             params![genre, track_id],
         )?;
     }
-    if let Some(rating) = rating {
+    if let Some(rating) = edits.rating {
         tx.execute(
             "UPDATE tracks SET rating = ?1 WHERE id = ?2",
             params![rating, track_id],
         )?;
     }
-    if let Some(date) = release_date {
+    if let Some(color_id) = edits.color_id {
+        tx.execute(
+            "UPDATE tracks SET color_id = ?1 WHERE id = ?2",
+            params![color_id, track_id],
+        )?;
+    }
+    if let Some(date) = &edits.release_date {
         tx.execute(
             "UPDATE tracks SET release_date = ?1, release_year = ?2, release_date_source = 'user'
              WHERE id = ?3",
             params![date, date.as_deref().and_then(year_of), track_id],
         )?;
     }
-    if genre.is_some() || rating.is_some() || release_date.is_some() {
+    if edits.genre.is_some()
+        || edits.rating.is_some()
+        || edits.color_id.is_some()
+        || edits.release_date.is_some()
+    {
         mark_track_edited_tx(tx, track_id, now)?;
     }
     Ok(())
 }
 
-/// A validated genre / rating / release-date edit: `None` fields are left
+/// A validated genre / rating / colour / release-date edit: `None` fields are left
 /// alone.
 struct MetadataEdits {
     genre: GenreEdit,
     rating: Option<u8>,
+    color_id: Option<u8>,
     release_date: ReleaseDateEdit,
 }
 
@@ -344,11 +373,13 @@ impl MetadataEdits {
     fn from_request(
         genre: Option<&str>,
         rating: Option<u8>,
+        color_id: Option<u8>,
         release_date: Option<&str>,
     ) -> BackendResult<Self> {
         Ok(Self {
             genre: genre_edit(genre),
-            rating: validate_rating(rating)?,
+            rating: validate_up_to("rating", rating, MAX_RATING)?,
+            color_id: validate_up_to("colorId", color_id, MAX_COLOR_ID)?,
             release_date: validate_release_date(release_date)?,
         })
     }
@@ -394,12 +425,13 @@ fn summarize(metadata: &[EditableMetadata], genre_options: Vec<String>) -> Track
         count: metadata.len(),
         genre: shared_value(metadata.iter().map(|m| m.genre.clone())),
         rating: shared_value(metadata.iter().map(|m| Some(m.rating))),
+        color_id: shared_value(metadata.iter().map(|m| Some(m.color_id))),
         release_date: shared_value(metadata.iter().map(|m| m.release_date.clone())),
         genre_options,
     }
 }
 
-/// The staged PDB with each track row's genre, rating and release date (and
+/// The staged PDB with each track row's genre, rating, colour and release date (and
 /// its year) patched in place, or `None` when the rows already have them. A
 /// genre the PDB lacks gets one new genre row, shared by every track.
 struct PdbMetadataPatch {
@@ -467,6 +499,12 @@ fn build_pdb_metadata_patch(
             data.rating = Some(rating);
             changed_fields.push("rating");
         }
+        if let Some(color_id) = edits.color_id
+            && row.color_id != color_id
+        {
+            data.color_id = Some(color_id);
+            changed_fields.push("color_id");
+        }
         if let Some(edit) = &edits.release_date {
             let date = usb_release_date_after(edit, row.release_date.as_deref());
             let year = date
@@ -520,6 +558,7 @@ impl BackendService {
         let edits = MetadataEdits::from_request(
             req.genre.as_deref(),
             req.rating,
+            req.color_id,
             req.release_date.as_deref(),
         )?;
 
@@ -535,14 +574,7 @@ impl BackendService {
         let tx = conn.transaction()?;
         let now = now();
         for track_id in &track_ids {
-            apply_local_metadata_edits_tx(
-                &tx,
-                track_id,
-                &edits.genre,
-                edits.rating,
-                &edits.release_date,
-                &now,
-            )?;
+            apply_local_metadata_edits_tx(&tx, track_id, &edits, &now)?;
         }
         tx.commit()?;
 
@@ -561,6 +593,7 @@ impl BackendService {
                     track_id,
                     genre: metadata.genre,
                     rating: metadata.rating,
+                    color_id: metadata.color_id,
                     year,
                     release_date: metadata.release_date,
                 })
@@ -607,7 +640,7 @@ impl BackendService {
         ))
     }
 
-    /// Write a genre / rating / release-date edit made from a USB view onto the USB's
+    /// Write a genre / rating / colour / release-date edit made from a USB view onto the USB's
     /// PDB and eDB in place, and onto each matched library track. Like the cue
     /// save, a track in only one of the databases is written there and the
     /// gap is reported; one in neither blocks the save before anything is
@@ -649,6 +682,7 @@ impl BackendService {
         let edits = MetadataEdits::from_request(
             req.genre.as_deref(),
             req.rating,
+            req.color_id,
             req.release_date.as_deref(),
         )?;
 
@@ -731,18 +765,11 @@ impl BackendService {
             };
             let local_track_id = self.resolve_local_track_id_for_usb(&usb_root, &hint);
             match local_track_id.as_deref() {
-                Some(track_id) => apply_local_metadata_edits_tx(
-                    &tx,
-                    track_id,
-                    &edits.genre,
-                    edits.rating,
-                    &edits.release_date,
-                    &now,
-                )?,
+                Some(track_id) => apply_local_metadata_edits_tx(&tx, track_id, &edits, &now)?,
                 None => logging::debug(
                     "track-metadata",
                     format!(
-                        "USB genre/rating/release date edit for {} matched no local track; device written, local master not",
+                        "USB genre/rating/colour/release date edit for {} matched no local track; device written, local master not",
                         track.usb_media_path_raw
                     ),
                 ),
@@ -784,6 +811,14 @@ impl BackendService {
                     && content_columns.contains("rating")
                 {
                     values.push(("rating", rusqlite::types::Value::Integer(i64::from(rating))));
+                }
+                if let Some(color_id) = edits.color_id
+                    && content_columns.contains("color_id")
+                {
+                    values.push((
+                        "color_id",
+                        rusqlite::types::Value::Integer(i64::from(color_id)),
+                    ));
                 }
                 if let Some(edit) = &edits.release_date {
                     // Without a releaseDate column only the year is written,

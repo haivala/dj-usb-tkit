@@ -25,6 +25,9 @@ pub struct Track {
     /// Star rating, 0 (none) to 5.
     #[serde(default)]
     pub rating: u8,
+    /// Colour, 0 (none) or rekordbox's 1 (pink) to 8 (purple).
+    #[serde(default)]
+    pub color_id: u8,
     pub track_number: Option<u32>,
     pub bpm: Option<f64>,
     /// Lowest and highest tempo of a beat grid whose tempo changes within the

@@ -66,6 +66,32 @@ export function fillRatingCell(cell, track) {
   else cell.removeAttribute("aria-label");
 }
 
+const COLOR_LABELS = [
+  "ui-colour-pink",
+  "ui-colour-red",
+  "ui-colour-orange",
+  "ui-colour-yellow",
+  "ui-colour-green",
+  "ui-colour-aqua",
+  "ui-colour-blue",
+  "ui-colour-purple",
+];
+
+// The colour cell: a dot in the track's colour (`colorId`, 1 to 8) with its
+// name as the tooltip, or blank without one.
+export function fillColorCell(cell, track) {
+  if (!track.colorId) {
+    cell.replaceChildren();
+    return;
+  }
+  const dot = cloneTemplate(cell.ownerDocument, "tplColorDot");
+  const name = t(COLOR_LABELS[track.colorId - 1]);
+  dot.dataset.color = String(track.colorId);
+  dot.dataset.tooltip = name;
+  dot.setAttribute("aria-label", name);
+  cell.replaceChildren(dot);
+}
+
 // The cue editor button: enabled once the track is analyzed (`ready`) and
 // its row has a waveform to edit on -- a reanalysis clears the waveform, so
 // the button waits for the new one. `ready` is kept on the button, because
@@ -226,6 +252,7 @@ export function createTrackRow(ctx, track, options) {
   cell("genre").textContent = track.genre ?? "";
   fillYearCell(cell("year"), track);
   fillRatingCell(cell("rating"), track);
+  fillColorCell(cell("color"), track);
 
   fillFormatCell(row.querySelector(".td-format"), track);
   cell("length").textContent = track.durationText ?? "";

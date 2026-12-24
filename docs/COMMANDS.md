@@ -38,7 +38,7 @@ ids never change with the language.
 `browse_source_files`, `get_playlist_tracks` and the USB per-list track
 commands (`fetch_usb_playlist_tracks`, `fetch_usb_history_tracks`) share a
 pagination shape: the request carries `query`, `sortBy` (`title` | `artist` |
-`album` | `genre` | `year` | `format` | `bpm` | `durationMs` | `key` | `rating`; absent ⇒ natural order),
+`album` | `genre` | `year` | `format` | `bpm` | `durationMs` | `key` | `rating` | `color`; absent ⇒ natural order),
 `sortDir` (`asc` | `desc`), `offset` (absent ⇒ the start) and `limit` (rows
 to return; `0` ⇒ the rest of the list). The response carries `items`, `total`
 (filtered count), plus any whole-set aggregates (`totalDurationMs`,
@@ -204,9 +204,9 @@ aren't lost.
   as a `scan` job), and `statusText` adds the files that indexed, or that the
   indexing failed.
 - `get_track_detail` — returns `{ track, firstBeatMs, cues, detailWaveform,
-  keyOptions, maxHotCues, genre, rating, releaseDate, genreOptions }` for the cue
+  keyOptions, maxHotCues, genre, rating, colorId, releaseDate, genreOptions }` for the cue
   editor (see `docs/CUE_EDITOR.md`). `maxHotCues` is the editor's hot-cue slots
-  (8, the save's limit); `rating` is 0–5 stars; `releaseDate` is the date
+  (8, the save's limit); `rating` is 0–5 stars; `colorId` is 0 (none) or 1–8 (pink to purple); `releaseDate` is the date
   export writes to the PDB and the eDB (the track's date, completed from its
   file timestamp as export does); `genreOptions` is every library genre,
   sorted ignoring case. `detailWaveform` is
@@ -231,7 +231,7 @@ aren't lost.
 - `get_usb_track_detail` — `{ usbRoot, usbAnalysisPathRaw, usbMediaPathRaw? }` →
   reads `{ firstBeatMs, cues, detailWaveform, keyOptions, maxHotCues }` straight off an
   **on-USB** ANLZ bundle for the cue editor opened from a USB playlist / history
-  row (no local `tracks` row need exist), plus `{ genre, rating, releaseDate }`
+  row (no local `tracks` row need exist), plus `{ genre, rating, colorId, releaseDate }`
   from the track's PDB row at `usbMediaPathRaw` (none when it's missing; the
   date is the row's release date string, else its year) and `genreOptions`
   (the library's genres and the PDB's).
@@ -266,8 +266,8 @@ aren't lost.
   and eDB `cue` rows are left exactly as they are; the editor sends `cues` only
   when they were edited, so a BPM, key or first-beat edit never rewrites cues
   (such as rekordbox memory cues) the app's cue model can't represent.
-- `save_track_metadata_edits` — `{ trackIds, genre?, rating?, releaseDate? }`
-  → sets every listed library track's genre, star rating (0–5) and/or release
+- `save_track_metadata_edits` — `{ trackIds, genre?, rating?, colorId?, releaseDate? }`
+  → sets every listed library track's genre, star rating (0–5), colour (0–8) and/or release
   date to the same values and nothing else, clearing `last_exported_*` on
   every playlist containing them. `releaseDate` is `YYYY`, `YYYY-MM` or
   `YYYY-MM-DD` (month and day may have one digit), a real date in a year from
@@ -278,15 +278,15 @@ aren't lost.
   so rescans and rekordbox / Mixxx imports keep it over the file's tag; the
   date gets `release_date_source = 'user'`, so rescans keep it and its year.
   An unknown id blocks the save. Returns `{ items: [{ trackId, genre, rating,
-  year, releaseDate }], tracks, statusText }`, `releaseDate` being the date export writes
+  colorId, year, releaseDate }], tracks, statusText }`, `releaseDate` being the date export writes
   (as `get_track_detail`'s), `tracks` the saved tracks' whole rows and `statusText`
   "Saved track details for 2 tracks". The cue editor sends it with one id instead of
-  `save_track_analysis_edits` when only the genre / rating / release date
+  `save_track_analysis_edits` when only the genre / rating / colour / release date
   changed; the selection bar's Edit sends the selection.
 - `save_usb_track_metadata_edits` — `{ usbRoot, tracks: [{ usbMediaPathRaw,
-  localTrackId?, title?, artist?, album? }], genre?, rating?, releaseDate? }`
-  → the same edit on USB tracks: each `export.pdb` track row (t00 genre,
-  rating, release year and date; a new genre gets one t01 row for all of
+  localTrackId?, title?, artist?, album? }], genre?, rating?, colorId?,
+  releaseDate? }` → the same edit on USB tracks: each `export.pdb` track row (t00 genre,
+  rating, colour, release year and date; a new genre gets one t01 row for all of
   them) and eDB `content` row **in place**, plus each resolved library track.
   The stick holds only full dates, so a `YYYY` or `YYYY-MM` keeps the date
   already there when it falls inside it, else becomes the first day of that
@@ -300,7 +300,7 @@ aren't lost.
 - `get_tracks_metadata_summary` — `{ trackIds }` /
   `get_usb_tracks_metadata_summary` — `{ usbRoot, usbMediaPathsRaw }` → what
   the tracks share, for the selection bar's Edit: `{ count, genre, rating,
-  releaseDate, genreOptions }`, each field `{ value?, mixed }` (`mixed` when the
+  colorId, releaseDate, genreOptions }`, each field `{ value?, mixed }` (`mixed` when the
   tracks differ). The USB form reads the stick's PDB rows; `genreOptions`
   adds its genres to the library's.
 - `get_selection_duration` — `{ view, trackIds, … }`, the list named by

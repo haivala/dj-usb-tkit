@@ -25,6 +25,7 @@ pub(crate) trait ListTrack {
     fn year(&self) -> Option<u32>;
     fn genre(&self) -> Option<&str>;
     fn rating(&self) -> u8;
+    fn color_id(&self) -> u8;
     fn format_ext(&self) -> Option<&str>;
     fn bpm(&self) -> Option<f64>;
     fn duration_ms(&self) -> Option<u64>;
@@ -56,6 +57,9 @@ macro_rules! impl_list_track {
             }
             fn rating(&self) -> u8 {
                 self.rating
+            }
+            fn color_id(&self) -> u8 {
+                self.color_id
             }
             fn format_ext(&self) -> Option<&str> {
                 self.format_ext.as_deref()
@@ -101,6 +105,9 @@ impl<T: ListTrack> ListTrack for &T {
     }
     fn rating(&self) -> u8 {
         (*self).rating()
+    }
+    fn color_id(&self) -> u8 {
+        (*self).color_id()
     }
     fn format_ext(&self) -> Option<&str> {
         (*self).format_ext()
@@ -268,6 +275,7 @@ enum SortColumn {
     DurationMs,
     Key,
     Rating,
+    Color,
 }
 
 impl SortColumn {
@@ -283,12 +291,13 @@ impl SortColumn {
             "durationMs" => Self::DurationMs,
             "key" => Self::Key,
             "rating" => Self::Rating,
+            "color" => Self::Color,
             _ => return None,
         })
     }
 
     /// Strings compare case-insensitively, missing year/bpm/duration/rating count as 0,
-    /// `artist` is tie-broken by title, and keys follow the Camelot wheel with
+    /// colours follow rekordbox's order after none, `artist` is tie-broken by title, and keys follow the Camelot wheel with
     /// unknown keys last.
     fn compare<T: ListTrack>(self, a: &T, b: &T) -> Ordering {
         match self {
@@ -307,6 +316,7 @@ impl SortColumn {
                 .cmp(&b.duration_ms().unwrap_or(0)),
             Self::Key => key_notation::compare_keys(a.key(), b.key()),
             Self::Rating => a.rating().cmp(&b.rating()),
+            Self::Color => a.color_id().cmp(&b.color_id()),
         }
     }
 }
@@ -329,7 +339,9 @@ impl SortColumn {
             Self::Album => (ci(track.album()), String::new()),
             Self::Genre => (ci(track.genre()), String::new()),
             Self::Format => (ci(track.format_ext()), String::new()),
-            Self::Year | Self::Bpm | Self::DurationMs | Self::Key | Self::Rating => return None,
+            Self::Year | Self::Bpm | Self::DurationMs | Self::Key | Self::Rating | Self::Color => {
+                return None;
+            }
         })
     }
 }
@@ -357,7 +369,8 @@ pub(crate) fn is_sort_key(key: &str) -> bool {
 }
 
 /// A requested column sort: `sort_by` is one of `title` | `artist` | `album` |
-/// `genre` | `year` | `format` | `bpm` | `durationMs` | `key` | `rating`, `sort_dir` is `asc` (default) or
+/// `genre` | `year` | `format` | `bpm` | `durationMs` | `key` | `rating` |
+/// `color`, `sort_dir` is `asc` (default) or
 /// `desc`. An absent or unknown column leaves the caller's natural order
 /// (file path, playlist position or PDB entry order) untouched.
 #[derive(Debug, Clone, Copy)]
@@ -589,6 +602,21 @@ mod tests {
         assert_eq!(titles(&items), ["none", "two", "five"]);
         TrackSort::new(Some("rating"), Some("desc")).apply(&mut items);
         assert_eq!(titles(&items), ["five", "two", "none"]);
+    }
+
+    #[test]
+    fn colour_sorts_in_rekordbox_order_after_none() {
+        let coloured = |title: &str, color_id: u8| UsbTrack {
+            color_id,
+            ..track(title, "", None, None)
+        };
+        let mut items = vec![
+            coloured("purple", 8),
+            coloured("none", 0),
+            coloured("pink", 1),
+        ];
+        TrackSort::new(Some("color"), None).apply(&mut items);
+        assert_eq!(titles(&items), ["none", "pink", "purple"]);
     }
 
     #[test]

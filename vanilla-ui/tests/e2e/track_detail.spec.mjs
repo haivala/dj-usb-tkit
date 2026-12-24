@@ -82,6 +82,7 @@ function installTrackDetailMock(page, opts = {}) {
             ],
             genre: "Techno",
             rating: 3,
+            colorId: 1,
             releaseDate: "2009-10-09",
             genreOptions: ["Breakbeat", "Techno"],
           }, keyLabel));
@@ -303,7 +304,7 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
         case "get_usb_track_detail":
           return backend.ok({
             firstBeatMs: 100, cues: [{ id: "c1", positionMs: 5000, colorId: 5, name: "Old" }],
-            genre: "House", rating: 2, releaseDate: "2015-06-01", genreOptions: ["House"]
+            genre: "House", rating: 2, colorId: 4, releaseDate: "2015-06-01", genreOptions: ["House"]
           });
         case "save_usb_track_metadata_edits": {
           const year = r.releaseDate ? Number(r.releaseDate.slice(0, 4)) : undefined;
@@ -1748,6 +1749,16 @@ test("adding, editing and saving cues", async ({ page }) => {
     await page.keyboard.press("Control+z");
     await expect(page.locator("#trackDetailRating .is-on")).toHaveCount(5);
 
+    // The colour: "No colour" clears it; undo brings it back.
+    const color = page.locator("#trackDetailColor [aria-checked='true']");
+    await expect(color).toHaveAttribute("data-color", "1");
+    await page.locator("#trackDetailColor [data-color='5']").click();
+    await expect(color).toHaveAttribute("data-color", "5");
+    await page.locator("#trackDetailColor [data-color='0']").click();
+    await expect(color).toHaveAttribute("data-color", "0");
+    await page.keyboard.press("Control+z");
+    await expect(color).toHaveAttribute("data-color", "5");
+
     // The release date takes YYYY, YYYY-MM or YYYY-MM-DD; anything else puts
     // the field back.
     const date = page.locator("#trackDetailReleaseDate");
@@ -1764,7 +1775,7 @@ test("adding, editing and saving cues", async ({ page }) => {
     const calls = await page.evaluate(() => window.__calls);
     expect(calls.some((c) => c.command === "save_track_analysis_edits")).toBe(false);
     const save = calls.find((c) => c.command === "save_track_metadata_edits");
-    expect(save.request).toEqual({ trackIds: ["t1"], genre: "Breakbeat", rating: 5, releaseDate: "1994-3-7" });
+    expect(save.request).toEqual({ trackIds: ["t1"], genre: "Breakbeat", rating: 5, colorId: 5, releaseDate: "1994-3-7" });
     await expect(page.locator("#statusText")).toContainText("Saved track details");
     // The library row shows the year the save returned.
     await expect(page.locator("#libraryTableBody .track-grid-row .td-year")).toHaveText("1994");
@@ -2187,7 +2198,9 @@ test("cue editor on USB rows", async ({ page }) => {
     await expect(page.locator("#trackDetailRating .is-on")).toHaveCount(2);
     await expect(page.locator("#trackDetailReleaseDate")).toHaveValue("2015-06-01");
 
-    // A new rating, and the release date cleared.
+    // A new rating, no colour, and the release date cleared.
+    await expect(page.locator("#trackDetailColor [aria-checked='true']")).toHaveAttribute("data-color", "4");
+    await page.locator("#trackDetailColor [data-color='0']").click();
     await page.locator("#trackDetailRating [data-rating='4']").click();
     await page.locator("#trackDetailReleaseDate").fill("");
     await page.locator("#trackDetailReleaseDate").dispatchEvent("change");
@@ -2207,6 +2220,7 @@ test("cue editor on USB rows", async ({ page }) => {
         album: "USB Album",
       }],
       rating: 4,
+      colorId: 0,
       releaseDate: "",
     });
     await expect(page.locator("#statusText")).toContainText("Saved track details for 1 track to USB");

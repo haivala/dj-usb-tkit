@@ -17,6 +17,7 @@
 
 import {
   RELEASE_DATE_PATTERN,
+  mountColorDots,
   mountRatingStars,
   toggledRating,
 } from "../shared/track_metadata_edits.mjs";
@@ -36,9 +37,9 @@ import { attachCoverFallbackHandlers, coverElement } from "../track-list/track_r
 
 const BPM_NUDGE_STEP = 0.01;
 
-/// The beat grid, key and cues of a save payload, without genre, rating and
-/// release date.
-function analysisPart({ genre: _genre, rating: _rating, releaseDate: _releaseDate, ...analysis }) {
+/// The beat grid, key and cues of a save payload, without genre, rating,
+/// colour and release date.
+function analysisPart({ genre: _genre, rating: _rating, colorId: _colorId, releaseDate: _releaseDate, ...analysis }) {
   return analysis;
 }
 
@@ -61,6 +62,7 @@ export function createTrackDetailController(el, prefs = {}) {
     onClosed = () => {},
   } = prefs;
   if (el.trackDetailRating) mountRatingStars(el.trackDetailRating);
+  if (el.trackDetailColor) mountColorDots(el.trackDetailColor);
   let resolveFn = null;
   let open = false;
   // The list row the editor was opened from (see `onClosed`).
@@ -80,6 +82,7 @@ export function createTrackDetailController(el, prefs = {}) {
     maxHotCues: 0,
     genre: null,
     rating: 0, // stars, 0 (none) to 5
+    colorId: 0, // 0 (none) to 8
     releaseDate: null, // YYYY, YYYY-MM or YYYY-MM-DD, or null for none
     // Existing genres the genre field suggests, from the backend's track detail.
     genreOptions: [],
@@ -97,13 +100,14 @@ export function createTrackDetailController(el, prefs = {}) {
   // Its cue list alone: a save that didn't edit cues leaves a USB's cues as
   // they are (see `cuesEdited`).
   let openedCuesJson = "";
-  // The analysis part (beat grid, key, cues) and the genre / rating /
+  // The analysis part (beat grid, key, cues) and the genre / rating / colour /
   // release date as opened: each is saved only when it changed (see `analysisEdited`).
   let openedAnalysisJson = "";
   let openedKey = null;
   let openedGridJson = "";
   let openedGenre = null;
   let openedRating = 0;
+  let openedColorId = 0;
   let openedReleaseDate = null;
 
   let dragSeq = 0;
@@ -151,6 +155,7 @@ export function createTrackDetailController(el, prefs = {}) {
       key: working.key,
       genre: working.genre,
       rating: working.rating,
+      colorId: working.colorId,
       releaseDate: working.releaseDate,
       firstBeatMs: working.firstBeatMs,
       cues: working.cues,
@@ -161,6 +166,7 @@ export function createTrackDetailController(el, prefs = {}) {
       working.key = s.key;
       working.genre = s.genre;
       working.rating = s.rating;
+      working.colorId = s.colorId;
       working.releaseDate = s.releaseDate;
       working.firstBeatMs = s.firstBeatMs;
       working.cues = s.cues;
@@ -335,6 +341,13 @@ export function createTrackDetailController(el, prefs = {}) {
     setRating(stars) {
       mutate(null, () => {
         working.rating = toggledRating(working.rating, stars);
+      });
+      render();
+    },
+
+    setColor(colorId) {
+      mutate(null, () => {
+        working.colorId = colorId;
       });
       render();
     },
@@ -674,6 +687,7 @@ export function createTrackDetailController(el, prefs = {}) {
       maxHotCues,
       genre,
       rating,
+      colorId,
       releaseDate,
       genreOptions,
       coverSrc,
@@ -696,6 +710,7 @@ export function createTrackDetailController(el, prefs = {}) {
       working.maxHotCues = maxHotCues;
       working.genre = genre;
       working.rating = rating;
+      working.colorId = colorId;
       working.releaseDate = releaseDate;
       working.genreOptions = genreOptions;
       working.firstBeatMs = firstBeatMs;
@@ -742,6 +757,7 @@ export function createTrackDetailController(el, prefs = {}) {
       openedGridJson = JSON.stringify([opened.bpm, opened.firstBeatMs]);
       openedGenre = opened.genre;
       openedRating = opened.rating;
+      openedColorId = opened.colorId;
       openedReleaseDate = opened.releaseDate;
       for (const listener of openListeners) listener();
 
@@ -750,7 +766,7 @@ export function createTrackDetailController(el, prefs = {}) {
       });
     },
 
-    /// True once BPM, key, first beat, the cues, genre, rating or release date differ from
+    /// True once BPM, key, first beat, the cues, genre, rating, colour or release date differ from
     /// what was opened (view state like zoom or the beat-grid slider doesn't
     /// count).
     hasUnsavedChanges() {
@@ -782,19 +798,20 @@ export function createTrackDetailController(el, prefs = {}) {
 
     /// True once BPM, key, first beat or the cues differ from what was
     /// opened. A save without such an edit writes only the genre / rating /
-    /// release date.
+    /// colour / release date.
     analysisEdited() {
       return JSON.stringify(analysisPart(api.toSavePayload())) !== openedAnalysisJson;
     },
 
-    /// The genre / rating / release date fields that differ from what was
+    /// The genre / rating / colour / release date fields that differ from what was
     /// opened, so a save writes only those. An empty genre or release date
     /// clears it.
     metadataEdits() {
-      const { genre, rating, releaseDate } = api.toSavePayload();
+      const { genre, rating, colorId, releaseDate } = api.toSavePayload();
       const edits = {};
       if (genre !== openedGenre) edits.genre = genre ?? "";
       if (rating !== openedRating) edits.rating = rating;
+      if (colorId !== openedColorId) edits.colorId = colorId;
       if (releaseDate !== openedReleaseDate) edits.releaseDate = releaseDate ?? "";
       return edits;
     },
@@ -803,6 +820,7 @@ export function createTrackDetailController(el, prefs = {}) {
       return {
         genre: working.genre,
         rating: working.rating,
+        colorId: working.colorId,
         releaseDate: working.releaseDate,
         firstBeatMs: working.firstBeatMs,
         bpm: working.bpm,

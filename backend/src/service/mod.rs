@@ -161,7 +161,7 @@ pub(crate) const TRACK_COLS: &str = "id, title, artist, album, track_number, bpm
     artwork_path, waveform_peaks_path, bpm_analyzer, created_at, updated_at, \
     COALESCE(rekordbox_db_source, 0) AS rekordbox_db_source, wav_extensible_kind, tonality_source, \
     COALESCE(mixxx_db_source, 0) AS mixxx_db_source, COALESCE(m3u_source, 0) AS m3u_source, \
-    release_year, genre, rating, loudness_lufs, peak_dbfs, bpm_min, bpm_max, \
+    release_year, genre, rating, color_id, loudness_lufs, peak_dbfs, bpm_min, bpm_max, \
     (SELECT COUNT(*) FROM track_cues WHERE track_cues.track_id = tracks.id) AS cue_count, \
     (COALESCE(first_beat_ms_source, '') = 'user' OR COALESCE(bpm_analyzer, '') = 'user') AS grid_edited";
 

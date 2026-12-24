@@ -103,6 +103,7 @@ function openTrackDetailDialog(ctx, shown, detail, { coverSrc, rowKey, onSave })
     maxHotCues: detail.maxHotCues,
     genre: detail.genre,
     rating: detail.rating,
+    colorId: detail.colorId,
     releaseDate: detail.releaseDate,
     genreOptions: detail.genreOptions,
     coverSrc,
@@ -112,7 +113,7 @@ function openTrackDetailDialog(ctx, shown, detail, { coverSrc, rowKey, onSave })
 }
 
 /// Save the editor's `payload`: the cue / beat-grid / BPM / key part with
-/// `analysisCommand`, the genre / rating / release-date part with
+/// `analysisCommand`, the genre / rating / colour / release-date part with
 /// `saveMetadata`. A metadata-only edit leaves the analysis alone; a failed
 /// analysis save stops there. True when everything requested was written: a
 /// false keeps the editor open on the edits, so nothing is lost to a write the

@@ -85,6 +85,8 @@ pub struct TrackDetail {
     pub genre: Option<String>,
     /// Star rating, 0 (none) to 5.
     pub rating: u8,
+    /// As `Track::color_id`.
+    pub color_id: u8,
     /// The release date export writes (`YYYY-MM-DD`: the track's date,
     /// completed from its file timestamp), or as much of one as it has.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -143,7 +145,7 @@ pub struct GetUsbTrackDetailRequest {
     pub usb_root: String,
     /// `UsbTrack.usb_analysis_path_raw` — the un-resolved on-device ANLZ path.
     pub usb_analysis_path_raw: String,
-    /// The track's PDB-relative media path, to read its genre and rating.
+    /// The track's PDB-relative media path, to read its genre, rating and colour.
     #[serde(default)]
     pub usb_media_path_raw: Option<String>,
 }
@@ -166,6 +168,8 @@ pub struct UsbTrackAnalysisDetail {
     pub genre: Option<String>,
     /// The track's star rating in the USB's PDB, 0 to 5.
     pub rating: u8,
+    /// The track's colour in the USB's PDB, as `Track::color_id`.
+    pub color_id: u8,
     /// The track's release date in the USB's PDB, else its year.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release_date: Option<String>,
@@ -232,7 +236,7 @@ pub struct SaveUsbTrackAnalysisEditsData {
     pub status_text: String,
 }
 
-/// Genre / star rating / release date edit, from the cue editor (one track)
+/// Genre / star rating / colour / release date edit, from the cue editor (one track)
 /// or the selection bar's Edit (many). Separate from the analysis save so a
 /// metadata-only edit leaves the beat grid, key and cues alone. Every track
 /// gets the same values.
@@ -246,13 +250,16 @@ pub struct SaveTrackMetadataEditsRequest {
     /// `None` ⇒ leave unchanged; 0 (no stars) to 5.
     #[serde(default)]
     pub rating: Option<u8>,
+    /// `None` ⇒ leave unchanged; 0 (no colour) to 8.
+    #[serde(default)]
+    pub color_id: Option<u8>,
     /// `None` ⇒ leave unchanged; `YYYY`, `YYYY-MM` or `YYYY-MM-DD` sets the
     /// release date and its year, an empty string clears them.
     #[serde(default)]
     pub release_date: Option<String>,
 }
 
-/// A library track's genre, rating, release year and release date (as
+/// A library track's genre, rating, colour, release year and release date (as
 /// `TrackDetail::release_date`) after a save.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,6 +268,7 @@ pub struct TrackMetadataValues {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
     pub rating: u8,
+    pub color_id: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub year: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -307,6 +315,8 @@ pub struct SaveUsbTrackMetadataEditsRequest {
     pub genre: Option<String>,
     #[serde(default)]
     pub rating: Option<u8>,
+    #[serde(default)]
+    pub color_id: Option<u8>,
     #[serde(default)]
     pub release_date: Option<String>,
 }
@@ -359,6 +369,8 @@ pub struct TracksMetadataSummary {
     pub genre: SharedValue<String>,
     /// Star rating, 0 (none) to 5.
     pub rating: SharedValue<u8>,
+    /// As `Track::color_id`.
+    pub color_id: SharedValue<u8>,
     /// As `TrackDetail::release_date` (library) or the PDB's (USB).
     pub release_date: SharedValue<String>,
     /// Genres the editor's genre field suggests, sorted case-insensitively.

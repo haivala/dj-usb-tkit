@@ -63,7 +63,7 @@ function installColumnsMock(page, trackColumns) {
   return page.addInitScript((trackColumns) => {
     window.__e2eSourceFolders = ["/music"];
     const backend = window.__e2eBackend;
-    const track = (id, title, bpm, genre, rating = 0) => ({ id, title, artist: "Bob", album: "A", genre, rating, year: 2000, bpm, filePath: `/music/${id}.mp3` });
+    const track = (id, title, bpm, genre, rating = 0) => ({ id, title, artist: "Bob", album: "A", genre, rating, colorId: rating * 2, year: 2000, bpm, filePath: `/music/${id}.mp3` });
     backend.seed({ tracks: [track("t1", "One", 120, "Techno", 4), track("t2", "Two", 90, "House")], trackColumns });
     backend.install();
     const usbRows = [track("u1", "Usb One", 128)];
@@ -116,10 +116,11 @@ test("the column editor hides and reorders the columns of every track list", asy
   const dialog = page.locator("#trackColumnsOverlay");
   await expect(dialog).toBeVisible();
   const item = (id) => page.locator(`#trackColumnsList [data-track-column="${id}"]`);
-  await expect(page.locator("#trackColumnsList .add-to-name")).toHaveText(["Album", "Genre", "Year", "BPM", "Key", "Rating", "Length", "Fmt"]);
-  // Genre and Rating start hidden.
+  await expect(page.locator("#trackColumnsList .add-to-name")).toHaveText(["Album", "Genre", "Year", "BPM", "Key", "Rating", "Colour", "Length", "Fmt"]);
+  // Genre, Rating and Colour start hidden.
   await expect(item("genre").locator("input")).not.toBeChecked();
   await expect(item("rating").locator("input")).not.toBeChecked();
+  await expect(item("color").locator("input")).not.toBeChecked();
 
   // Hide Album: gone from the library and from the USB lists too.
   await item("album").locator("input").uncheck();
@@ -141,7 +142,7 @@ test("the column editor hides and reorders the columns of every track list", asy
   await expect.poll(() => shownColumns(page, "libraryTableBody")).toEqual(reordered);
   expect(await shownRowCells(page, "libraryTableBody")).toEqual(reordered);
   expect(await page.evaluate(() => window.__calls.filter((c) => c.command === "set_track_columns").at(-1).request))
-    .toEqual({ layout: { order: ["album", "genre", "bpm", "year", "key", "rating", "length", "format"], hidden: ["album", "genre", "rating"] } });
+    .toEqual({ layout: { order: ["album", "genre", "bpm", "year", "key", "rating", "color", "length", "format"], hidden: ["album", "genre", "rating", "color"] } });
 
   // Show Genre: its cells hold the genre, and it sorts.
   await item("genre").locator("input").check();
@@ -166,6 +167,19 @@ test("the column editor hides and reorders the columns of every track list", asy
   await page.locator('#panel-library [data-track-columns-button]').click();
   await item("rating").locator("input").uncheck();
 
+  // Show Colour: a dot named by its tooltip, blank without a colour, which sorts first.
+  await item("color").locator("input").check();
+  await page.locator("#trackColumnsDoneBtn").click();
+  await page.locator('#panel-library .sortable[data-sort-key="color"]').click();
+  await expect.poll(() => rowTitles(page)).toEqual(["Two", "One"]);
+  const colors = page.locator("#libraryTableBody .track-grid-row .td-color");
+  await expect(colors.nth(0).locator(".color-dot")).toHaveCount(0);
+  await expect(colors.nth(1).locator('.color-dot[data-color="8"]')).toHaveAttribute("data-tooltip", "Purple");
+  await page.locator('#panel-library .sortable[data-sort-key="color"]').click();
+  await expect.poll(() => rowTitles(page)).toEqual(["One", "Two"]);
+  await page.locator('#panel-library [data-track-columns-button]').click();
+  await item("color").locator("input").uncheck();
+
   // Hide BPM: the history sorted by it goes back to its own order, its arrow gone.
   await item("bpm").locator("input").uncheck();
   await page.locator("#trackColumnsDoneBtn").click();
@@ -181,7 +195,7 @@ test("the column editor hides and reorders the columns of every track list", asy
   await page.locator('#panel-usb-history [data-track-columns-button]').click();
   await page.locator("#trackColumnsResetBtn").click();
   await expect.poll(() => shownColumns(page, "historyTracks")).toEqual(all);
-  await expect(page.locator("#trackColumnsList .track-columns-item input:not(:checked)")).toHaveCount(2);
+  await expect(page.locator("#trackColumnsList .track-columns-item input:not(:checked)")).toHaveCount(3);
   await expect(item("genre").locator("input")).not.toBeChecked();
 });
 

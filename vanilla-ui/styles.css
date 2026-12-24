@@ -3161,20 +3161,21 @@ ul[data-loaded]:empty::before {
 .bg-color-chip-dot {
   width: 12px;
   height: 12px;
-  border-radius: 50%;
-  background: var(--bg-color-dot);
+  border-radius: calc(999px * var(--corner));
+  background: var(--color-dot);
 }
 
-/* The value is what both databases store, in rekordbox's order. */
-.bg-color-chip[data-color="0"] { --bg-color-dot: #2f6bff; }
-.bg-color-chip[data-color="1"] { --bg-color-dot: #e94fc8; }
-.bg-color-chip[data-color="2"] { --bg-color-dot: #e5333b; }
-.bg-color-chip[data-color="3"] { --bg-color-dot: #f08a24; }
-.bg-color-chip[data-color="4"] { --bg-color-dot: #e6cf2a; }
-.bg-color-chip[data-color="5"] { --bg-color-dot: #45b84f; }
-.bg-color-chip[data-color="6"] { --bg-color-dot: #1fb5c4; }
-.bg-color-chip[data-color="7"] { --bg-color-dot: #2f5fe0; }
-.bg-color-chip[data-color="8"] { --bg-color-dot: #8b45d6; }
+/* The value is what both databases store, in rekordbox's order: a USB's
+   background (0 is the default blue) and a track's colour (0 is none). */
+.bg-color-chip[data-color="0"] { --color-dot: #2f6bff; }
+:is(.bg-color-chip, .color-dot)[data-color="1"] { --color-dot: #e94fc8; }
+:is(.bg-color-chip, .color-dot)[data-color="2"] { --color-dot: #e5333b; }
+:is(.bg-color-chip, .color-dot)[data-color="3"] { --color-dot: #f08a24; }
+:is(.bg-color-chip, .color-dot)[data-color="4"] { --color-dot: #e6cf2a; }
+:is(.bg-color-chip, .color-dot)[data-color="5"] { --color-dot: #45b84f; }
+:is(.bg-color-chip, .color-dot)[data-color="6"] { --color-dot: #1fb5c4; }
+:is(.bg-color-chip, .color-dot)[data-color="7"] { --color-dot: #2f5fe0; }
+:is(.bg-color-chip, .color-dot)[data-color="8"] { --color-dot: #8b45d6; }
 
 .bg-color-note {
   font-size: 12px;
@@ -5747,15 +5748,18 @@ td button[data-action]:disabled,
   grid-area: meta;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 12px 20px;
 }
-@media (max-width: 720px) {
+@media (max-width: 1000px) {
   .track-detail-header {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "heading close" "meta meta";
   }
   /* Under the track name: past the 44px cover and its 12px gap. */
-  .track-detail-meta { padding-left: 56px; }
+  .track-detail-meta {
+    flex-wrap: wrap;
+    padding-left: 56px;
+  }
 }
 .track-detail-header h3 { margin: 0; }
 /* Cover, title and "artist · album", like the track's row in the list. */
@@ -5887,6 +5891,29 @@ td button[data-action]:disabled,
 .track-detail-rating button:hover ~ button { color: var(--line); }
 .track-detail-rating button:hover { background: none; box-shadow: none; }
 .track-detail-rating button:active { transform: none; }
+/* A track's colour: the pickers' dots, and a track row's. */
+.color-dots {
+  display: inline-flex;
+  gap: 8px;
+}
+.color-dot {
+  display: inline-block;
+  width: 14px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: calc(999px * var(--corner));
+  background: var(--color-dot);
+  vertical-align: middle;
+}
+.color-dots .color-dot[data-color="0"] {
+  border: 1px solid var(--muted);
+  background: linear-gradient(135deg, transparent 45%, var(--muted) 45%, var(--muted) 55%, transparent 55%);
+}
+.color-dots .color-dot:hover,
+.color-dots .color-dot[aria-checked="true"] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+.color-dots .color-dot:hover:not([aria-checked="true"]) { box-shadow: 0 0 0 2px var(--card), 0 0 0 3px var(--muted); }
 @media (max-width: 720px) {
   .track-detail-fields { grid-template-columns: max-content max-content; }
   .track-detail-field-group:nth-child(even) > :first-child { margin-left: 0; justify-self: start; }

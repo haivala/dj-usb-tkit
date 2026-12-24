@@ -187,14 +187,6 @@ usb-player-menu-warning-edb-write-failed = Échec de l'écriture de l'eDB ({ $er
 ## usb-background-color
 
 usb-background-color-default = Par défaut
-usb-background-color-pink = Rose
-usb-background-color-red = Rouge
-usb-background-color-orange = Orange
-usb-background-color-yellow = Jaune
-usb-background-color-green = Vert
-usb-background-color-aqua = Turquoise
-usb-background-color-blue = Bleu
-usb-background-color-purple = Violet
 usb-background-color-numbered = couleur { $color }
 usb-background-color-two-colors = rekordbox a défini deux couleurs : { $pdb } pour les anciens lecteurs (PDB), { $edb } pour les nouveaux lecteurs et rekordbox (eDB). Choisir une couleur règle les deux.
 usb-background-color-no-place = Cette clé USB n'a pas d'emplacement pour une couleur de fond.
@@ -1838,6 +1830,18 @@ ui-backups-refresh = Actualiser
 ui-backups-restore = Restaurer
 ui-backups-restore-title = Restaurer la sauvegarde
 
+## ui-colour
+
+ui-colour-pink = Rose
+ui-colour-red = Rouge
+ui-colour-orange = Orange
+ui-colour-yellow = Jaune
+ui-colour-green = Vert
+ui-colour-aqua = Turquoise
+ui-colour-blue = Bleu
+ui-colour-purple = Violet
+ui-colour-none = Sans couleur
+
 ## ui-common
 
 ui-common-remove = Retirer
@@ -1858,6 +1862,7 @@ ui-common-update-restart = Mettre à jour et redémarrer
 ui-common-genre = Genre
 ui-common-release-date = Date de sortie
 ui-common-rating = Note
+ui-common-colour = Couleur
 ui-common-backups = Sauvegardes
 ui-common-event-log = Journal des événements
 ui-common-settings = Paramètres
@@ -2247,7 +2252,7 @@ ui-selection-bar-convert-tooltip = Créer des fichiers AIFF, WAV ou MP3 des morc
 ui-selection-bar-count-none = 0 sélectionné
 ui-selection-bar-edit-details = Modifier les détails…
 ui-selection-bar-edit-short = Modifier…
-ui-selection-bar-edit-tooltip = Modifier le genre, la date de sortie et la note des morceaux sélectionnés
+ui-selection-bar-edit-tooltip = Modifier le genre, la date de sortie, la note et la couleur des morceaux sélectionnés
 ui-selection-bar-hint-library = Sélectionnez des morceaux pour les ajouter, les réanalyser, les convertir ou les modifier
 ui-selection-bar-hint-playlist = Sélectionnez des morceaux pour les ajouter, les retirer, les réanalyser, les convertir ou les modifier
 ui-selection-bar-hint-usb = Sélectionnez des morceaux pour les ajouter à une playlist ou les modifier
@@ -2394,7 +2399,6 @@ ui-track-detail-metronome-tooltip = Métronome : un clic sur chaque temps penda
 ui-track-detail-ms = ms
 ui-track-detail-name-placeholder = Nom
 ui-track-detail-next-memory-cue = Memory cue suivant
-ui-track-detail-no-colour = Sans couleur
 ui-track-detail-overview-aria-label = Morceau entier : cliquer ou glisser pour déplacer la vue
 ui-track-detail-play-from-cue-aria-label = Lire depuis ce cue
 ui-track-detail-play-from-memory-cue-aria-label = Lire depuis ce memory cue
@@ -2466,6 +2470,7 @@ ui-track-row-waveform-preview-aria-label = aperçu de la forme d'onde
 
 ui-track-table-album = Album
 ui-track-table-bpm = BPM
+ui-track-table-color = Couleur
 ui-track-table-fmt = Fmt
 ui-track-table-genre = Genre
 ui-track-table-key = Ton.

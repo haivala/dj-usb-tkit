@@ -56,7 +56,7 @@
   const sortRows = (rows, sortBy, sortDir) => {
     if (!sortBy) return rows.slice();
     const m = sortDir === "desc" ? -1 : 1;
-    const value = (t) => (sortBy === "artist" ? `${t.artist}\0${t.title}` : t[sortBy]);
+    const value = (t) => (sortBy === "artist" ? `${t.artist}\0${t.title}` : t[sortBy === "color" ? "colorId" : sortBy]);
     return rows.slice().sort((a, b) => {
       const av = value(a);
       const bv = value(b);
@@ -120,8 +120,8 @@
   // The library and the app's playlists, as `seed` sets them; the default
   // answers below read and change them as the backend does.
   // `trackColumns`: the column layout (set_track_columns keeps what it gets; an empty one is the default).
-  const TRACK_COLUMNS = ["album", "genre", "year", "bpm", "key", "rating", "length", "format"];
-  const defaultTrackColumns = () => ({ order: TRACK_COLUMNS.slice(), hidden: ["genre", "rating"] });
+  const TRACK_COLUMNS = ["album", "genre", "year", "bpm", "key", "rating", "color", "length", "format"];
+  const defaultTrackColumns = () => ({ order: TRACK_COLUMNS.slice(), hidden: ["genre", "rating", "color"] });
   const EXPORT_PLAYLIST_COLUMNS = [
     "tracks", "length", "size", "rekordboxTracks", "rekordboxLength",
     "mixxxTracks", "mixxxLength", "status", "last"
@@ -889,6 +889,7 @@
     maxHotCues: 8,
     genre: null,
     rating: 0,
+    colorId: 0,
     releaseDate: null,
     genreOptions: [],
     ...data,

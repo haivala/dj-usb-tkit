@@ -390,6 +390,9 @@ pub struct UsbTrack {
     /// Star rating, 0 (none) to 5.
     #[serde(default)]
     pub rating: u8,
+    /// Colour, as `Track::color_id`.
+    #[serde(default)]
+    pub color_id: u8,
     pub track_number: Option<u32>,
     pub bpm: Option<f64>,
     pub key: Option<String>,

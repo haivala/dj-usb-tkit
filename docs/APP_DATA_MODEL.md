@@ -63,8 +63,9 @@ analyzed again or its BPM or first beat is edited here. See
 
 `tracks.genre` comes from the file's tag on scan. A genre set in the cue editor
 also sets `tracks.genre_source = 'user'`, and then rescans and rekordbox /
-Mixxx imports leave it as it is. `tracks.rating` (0–5 stars) is set only by
-the cue editor.
+Mixxx imports leave it as it is. `tracks.rating` (0–5 stars) and
+`tracks.color_id` (0 none, 1–8 rekordbox's pink to purple) are set only by the
+cue editor and the selection bar's Edit.
 
 Cues and the first beat are read via `get_track_detail` (returns `TrackDetail`
 = `Track` + `firstBeatMs` + ordered `cues` + `detailWaveform`, the raw PWV5

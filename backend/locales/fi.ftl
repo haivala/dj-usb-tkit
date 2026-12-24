@@ -260,16 +260,8 @@ usb-player-menu-warning-edb-write-failed = eDB:n kirjoitus epäonnistui ({ $erro
 
 ## usb-background-color
 
-# The background colours rekordbox offers, as the chips name them.
+# The first background colour chip; the others are the ui-colour names.
 usb-background-color-default = Oletus
-usb-background-color-pink = Pinkki
-usb-background-color-red = Punainen
-usb-background-color-orange = Oranssi
-usb-background-color-yellow = Keltainen
-usb-background-color-green = Vihreä
-usb-background-color-aqua = Turkoosi
-usb-background-color-blue = Sininen
-usb-background-color-purple = Violetti
 # A colour number with no name. $color: the number.
 usb-background-color-numbered = väri { $color }
 # The note when the two databases hold different colours. $pdb, $edb: the colours' names.
@@ -2369,6 +2361,19 @@ ui-backups-refresh = Päivitä
 ui-backups-restore = Palauta
 ui-backups-restore-title = Palauta varmuuskopio
 
+## ui-colour
+
+# rekordbox's colours, for tracks and a USB's background.
+ui-colour-pink = Pinkki
+ui-colour-red = Punainen
+ui-colour-orange = Oranssi
+ui-colour-yellow = Keltainen
+ui-colour-green = Vihreä
+ui-colour-aqua = Turkoosi
+ui-colour-blue = Sininen
+ui-colour-purple = Violetti
+ui-colour-none = Ei väriä
+
 ## ui-common
 
 # A remove action: a button, or the × on a chip or list row (its tooltip and aria-label).
@@ -2405,6 +2410,7 @@ ui-common-update-restart = Päivitä ja käynnistä uudelleen
 ui-common-genre = Genre
 ui-common-release-date = Julkaisupäivä
 ui-common-rating = Arvio
+ui-common-colour = Väri
 # The pages' names, wherever a page is named: its title, the button or link that opens it.
 ui-common-backups = Varmuuskopiot
 ui-common-event-log = Tapahtumaloki
@@ -2867,7 +2873,7 @@ ui-selection-bar-convert-tooltip = Luo valituista häviöttömistä kappaleista 
 ui-selection-bar-count-none = 0 valittu
 ui-selection-bar-edit-details = Muokkaa tietoja…
 ui-selection-bar-edit-short = Muokkaa…
-ui-selection-bar-edit-tooltip = Muokkaa valittujen kappaleiden genreä, julkaisupäivää ja arviota
+ui-selection-bar-edit-tooltip = Muokkaa valittujen kappaleiden genreä, julkaisupäivää, arviota ja väriä
 ui-selection-bar-hint-library = Valitse kappaleita. Voit lisätä niitä soittolistoille, analysoida uudelleen, muuntaa tai muokata.
 ui-selection-bar-hint-playlist = Valitse kappaleita. Voit lisätä niitä soittolistoille, poistaa tältä listalta, analysoida uudelleen, muuntaa tai muokata.
 ui-selection-bar-hint-usb = Valitse kappaleita. Voit lisätä niitä soittolistalle tai muokata niiden tietoja.
@@ -3026,7 +3032,6 @@ ui-track-detail-metronome-tooltip = Metronomi: klikkaus jokaisella iskulla toist
 ui-track-detail-ms = ms
 ui-track-detail-name-placeholder = Nimi
 ui-track-detail-next-memory-cue = Seuraava memory cue
-ui-track-detail-no-colour = Ei väriä
 ui-track-detail-overview-aria-label = Koko kappale: siirrä näkymää klikkaamalla tai raahaamalla
 ui-track-detail-play-from-cue-aria-label = Toista tästä cue-pisteestä
 ui-track-detail-play-from-memory-cue-aria-label = Toista tästä memory cuesta
@@ -3127,6 +3132,7 @@ ui-track-row-waveform-preview-aria-label = aaltomuodon esikatselu
 
 ui-track-table-album = Albumi
 ui-track-table-bpm = BPM
+ui-track-table-color = Väri
 ui-track-table-fmt = Muoto
 ui-track-table-genre = Genre
 ui-track-table-key = Sävel

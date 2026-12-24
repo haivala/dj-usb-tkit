@@ -1134,6 +1134,7 @@ impl BackendService {
             max_hot_cues: MAX_HOT_CUES,
             genre: metadata.genre,
             rating: metadata.rating,
+            color_id: metadata.color_id,
             release_date: metadata.release_date,
             genre_options: super::track_metadata::genre_options(&conn, Vec::new())?,
         })
@@ -1232,7 +1233,7 @@ impl BackendService {
             return Err(BackendError::NotFound(tr::error_usb_analysis_empty(raw)));
         }
 
-        // Genre and rating come from the PDB row; a track the PDB lacks still
+        // Genre, rating and colour come from the PDB row; a track the PDB lacks still
         // opens (its save is blocked later), just without them.
         let media_path = req
             .usb_media_path_raw
@@ -1246,7 +1247,7 @@ impl BackendService {
                 logging::debug(
                     "cues",
                     format!(
-                        "could not read genre/rating/release date for {media_path}: {err}",
+                        "could not read genre/rating/colour/release date for {media_path}: {err}",
                         err = err.english()
                     ),
                 );
@@ -1265,6 +1266,7 @@ impl BackendService {
             max_hot_cues: MAX_HOT_CUES,
             genre: metadata.genre,
             rating: metadata.rating,
+            color_id: metadata.color_id,
             release_date: metadata.release_date,
             genre_options: super::track_metadata::genre_options(&*self.db.connect()?, usb_genres)?,
         })

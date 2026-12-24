@@ -131,6 +131,7 @@ function installSelectionMock(page, mockOpts = {}) {
           count,
           genre: { mixed: true },
           rating: { value: 0, mixed: false },
+          colorId: { mixed: true },
           releaseDate: { value: "2001-04-02", mixed: false },
           genreOptions: ["House", "Techno"],
         });
@@ -141,7 +142,7 @@ function installSelectionMock(page, mockOpts = {}) {
         const year = Number(r.releaseDate?.slice(0, 4)) || null;
         const saved = tracks.filter((t) => (r.trackIds || []).includes(t.id));
         if (r.releaseDate !== undefined) for (const t of saved) t.year = year;
-        for (const t of saved) Object.assign(t, { genre: r.genre ?? t.genre, rating: r.rating ?? t.rating });
+        for (const t of saved) Object.assign(t, { genre: r.genre ?? t.genre, rating: r.rating ?? t.rating, colorId: r.colorId ?? t.colorId });
         return backend.ok({
           items: saved.map((t) => ({ trackId: t.id, genre: r.genre, rating: r.rating ?? 0, year: t.year ?? undefined })),
           tracks: saved.map((t) => backend.track(t)),
@@ -586,6 +587,12 @@ test("library selection and bulk add", async ({ page }) => {
 
     await page.locator("#groupEditGenre").fill("Techno");
     await page.locator("#groupEditRating [data-rating='4']").click();
+    // The colours differ: none is marked until one is picked.
+    await expect(page.locator("#groupEditColorMixed")).toBeVisible();
+    await expect(page.locator("#groupEditColor [aria-checked='true']")).toHaveCount(0);
+    await page.locator("#groupEditColor [data-color='6']").click();
+    await expect(page.locator("#groupEditColorMixed")).toBeHidden();
+    await expect(page.locator("#groupEditColor [aria-checked='true']")).toHaveAttribute("data-color", "6");
     // A date that isn't YYYY, YYYY-MM or YYYY-MM-DD keeps the dialog open.
     await page.locator("#groupEditReleaseDate").fill("2001/04");
     await page.locator("#groupEditApplyBtn").click();
@@ -595,12 +602,13 @@ test("library selection and bulk add", async ({ page }) => {
     await expect(dialog).toBeHidden();
 
     const save = (await page.evaluate(() => window.__calls)).find((c) => c.command === "save_track_metadata_edits");
-    expect(save.request).toEqual({ trackIds: ["t1", "t2"], genre: "Techno", rating: 4, releaseDate: "2001-05" });
+    expect(save.request).toEqual({ trackIds: ["t1", "t2"], genre: "Techno", rating: 4, colorId: 6, releaseDate: "2001-05" });
     await expect(page.locator("#statusText")).toContainText("Saved track details for 2 tracks");
     // The rows already drawn show the edit (their columns are hidden by default).
     const cells = (name) => page.locator(`#libraryTableBody .track-grid-row .td-${name}`);
     await expect.poll(async () => (await cells("genre").allTextContents()).slice(0, 2)).toEqual(["Techno", "Techno"]);
     await expect.poll(async () => (await cells("rating").allTextContents()).slice(0, 2)).toEqual(["★★★★", "★★★★"]);
+    await expect(cells("color").locator(".color-dot[data-color='6']")).toHaveCount(2);
   }
 
   await page.reload();
@@ -1288,7 +1296,7 @@ test("in the test language, the Library and playlist pages and their dialogs (th
 
   await page.locator("#panel-library [data-track-columns-button]").click();
   await expect(page.locator("#trackColumnsOverlay")).toBeVisible();
-  await expect(page.locator("#trackColumnsList .track-columns-item")).toHaveCount(8);
+  await expect(page.locator("#trackColumnsList .track-columns-item")).toHaveCount(9);
   await check.collect();
   await page.keyboard.press("Escape");
   await expect(page.locator("#trackColumnsOverlay")).toBeHidden();

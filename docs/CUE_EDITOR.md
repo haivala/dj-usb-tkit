@@ -3,7 +3,7 @@
 ## How it works
 
 The cue editor sets a track's cue points, its beat grid (BPM + first beat), its
-key, its genre, star rating and release date, and where a CDJ starts playback. Open it with the flag button next to
+key, its genre, star rating, colour and release date, and where a CDJ starts playback. Open it with the flag button next to
 a track's waveform ("Edit cue points & beat grid") in the library, an app
 playlist, a USB playlist, or USB history. The button is disabled until the track
 is analyzed. In the library and app playlists it is lit once the track has cues,
@@ -37,10 +37,11 @@ save writes the library track, which every app playlist containing it shows.
   dates, a year or month keeps the date already there when it falls inside
   it, else becomes the first day of that year or month.
 - **Rating** (next to the track name): click a star (1–5); click the current rating's star to clear it.
+- **Colour** (left of the rating): rekordbox's eight track colours, or the first dot for none.
 
-A save writes only what changed: a genre, rating or release date edit leaves
+A save writes only what changed: a genre, rating, colour or release date edit leaves
 the beat grid, key and cues as they are, and a cue or beat-grid edit leaves the
-genre, rating and release date alone.
+genre, rating, colour and release date alone.
 
 The grid redraws as you edit, so it can be lined up by eye: here a wrong BPM
 (127) drifts off the kicks, 129 runs parallel, typing the first beat puts it on
@@ -242,11 +243,11 @@ it sends `null` and the cues on the stick are left as they are, so a BPM, key or
 first-beat edit can't change cues the editor can't represent, such as rekordbox
 memory cues.
 
-Genre, rating and release date are not part of that call. When they changed, Save sends only
+Genre, rating, colour and release date are not part of that call. When they changed, Save sends only
 the changed ones through `save_track_metadata_edits` /
 `save_usb_track_metadata_edits` (`metadataEdits` in the controller), and the
 analysis save runs only when the beat grid, key or cues changed
-(`analysisEdited`), so a genre, rating or release date edit never rewrites the ANLZ
+(`analysisEdited`), so a genre, rating, colour or release date edit never rewrites the ANLZ
 bundle or marks BPM / key as edited (`backend/src/service/track_metadata.rs`). A
 library genre set here gets `genre_source = 'user'`, which rescans and
 rekordbox / Mixxx imports keep; a release date gets
@@ -254,7 +255,7 @@ rekordbox / Mixxx imports keep; a release date gets
 release date clears it and the year.
 
 Undo/redo is editor-local: each edit records a JSON snapshot of the editable
-state (`bpm`, `key`, `genre`, `rating`, `releaseDate`, `firstBeatMs`, `cues`) taken before it (`mutate` in the
+state (`bpm`, `key`, `genre`, `rating`, `colorId`, `releaseDate`, `firstBeatMs`, `cues`) taken before it (`mutate` in the
 controller). Consecutive edits sharing a key (one cue's name, one drag, one
 held arrow key) collapse into one step; an edit that changes nothing records
 nothing. "Unsaved" compares the save payload with the payload as opened.

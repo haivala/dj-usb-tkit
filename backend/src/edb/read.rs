@@ -278,6 +278,8 @@ pub struct EdbContentRow {
     pub file_size: Option<i64>,
     /// As stored.
     pub rating: Option<i64>,
+    /// As stored.
+    pub color_id: Option<i64>,
     /// Trimmed; `None` when blank.
     pub date_created: Option<String>,
 }
@@ -291,6 +293,7 @@ pub fn read_edb_content_rows(conn: &rusqlite::Connection) -> EdbResult<Vec<EdbCo
     let file_size_expr = columns.or_null("fileSize");
     let date_created_expr = columns.or_null("dateCreated");
     let rating_expr = columns.or_null("rating");
+    let color_expr = columns.or_null("color_id");
     let (image_select, image_join) = content_image_select(conn);
     let sql = format!(
         r#"
@@ -309,7 +312,8 @@ pub fn read_edb_content_rows(conn: &rusqlite::Connection) -> EdbResult<Vec<EdbCo
           {release_year_expr} AS release_year,
           CAST({file_size_expr} AS INTEGER) AS file_size,
           {date_created_expr} AS date_created,
-          CAST({rating_expr} AS INTEGER) AS rating
+          CAST({rating_expr} AS INTEGER) AS rating,
+          CAST({color_expr} AS INTEGER) AS color_id
         FROM content c
         LEFT JOIN artist ar ON ar.artist_id = c.artist_id_artist
         LEFT JOIN album al ON al.album_id = c.album_id
@@ -340,6 +344,7 @@ pub fn read_edb_content_rows(conn: &rusqlite::Connection) -> EdbResult<Vec<EdbCo
                 .map(|date| date.trim().to_string())
                 .filter(|date| !date.is_empty()),
             rating: row.get(14)?,
+            color_id: row.get(15)?,
         })
     })?;
     // A row that doesn't map (a text where a number belongs) is left out.

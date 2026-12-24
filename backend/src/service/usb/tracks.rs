@@ -67,6 +67,7 @@ fn usb_track_from_pdb_row(
             .map(|g| g.trim().to_string())
             .filter(|g| !g.is_empty()),
         rating: t.rating.min(5),
+        color_id: crate::service::track_metadata::color_byte(Some(i64::from(t.color_id))),
         track_number: (t.track_number > 0).then_some(t.track_number),
         bpm: (t.tempo_x100 > 0).then(|| f64::from(t.tempo_x100) / 100.0),
         key: parsed.keys.get(&t.key_id).cloned(),
@@ -571,6 +572,7 @@ impl BackendService {
             year: usb_row.and_then(|row| row.year),
             genre: usb_row.and_then(|row| row.genre.clone()),
             rating: usb_row.map_or(0, |row| row.rating),
+            color_id: usb_row.map_or(0, |row| row.color_id),
             track_number: candidate.track_number,
             bpm: candidate.bpm,
             key: candidate.key.clone(),

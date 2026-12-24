@@ -1635,6 +1635,7 @@ fn usb_group_edit_writes_every_selected_track_and_summary_reports_mixed_values()
                 .collect(),
             genre: Some("Acid Polka".to_string()),
             rating: Some(3),
+            color_id: Some(7),
             release_date: Some("2003-06-21".to_string()),
         },
         |_, _, _| {},
@@ -1664,10 +1665,11 @@ fn usb_group_edit_writes_every_selected_track_and_summary_reports_mixed_values()
             (
                 row.genre_id,
                 row.rating,
+                row.color_id,
                 row.release_year,
                 row.release_date.as_deref()
             ),
-            (acid_ids[0], 3, Some(2003), Some("2003-06-21"))
+            (acid_ids[0], 3, 7, Some(2003), Some("2003-06-21"))
         );
     }
     let untouched = parsed
@@ -1688,10 +1690,14 @@ fn usb_group_edit_writes_every_selected_track_and_summary_reports_mixed_values()
         }
     );
     assert_eq!(shared.release_date.value.as_deref(), Some("2003-06-21"));
-    assert_eq!(shared.rating.value, Some(3));
+    assert_eq!(
+        (shared.rating.value, shared.color_id.value),
+        (Some(3), Some(7))
+    );
     assert!(shared.genre_options.iter().any(|g| g == "Acid Polka"));
     let mixed = summary(&[&one, &two, &three]);
     assert!(mixed.genre.mixed && mixed.release_date.mixed && mixed.rating.mixed);
+    assert!(mixed.color_id.mixed);
     assert_eq!(mixed.genre.value, None);
 
     // The library copies got the edit too.
