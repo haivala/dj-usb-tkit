@@ -46,6 +46,10 @@
 
 ## Unreleased
 
+## 0.9.0
+
+**Severity:** feature
+
 - **New feature:** Export playlists can export rekordbox's and Mixxx's playlists straight to the USB without importing them first: pick rekordbox or Mixxx at the top of the page. rekordbox lists go with rekordbox's own analysis, cues and artwork, and rekordbox's folders become folders on the USB. Mixxx tracks the app hasn't analyzed yet are analyzed during the export. A mirror export now removes the tracks a playlist dropped by reading the USB itself, whichever playlist or library put them there.
 - **New feature:** The track lists have a Rating column showing each track's stars, which also sorts the list. It is hidden until you tick it in the column editor. In the library and playlists, click a star in the column to rate a track, or the same star again to clear it.
 - **New feature:** Tracks can have a colour, one of rekordbox's eight, set in the cue editor or for many tracks at once with Edit in the selection bar. A new Colour column, hidden until you tick it, shows it and sorts by it. In the library and playlists, click a track's cell there to pick its colour. Colours are exported, and a colour set on a USB track is written to the USB at once.
