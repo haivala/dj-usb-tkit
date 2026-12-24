@@ -52,14 +52,17 @@
   };
   const hasLength = (track) => track.durationMs > 0;
 
-  // The backend's TrackSort: numbers by value, "artist" ties broken by title.
-  const sortRows = (rows, sortBy, sortDir) => {
+  // The backend's TrackSort: numbers by value, "artist" ties broken by title,
+  // and the tracks of `sortedAs` by the values given there.
+  const sortRows = (rows, sortBy, sortDir, sortedAs = []) => {
+    const was = new Map(sortedAs.map((row) => [row.id, row]));
     if (!sortBy) return rows.slice();
     const m = sortDir === "desc" ? -1 : 1;
+    const placed = (t) => ({ ...t, ...was.get(t.id) });
     const value = (t) => (sortBy === "artist" ? `${t.artist}\0${t.title}` : t[sortBy === "color" ? "colorId" : sortBy]);
     return rows.slice().sort((a, b) => {
-      const av = value(a);
-      const bv = value(b);
+      const av = value(placed(a));
+      const bv = value(placed(b));
       if (typeof av === "number" || typeof bv === "number") return m * ((Number(av) || 0) - (Number(bv) || 0));
       const as = String(av ?? "");
       const bs = String(bv ?? "");
@@ -79,7 +82,7 @@
   // time and `leftOut` says why the others don't (see totalTimeText); `map`
   // shapes each row on the page.
   function listPage(all, request = {}, { pageSize, countable = hasLength, leftOut, map = (t) => t } = {}) {
-    const rows = sortRows(searchRows(all || [], request.query), request.sortBy, request.sortDir);
+    const rows = sortRows(searchRows(all || [], request.query), request.sortBy, request.sortDir, request.sortedAs);
     const offset = Number(request.offset || 0) || 0;
     const limit = pageSize || Number(request.limit || 0) || rows.length;
     // A list command always serializes whole Track/UsbTrack rows. Keep the

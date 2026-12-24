@@ -5884,13 +5884,43 @@ td button[data-action]:disabled,
   box-shadow: none;
   font-size: 20px;
   line-height: 1;
-  color: var(--line);
+  color: var(--star-off, var(--line));
 }
 .track-detail-rating button.is-on,
 .track-detail-rating:hover button { color: var(--accent); }
-.track-detail-rating button:hover ~ button { color: var(--line); }
+.track-detail-rating button:hover ~ button { color: var(--star-off, var(--line)); }
 .track-detail-rating button:hover { background: none; box-shadow: none; }
 .track-detail-rating button:active { transform: none; }
+/* On a track row the unlit stars and the empty colour dot show under the pointer. */
+.track-grid-body .td-rating { --star-off: transparent; }
+.track-grid-body .td-rating:hover { --star-off: var(--line); }
+.track-grid-body .td-rating .track-detail-rating button {
+  padding: 0 1px;
+  font-size: 14px;
+}
+.track-grid-cell .track-color-btn[data-action] {
+  min-width: 0;
+  height: auto;
+  padding: 7px 14px 7px 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  line-height: 0;
+}
+.track-grid-cell .track-color-btn[data-action]:hover { background: none; }
+.track-color-btn .color-dot[data-color="0"] { opacity: 0; }
+.track-grid-body .td-color:hover .color-dot[data-color="0"],
+.track-color-btn:focus-visible .color-dot[data-color="0"] { opacity: 1; }
+.track-color-popover {
+  position: absolute;
+  z-index: 1001;
+  padding: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: calc(8px * var(--corner));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+.track-color-popover[hidden] { display: none; }
 /* A track's colour: the pickers' dots, and a track row's. */
 .color-dots {
   display: inline-flex;
@@ -5907,7 +5937,7 @@ td button[data-action]:disabled,
   background: var(--color-dot);
   vertical-align: middle;
 }
-.color-dots .color-dot[data-color="0"] {
+:is(.color-dots, .track-color-btn) .color-dot[data-color="0"] {
   border: 1px solid var(--muted);
   background: linear-gradient(135deg, transparent 45%, var(--muted) 45%, var(--muted) 55%, transparent 55%);
 }

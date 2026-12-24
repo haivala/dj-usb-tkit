@@ -105,6 +105,21 @@ const TIMELINE = [
     // switched on, so the Library shows the "Filtered" badge.
     { op: "sourceEnabled", path: SHOWN_ROOT, enabled: false },
     { op: "sourceEnabled", path: `${SHOWN_ROOT}/${FOLDERS[1]}`, enabled: false },
+    // Low Orbit and Frost Line stay unrated: the rate-and-colour scene rates them.
+    {
+      op: "trackEdits",
+      tracks: {
+        [EDITOR_TITLE]: { rating: 4, colorId: 6, cueBeats: [32, 96, 192, 256] },
+        "Sauna Talk": { rating: 4, colorId: 3 },
+        "Pier Lights": { rating: 3 },
+        "White Nights": { rating: 5, colorId: 2 },
+        "Driftwood": { rating: 2 },
+        "Last Ferry": { rating: 5, colorId: 8, cueBeats: [64, 128] },
+        "Northbound": { rating: 3, colorId: 5 },
+        "Afterglow": { rating: 5, colorId: 2 },
+        "Aurora Loop": { rating: 4, colorId: 6, cueBeats: [32] },
+      },
+    },
     { op: "convert", folder: TRANSCODES, titles: CONVERTED },
     ...PLAYLISTS.map(({ name, folder, titles }) => ({ op: "playlist", name, folder, titles })),
     // A Mixxx library, imported and switched off.
@@ -314,6 +329,24 @@ async function playlistId(s, name) {
   return playlists.find((p) => p.name === name).id;
 }
 
+// Closes the Library's Sources accordion, which the app opens once its start is done.
+async function closeSources(s) {
+  await s.waitUntil(`!document.querySelector("#sourceBar.collapsed")`, "the Sources accordion to open");
+  await clickNow(s, "#sourceFilterHeader");
+  await s.waitUntil(`!!document.querySelector("#sourceBar.collapsed")`, "the Sources accordion to close");
+}
+
+// The Library with the Rating and Colour columns in place of Album and Fmt.
+async function showRatingAndColour(s) {
+  await s.invoke("set_track_columns", {
+    layout: {
+      order: ["album", "genre", "year", "bpm", "key", "rating", "color", "length", "format"],
+      hidden: ["album", "genre", "format"],
+    },
+  });
+  await s.reload();
+}
+
 // --- Real input ---
 
 async function typeInto(s, selector, text) {
@@ -420,6 +453,8 @@ async function editorGrid(s) {
 async function saveEditorTrack(s, grid, edits) {
   await s.invoke("save_track_analysis_edits", { trackId: grid.id, bpm: grid.bpm, firstBeatMs: grid.firstBeatMs, ...edits });
   await s.reload();
+  // Before a row is clicked: opening, it moves the rows down.
+  await closeSources(s);
 }
 
 // --- 3. Scenes ---
@@ -630,9 +665,10 @@ const SCENES = [
   },
   {
     // docs/PLAYLISTS_PLAYBACK.md: the column editor -- columns hidden and
-    // one moved in the Library, then the same layout on a USB playlist.
+    // one moved in the Library, Rating and Colour shown, then the same
+    // layout on a USB playlist.
     name: "track-columns",
-    caption: "Hide and reorder the columns: one layout for every track list",
+    caption: "Hide, show and reorder the columns: one layout for every track list",
     size: WIDE_VIEWPORT,
     async run(s, record) {
       await connectUsbAndPickPlaylist(s);
@@ -645,6 +681,8 @@ const SCENES = [
         await s.clickOn("#panel-library [data-track-columns-button]", 1200);
         await s.clickOn(await item("Album"), 900);
         await s.clickOn(await item("Fmt"), 900);
+        await s.clickOn(await item("Rating"), 700);
+        await s.clickOn(await item("Colour"), 900);
         // BPM to the top, before Year.
         await dragRow(s, await handle("BPM"), await boxOf(s, "#trackColumnsList .track-columns-item", { text: "Year" }), "top");
         await sleep(1200);
@@ -652,6 +690,36 @@ const SCENES = [
         await s.clickOn('.nav-item[data-view="usb-playlists"]', 300);
         await openUsbListItem(s, { list: "#usbPlaylists", name: "Bass", heading: "#usbPlaylistHeading", body: "#usbPlaylistTracks" });
         s.moveTo(900, 300, 20);
+        await sleep(2400);
+      });
+    },
+  },
+  {
+    // docs/PLAYLISTS_PLAYBACK.md: two tracks rated and coloured on their
+    // rows, then the list sorted by rating, the best first.
+    name: "rate-and-colour",
+    caption: "Rate and colour tracks on their rows, then sort by rating",
+    async run(s, record) {
+      await showRatingAndColour(s);
+      await s.waitFor(READY);
+      await closeSources(s);
+      s.moveTo(820, 420, 1);
+      await sleep(300);
+      const cell = (title, inner) => boxOf(s, "#libraryTableBody .track-grid-row", { text: title, inner });
+      const colour = async (title, id) => {
+        await s.clickOn(await cell(title, ".td-color button"), 800);
+        await s.clickOn(await boxOf(s, `#trackColorPopover [data-color="${id}"]`), 900);
+      };
+      const sortByRating = '[data-body-id="libraryTableBody"] [role="columnheader"][data-sort-key="rating"]';
+      await record(async () => {
+        await sleep(700);
+        await s.clickOn(await cell("Low Orbit", '.td-rating [data-rating="5"]'), 800);
+        await colour("Low Orbit", 7);
+        await s.clickOn(await cell("Frost Line", '.td-rating [data-rating="4"]'), 800);
+        await colour("Frost Line", 5);
+        await s.clickOn(sortByRating, 700);
+        await s.clickOn(sortByRating, 300);
+        s.moveTo(820, 520, 20);
         await sleep(2400);
       });
     },
@@ -686,13 +754,14 @@ const SHOTS = [
   // README hero: the Library with a USB connected, a playlist active, the
   // source folders grouped under the folder they lie in (one switched on as
   // the filter), an imported Mixxx library, and more tracks than fit (so it
-  // scrolls). One row hovered, so its play button shows on the cover art.
+  // scrolls), with the Rating and Colour columns shown. One row hovered, so its play button shows on the cover art.
   // Shot in both themes; the README picks the one matching the reader's.
   ...[["DJ-USB-Tkit", "dark"], ["DJ-USB-Tkit-light", "light"]].map(([name, theme]) => ({
     name,
     theme,
     caption: "The Library, with a USB connected and a playlist active",
     cursor: true,
+    setup: showRatingAndColour,
     async run(s) {
       const cell = await boxOf(s, "#libraryTableBody .track-grid-row .track-grid-cell", { text: "Low Orbit" });
       s.moveTo(...s.center(cell), 12);
@@ -895,10 +964,7 @@ async function startItem(demo, work, item, { animation }) {
     await s.reload();
   }
   if (animation) {
-    // The app opens it once its start is done.
-    await s.waitUntil(`!document.querySelector("#sourceBar.collapsed")`, "the Sources accordion to open");
-    await clickNow(s, "#sourceFilterHeader");
-    await s.waitUntil(`!!document.querySelector("#sourceBar.collapsed")`, "the Sources accordion to close");
+    await closeSources(s);
   }
   restPointer(s);
   await sleep(300);

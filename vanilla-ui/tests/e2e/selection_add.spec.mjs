@@ -141,11 +141,15 @@ function installSelectionMock(page, mockOpts = {}) {
         const r = payload?.request || {};
         const year = Number(r.releaseDate?.slice(0, 4)) || null;
         const saved = tracks.filter((t) => (r.trackIds || []).includes(t.id));
+        // A listed file is added to the library first, under a new id.
+        const replaced = saved.filter((t) => t.id.startsWith("/")).map((t) => ({ previousId: t.id, trackId: "t4" }));
+        for (const t of saved) if (t.id.startsWith("/")) t.id = "t4";
         if (r.releaseDate !== undefined) for (const t of saved) t.year = year;
         for (const t of saved) Object.assign(t, { genre: r.genre ?? t.genre, rating: r.rating ?? t.rating, colorId: r.colorId ?? t.colorId });
         return backend.ok({
           items: saved.map((t) => ({ trackId: t.id, genre: r.genre, rating: r.rating ?? 0, year: t.year ?? undefined })),
           tracks: saved.map((t) => backend.track(t)),
+          replaced,
           statusText: `Saved track details for ${saved.length} ${saved.length === 1 ? "track" : "tracks"}`,
         });
       }
@@ -325,6 +329,12 @@ async function tickRows(page, bodyId, count = Infinity) {
 }
 
 // A new playlist opens, and becomes the add target; back to the library.
+async function showColumns(page, ...ids) {
+  await page.locator("#panel-library [data-track-columns-button]").click();
+  for (const id of ids) await page.locator(`#trackColumnsList [data-track-column="${id}"] input`).check();
+  await page.locator("#trackColumnsDoneBtn").click();
+}
+
 async function createPlaylist(page, name) {
   await page.locator("#addPlaylistBtn").click();
   await page.locator("#navPlaylistList .nav-new-input").fill(name);
@@ -607,7 +617,7 @@ test("library selection and bulk add", async ({ page }) => {
     // The rows already drawn show the edit (their columns are hidden by default).
     const cells = (name) => page.locator(`#libraryTableBody .track-grid-row .td-${name}`);
     await expect.poll(async () => (await cells("genre").allTextContents()).slice(0, 2)).toEqual(["Techno", "Techno"]);
-    await expect.poll(async () => (await cells("rating").allTextContents()).slice(0, 2)).toEqual(["★★★★", "★★★★"]);
+    await expect(cells("rating").locator("[data-rating='4'][aria-checked='true']")).toHaveCount(2);
     await expect(cells("color").locator(".color-dot[data-color='6']")).toHaveCount(2);
   }
 
@@ -786,6 +796,25 @@ test("Reanalyze on a file not in the library yet swaps in its library row", asyn
   await expect(listed).toHaveCount(0);
   await expect(added.locator(".td-select input")).toBeChecked();
   await expect(bar.locator(".selection-count")).toHaveText("1 selected");
+});
+
+// Rating such a file on its row does the same.
+test("a star on a file not in the library yet swaps in its library row", async ({ page }) => {
+  await installSelectionMock(page, { listed: true });
+  await page.goto("/");
+  await showColumns(page, "rating");
+  const body = page.locator("#libraryTableBody");
+  const listed = body.locator('.track-grid-row[data-track-id="/music/four.mp3"]');
+  await listed.locator('.td-rating [data-rating="4"]').click();
+  const added = body.locator('.track-grid-row[data-track-id="t4"]');
+  await expect(added.locator(".td-rating .is-on")).toHaveCount(4);
+  await expect(listed).toHaveCount(0);
+  await added.locator('.td-rating [data-rating="2"]').click();
+  await expect(added.locator(".td-rating .is-on")).toHaveCount(2);
+  expect((await requestsTo(page, "save_track_metadata_edits"))).toEqual([
+    { trackIds: ["/music/four.mp3"], rating: 4 },
+    { trackIds: ["t4"], rating: 2 },
+  ]);
 });
 
 test("select all loads and adds every matching track across multiple pages, not just the first page", async ({ page }) => {

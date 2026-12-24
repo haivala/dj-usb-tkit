@@ -72,7 +72,7 @@ test("load fetches the top page, keeps one slot per track, and renders the loade
   await ctl.load({ scopeId: "pl-1" });
   assert.equal(ctl.total, 3);
   assert.equal(ctl.items.length, 3);
-  assert.deepEqual(calls.fetch[0], { scopeId: "pl-1", query: "", sortBy: null, sortDir: null, offset: 0, limit: 2 });
+  assert.deepEqual(calls.fetch[0], { scopeId: "pl-1", query: "", sortBy: null, sortDir: null, sortedAs: undefined, offset: 0, limit: 2 });
   assert.equal(calls.duration[0], "Total time: 0:00 (2 without length)");
   assert.deepEqual(calls.pages[0], { n: 2, first: true, keepPosition: false });
   // The rest of the window is fetched straight away, not on a scroll.

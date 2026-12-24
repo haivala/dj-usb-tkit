@@ -829,12 +829,13 @@ export function createPlaylistTracksController(ctx) {
       wrap: ctx.el.playlistTableWrap,
       durationTarget: ctx.el.playlistTotalDuration,
     }),
-    fetchPage: ({ scopeId, query, sortBy, sortDir, offset, limit }) =>
+    fetchPage: ({ scopeId, query, sortBy, sortDir, sortedAs, offset, limit }) =>
       ctx.command("get_playlist_tracks", {
         playlistId: scopeId,
         query,
         sortBy,
         sortDir,
+        sortedAs,
         offset,
         limit,
         // Each track then says what export puts on this USB (FMT column).

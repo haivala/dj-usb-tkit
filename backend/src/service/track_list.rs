@@ -6,10 +6,10 @@
 //! column key and direction.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::i18n::tr;
-use crate::models::{GetSelectionDurationData, Track, UsbTrack};
+use crate::models::{GetSelectionDurationData, SortedAs, Track, UsbTrack};
 use crate::utils::LeftOut;
 
 use super::key_notation;
@@ -19,6 +19,8 @@ pub(crate) trait ListTrack {
     /// The stable key used when this row is selected. Playlist entries can
     /// share a track id, so playlist rows use their occurrence-specific entry id.
     fn selection_id(&self) -> &str;
+    /// The row's `id`: the track's, the same on each of its playlist entries.
+    fn track_id(&self) -> &str;
     fn title(&self) -> &str;
     fn artist(&self) -> &str;
     fn album(&self) -> Option<&str>;
@@ -39,6 +41,9 @@ macro_rules! impl_list_track {
             fn selection_id(&self) -> &str {
                 let $track = self;
                 $selection_id
+            }
+            fn track_id(&self) -> &str {
+                &self.id
             }
             fn title(&self) -> &str {
                 &self.title
@@ -88,6 +93,9 @@ impl<T: ListTrack> ListTrack for &T {
     fn selection_id(&self) -> &str {
         (*self).selection_id()
     }
+    fn track_id(&self) -> &str {
+        (*self).track_id()
+    }
     fn title(&self) -> &str {
         (*self).title()
     }
@@ -123,6 +131,62 @@ impl<T: ListTrack> ListTrack for &T {
     }
     fn file_size_bytes(&self) -> Option<i64> {
         (*self).file_size_bytes()
+    }
+}
+
+/// A track where the list last sorted it: `was` has the values it had then, of
+/// the fields an edit changes.
+struct Placed<'a, T> {
+    track: &'a T,
+    was: Option<&'a SortedAs>,
+}
+
+impl<T: ListTrack> ListTrack for Placed<'_, T> {
+    fn selection_id(&self) -> &str {
+        self.track.selection_id()
+    }
+    fn track_id(&self) -> &str {
+        self.track.track_id()
+    }
+    fn title(&self) -> &str {
+        self.track.title()
+    }
+    fn artist(&self) -> &str {
+        self.track.artist()
+    }
+    fn album(&self) -> Option<&str> {
+        self.track.album()
+    }
+    fn year(&self) -> Option<u32> {
+        self.was.map_or_else(|| self.track.year(), |was| was.year)
+    }
+    fn genre(&self) -> Option<&str> {
+        self.was
+            .map_or_else(|| self.track.genre(), |was| was.genre.as_deref())
+    }
+    fn rating(&self) -> u8 {
+        self.was
+            .map_or_else(|| self.track.rating(), |was| was.rating)
+    }
+    fn color_id(&self) -> u8 {
+        self.was
+            .map_or_else(|| self.track.color_id(), |was| was.color_id)
+    }
+    fn format_ext(&self) -> Option<&str> {
+        self.track.format_ext()
+    }
+    fn bpm(&self) -> Option<f64> {
+        self.was.map_or_else(|| self.track.bpm(), |was| was.bpm)
+    }
+    fn duration_ms(&self) -> Option<u64> {
+        self.track.duration_ms()
+    }
+    fn key(&self) -> Option<&str> {
+        self.was
+            .map_or_else(|| self.track.key(), |was| was.key.as_deref())
+    }
+    fn file_size_bytes(&self) -> Option<i64> {
+        self.track.file_size_bytes()
     }
 }
 
@@ -373,12 +437,14 @@ pub(crate) fn is_sort_key(key: &str) -> bool {
 /// `color`, `sort_dir` is `asc` (default) or
 /// `desc`. An absent or unknown column leaves the caller's natural order
 /// (file path, playlist position or PDB entry order) untouched.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct TrackSort<'a> {
     /// Trimmed request value.
     by: &'a str,
     /// Trimmed request value.
     dir: &'a str,
+    /// Tracks kept in the place their earlier values gave them, by id.
+    was: HashMap<&'a str, &'a SortedAs>,
 }
 
 impl<'a> TrackSort<'a> {
@@ -386,6 +452,21 @@ impl<'a> TrackSort<'a> {
         Self {
             by: sort_by.map(str::trim).unwrap_or_default(),
             dir: sort_dir.map(str::trim).unwrap_or_default(),
+            was: HashMap::new(),
+        }
+    }
+
+    /// Sorts the tracks in `sorted_as` by the values given there, so a page
+    /// read after an edit continues the order the pages before it had.
+    pub(crate) fn keeping(mut self, sorted_as: &'a [SortedAs]) -> Self {
+        self.was = sorted_as.iter().map(|was| (was.id.as_str(), was)).collect();
+        self
+    }
+
+    fn placed<'t, T: ListTrack>(&'t self, track: &'t T) -> Placed<'t, T> {
+        Placed {
+            track,
+            was: self.was.get(track.track_id()).copied(),
         }
     }
 
@@ -398,14 +479,16 @@ impl<'a> TrackSort<'a> {
         if column.is_text() {
             // Stable, as `sort_by`.
             if desc {
-                items.sort_by_cached_key(|track| std::cmp::Reverse(column.text_key(track)));
+                items.sort_by_cached_key(|track| {
+                    std::cmp::Reverse(column.text_key(&self.placed(track)))
+                });
             } else {
-                items.sort_by_cached_key(|track| column.text_key(track));
+                items.sort_by_cached_key(|track| column.text_key(&self.placed(track)));
             }
             return;
         }
         items.sort_by(|a, b| {
-            let ord = column.compare(a, b);
+            let ord = column.compare(&self.placed(a), &self.placed(b));
             if desc { ord.reverse() } else { ord }
         });
     }
@@ -602,6 +685,37 @@ mod tests {
         assert_eq!(titles(&items), ["none", "two", "five"]);
         TrackSort::new(Some("rating"), Some("desc")).apply(&mut items);
         assert_eq!(titles(&items), ["five", "two", "none"]);
+    }
+
+    #[test]
+    fn an_edited_track_keeps_the_place_it_was_sorted_to() {
+        let rows = |edited: u8| {
+            [("a", 0), ("b", edited), ("c", 0), ("d", 3)].map(|(id, rating)| UsbTrack {
+                id: id.to_string(),
+                genre: Some(id.to_string()),
+                rating,
+                ..UsbTrack::default()
+            })
+        };
+        let ids = |rows: &[UsbTrack]| rows.iter().map(|t| t.id.clone()).collect::<String>();
+        let was = [SortedAs {
+            id: "b".to_string(),
+            genre: Some("z".to_string()),
+            ..SortedAs::default()
+        }];
+
+        let mut tracks = rows(5);
+        TrackSort::new(Some("rating"), None).apply(&mut tracks);
+        assert_eq!(ids(&tracks), "acdb");
+        let mut tracks = rows(5);
+        TrackSort::new(Some("rating"), None)
+            .keeping(&was)
+            .apply(&mut tracks);
+        assert_eq!(ids(&tracks), "abcd");
+        TrackSort::new(Some("genre"), Some("desc"))
+            .keeping(&was)
+            .apply(&mut tracks);
+        assert_eq!(ids(&tracks), "bdca");
     }
 
     #[test]

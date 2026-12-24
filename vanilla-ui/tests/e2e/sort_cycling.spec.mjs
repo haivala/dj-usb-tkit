@@ -58,13 +58,16 @@ test("sort cycling and the Year column", async ({ page }) => {
 
 
 // The library, plus a USB playlist and a USB history (sorted by the request) to see the
-// one column layout in every list. `trackColumns`: a layout saved before the app starts.
-function installColumnsMock(page, trackColumns) {
-  return page.addInitScript((trackColumns) => {
+// one column layout in every list. `trackColumns`: a layout saved before the app starts;
+// `extra`: unrated tracks added to the library; `playlist`: an app playlist of the whole library.
+function installColumnsMock(page, trackColumns, { extra = 0, playlist = false } = {}) {
+  return page.addInitScript(({ trackColumns, extra, playlist }) => {
     window.__e2eSourceFolders = ["/music"];
     const backend = window.__e2eBackend;
     const track = (id, title, bpm, genre, rating = 0) => ({ id, title, artist: "Bob", album: "A", genre, rating, colorId: rating * 2, year: 2000, bpm, filePath: `/music/${id}.mp3` });
-    backend.seed({ tracks: [track("t1", "One", 120, "Techno", 4), track("t2", "Two", 90, "House")], trackColumns });
+    const library = [track("t1", "One", 120, "Techno", 4), track("t2", "Two", 90, "House")];
+    for (let i = 0; i < extra; i += 1) library.push(track(`x${i}`, `Extra ${i}`, 100, "House"));
+    backend.seed({ tracks: library, trackColumns, playlists: playlist ? [{ id: "p1", name: "Set", tracks: library }] : [] });
     backend.install();
     const usbRows = [track("u1", "Usb One", 128)];
     const historyRows = [track("h1", "Late", 140), track("h2", "Early", 100), track("h3", "Mid", 120)];
@@ -76,9 +79,15 @@ function installColumnsMock(page, trackColumns) {
       if (command === "fetch_usb_histories") {
         return backend.ok(backend.usbHistories({ items: [{ id: "h-1", name: "HISTORY 001", tracks: historyRows }] }));
       }
+      if (command === "save_track_metadata_edits") {
+        const { trackIds, ...edits } = request;
+        (window.__saves ||= []).push(request);
+        const saved = library.filter((row) => trackIds.includes(row.id)).map((row) => Object.assign(row, edits));
+        return backend.ok({ items: [], tracks: saved.map((row) => backend.track(row)), replaced: [], statusText: "Saved track details for 1 track" });
+      }
       if (command === "fetch_usb_history_tracks") return backend.ok(backend.listPage(historyRows, request));
     });
-  }, trackColumns);
+  }, { trackColumns, extra, playlist });
 }
 
 // The shown header cells of a grid, by column id (their td-* class).
@@ -160,8 +169,20 @@ test("the column editor hides and reorders the columns of every track list", asy
   await page.locator('#panel-library .sortable[data-sort-key="rating"]').click();
   await expect.poll(() => rowTitles(page)).toEqual(["Two", "One"]);
   const ratings = page.locator("#libraryTableBody .track-grid-row .td-rating");
-  await expect(ratings).toHaveText(["", "★★★★"]);
-  await expect(ratings.nth(1)).toHaveAttribute("aria-label", "4 stars");
+  await expect(ratings.nth(0).locator(".is-on")).toHaveCount(0);
+  await expect(ratings.nth(1).locator(".is-on")).toHaveCount(4);
+  // A click on a row's star rates it at once; the row keeps its place in the
+  // sorted list. The current rating's star clears it.
+  const saves = () => page.evaluate(() => window.__saves);
+  await ratings.nth(0).locator('[data-rating="5"]').click();
+  await expect(ratings.nth(0).locator(".is-on")).toHaveCount(5);
+  await expect(page.locator("#statusText")).toContainText("Saved track details");
+  expect(await rowTitles(page)).toEqual(["Two", "One"]);
+  await ratings.nth(0).locator('[data-rating="5"]').click();
+  await expect(ratings.nth(0).locator(".is-on")).toHaveCount(0);
+  expect(await saves()).toEqual([{ trackIds: ["t2"], rating: 5 }, { trackIds: ["t2"], rating: 0 }]);
+  // A USB row's stars are only shown.
+  await expect(page.locator("#historyTracks .td-rating button")).toHaveCount(0);
   await page.locator('#panel-library .sortable[data-sort-key="rating"]').click();
   await expect.poll(() => rowTitles(page)).toEqual(["One", "Two"]);
   await page.locator('#panel-library [data-track-columns-button]').click();
@@ -173,8 +194,30 @@ test("the column editor hides and reorders the columns of every track list", asy
   await page.locator('#panel-library .sortable[data-sort-key="color"]').click();
   await expect.poll(() => rowTitles(page)).toEqual(["Two", "One"]);
   const colors = page.locator("#libraryTableBody .track-grid-row .td-color");
-  await expect(colors.nth(0).locator(".color-dot")).toHaveCount(0);
+  await expect(colors.nth(0).locator('.color-dot[data-color="0"]')).toHaveCount(1);
   await expect(colors.nth(1).locator('.color-dot[data-color="8"]')).toHaveAttribute("data-tooltip", "Purple");
+  // The row's colour button opens the dots; Escape or a press elsewhere closes
+  // them, a dot sets the colour and the row stays put.
+  const popover = page.locator("#trackColorPopover");
+  const colorButton = colors.nth(0).locator("button");
+  await colorButton.click();
+  await expect(popover.locator('[data-color="0"]')).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(popover).toBeHidden();
+  await expect(colorButton).toBeFocused();
+  await colorButton.click();
+  await page.locator("#statusText").dispatchEvent("mousedown");
+  await expect(popover).toBeHidden();
+  await colors.nth(1).locator("button").click();
+  await expect(popover.locator('[data-color="8"]')).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await colorButton.click();
+  await popover.locator('[data-color="3"]').click();
+  await expect(popover).toBeHidden();
+  await expect(colors.nth(0).locator('.color-dot[data-color="3"]')).toHaveAttribute("data-tooltip", "Orange");
+  expect(await rowTitles(page)).toEqual(["Two", "One"]);
+  expect((await saves()).at(-1)).toEqual({ trackIds: ["t2"], colorId: 3 });
+  await expect(page.locator("#historyTracks .td-color button")).toHaveCount(0);
   await page.locator('#panel-library .sortable[data-sort-key="color"]').click();
   await expect.poll(() => rowTitles(page)).toEqual(["One", "Two"]);
   await page.locator('#panel-library [data-track-columns-button]').click();
@@ -197,6 +240,40 @@ test("the column editor hides and reorders the columns of every track list", asy
   await expect.poll(() => shownColumns(page, "historyTracks")).toEqual(all);
   await expect(page.locator("#trackColumnsList .track-columns-item input:not(:checked)")).toHaveCount(3);
   await expect(item("genre").locator("input")).not.toBeChecked();
+});
+
+// Rating down a list sorted by rating: rows keep their place, and the part of the list
+// loaded after that continues the same order, so no track is skipped or repeated.
+test("rating rows of a sorted list, then scrolling on, shows every track once", async ({ page }) => {
+  await installColumnsMock(page, { order: ["rating"], hidden: [] }, { extra: 200, playlist: true });
+  await page.goto("/");
+  for (const list of [
+    { body: "libraryTableBody", open: '.nav-item[data-view="library"]' },
+    { body: "playlistTracksBody", open: '#navPlaylistList [data-playlist-id="p1"]' },
+  ]) {
+    await page.locator(list.open).first().click();
+    await page.locator(`[data-body-id="${list.body}"] .sortable[data-sort-key="rating"]`).click();
+    const row = (index) => page.locator(`#${list.body} .track-grid-row[data-track-index="${index}"]`);
+    // The first five are unrated (sorted first) in either list.
+    await expect(row(0).locator(".td-rating .is-on")).toHaveCount(0);
+    const first = await row(0).locator(".track-title").textContent();
+    for (let index = 0; index < 5; index += 1) {
+      await row(index).locator('.td-rating [data-rating="5"]').click();
+      await expect(row(index).locator(".td-rating .is-on")).toHaveCount(5);
+    }
+    await expect(row(0).locator(".track-title")).toHaveText(first);
+    const total = 202; // over one page (150)
+    const seen = [];
+    for (let index = 0; index < total; index += 25) {
+      await page.locator(`#${list.body}`).evaluate((body, top) => {
+        body.closest(".table-wrap").scrollTop = top * body.querySelector(".track-grid-row").offsetHeight;
+      }, index);
+      await expect(row(index).locator(".track-title")).toBeVisible();
+      for (const [slot, title] of await page.locator(`#${list.body} .track-grid-row[data-track-id]`)
+        .evaluateAll((rows) => rows.map((r) => [r.dataset.trackIndex, r.querySelector(".track-title").textContent]))) seen[slot] = title;
+    }
+    expect(new Set(seen).size).toBe(total);
+  }
 });
 
 test("the saved column layout is there at the first paint", async ({ page }) => {

@@ -29,6 +29,30 @@ export function cloneTemplate(doc, id) {
 }
 
 // An error's text for the status line or the Event Log.
+// Shows `pop` (positioned inside its offset parent) under `anchor`, or above it
+// where the window ends, until a press outside the two. Returns its close.
+export function openPopover(pop, anchor) {
+  const doc = pop.ownerDocument;
+  pop.hidden = false;
+  const base = pop.offsetParent.getBoundingClientRect();
+  const rect = anchor.getBoundingClientRect();
+  const { innerWidth, innerHeight } = doc.defaultView;
+  const left = Math.max(8, Math.min(rect.left, innerWidth - pop.offsetWidth - 8));
+  const below = rect.bottom + 4;
+  const top = below + pop.offsetHeight > innerHeight ? rect.top - pop.offsetHeight - 4 : below;
+  pop.style.left = `${left - base.left}px`;
+  pop.style.top = `${top - base.top}px`;
+  const close = () => {
+    pop.hidden = true;
+    doc.removeEventListener("mousedown", dismiss, true);
+  };
+  const dismiss = (event) => {
+    if (!pop.contains(event.target) && !anchor.contains(event.target)) close();
+  };
+  doc.addEventListener("mousedown", dismiss, true);
+  return close;
+}
+
 export function errorText(err) {
   return err?.message || String(err);
 }

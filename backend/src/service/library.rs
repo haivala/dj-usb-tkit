@@ -1869,7 +1869,8 @@ impl BackendService {
         }
 
         let query = TrackQuery::new(&req.query);
-        let sort = TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref());
+        let sort =
+            TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref()).keeping(&req.sorted_as);
 
         let built = self.compute_all_library_tracks(&conn, &source_roots, libraries)?;
         let (list_track_count, list_size_bytes) = list_totals(

@@ -56,7 +56,10 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
     if (!path) return;
     for (const ctl of [ctx.usbPlaylistTracksCtl, ctx.usbHistoryTracksCtl]) {
       const copies = (ctl?.items || []).filter((item) => item?.usbMediaPath === path);
-      for (const copy of copies) replace(copy);
+      for (const copy of copies) {
+        ctl.keepPlace(copy, track);
+        replace(copy);
+      }
       for (const copy of copies) ctl.patchRow(copy, (body, t) => patchUsbRowsInContainer(ctx, body, t));
     }
     return;
@@ -65,7 +68,9 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
   const id = track.id;
   const ids = new Set(replaces ? [id, replaces] : [id]);
   for (const copy of state.tracks) {
-    if (copy && ids.has(copy.id)) replace(copy);
+    if (!copy || !ids.has(copy.id)) continue;
+    ctx.libraryTracksCtl?.keepPlace(copy, track);
+    replace(copy);
   }
   for (const playlist of state.playlists) {
     for (const copy of playlist.tracks) {
@@ -75,6 +80,7 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
       const preserved = {};
       if (copy.exportFile && !("exportFile" in rawTrack)) preserved.exportFile = copy.exportFile;
       if (copy.fileSource && !("fileSource" in rawTrack)) preserved.fileSource = copy.fileSource;
+      if (playlist.id === state.currentPlaylistId) ctx.playlistTracksCtl?.keepPlace(copy, track);
       replace(copy, preserved);
     }
   }
@@ -329,12 +335,13 @@ export function createLibraryTracksController(ctx) {
       durationTarget: ctx.el.libraryTotalDuration,
     }),
     // The backend lists the library as its sources are set.
-    fetchPage: ({ query, sortBy, sortDir, offset, limit }) => {
+    fetchPage: ({ query, sortBy, sortDir, sortedAs, offset, limit }) => {
       ctx.state.libraryQuery = query.trim();
       return ctx.command("browse_source_files", {
         query: ctx.state.libraryQuery,
         sortBy,
         sortDir,
+        sortedAs,
         offset,
         limit,
       });

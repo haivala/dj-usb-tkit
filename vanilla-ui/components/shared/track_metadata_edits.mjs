@@ -7,7 +7,8 @@
 
 import { t, tCount } from "../../ui_texts.mjs";
 import { createDialogLifecycle } from "./dialog_lifecycle.mjs";
-import { cloneTemplate, errorText } from "../../ui_utils.mjs";
+import { showTracks } from "./transcodes.mjs";
+import { catchErr, cloneTemplate, errorText, openPopover } from "../../ui_utils.mjs";
 
 // The 1-5 star rating the cue editor and the selection bar's Edit share:
 // `mountRatingStars` fills an empty radiogroup with the stars,
@@ -65,8 +66,58 @@ function usbEditTrack(row) {
 // an empty genre or release date clears it.
 export async function saveLibraryMetadataEdits(ctx, trackIds, edits) {
   const saved = await ctx.command("save_track_metadata_edits", { trackIds, ...edits });
-  for (const track of saved.tracks) ctx.showTrackRow(track);
+  showTracks(ctx, saved.tracks, saved.replaced);
+  const ids = saved.tracks.map((track) => track.id);
+  for (const ctl of [ctx.libraryTracksCtl, ctx.playlistTracksCtl]) ctl.followEdits(ids, edits);
   return saved;
+}
+
+// A rating or colour set on a library or app playlist row, saved at once. The
+// row stays where it is, also in a list sorted by what changed.
+function saveRowEdits(ctx, track, edits) {
+  return saveLibraryMetadataEdits(ctx, [String(track.localTrackId || track.id)], edits)
+    .then((saved) => ctx.emitStatus(saved.statusText))
+    .catch(catchErr(ctx.emitStatus));
+}
+
+export function rateRow(ctx, track, clicked) {
+  return saveRowEdits(ctx, track, { rating: toggledRating(track.rating || 0, clicked) });
+}
+
+// The colour dots under a row's colour cell (`anchor`): a click on one sets it.
+// Escape, a press elsewhere or scrolling the list closes them.
+export function openRowColorPopover(ctx, anchor, track) {
+  const { document } = ctx;
+  const pop = ctx.el.trackColorPopover;
+  if (!pop.hidden) {
+    pop.closePopover();
+    return;
+  }
+  mountColorDots(pop);
+  renderColorDots(pop, track.colorId || 0);
+  const closePop = openPopover(pop, anchor);
+  const onKey = (event) => {
+    if (event.key !== "Escape") return;
+    close();
+    anchor.focus();
+  };
+  const close = () => {
+    closePop();
+    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("scroll", close, true);
+  };
+  pop.closePopover = close;
+  document.addEventListener("keydown", onKey);
+  document.addEventListener("scroll", close, true);
+  pop.onclick = (event) => {
+    const dot = event.target.closest("[data-color]");
+    if (!dot) return;
+    close();
+    anchor.focus();
+    const colorId = Number(dot.dataset.color);
+    if (colorId !== (track.colorId || 0)) void saveRowEdits(ctx, track, { colorId });
+  };
+  pop.querySelector('[aria-checked="true"]').focus({ preventScroll: true });
 }
 
 export async function saveUsbMetadataEdits(ctx, rows, edits) {

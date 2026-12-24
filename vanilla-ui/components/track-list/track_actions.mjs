@@ -1,5 +1,6 @@
 import { t } from "../../ui_texts.mjs";
 import { catchErr } from "../../ui_utils.mjs";
+import { openRowColorPopover, rateRow } from "../shared/track_metadata_edits.mjs";
 import { scrubRatioFromPointer } from "../../waveform.mjs";
 
 // Resolve the track a row action/click targets, from the array the table
@@ -41,7 +42,7 @@ export function rowActionAt(view, event) {
   };
 }
 
-// Handles add / analyze / play / scrub track table actions; other actions are
+// Handles add / analyze / rate / colour / play / scrub track table actions; other actions are
 // left to the caller.
 export function handleTrackAction({ action, track, origin, target, event, rowKey, ctx }) {
   const {
@@ -60,6 +61,17 @@ export function handleTrackAction({ action, track, origin, target, event, rowKey
 
   if (action === "analyze-track") {
     analyzeSingleTrack(track).catch(catchErr(emitStatus, (error) => t("ui-common-analyze-failed", { error })));
+    return;
+  }
+
+  if (action === "rate-track") {
+    const star = event.target.closest("[data-rating]");
+    if (star) void rateRow(ctx, track, star.dataset.rating);
+    return;
+  }
+
+  if (action === "color-track") {
+    openRowColorPopover(ctx, target, track);
     return;
   }
 

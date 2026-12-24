@@ -53,6 +53,24 @@ pub struct BrowseSourceFilesRequest {
     /// `asc` (default) | `desc`.
     #[serde(default)]
     pub sort_dir: Option<String>,
+    /// See [`SortedAs`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sorted_as: Vec<SortedAs>,
+}
+
+/// A track edited since the list was sorted, with the values the sort used, so
+/// that the pages read after the edit continue the same order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SortedAs {
+    /// The row's `id`.
+    pub id: String,
+    pub genre: Option<String>,
+    pub year: Option<u32>,
+    pub bpm: Option<f64>,
+    pub key: Option<String>,
+    pub rating: u8,
+    pub color_id: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

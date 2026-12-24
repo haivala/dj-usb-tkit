@@ -880,6 +880,8 @@
   </div>
 
   <!-- Selection bar "Edit…": one genre / release date / rating / colour edit for every selected track -->
+  <div class="color-dots track-color-popover" id="trackColorPopover" role="radiogroup" data-action-group="track-edit" data-text-aria-label="ui-common-colour" hidden></div>
+
   <div class="confirm-overlay" id="groupEditOverlay" hidden>
     <div class="confirm-dialog group-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="groupEditTitle">
       <h3 id="groupEditTitle" data-text="ui-group-edit-title"></h3>
@@ -1124,6 +1126,9 @@
   <template id="tplRatingStars"><div><button type="button" role="radio" aria-checked="false" data-rating="1" data-text-aria-label="ui-rating-1-star-aria-label">&#9733;</button><button type="button" role="radio" aria-checked="false" data-rating="2" data-text-aria-label="ui-rating-2-stars-aria-label">&#9733;</button><button type="button" role="radio" aria-checked="false" data-rating="3" data-text-aria-label="ui-rating-3-stars-aria-label">&#9733;</button><button type="button" role="radio" aria-checked="false" data-rating="4" data-text-aria-label="ui-rating-4-stars-aria-label">&#9733;</button><button type="button" role="radio" aria-checked="false" data-rating="5" data-text-aria-label="ui-rating-5-stars-aria-label">&#9733;</button></div></template>
   <!-- A track's colour: the picker of the cue editor and the selection bar's Edit, and a row's dot -->
   <template id="tplColorDots"><div><button type="button" role="radio" class="color-dot" data-color="0" data-text-aria-label="ui-colour-none" data-text-tooltip="ui-colour-none"></button><button type="button" role="radio" class="color-dot" data-color="1" data-text-aria-label="ui-colour-pink" data-text-tooltip="ui-colour-pink"></button><button type="button" role="radio" class="color-dot" data-color="2" data-text-aria-label="ui-colour-red" data-text-tooltip="ui-colour-red"></button><button type="button" role="radio" class="color-dot" data-color="3" data-text-aria-label="ui-colour-orange" data-text-tooltip="ui-colour-orange"></button><button type="button" role="radio" class="color-dot" data-color="4" data-text-aria-label="ui-colour-yellow" data-text-tooltip="ui-colour-yellow"></button><button type="button" role="radio" class="color-dot" data-color="5" data-text-aria-label="ui-colour-green" data-text-tooltip="ui-colour-green"></button><button type="button" role="radio" class="color-dot" data-color="6" data-text-aria-label="ui-colour-aqua" data-text-tooltip="ui-colour-aqua"></button><button type="button" role="radio" class="color-dot" data-color="7" data-text-aria-label="ui-colour-blue" data-text-tooltip="ui-colour-blue"></button><button type="button" role="radio" class="color-dot" data-color="8" data-text-aria-label="ui-colour-purple" data-text-tooltip="ui-colour-purple"></button></div></template>
+  <!-- The same, set on a library or app playlist row -->
+  <template id="tplTrackRating"><div class="track-detail-rating" role="radiogroup" data-action="rate-track" data-action-group="track-edit" data-text-aria-label="ui-common-rating"></div></template>
+  <template id="tplTrackColorButton"><button type="button" class="track-color-btn" data-action="color-track" data-action-group="track-edit" aria-haspopup="true"></button></template>
   <template id="tplColorDot"><span class="color-dot" role="img"></span></template>
   <template id="tplBpmPill"><span class="bpm-pill"></span></template>
   <template id="tplKeyPill"><span class="key-pill"></span></template>

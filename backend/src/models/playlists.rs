@@ -277,6 +277,9 @@ pub struct GetPlaylistTracksRequest {
     pub sort_by: Option<String>,
     #[serde(default)]
     pub sort_dir: Option<String>,
+    /// See [`super::SortedAs`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sorted_as: Vec<super::SortedAs>,
     /// Start position in the filtered + sorted list (none: the start). Lets
     /// a client jump straight to any part of the list (the track tables load
     /// the rows under the viewport).

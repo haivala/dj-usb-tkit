@@ -6,6 +6,7 @@ use super::cues::{
     UsbLocalTrackHint, mark_track_edited_tx, pdb_track_by_media_path, read_usb_pdb,
     report_usb_database_gaps, track_not_in_usb_database,
 };
+use super::library::stored_file_path;
 use super::usb::staging::{SessionBackup, UsbDatabases};
 use super::{BackendService, now};
 use crate::edb::load_table_column_set;
@@ -566,11 +567,14 @@ impl BackendService {
         {
             let mut exists = conn.prepare("SELECT 1 FROM tracks WHERE id = ?1")?;
             for track_id in &track_ids {
-                if !exists.exists(params![track_id])? {
+                if !exists.exists(params![track_id])? && !stored_file_path(track_id).is_file() {
                     return Err(BackendError::NotFound(tr::error_track_not_found(track_id)));
                 }
             }
         }
+        // A file the library lists but holds no track for yet is indexed first.
+        let mut replaced = Vec::new();
+        let track_ids = self.index_listed_track_ids(&conn, &track_ids, &mut replaced)?;
         let tx = conn.transaction()?;
         let now = now();
         for track_id in &track_ids {
@@ -605,6 +609,7 @@ impl BackendService {
         Ok(SaveTrackMetadataEditsData {
             items,
             tracks,
+            replaced,
             status_text,
         })
     }

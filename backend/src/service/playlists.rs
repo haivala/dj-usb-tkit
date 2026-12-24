@@ -752,7 +752,8 @@ impl BackendService {
         // Default order is playlist position (the SQL `ORDER BY`); a client
         // column sort overrides it, applied server-side so it spans the whole
         // playlist.
-        let sort = TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref());
+        let sort =
+            TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref()).keeping(&req.sorted_as);
         sort.apply(&mut items);
 
         let range = super::track_list::page_range(total, req.offset, req.limit);

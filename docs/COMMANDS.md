@@ -49,6 +49,11 @@ entire list, not just the loaded page.
 `offset` is a position in the filtered, sorted list; the track tables use it to
 load whichever part of a list is on screen.
 
+`sortedAs` (`[{ id, genre, year, bpm, key, rating, colorId }]`, absent ⇒ none) names the tracks
+edited since the list was sorted, with the values they had then. They are sorted by those, so
+the pages read after an edit continue the order on screen and no track is skipped or repeated.
+A fresh load leaves it out.
+
 ## Event model
 
 Long-running commands emit job lifecycle events:
@@ -278,11 +283,13 @@ aren't lost.
   so rescans and rekordbox / Mixxx imports keep it over the file's tag; the
   date gets `release_date_source = 'user'`, so rescans keep it and its year.
   An unknown id blocks the save. Returns `{ items: [{ trackId, genre, rating,
-  colorId, year, releaseDate }], tracks, statusText }`, `releaseDate` being the date export writes
-  (as `get_track_detail`'s), `tracks` the saved tracks' whole rows and `statusText`
+  colorId, year, releaseDate }], tracks, replaced, statusText }`, `releaseDate` being the date export writes
+  (as `get_track_detail`'s), `tracks` the saved tracks' whole rows, `replaced`
+  (`[{ previousId, trackId }]`) the listed files without a library track yet, which are indexed first, and `statusText`
   "Saved track details for 2 tracks". The cue editor sends it with one id instead of
   `save_track_analysis_edits` when only the genre / rating / colour / release date
-  changed; the selection bar's Edit sends the selection.
+  changed; the selection bar's Edit sends the selection, and a click on a library or app
+  playlist row's stars or colour that one track.
 - `save_usb_track_metadata_edits` — `{ usbRoot, tracks: [{ usbMediaPathRaw,
   localTrackId?, title?, artist?, album? }], genre?, rating?, colorId?,
   releaseDate? }` → the same edit on USB tracks: each `export.pdb` track row (t00 genre,

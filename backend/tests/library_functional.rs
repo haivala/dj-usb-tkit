@@ -2602,6 +2602,7 @@ fn playlist_tracks_say_where_their_file_is_and_whether_its_usb_is_selected() {
                 query: String::new(),
                 sort_by: None,
                 sort_dir: None,
+                sorted_as: Vec::new(),
                 offset: None,
                 limit: 0,
                 usb_root,

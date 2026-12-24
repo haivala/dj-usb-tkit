@@ -207,7 +207,7 @@ export function bindPlaylistEvents(ctx) {
       removeFromCurrentPlaylist([hit.track.entryId || hit.track.id]);
       return;
     }
-    if (["play-library", "scrub-play", "edit-track-detail", "analyze-track"].includes(hit.action)) {
+    if (["play-library", "scrub-play", "edit-track-detail", "analyze-track", "rate-track", "color-track"].includes(hit.action)) {
       handleTrackAction({ ...hit, origin: "local", event, ctx });
     }
   });

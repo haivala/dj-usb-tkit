@@ -39,6 +39,19 @@ const LOADING_INDICATOR_DELAY_MS = 200;
 // Until the CSS row height can be read (no layout, e.g. unit tests).
 const FALLBACK_ROW_HEIGHT_PX = 47;
 
+// What an edit can change of a row that its list sorts by, as the backend's
+// `SortedAs` takes it.
+const sortedValues = ({ genre, year, bpm, key, rating, colorId }) => ({
+  genre: genre ?? null,
+  year: year ?? null,
+  bpm: bpm ?? null,
+  key: key ?? null,
+  rating: rating ?? 0,
+  colorId: colorId ?? 0,
+});
+// The save field behind a sort column that an edit of many tracks changes.
+const EDIT_FIELD_OF_SORT = { genre: "genre", rating: "rating", color: "colorId", year: "releaseDate" };
+
 export function createTrackListController(config = {}) {
   const {
     bodyId,
@@ -47,7 +60,7 @@ export function createTrackListController(config = {}) {
     // controller can be built before the DOM elements exist. `wrap` is the
     // element that scrolls the table.
     getElements = () => ({}),
-    // async ({ scopeId, query, sortBy, sortDir, offset, limit }) -> envelope
+    // async ({ scopeId, query, sortBy, sortDir, sortedAs, offset, limit }) -> envelope
     fetchPage,
     normalize = (track) => track,
     // () => buildRow options for this view
@@ -117,6 +130,10 @@ export function createTrackListController(config = {}) {
   // the row is stale -- e.g. a skeleton whose page has arrived).
   let win = { start: 0, end: 0 };
   const rowsBySlot = new Map();
+  // Rows edited since the list was sorted, by track id, with the values they
+  // were sorted by: the pages still to come are asked for in that same order,
+  // or they would skip or repeat tracks. A fresh load sorts anew.
+  const sortedAs = new Map();
   // Page numbers (offset / pageSize) being fetched for scrolling.
   const inFlight = new Set();
   // While a drag-reorder moves rows itself, the window only grows: no row is
@@ -292,6 +309,7 @@ export function createTrackListController(config = {}) {
       query: ctl.query,
       sortBy: ctl.sortBy,
       sortDir: ctl.sortDir,
+      sortedAs: ctl.sortBy && sortedAs.size ? [...sortedAs.values()] : undefined,
       offset,
       limit,
     };
@@ -360,6 +378,7 @@ export function createTrackListController(config = {}) {
     ctl.seq += 1;
     const seq = ctl.seq;
     inFlight.clear();
+    sortedAs.clear();
     clearTimeout(fetchTimer);
     fetchTimer = null;
     ctl.loading = true;
@@ -482,6 +501,24 @@ export function createTrackListController(config = {}) {
     ctl.sortBy = by;
     ctl.sortDir = dir;
     return ctl.reload();
+  };
+
+  // A loaded row is about to show `next`: remember what it was sorted by.
+  ctl.keepPlace = (track, next) => {
+    if (!ctl.sortBy || sortedAs.has(next.id)) return;
+    const was = sortedValues(track);
+    if (JSON.stringify(was) === JSON.stringify(sortedValues(next))) return;
+    sortedAs.set(next.id, { id: next.id, ...was });
+  };
+
+  // `ids` were saved with `edits`. Tracks not loaded here moved in a list
+  // sorted by one of those fields, from places only the backend knew: read
+  // the part on screen again.
+  ctl.followEdits = (ids, edits) => {
+    const items = readItems();
+    if (!(EDIT_FIELD_OF_SORT[ctl.sortBy] in edits) || !items.includes(undefined)) return;
+    const loaded = new Set(items.filter(Boolean).map((track) => track.localTrackId || track.id));
+    if (ids.some((id) => !loaded.has(id))) void ctl.load().catch(onError);
   };
 
   // Patch a single already-rendered row in place after an out-of-band update

@@ -1,3 +1,4 @@
+import { mountRatingStars, renderRatingStars } from "../shared/track_metadata_edits.mjs";
 import { formatBpm, formatBpmRange, applyAnalyzeButtonState } from "../../track_utils.mjs";
 import { cloneTemplate } from "../../ui_utils.mjs";
 import { renderWaveforms } from "../../waveform.mjs";
@@ -59,8 +60,14 @@ const RATING_LABELS = [
 ];
 
 // The rating cell: its stars (`rating`, 0 to 5), or blank without a rating.
+// A library track's (`mountEditableCells`) are the clickable five.
 export function fillRatingCell(cell, track) {
   const rating = track.rating || 0;
+  const stars = cell.querySelector(".track-detail-rating");
+  if (stars) {
+    renderRatingStars(stars, rating);
+    return;
+  }
   cell.textContent = "\u2605".repeat(rating);
   if (rating) cell.setAttribute("aria-label", t(RATING_LABELS[rating - 1]));
   else cell.removeAttribute("aria-label");
@@ -78,18 +85,30 @@ const COLOR_LABELS = [
 ];
 
 // The colour cell: a dot in the track's colour (`colorId`, 1 to 8) with its
-// name as the tooltip, or blank without one.
+// name as the tooltip, or blank without one. A library track's
+// (`mountEditableCells`) is a button, with an empty dot shown under the pointer.
 export function fillColorCell(cell, track) {
-  if (!track.colorId) {
+  const button = cell.querySelector(".track-color-btn");
+  if (!track.colorId && !button) {
     cell.replaceChildren();
     return;
   }
   const dot = cloneTemplate(cell.ownerDocument, "tplColorDot");
-  const name = t(COLOR_LABELS[track.colorId - 1]);
-  dot.dataset.color = String(track.colorId);
+  const name = t(track.colorId ? COLOR_LABELS[track.colorId - 1] : "ui-common-colour");
+  dot.dataset.color = String(track.colorId || 0);
   dot.dataset.tooltip = name;
   dot.setAttribute("aria-label", name);
-  cell.replaceChildren(dot);
+  (button ?? cell).replaceChildren(dot);
+}
+
+// Rating and colour are set on a library or app playlist row itself. The stars
+// stay out of the Tab order (five per row); the cue editor and Edit have them too.
+function mountEditableCells(doc, ratingCell, colorCell) {
+  const stars = cloneTemplate(doc, "tplTrackRating");
+  mountRatingStars(stars);
+  for (const star of stars.children) star.tabIndex = -1;
+  ratingCell.append(stars);
+  colorCell.append(cloneTemplate(doc, "tplTrackColorButton"));
 }
 
 // The cue editor button: enabled once the track is analyzed (`ready`) and
@@ -251,6 +270,7 @@ export function createTrackRow(ctx, track, options) {
   cell("album").textContent = track.album ?? "";
   cell("genre").textContent = track.genre ?? "";
   fillYearCell(cell("year"), track);
+  if (options.origin !== "usb") mountEditableCells(doc, cell("rating"), cell("color"));
   fillRatingCell(cell("rating"), track);
   fillColorCell(cell("color"), track);
 

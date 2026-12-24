@@ -1,7 +1,7 @@
 // DOM event wiring for the track-detail (cues + beat grid) editor.
 
 import { HOTCUE_PALETTE } from "./cue_model.mjs";
-import { cloneTemplate, listenPointerDrag } from "../../ui_utils.mjs";
+import { cloneTemplate, listenPointerDrag, openPopover } from "../../ui_utils.mjs";
 import { t } from "../../ui_texts.mjs";
 import { scrubRatioFromPointer } from "../../waveform.mjs";
 
@@ -721,17 +721,5 @@ function openColorPopover(ctx, anchor, tempId) {
     });
     pop.appendChild(none);
   }
-  const viewRect = el.trackDetailView.getBoundingClientRect();
-  const rect = anchor.getBoundingClientRect();
-  pop.style.left = `${rect.left - viewRect.left}px`;
-  pop.style.top = `${rect.bottom - viewRect.top + 4}px`;
-  pop.hidden = false;
-
-  const dismiss = (event) => {
-    if (!pop.contains(event.target) && event.target !== anchor) {
-      pop.hidden = true;
-      document.removeEventListener("mousedown", dismiss, true);
-    }
-  };
-  document.addEventListener("mousedown", dismiss, true);
+  openPopover(pop, anchor);
 }

@@ -188,7 +188,8 @@ pub(super) fn paginate_usb_tracks(
     let (total_duration_ms, duration_unknown_count) = duration_totals(&tracks);
     let total = tracks.len();
 
-    let sort = crate::service::TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref());
+    let sort = crate::service::TrackSort::new(req.sort_by.as_deref(), req.sort_dir.as_deref())
+        .keeping(&req.sorted_as);
     sort.apply(&mut tracks);
 
     let range = crate::service::track_list::page_range(total, req.offset, req.limit);

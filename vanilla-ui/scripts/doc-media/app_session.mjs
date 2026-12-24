@@ -8,7 +8,7 @@
 //
 // Needs Xvfb, bwrap, xdotool, ffmpeg and libfaketime, and the debug app
 // build (the inspector needs its devtools).
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -56,8 +56,9 @@ function sandboxEnv(extra = {}) {
 /// its own: the media show the same dates on every recording. The monotonic
 /// clock stays real, so timers and sleeps work, and so do file times: each
 /// process starts its own clock, so faked ones would differ between them (the
-/// app's USB cache would see every database as changed).
-function sandboxArgs(home, usb, clock) {
+/// app's USB cache would see every database as changed). `program` is what
+/// runs in it, let through when the checkout is under the hidden /home.
+function sandboxArgs(home, usb, clock, program) {
   if (!existsSync(FAKETIME_LIB)) throw new Error(`no ${FAKETIME_LIB}: install libfaketime`);
   return [
     "--setenv", "LD_PRELOAD", FAKETIME_LIB,
@@ -67,6 +68,7 @@ function sandboxArgs(home, usb, clock) {
     "--dev-bind", "/", "/",
     "--tmpfs", "/dev/snd",
     "--tmpfs", "/home",
+    "--ro-bind", program, program,
     "--bind", home, SANDBOX_HOME,
     "--tmpfs", "/run/media",
     ...(usb ? ["--size", String(USB_SIZE), "--tmpfs", USB_ROOT, "--bind", usb, USB_SOURCE] : []),
@@ -87,7 +89,7 @@ export function writeSandboxHome(home) {
 /// Runs `cmd` in the sandbox (e.g. the demo-data bin) at `clock`, so the
 /// paths and dates it stores are the ones the app will see.
 export function runInSandbox({ home, usb, clock }, cmd, args) {
-  execFileSync("bwrap", [...sandboxArgs(home, usb, clock), "--", ...withUsb(usb, true), cmd, ...args], {
+  execFileSync("bwrap", [...sandboxArgs(home, usb, clock, cmd), "--", ...withUsb(usb, true), cmd, ...args], {
     stdio: "inherit",
     env: sandboxEnv(),
   });
@@ -116,7 +118,11 @@ function freePort() {
 
 /// Xvfb on the first free display: resolves with its number.
 function startXvfb({ width, height }) {
-  const xvfb = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", `${width}x${height}x24`, "-nolisten", "tcp"], {
+  // Xvfb 26's monitor is 1280x1024 whatever the screen's size, and the pointer
+  // can't leave it; older ones have no such option, and no such limit.
+  const help = spawnSync("Xvfb", ["-help"], { encoding: "utf8" });
+  const monitor = `${help.stdout}${help.stderr}`.includes("-crtcs") ? ["-crtcs", `1@${width}x${height}`] : [];
+  const xvfb = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", `${width}x${height}x24`, ...monitor, "-nolisten", "tcp"], {
     // Its stderr is only noise: -displayfd probing displays already in use.
     stdio: ["ignore", "ignore", "ignore", "pipe"],
   });
@@ -200,7 +206,7 @@ export async function startAppSession({ home, usb, clock, work, ready, size = { 
   // Its own process group: stopping it stops bwrap and the app.
   // What the app writes to the USB is thrown away (each scene starts on a
   // fresh copy anyway).
-  const app = spawn("bwrap", [...sandboxArgs(home, usb, clock), "--", ...withUsb(usb, false), APP_BINARY], {
+  const app = spawn("bwrap", [...sandboxArgs(home, usb, clock, APP_BINARY), "--", ...withUsb(usb, false), APP_BINARY], {
     env, detached: true, stdio: ["ignore", "ignore", "inherit"],
   });
   const xenv = { ...process.env, DISPLAY: display };

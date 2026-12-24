@@ -50,7 +50,14 @@ always come first and the row's buttons last. The layout is one for all four tra
 a column you hide goes back to its own order. While a USB playlist's order is being edited the
 button is off: save or cancel the edit first.
 
-![The column editor: Album and Fmt hidden, BPM moved before Year, and the same columns on a USB playlist](assets/track-columns.webp)
+In the library and in playlists, Rating and Colour are set on the row itself: click a star (the
+same star again clears it), or click the colour cell and pick a dot. It is saved at once, and in
+a list sorted by that column the row keeps its place until the list is loaded again. USB rows
+only show them; use the cue editor or **Edit** in the selection bar there.
+
+![Two tracks rated and coloured on their rows, then the list sorted by rating](assets/rate-and-colour.webp)
+
+![The column editor: Album and Fmt hidden, BPM moved before Year, Rating and Colour shown, and the same columns on a USB playlist](assets/track-columns.webp)
 
 The backend owns which columns exist and the saved layout, and cleans every layout it gets
 (`get_track_columns` / `set_track_columns` in `docs/COMMANDS.md`). The UI applies one to the

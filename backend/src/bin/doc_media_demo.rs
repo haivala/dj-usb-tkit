@@ -11,6 +11,8 @@
 //! - `convert { folder, titles }`: the transcode folder, and an MP3 of each track.
 //! - `playlist { name, folder?, titles }`: a playlist (in the top-level
 //!   library folder `folder`, made the first time it's named), with tracks.
+//! - `trackEdits { tracks }`: `{ title: { rating?, colorId?, cueBeats? } }`, a rating
+//!   and colour as the track row saves them, and hot cues on those beats of the grid.
 //! - `setting { key, value }`: a saved setting, as the frontend saves it.
 //! - `initUsb { usbRoot, name }`, `export { usbRoot, playlist }` (with the
 //!   backup before it, as the app's default), `connect { usbRoot }` (as the
@@ -146,6 +148,7 @@ fn run_op(svc: &BackendService, op: &Value) {
             let tracks = library(svc);
             add_tracks(svc, &id, &ids_of(&tracks, &titles_of(op, "titles")));
         }
+        "trackEdits" => edit_tracks(svc, op),
         "setting" => {
             svc.set_frontend_setting(request(
                 "set_frontend_setting",
@@ -222,6 +225,47 @@ fn run_op(svc: &BackendService, op: &Value) {
             .unwrap_or_else(|e| fail("set_external_library_enabled", e));
         }
         other => fail("ops", format!("unknown op {other:?}")),
+    }
+}
+
+/// The ratings, colours and cues of the op's `tracks`.
+fn edit_tracks(svc: &BackendService, op: &Value) {
+    let listed = library(svc);
+    let edits = op["tracks"]
+        .as_object()
+        .unwrap_or_else(|| fail("ops", "trackEdits needs \"tracks\""));
+    for (title, edit) in edits {
+        let id = &track(&listed, title)["id"];
+        svc.save_track_metadata_edits(request(
+            "save_track_metadata_edits",
+            json!({ "trackIds": [id], "rating": edit["rating"], "colorId": edit["colorId"] }),
+        ))
+        .unwrap_or_else(|e| fail("save_track_metadata_edits", e));
+        let Some(beats) = edit["cueBeats"].as_array() else {
+            continue;
+        };
+        let detail = svc
+            .get_track_detail(request("get_track_detail", json!({ "trackId": id })))
+            .unwrap_or_else(|e| fail("get_track_detail", e));
+        let detail = serde_json::to_value(detail).expect("serialize");
+        let bpm = detail["track"]["bpm"].as_f64().expect("bpm");
+        let first_beat_ms = detail["firstBeatMs"].as_f64().unwrap_or(0.0);
+        let cues = beats
+            .iter()
+            .map(|beat| {
+                let beat = beat.as_f64().expect("beat");
+                json!({
+                    "positionMs": (first_beat_ms + beat * 60_000.0 / bpm).round() as u64,
+                    "colorId": 5,
+                    "name": "",
+                })
+            })
+            .collect::<Vec<_>>();
+        svc.save_track_analysis_edits(request(
+            "save_track_analysis_edits",
+            json!({ "trackId": id, "cues": cues }),
+        ))
+        .unwrap_or_else(|e| fail("save_track_analysis_edits", e));
     }
 }
 

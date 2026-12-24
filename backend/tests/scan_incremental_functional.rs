@@ -141,7 +141,36 @@ fn library_search_sees_track_edits_and_new_files() {
 
     fs::write(media.join("Other - Neurofunk Tune.mp3"), b"audio-b").expect("write new");
     library_sources::refresh_after_outside_change(&backend);
+    let found = search("neurofunk");
+    assert_eq!(found.len(), 2);
+
+    // The new file is listed without a library track: rating it makes one.
+    let listed = found
+        .iter()
+        .find(|track| track.id == track.file_path)
+        .expect("listed row");
+    let rated = backend.save_track_metadata_edits(SaveTrackMetadataEditsRequest {
+        track_ids: vec![listed.id.clone()],
+        rating: Some(4),
+        ..Default::default()
+    });
+    assert!(rated.ok, "{:?}", rated.error);
+    let rated = rated.data.expect("rated");
+    assert_eq!(rated.tracks[0].rating, 4);
+    assert_ne!(rated.tracks[0].id, listed.id);
+    assert_eq!(rated.replaced[0].previous_id, listed.id);
+    assert_eq!(rated.replaced[0].track_id, rated.tracks[0].id);
     assert_eq!(search("neurofunk").len(), 2);
+
+    // An id that is neither a track nor a file changes nothing.
+    let unknown = backend.save_track_metadata_edits(SaveTrackMetadataEditsRequest {
+        track_ids: vec![rated.tracks[0].id.clone(), "no-such-track".to_string()],
+        rating: Some(1),
+        ..Default::default()
+    });
+    assert!(!unknown.ok);
+    let kept = search("neurofunk");
+    assert!(kept.iter().any(|track| track.rating == 4));
 }
 
 // A listed file's tags are kept for the next start until a library scan

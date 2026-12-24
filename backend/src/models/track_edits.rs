@@ -26,9 +26,10 @@ pub struct TrackCue {
     pub color_id: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Sent also when false, as is `memory`: the editor doesn't fill it in.
+    #[serde(default)]
     pub playback_start: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub memory: bool,
 }
 
@@ -282,6 +283,8 @@ pub struct SaveTrackMetadataEditsData {
     pub items: Vec<TrackMetadataValues>,
     /// The saved tracks' whole library rows, for the track tables.
     pub tracks: Vec<Track>,
+    /// Listed files the save indexed first: their rows' old id and the track's.
+    pub replaced: Vec<super::ReplacedTrackRow>,
     /// "Saved track details for 2 tracks".
     pub status_text: String,
 }

@@ -3831,6 +3831,10 @@ fn playback_start_cue_is_a_memory_point_only_and_round_trips_local_and_usb() {
             .collect::<Vec<_>>(),
         [(200, true), (4_000, false)]
     );
+    // Both flags are sent when false too: the editor draws a cue by them.
+    let sent = serde_json::to_value(&local.cues).expect("serialize cues");
+    assert_eq!(sent[1]["playbackStart"], false);
+    assert_eq!(sent[1]["memory"], false);
 
     // Export: two memory points, one hot-cue pad.
     let edb = open_usb_edb(&usb);

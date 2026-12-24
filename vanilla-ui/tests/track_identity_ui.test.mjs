@@ -88,10 +88,12 @@ test("showTrackRow updates every USB copy and keeps each occurrence identity", (
   ctx.el.historyTracks.append(ctx.buildTrackTableRow(history, { origin: "usb", index: 0 }));
   ctx.usbPlaylistTracksCtl = {
     items: [first, second],
+    keepPlace() {},
     patchRow(track, patcher) { return patcher(ctx.el.usbPlaylistTracks, track); },
   };
   ctx.usbHistoryTracksCtl = {
     items: [history],
+    keepPlace() {},
     patchRow(track, patcher) { return patcher(ctx.el.historyTracks, track); },
   };
 

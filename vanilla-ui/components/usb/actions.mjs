@@ -1148,13 +1148,14 @@ function createUsbTracksController(ctx, { bodyId, selectionView, fetchCommand, s
       wrap: ctx.el[bodyId].closest(".table-wrap"),
       durationTarget: bodyId === "historyTracks" ? ctx.el.historyTotalDuration : ctx.el.usbPlaylistTotalDuration,
     }),
-    fetchPage: ({ scopeId, query, sortBy, sortDir, offset, limit }) =>
+    fetchPage: ({ scopeId, query, sortBy, sortDir, sortedAs, offset, limit }) =>
       ctx.command(fetchCommand, {
         usbRoot: ctx.state.usbRoot || null,
         id: scopeId,
         query,
         sortBy,
         sortDir,
+        sortedAs,
         offset,
         limit,
       }),
