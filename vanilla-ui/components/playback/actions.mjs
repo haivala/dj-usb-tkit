@@ -558,7 +558,7 @@ export async function registerBackendJobEvents(ctx) {
 
   // A source folder's listing changed: the background walk after the start
   // found files or found some gone, or the check when the window regains
-  // focus found files added. The library list and the folder chips are read
+  // focus found files added or deleted. The library list and the folder chips are read
   // again; a change during the start waits for its end.
   const unlistenListingChanged = await listen("library:listing-changed", () => {
     if (state.startupPhase) {

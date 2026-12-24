@@ -135,6 +135,8 @@ function installTrackDetailMock(page, opts = {}) {
             keyColor: opts.camelot && r.key === "F#m" ? 10 : t.keyColor,
           });
           const cues = r.cues ?? [];
+          // Reopening shows the opts' cues, unless a test keeps the saved ones.
+          if (window.__keepSavedCues) opts.seedCues = cues.map((c) => c.positionMs);
           // A null cue list leaves the track's mark as it is.
           if (r.cues) t.editMark = cues.length ? { countText: String(cues.length), tooltip: `${cues.length} cues, edit` } : undefined;
           return backend.ok({
@@ -1400,8 +1402,21 @@ test("adding, editing and saving cues", async ({ page }) => {
     await expect(hintBtn).toBeVisible();
     await expect(hintBtn).toHaveAttribute("data-tooltip", /double-click to add a cue/);
 
+    // Saved with its cue, the row's button is lit; saved without, no longer.
+    const cueButton = page.locator('#libraryTableBody [data-action="edit-track-detail"]').first();
+    await page.evaluate(() => { window.__keepSavedCues = true; });
+    await page.locator("#trackDetailSaveBtn").click();
+    await expect(cueButton.locator(".cue-count")).toHaveText("1");
+    await cueButton.click();
+
     await page.locator("#trackDetailCueList .cue-row-delete").click();
     await expect(hint).toBeVisible();
+    await page.locator("#trackDetailSaveBtn").click();
+    await expect(cueButton).not.toHaveClass(/is-marked/);
+    await expect(cueButton.locator(".cue-count")).toHaveText("");
+    // The parts below open with no cues and clear their own.
+    await page.evaluate(() => { window.__keepSavedCues = false; });
+    await cueButton.click();
   }
 
   await reopen(page);

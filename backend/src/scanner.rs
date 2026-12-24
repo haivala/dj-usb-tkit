@@ -225,8 +225,8 @@ impl std::fmt::Debug for ListingSinkSlot {
 ///   files the library already holds under it, and a background walk then
 ///   lists it, newest folder first, adding new files as it finds them and
 ///   dropping gone ones at its end. A library scan's walk is a listing too.
-///   The window regaining focus only looks for added files, by folder dates
-///   (`check_for_added_files`). A listing is dropped when `forget_listings`
+///   The window regaining focus looks for added and deleted files, by
+///   folder dates (`check_for_changes`). A listing is dropped when `forget_listings`
 ///   names its folder (its removal, relocation or respelling);
 /// - per-file tag reads, and whether two files hold the same bytes, reused
 ///   while the files' size and modification time are unchanged.
@@ -270,10 +270,10 @@ struct Listing {
     provisional: bool,
 }
 
-/// A walked folder's date and whether it holds folders. Adding a file or a
-/// folder changes the date of the folder it lands in, and only that one: a
-/// folder whose date stayed and that holds no folders got nothing added
-/// anywhere under it.
+/// A walked folder's date and whether it holds folders. Adding or deleting a
+/// file or a folder changes the date of the folder it is in, and only that
+/// one: a folder whose date stayed and that holds no folders has the same
+/// files as before.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct FolderStamp {
     modified: Option<SystemTime>,
@@ -283,7 +283,7 @@ struct FolderStamp {
 type FolderStamps = HashMap<PathBuf, FolderStamp>;
 
 /// Called when a listing changed: files found by the background walk or the
-/// focus check, or gone at the walk's end.
+/// focus check, or gone at the walk's end or at the check.
 pub type ListingChangedSink = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
@@ -570,8 +570,8 @@ impl ScanCache {
         Ok(files)
     }
 
-    /// `root`'s files as its last walk found them, with the files the focus
-    /// checks added since; none before a walk has listed it.
+    /// `root`'s files as its last walk found them, with what the focus
+    /// checks added and dropped since; none before a walk has listed it.
     pub fn walked_files(&self, root: &str) -> Option<Arc<Vec<ListedAudioFile>>> {
         self.listings
             .lock()
@@ -611,10 +611,9 @@ impl ScanCache {
     }
 
     /// The window regained focus: looks for files added to the walked
-    /// folders, in the background. Only the folders whose date changed, and
-    /// those holding folders, are listed; nothing is dropped (a removed file
-    /// stays until the next walk).
-    pub fn check_for_added_files(self: &Arc<Self>) {
+    /// folders and deleted from them, in the background. Only the folders
+    /// whose date changed, and those holding folders, are listed.
+    pub fn check_for_changes(self: &Arc<Self>) {
         self.start_background(|work| work.check = true);
     }
 
@@ -649,7 +648,7 @@ impl ScanCache {
             let result = if walk {
                 self.walk_provisional_listings()
             } else {
-                self.add_files_found_by_dates()
+                self.update_listings_by_dates()
             };
             if let Err(err) = result {
                 logging::debug(
@@ -722,8 +721,8 @@ impl ScanCache {
     }
 
     /// The focus check over every walked listing (see
-    /// `check_for_added_files`).
-    fn add_files_found_by_dates(&self) -> BackendResult<()> {
+    /// `check_for_changes`).
+    fn update_listings_by_dates(&self) -> BackendResult<()> {
         let walked = self
             .listings
             .lock()
@@ -739,21 +738,26 @@ impl ScanCache {
                 .iter()
                 .map(|file| file.path.clone())
                 .collect::<HashSet<_>>();
-            let mut folders = (*listing.folders).clone();
-            let mut added = Vec::new();
+            let mut check = DateCheck {
+                seen: &listing.folders,
+                known: &known,
+                folders: (*listing.folders).clone(),
+                added: Vec::new(),
+                read: HashSet::new(),
+                present: HashSet::new(),
+                linked: HashSet::new(),
+            };
             let root_path = Path::new(&root);
             let Ok(metadata) = std::fs::metadata(root_path) else {
                 continue;
             };
-            add_files_by_dates(
-                root_path,
-                metadata.modified().ok(),
-                &listing.folders,
-                &mut folders,
-                &known,
-                &mut added,
-                &mut HashSet::new(),
-            )?;
+            check.folder(root_path, metadata.modified().ok())?;
+            let gone = check.gone();
+            let DateCheck {
+                mut folders, added, ..
+            } = check;
+            // A folder back with its old date (from the trash) is new again.
+            folders.retain(|folder, _| !is_under_any(folder, &gone));
             let mut listings = self.listings.lock().unwrap_or_else(|e| e.into_inner());
             // Changed meanwhile: the next check looks again.
             let Some(current) = listings
@@ -763,9 +767,8 @@ impl ScanCache {
                 continue;
             };
             current.folders = Arc::new(folders);
-            if add_new_files(current, added) {
-                changed = true;
-            }
+            changed |= drop_gone_files(current, &gone);
+            changed |= add_new_files(current, added);
         }
         if changed {
             self.version.fetch_add(1, Ordering::SeqCst);
@@ -1140,6 +1143,27 @@ fn add_new_files(listing: &mut Listing, found: Vec<ListedAudioFile>) -> bool {
     true
 }
 
+/// Drops `listing`'s files that are `gone` or in a folder that is. True when
+/// one was.
+fn drop_gone_files(listing: &mut Listing, gone: &HashSet<PathBuf>) -> bool {
+    if !listing
+        .files
+        .iter()
+        .any(|file| is_under_any(&file.path, gone))
+    {
+        return false;
+    }
+    let mut files = (*listing.files).clone();
+    files.retain(|file| !is_under_any(&file.path, gone));
+    listing.files = Arc::new(files);
+    true
+}
+
+/// Whether `path` is one of `paths` or under one.
+fn is_under_any(path: &Path, paths: &HashSet<PathBuf>) -> bool {
+    !paths.is_empty() && path.ancestors().any(|above| paths.contains(above))
+}
+
 /// A source folder's walk: its audio files, sorted by path, and every folder
 /// it went through.
 #[derive(Debug, Default)]
@@ -1169,7 +1193,8 @@ fn walk_listing(
     let mut pending = vec![(root.to_path_buf(), metadata.modified().ok())];
     while let Some((folder, modified)) = pending.pop() {
         let mut subfolders = Vec::new();
-        for entry in folder_entries(&folder, &mut linked)? {
+        // An unreadable folder has nothing in it.
+        for entry in folder_entries(&folder, &mut linked)?.unwrap_or_default() {
             match entry {
                 FolderEntry::Folder(path, modified) => subfolders.push((path, modified)),
                 FolderEntry::Audio(file) => {
@@ -1196,61 +1221,96 @@ fn walk_listing(
     Ok(walked)
 }
 
-/// The focus check in `folder`, dated `modified`: its files `known` lacks go
-/// to `added`. A subfolder the last walk didn't see is walked whole; one
-/// whose date changed, or that holds folders, is looked into; any other got
-/// nothing added and is skipped. `folders` gets the dates seen.
-fn add_files_by_dates(
-    folder: &Path,
-    modified: Option<SystemTime>,
-    seen: &FolderStamps,
-    folders: &mut FolderStamps,
-    known: &HashSet<PathBuf>,
-    added: &mut Vec<ListedAudioFile>,
-    linked: &mut HashSet<PathBuf>,
-) -> BackendResult<()> {
-    let mut has_subfolders = false;
-    for entry in folder_entries(folder, linked)? {
-        match entry {
-            FolderEntry::Audio(file) => {
-                if !known.contains(&file.path) {
-                    added.push(file);
+/// The focus check over one source folder.
+struct DateCheck<'a> {
+    /// The folders and dates of the last look.
+    seen: &'a FolderStamps,
+    /// The files listed so far.
+    known: &'a HashSet<PathBuf>,
+    /// `seen` with the dates this check saw.
+    folders: FolderStamps,
+    /// The files `known` lacks.
+    added: Vec<ListedAudioFile>,
+    /// The folders this check read, and the files and folders in them.
+    read: HashSet<PathBuf>,
+    present: HashSet<PathBuf>,
+    /// The linked folders followed (see `folder_entries`).
+    linked: HashSet<PathBuf>,
+}
+
+impl DateCheck<'_> {
+    /// Looks into `folder`, dated `modified`. A subfolder the last look
+    /// didn't see is walked whole; one whose date changed, or that holds
+    /// folders, is looked into; any other has the files it had and is
+    /// skipped. An unreadable folder stays as it was.
+    fn folder(&mut self, folder: &Path, modified: Option<SystemTime>) -> BackendResult<()> {
+        let Some(entries) = folder_entries(folder, &mut self.linked)? else {
+            return Ok(());
+        };
+        let mut has_subfolders = false;
+        for entry in entries {
+            match entry {
+                FolderEntry::Audio(file) => {
+                    self.present.insert(file.path.clone());
+                    if !self.known.contains(&file.path) {
+                        self.added.push(file);
+                    }
                 }
-            }
-            FolderEntry::Folder(path, modified) => {
-                has_subfolders = true;
-                match seen.get(&path) {
-                    None => {
-                        let walked = walk_listing(
-                            &path.to_string_lossy(),
-                            &mut ListingProgress::silent(),
-                            0,
-                            |_| {},
-                        )?;
-                        added.extend(
-                            walked
-                                .files
-                                .into_iter()
-                                .filter(|file| !known.contains(&file.path)),
-                        );
-                        folders.extend(walked.folders);
+                FolderEntry::Folder(path, modified) => {
+                    has_subfolders = true;
+                    self.present.insert(path.clone());
+                    match self.seen.get(&path) {
+                        None => {
+                            let walked = walk_listing(
+                                &path.to_string_lossy(),
+                                &mut ListingProgress::silent(),
+                                0,
+                                |_| {},
+                            )?;
+                            self.added.extend(
+                                walked
+                                    .files
+                                    .into_iter()
+                                    .filter(|file| !self.known.contains(&file.path)),
+                            );
+                            self.folders.extend(walked.folders);
+                        }
+                        Some(stamp) if stamp.modified != modified || stamp.has_subfolders => {
+                            self.folder(&path, modified)?;
+                        }
+                        Some(_) => {}
                     }
-                    Some(stamp) if stamp.modified != modified || stamp.has_subfolders => {
-                        add_files_by_dates(&path, modified, seen, folders, known, added, linked)?;
-                    }
-                    Some(_) => {}
                 }
             }
         }
+        self.read.insert(folder.to_path_buf());
+        self.folders.insert(
+            folder.to_path_buf(),
+            FolderStamp {
+                modified,
+                has_subfolders,
+            },
+        );
+        Ok(())
     }
-    folders.insert(
-        folder.to_path_buf(),
-        FolderStamp {
-            modified,
-            has_subfolders,
-        },
-    );
-    Ok(())
+
+    /// The known files and folders that weren't in a folder this check read.
+    /// Each is looked up first: an entry can also be missing from the read
+    /// because it couldn't be read, or a linked folder because another link
+    /// to it was followed.
+    fn gone(&self) -> HashSet<PathBuf> {
+        self.known
+            .iter()
+            .chain(self.seen.keys())
+            .filter(|path| {
+                path.parent()
+                    .is_some_and(|parent| self.read.contains(parent))
+                    && !self.present.contains(*path)
+                    && matches!(path.try_exists(), Ok(false))
+            })
+            .cloned()
+            .collect()
+    }
 }
 
 enum FolderEntry {
@@ -1262,12 +1322,14 @@ enum FolderEntry {
 /// `folder`'s audio files and folders, from one read of the folder: on
 /// Windows that read gives each entry's size and dates, so a network folder
 /// costs no request per file. A linked folder is followed once, and never
-/// when it leads back above `folder` (`linked` holds the ones followed). An
-/// unreadable folder has nothing in it; an entry gone since the read is
-/// left out.
-fn folder_entries(folder: &Path, linked: &mut HashSet<PathBuf>) -> BackendResult<Vec<FolderEntry>> {
+/// when it leads back above `folder` (`linked` holds the ones followed). None
+/// for an unreadable folder; an entry gone since the read is left out.
+fn folder_entries(
+    folder: &Path,
+    linked: &mut HashSet<PathBuf>,
+) -> BackendResult<Option<Vec<FolderEntry>>> {
     let Ok(read) = std::fs::read_dir(folder) else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let mut entries = Vec::new();
     let mut here = None;
@@ -1316,7 +1378,7 @@ fn folder_entries(folder: &Path, linked: &mut HashSet<PathBuf>) -> BackendResult
             }));
         }
     }
-    Ok(entries)
+    Ok(Some(entries))
 }
 
 impl ScannedTrack {
@@ -2445,6 +2507,25 @@ mod tests {
         names
     }
 
+    /// The files `cache` lists under `root`, from there, without a new walk.
+    #[cfg(unix)]
+    fn listed_paths(cache: &Arc<ScanCache>, root: &Path) -> Vec<String> {
+        cache
+            .list_audio_files(&[root.to_string_lossy().to_string()], |_| {
+                panic!("listed already")
+            })
+            .unwrap()
+            .iter()
+            .map(|file| {
+                file.path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    }
+
     /// `path`'s modification time, set to `secs` after the epoch.
     #[cfg(unix)]
     fn set_date(path: &Path, secs: u64) {
@@ -2561,7 +2642,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_focus_check_adds_files_by_folder_dates_and_drops_none() {
+    fn the_focus_check_adds_and_drops_files_by_folder_dates() {
         let dir = tempdir().unwrap();
         let roots = [dir.path().to_string_lossy().to_string()];
         let album = |name: &str| {
@@ -2573,6 +2654,7 @@ mod tests {
         };
         let grown = album("Grown");
         let untouched = album("Untouched");
+        let deleted = album("Deleted");
         let artist = dir.path().join("Artist");
         let deep = album("Artist/Deep");
         set_date(&artist, 1_000);
@@ -2585,42 +2667,71 @@ mod tests {
         // A track added to an album (its date changes), a new album (the
         // root's date changes), a track added two levels down (only "Deep"'s
         // date changes: "Artist" holds folders, so it is looked into), and a
-        // file deleted.
+        // file and an album deleted.
         fs::write(grown.join("02.wav"), make_minimal_wav()).unwrap();
         fs::create_dir(dir.path().join("New")).unwrap();
         fs::write(dir.path().join("New/01.wav"), make_minimal_wav()).unwrap();
         fs::write(deep.join("02.wav"), make_minimal_wav()).unwrap();
         fs::remove_file(grown.join("01.wav")).unwrap();
+        fs::remove_dir_all(&deleted).unwrap();
         // A file whose folder keeps its date and holds no folders: skipped.
         fs::write(untouched.join("02.wav"), make_minimal_wav()).unwrap();
         set_date(&untouched, 1_000);
 
-        cache.check_for_added_files();
+        cache.check_for_changes();
         changed
             .recv_timeout(Duration::from_secs(10))
-            .expect("the check adds files");
-        let listed = cache
-            .list_audio_files(&roots, |_| panic!("listed already"))
-            .unwrap()
-            .iter()
-            .map(|file| {
-                file.path
-                    .strip_prefix(dir.path())
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect::<Vec<_>>();
+            .expect("the check changes the listing");
+        let listed = listed_paths(&cache, dir.path());
         assert_eq!(
             listed,
             [
                 "Artist/Deep/01.wav",
                 "Artist/Deep/02.wav",
-                "Grown/01.wav",
                 "Grown/02.wav",
                 "New/01.wav",
                 "Untouched/01.wav",
             ]
+        );
+
+        // The album is back with its old date, as from the trash.
+        fs::create_dir(&deleted).unwrap();
+        fs::write(deleted.join("01.wav"), make_minimal_wav()).unwrap();
+        set_date(&deleted, 1_000);
+        cache.check_for_changes();
+        changed
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the check lists the album again");
+        assert!(listed_paths(&cache, dir.path()).contains(&"Deleted/01.wav".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_focus_check_keeps_the_files_of_a_folder_it_cannot_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let roots = [dir.path().to_string_lossy().to_string()];
+        let locked = dir.path().join("Locked");
+        fs::create_dir_all(locked.join("Inner")).unwrap();
+        fs::write(locked.join("01.wav"), make_minimal_wav()).unwrap();
+        fs::write(locked.join("Inner/02.wav"), make_minimal_wav()).unwrap();
+        fs::write(dir.path().join("deleted.wav"), make_minimal_wav()).unwrap();
+        let (cache, changed) = watched_cache();
+        cache
+            .relist(&roots, &mut ListingProgress::silent())
+            .unwrap();
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        // Tells when the check is done.
+        fs::remove_file(dir.path().join("deleted.wav")).unwrap();
+        cache.check_for_changes();
+        let told = changed.recv_timeout(Duration::from_secs(10));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        told.expect("the check drops the deleted file");
+        assert_eq!(
+            listed_paths(&cache, dir.path()),
+            ["Locked/01.wav", "Locked/Inner/02.wav"]
         );
     }
 

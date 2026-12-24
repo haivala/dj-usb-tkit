@@ -1157,15 +1157,15 @@ impl BackendService {
         self.library_scan_cache.forget_listings(roots);
     }
 
-    /// Looks for files added to the source folders since they were walked,
-    /// in the background (the window regained focus): only the folders
+    /// Looks for files added to the source folders or deleted from them
+    /// since they were walked, in the background (the window regained focus): only the folders
     /// whose date changed, and those holding folders, are read.
-    pub fn check_source_folders_for_added_files(&self) {
-        self.library_scan_cache.check_for_added_files();
+    pub fn check_source_folders_for_changes(&self) {
+        self.library_scan_cache.check_for_changes();
     }
 
     /// Where a change to the source folders' listings is told: a background
-    /// walk or the focus check found files, or a walk found some gone.
+    /// walk or the focus check found files, or found some gone.
     pub fn set_listing_changed_sink(&self, sink: crate::scanner::ListingChangedSink) {
         self.library_scan_cache.set_listing_changed_sink(sink);
     }

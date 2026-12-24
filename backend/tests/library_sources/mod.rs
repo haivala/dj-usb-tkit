@@ -54,7 +54,7 @@ impl SourcesApi for BackendCommands {
 
     fn refresh_folders(&self, on_changed: ListingChangedSink) {
         self.set_listing_changed_sink(on_changed);
-        self.check_source_folders_for_added_files();
+        self.check_source_folders_for_changes();
     }
 }
 
@@ -78,12 +78,12 @@ impl SourcesApi for BackendService {
 
     fn refresh_folders(&self, on_changed: ListingChangedSink) {
         self.set_listing_changed_sink(on_changed);
-        self.check_source_folders_for_added_files();
+        self.check_source_folders_for_changes();
     }
 }
 
-/// The window regaining focus: the source folders are checked for added
-/// files, as the app does then. Returns once a listing changed.
+/// The window regaining focus: the source folders are checked for
+/// added and deleted files, as the app does then. Returns once a listing changed.
 #[allow(dead_code)]
 pub fn refresh_after_outside_change(api: impl SourcesApi) {
     let (changed, wait) = std::sync::mpsc::channel();

@@ -682,6 +682,82 @@ fn an_incremental_scan_takes_the_folder_as_listed() {
     assert_eq!(rows(), 3);
 }
 
+// A file deleted while the app runs: the focus check takes it off the library
+// list, and Analyze Library's scan then removes its track, or moves the track
+// to a copy of the file that is still there.
+#[test]
+fn a_file_deleted_while_the_app_runs_goes_at_the_next_incremental_scan() {
+    let root = tempdir().expect("temp root");
+    let media = root.path().join("media");
+    fs::create_dir_all(media.join("Backup")).expect("create media dir");
+    fs::create_dir_all(media.join("Album")).expect("create album dir");
+    fs::write(media.join("Artist - Kept.mp3"), b"audio-a").expect("write kept");
+    fs::write(media.join("Artist - Deleted.mp3"), b"audio-b").expect("write deleted");
+    fs::write(media.join("Artist - Copied.mp3"), b"audio-c").expect("write copied");
+    fs::write(media.join("Backup/Artist - Copied.mp3"), b"audio-c").expect("write copy");
+    fs::write(media.join("Album/Artist - Album.mp3"), b"audio-d").expect("write album track");
+    let data_dir = root.path().join("data");
+    let backend = BackendCommands::new(&data_dir).expect("create backend");
+    library_sources::show_only(
+        &backend,
+        vec![media.to_string_lossy().to_string()],
+        false,
+        false,
+    );
+    // Each track's title, id and file.
+    let rows = || -> Vec<(String, String, String)> {
+        let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+        let mut stmt = db
+            .prepare("SELECT title, id, file_path FROM tracks ORDER BY title")
+            .expect("prepare");
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("rows")
+    };
+    let titles = |rows: &[(String, String, String)]| {
+        rows.iter().map(|row| row.0.clone()).collect::<Vec<_>>()
+    };
+    let before = rows();
+    assert_eq!(titles(&before), ["Album", "Copied", "Deleted", "Kept"]);
+    let copied = before[1].clone();
+    let copy = if copied.2.contains("Backup") {
+        media.join("Artist - Copied.mp3")
+    } else {
+        media.join("Backup/Artist - Copied.mp3")
+    };
+
+    fs::remove_file(media.join("Artist - Deleted.mp3")).expect("delete file");
+    fs::remove_file(&copied.2).expect("delete the copied track's file");
+    fs::remove_dir_all(media.join("Album")).expect("delete folder");
+    library_sources::refresh_after_outside_change(&backend);
+    let listed = backend
+        .browse_source_files(BrowseSourceFilesRequest {
+            limit: 10,
+            ..Default::default()
+        })
+        .data
+        .expect("browse")
+        .items
+        .into_iter()
+        .map(|track| track.title)
+        .collect::<Vec<_>>();
+    assert!(
+        !listed.contains(&"Deleted".to_string()) && !listed.contains(&"Album".to_string()),
+        "gone from the list at once: {listed:?}"
+    );
+
+    let scan = backend.scan_library(ScanLibraryRequest {
+        source_roots: Vec::new(),
+        incremental: true,
+    });
+    assert_eq!(scan.data.expect("scan").removed, 2);
+    let after = rows();
+    assert_eq!(titles(&after), ["Copied", "Kept"]);
+    assert_eq!(after[0].1, copied.1, "the same track");
+    assert_eq!(after[0].2, copy.to_string_lossy(), "on its copy");
+}
+
 // A removed folder's tracks are kept: adding the folder again brings each
 // unchanged one back as it was, with its analysis, cues and playlist places.
 #[test]

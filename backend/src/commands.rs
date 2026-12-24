@@ -435,11 +435,11 @@ impl BackendCommands {
         wrap(self.service.get_batch_export_library_counts(req))
     }
 
-    /// Looks for files added to the source folders, in the background: the
-    /// window regained focus. Only adds; a removed file waits for the next
-    /// walk (at the next start, or a library scan).
-    pub fn check_source_folders_for_added_files(&self) {
-        self.service.check_source_folders_for_added_files();
+    /// Looks for files added to the source folders or deleted from them, in
+    /// the background: the window regained focus. The library list follows
+    /// at once; a deleted file's track goes at the next library scan.
+    pub fn check_source_folders_for_changes(&self) {
+        self.service.check_source_folders_for_changes();
     }
 
     /// Where a change to the source folders' listings is told: the desktop

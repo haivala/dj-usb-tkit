@@ -733,15 +733,15 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        // Files dropped into a source folder while the app was in the
+        // Files dropped into a source folder or deleted from one while the app was in the
         // background: only the folders whose date changed are read, behind
-        // the scenes, and the library reloads when files were added (see
+        // the scenes, and the library reloads when a listing changed (see
         // `report_listing_progress`). Nothing waits for it.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event
                 && let Some(commands) = window.try_state::<BackendCommands>()
             {
-                commands.check_source_folders_for_added_files();
+                commands.check_source_folders_for_changes();
                 let _ = commands.refresh_usb_drives();
             }
         })

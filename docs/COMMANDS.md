@@ -150,6 +150,12 @@ aren't lost.
   `sourceRoots` and with no folder switched on, it is a validation error
   unless an imported library is switched on; then it scans nothing and
   succeeds, so Analyze Library goes on to the library's tracks.
+  `incremental` is Analyze Library's scan: a folder walked already this run is
+  taken as listed, not walked again. When the window regains focus the backend
+  updates those listings from the folders whose date changed: added files join
+  the library list and deleted ones leave it. The scan then removes a deleted
+  file's track, unless a copy of the file takes its place or an imported
+  library or M3U playlist holds the track.
 - `scan_rekordbox_db`
 - `scan_mixxx_db`
 - `browse_source_files` — lists the library as its sources are set (below);

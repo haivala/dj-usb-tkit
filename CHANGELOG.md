@@ -52,6 +52,7 @@
 - **Fix:** The space shown on the export page and the export's own check now use one calculation. It counts audio, analysis, artwork and the databases' growth, and what a mirror or purge export deletes first counts as free space. An export that doesn't fit is refused before anything is written to the USB. A mirror export now deletes the dropped tracks' files before it copies the new ones. Mirror and purge exports write the databases last, so one that stops halfway is finished by the next export.
 - **Fix:** Tracks sent to analysis just as a paused analysis finished its last track no longer stay waiting until Resume is pressed. They start as a new analysis.
 - **Fix:** Editing a track's genre updates the Genre column right away. Rows already on screen used to keep the old genre until the list was drawn again.
+- **Fix:** Tracks whose files you delete outside the app leave the library list when you return to the app, and Analyze Library then removes them. They used to stay until the app was restarted.
 
 ## 0.8.8
 
