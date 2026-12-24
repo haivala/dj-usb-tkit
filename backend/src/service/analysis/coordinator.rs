@@ -391,7 +391,18 @@ impl Coordinator {
         let artwork_dir = crate::db::artwork_cache_dir(&data_dir);
         std::fs::create_dir_all(&waveform_dir)?;
         std::fs::create_dir_all(&artwork_dir)?;
-        Ok(Self {
+        Ok(Self::idle(service, conn, tx, waveform_dir, artwork_dir))
+    }
+
+    /// A job with nothing in it yet.
+    fn idle(
+        service: BackendService,
+        conn: Connection,
+        tx: mpsc::Sender<Message>,
+        waveform_dir: PathBuf,
+        artwork_dir: PathBuf,
+    ) -> Self {
+        Self {
             service,
             conn,
             tx,
@@ -414,7 +425,19 @@ impl Coordinator {
             warnings: Vec::new(),
             library: None,
             cancelled_of: None,
-        })
+        }
+    }
+
+    /// Ends this job and goes on with a new one.
+    fn next_job(mut self) -> Self {
+        self.finish_job();
+        Self::idle(
+            self.service,
+            self.conn,
+            self.tx,
+            self.waveform_dir,
+            self.artwork_dir,
+        )
     }
 
     fn run(mut self, rx: mpsc::Receiver<Message>) {
@@ -426,7 +449,14 @@ impl Coordinator {
                 self.dispatch();
                 next = if self.is_drained() {
                     match self.next_or_finish(&rx) {
-                        Some(message) => Some(message),
+                        Some(message) => {
+                            // A pause ends with the work it held back. Joining
+                            // the paused job, new work would never start.
+                            if self.paused {
+                                self = self.next_job();
+                            }
+                            Some(message)
+                        }
                         None => return,
                     }
                 } else {
@@ -1363,6 +1393,73 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
             .unwrap();
         assert_eq!(rows, 0);
+    }
+
+    // The pause and the next request land between the last track's end and the
+    // job's: the request must not join the paused job, where it would wait
+    // for a resume nobody knows to give.
+    #[test]
+    fn a_request_as_a_paused_job_runs_out_of_work_starts_a_new_job() {
+        let dir = tempdir().expect("tempdir");
+        let service = BackendService::new(dir.path()).expect("service");
+        service
+            .db
+            .connect()
+            .expect("connect")
+            .execute_batch(
+                r#"
+                INSERT INTO tracks (id, title, artist, file_path, created_at, updated_at) VALUES
+                  ('first', 'missing file', 'A', '/missing/a.wav', '1', '1'),
+                  ('second', 'missing file', 'A', '/missing/b.wav', '1', '1');
+                "#,
+            )
+            .expect("seed tracks");
+        let request = |id: &str| AnalyzeNewTracksRequest {
+            track_ids: vec![id.to_string()],
+            ..Default::default()
+        };
+
+        let (seen, events) = mpsc::channel();
+        let handle = service.analysis_coordinator.clone();
+        let second = request("second");
+        // Runs on the coordinator's thread, so both messages are waiting when
+        // it looks for more work.
+        service.set_analysis_observer(Arc::new(move |event| match event {
+            AnalysisEvent::Track { progress, .. }
+                if progress.track_ready && progress.track_id == "first" =>
+            {
+                handle.send(Message::Pause(true));
+                handle.send(Message::Submit {
+                    request: second.clone(),
+                    listener: None,
+                    reply: mpsc::channel().0,
+                });
+            }
+            AnalysisEvent::JobStarted { job_id, .. } => {
+                let _ = seen.send(("started", job_id.clone()));
+            }
+            AnalysisEvent::JobFinished(summary) => {
+                let _ = seen.send(("finished", summary.job_id.clone()));
+            }
+            _ => {}
+        }));
+        service.submit_analysis(request("first")).expect("submit");
+
+        let next = || {
+            events
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .expect("the next job runs and ends")
+        };
+        let (first_started, first_finished) = (next(), next());
+        let (second_started, second_finished) = (next(), next());
+        assert_eq!((first_started.0, first_finished.0), ("started", "finished"));
+        assert_eq!(first_started.1, first_finished.1);
+        assert_eq!(
+            (second_started.0, second_finished.0),
+            ("started", "finished")
+        );
+        assert_eq!(second_started.1, second_finished.1);
+        assert_ne!(first_started.1, second_started.1, "a job of its own");
     }
 
     #[test]

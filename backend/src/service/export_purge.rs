@@ -13,12 +13,13 @@
 use super::BackendService;
 use super::export_helpers::{
     ExportManifest, ExportTrackData, collect_manifest_referenced_paths, exported_media_target_path,
-    track_row_files, usb_path_key, usb_relative_path,
+    is_safe_export_owned_path, normalize_owned_export_path, track_row_files, usb_path_key,
+    usb_relative_path,
 };
 use super::track_matching::{ContentFingerprint, content_fingerprint_key};
 use super::usb::root::{canonicalize_or_self, resolve_usb_side_path};
 use super::usb::staging::{self, DbKind, UsbDatabases, UsbDatabasesExt};
-use super::usb::track_facts::UsbTrackFacts;
+use super::usb::track_facts::{UsbTrackFact, UsbTrackFacts};
 use super::usb::vendor_compat::{USB_CONTENTS_DIR, USB_CONTENTS_PREFIX, VendorDir};
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
@@ -37,7 +38,9 @@ pub(crate) struct PurgeSummary {
     pub(crate) history_sessions: usize,
     /// Tracks on the stick no chosen playlist has.
     pub(crate) tracks: usize,
-    /// Their audio, by the sizes the databases recorded.
+    /// The files of those tracks: audio, analysis bundles and artwork,
+    /// each once, by their size on disk. Files a kept track or a library
+    /// source folder holds are not counted.
     pub(crate) bytes: u64,
 }
 
@@ -84,55 +87,128 @@ impl SourceFoldersOnStick {
     }
 }
 
-/// The stick's tracks no chosen track matches, and their recorded audio
-/// size: what the purge deletes. A chosen track keeps the stick's track with
-/// its content fingerprint, or the one at the path the export would give it
-/// (or its own file, for a track played from this stick): the rules the
-/// export itself reuses a file by. A track in a source folder stays.
+/// The stick's tracks an export of some tracks keeps: each one's content
+/// fingerprint, the path the export would give it, and its own file (for a
+/// track played from this stick) — the rules the export itself reuses a file
+/// by.
+pub(crate) struct KeptTracks {
+    fingerprints: HashSet<ContentFingerprint>,
+    /// `usb_path_key`s.
+    paths: HashSet<String>,
+}
+
+impl KeptTracks {
+    pub(crate) fn of(usb_root: &Path, tracks: &[ExportTrackData]) -> Self {
+        let media_root = usb_root.join(USB_CONTENTS_DIR);
+        let mut fingerprints = HashSet::new();
+        let mut paths = HashSet::new();
+        for track in tracks {
+            fingerprints.extend(content_fingerprint_key(
+                track.file_size_bytes,
+                &track.title,
+                &track.artist,
+            ));
+            let source = Path::new(&track.file_path);
+            let target = exported_media_target_path(
+                &media_root,
+                source,
+                &track.artist,
+                track.album.as_deref(),
+                &track.title,
+                &crate::track_formats::export_extension(source),
+            );
+            for path in [target.as_path(), source] {
+                paths.extend(usb_relative_path(usb_root, path).map(|rel| usb_path_key(&rel)));
+            }
+        }
+        Self {
+            fingerprints,
+            paths,
+        }
+    }
+
+    fn holds(&self, key: &str, fact: &UsbTrackFact) -> bool {
+        self.paths.contains(key)
+            || fact
+                .fingerprint
+                .as_ref()
+                .is_some_and(|fingerprint| self.fingerprints.contains(fingerprint))
+    }
+
+    /// Every file the kept tracks' rows in `facts` name, as `usb_path_key`s.
+    pub(crate) fn files(&self, usb_root: &Path, facts: &UsbTrackFacts) -> HashSet<String> {
+        facts
+            .by_path
+            .iter()
+            .filter(|(key, fact)| self.holds(key, fact))
+            .flat_map(|(_, fact)| fact.files.paths())
+            .filter_map(|path| file_key(usb_root, &path))
+            .chain(self.paths.iter().cloned())
+            .collect()
+    }
+}
+
+/// The key two rows' files are compared by, however their paths are written.
+pub(crate) fn file_key(usb_root: &Path, path: &str) -> Option<String> {
+    normalize_owned_export_path(usb_root, path).map(|path| usb_path_key(&path))
+}
+
+/// The stick's tracks no chosen track matches ([`KeptTracks`]), and what
+/// their files take on the stick: what the purge deletes. A track in a
+/// source folder stays, and so does a file a kept track also names.
 pub(crate) fn tracks_purged(
     usb_root: &Path,
     facts: &UsbTrackFacts,
     tracks: &[ExportTrackData],
     sources: &SourceFoldersOnStick,
 ) -> (usize, u64) {
-    let media_root = usb_root.join(USB_CONTENTS_DIR);
-    let mut fingerprints = HashSet::<ContentFingerprint>::new();
-    let mut paths = HashSet::<String>::new();
-    for track in tracks {
-        if let Some(fingerprint) =
-            content_fingerprint_key(track.file_size_bytes, &track.title, &track.artist)
-        {
-            fingerprints.insert(fingerprint);
-        }
-        let source = Path::new(&track.file_path);
-        let target = exported_media_target_path(
-            &media_root,
-            source,
-            &track.artist,
-            track.album.as_deref(),
-            &track.title,
-            &crate::track_formats::export_extension(source),
-        );
-        for path in [target.as_path(), source] {
-            if let Some(relative) = usb_relative_path(usb_root, path) {
-                paths.insert(usb_path_key(&relative));
-            }
-        }
-    }
-    facts
-        .by_path
+    let chosen = KeptTracks::of(usb_root, tracks);
+    let (kept, dropped): (Vec<_>, Vec<_>) = facts.by_path.iter().partition(|(key, fact)| {
+        chosen.holds(key, fact) || sources.hold_stored(usb_root, &fact.path)
+    });
+    let mut kept_files = chosen.paths.clone();
+    kept_files.extend(
+        kept.iter()
+            .flat_map(|(_, fact)| fact.files.paths())
+            .filter_map(|path| file_key(usb_root, &path)),
+    );
+    let files = dropped
         .iter()
-        .filter(|(key, fact)| {
-            !paths.contains(*key)
-                && fact
-                    .fingerprint
-                    .as_ref()
-                    .is_none_or(|fingerprint| !fingerprints.contains(fingerprint))
-                && !sources.hold_stored(usb_root, &fact.path)
+        .flat_map(|(_, fact)| fact.files.paths())
+        .filter(|path| {
+            file_key(usb_root, path).is_some_and(|key| !kept_files.contains(&key))
+                && !sources.hold_stored(usb_root, path)
         })
-        .fold((0, 0), |(count, bytes), (_, fact)| {
-            (count + 1, bytes + u64::from(fact.size.unwrap_or(0)))
+        .collect::<Vec<_>>();
+    (dropped.len(), files_size_on_stick(usb_root, &files))
+}
+
+/// What deleting `paths` frees on the stick: each file once, by its size on
+/// disk in whole clusters. A missing file, or one outside the folders an
+/// export may delete from, frees nothing.
+pub(crate) fn files_size_on_stick(usb_root: &Path, paths: &[String]) -> u64 {
+    let cluster = super::usb::root::cluster_size(usb_root);
+    let mut seen = HashSet::new();
+    paths
+        .iter()
+        .filter_map(|path| normalize_owned_export_path(usb_root, path))
+        .filter(|path| is_safe_export_owned_path(usb_root, path) && seen.insert(usb_path_key(path)))
+        .filter_map(|path| {
+            let file = super::usb::root::resolve_usb_side_path_lexical(usb_root, &path)?;
+            let meta = std::fs::metadata(file).ok().filter(|meta| meta.is_file())?;
+            Some(cluster_round_up(meta.len(), cluster))
         })
+        .sum()
+}
+
+/// `bytes` rounded up to whole clusters; unchanged for an unknown (zero)
+/// cluster size.
+pub(crate) fn cluster_round_up(bytes: u64, cluster_size: u64) -> u64 {
+    if cluster_size == 0 {
+        bytes
+    } else {
+        bytes.div_ceil(cluster_size).saturating_mul(cluster_size)
+    }
 }
 
 impl BackendService {
@@ -269,7 +345,7 @@ pub(crate) fn start_from_empty_databases(
     Ok(())
 }
 
-/// Every file any row of the stick's databases names (`track_row_files` of
+/// Every file any row of the stick's databases, as staged, names (`track_row_files` of
 /// each track row, both sizes of each artwork row, linked to a track or
 /// not), as `usb_path_key`s. Every row counts, held by a playlist or
 /// not, so no row is left naming a deleted file.
@@ -320,8 +396,8 @@ pub(crate) struct PurgedFiles {
 /// `PIONEER/Artwork` folders that neither database points at, then the
 /// folders left empty. Files directly in `USBANLZ` or `Artwork` (rekordbox's
 /// own, like `USBMNG.DAT`) and files in a library source folder stay. Refuses to delete anything when a file the
-/// export's `manifests` point at isn't one the databases do: the databases
-/// on the stick aren't the ones this export wrote.
+/// export's `manifests` point at isn't one the databases do: the staged
+/// databases aren't the ones this export wrote.
 pub(crate) fn delete_unused_files(
     usb_root: &Path,
     manifests: &[&ExportManifest],

@@ -1537,9 +1537,11 @@ impl<'s> UsbWriteSession<'s> {
         )))
     }
 
-    /// Writes each changed database back to the USB, both or neither, and
-    /// drops the parse caches.
-    pub(crate) fn commit(mut self) -> BackendResult<()> {
+    /// The checks [`Self::commit`] makes before it writes: refuses a USB
+    /// changed from outside and a PDB the players can't read. For a caller
+    /// that deletes files before its commit, to be refused while they are
+    /// still there.
+    pub(crate) fn check_commit(&mut self) -> BackendResult<()> {
         // Helpers may have written through a separate connection. Checkpoint
         // a remaining WAL too. A restored byte snapshot has no WAL to flush.
         if self.touched[1] && self.edb.is_none() {
@@ -1555,6 +1557,13 @@ impl<'s> UsbWriteSession<'s> {
             check_write_back(&self.usb_root, DbKind::Edb)?;
             self.refuse_unreadable_pdb()?;
         }
+        Ok(())
+    }
+
+    /// Writes each changed database back to the USB, both or neither, and
+    /// drops the parse caches.
+    pub(crate) fn commit(mut self) -> BackendResult<()> {
+        self.check_commit()?;
         let original = self.pdb_original.take();
         let result = write_back_both_or_neither(
             &self.usb_root,

@@ -761,14 +761,21 @@ fn playlist_export_space_counts_only_tracks_the_usb_pdb_lacks() {
     assert!(space.available_bytes.is_some());
     assert!(space.fits);
 
-    // Only the new track counts, by the audio size the DB recorded: the DB
-    // records no analysis-bundle sizes, so the heading doesn't stat them.
+    // Only the new track counts: its audio, plus the analysis bundle the
+    // export writes for it. Each file rounds up to the stick's cluster size.
     add(&two);
     let two_len = fs::metadata(media.join("Space Artist - Space Two.wav"))
         .expect("stat track two")
         .len();
     let space = export_space();
-    assert_eq!(space.bytes_to_copy, two_len);
+    let bundle = backend::anlz::estimated_anlz_bundle_bytes(180_000, Some(120.0));
+    let cluster = fs4::allocation_granularity(&usb).expect("cluster size");
+    let round = |bytes: u64| bytes.div_ceil(cluster) * cluster;
+    // The bundle's three files each end in a cluster of their own.
+    assert_eq!(
+        space.bytes_to_copy,
+        round(two_len) + round(bundle) + 2 * cluster
+    );
     assert_eq!(space.tracks_to_copy, 1);
 }
 

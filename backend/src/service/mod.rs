@@ -221,9 +221,9 @@ pub struct BackendService {
     pub(crate) usb_playlists_cache: Arc<usb::cache::UsbPlaylistsCache>,
     pub(crate) usb_playlist_contents_cache: Arc<usb::cache::UsbPlaylistContentsCache>,
     pub(crate) usb_histories_cache: Arc<usb::cache::UsbHistoriesCache>,
-    /// The staged PDB's track files and sizes, for the playlist heading's
-    /// export estimate. Shared across `.clone()`s of the service.
-    pub(crate) usb_track_sizes_cache: Arc<usb::cache::UsbTrackSizesCache>,
+    /// The stick's tracks as both staged databases list them, for the export
+    /// page's space estimates. Shared across `.clone()`s of the service.
+    pub(crate) usb_track_facts_cache: Arc<usb::cache::UsbTrackFactsCache>,
     /// The last stick's outdated beat grids (`outdated_beat_grids`), shared
     /// like the caches above.
     pub(crate) beat_grid_cache: Arc<usb::cache::BeatGridCache>,
@@ -299,7 +299,7 @@ impl BackendService {
             usb_playlists_cache: Arc::default(),
             usb_playlist_contents_cache: Arc::default(),
             usb_histories_cache: Arc::default(),
-            usb_track_sizes_cache: Arc::default(),
+            usb_track_facts_cache: Arc::default(),
             beat_grid_cache: Arc::default(),
             edb_library_cache: Arc::default(),
             parsed_pdb_cache: Arc::default(),

@@ -70,6 +70,30 @@ pub(super) fn usb_analysis_bucket_from_hash(hash: u32) -> u16 {
     bucket
 }
 
+/// How many files a bundle has: `.DAT`, `.EXT` and `.2EX`.
+pub const BUNDLE_FILES: u64 = 3;
+/// Bytes per beat of the beat grid: 8 in the `.DAT`'s `PQTZ`, 2 in the
+/// `.EXT`'s `PQT2`.
+const BUNDLE_BYTES_PER_BEAT: u64 = 10;
+/// The tempo a grid is sized for when the track's isn't known yet: a fast
+/// one, since a faster track has more beats.
+const BUNDLE_UNKNOWN_BPM: f64 = 200.0;
+/// What a bundle holds whatever the track's length: headers, path, seek
+/// index, previews and cue lists. Checked by a test against the real
+/// builders with a long path and 16 commented cues.
+const BUNDLE_FIXED_BYTES: u64 = 18_000;
+
+/// An upper bound for the bytes of the bundle made for a track of
+/// `duration_ms` at `bpm`: the three waveforms' detail entries take 1, 2 and
+/// 3 bytes each (`PWV3`, `PWV5`, `PWV7`).
+pub fn estimated_anlz_bundle_bytes(duration_ms: u64, bpm: Option<f64>) -> u64 {
+    let bpm = bpm.filter(|bpm| *bpm > 0.0).unwrap_or(BUNDLE_UNKNOWN_BPM);
+    let beats = (duration_ms as f64 * bpm / 60_000.0).ceil() as u64 + 1;
+    BUNDLE_FIXED_BYTES
+        + u64::from(detail_entry_count(duration_ms)) * 6
+        + beats * BUNDLE_BYTES_PER_BEAT
+}
+
 /// Writes a new bundle to `paths`. Without `first_beat_ms_override` the
 /// first beat is estimated from the waveform, once for both files that hold
 /// the grid.

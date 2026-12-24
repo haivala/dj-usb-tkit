@@ -442,13 +442,13 @@ said at each step.
 
 | Step | Additive | Mirror | Purge |
 |---|---|---|---|
-| 1. Check | same | same | same, and counts what the purge deletes as free space |
-| 2. Plan | same | same | same |
-| 3. Copy files | here | here | after the commit (step 7) |
+| 1. Check | same | same | same |
+| 2. Plan | same | same, and counts what the mirror deletes as free space | same, and counts what the purge deletes as free space |
+| 3. Copy files | here | after the delete (step 6) | after the delete (step 6) |
 | 4. Databases | written into the stick's own | written into the stick's own | written into empty ones |
 | 5. Stale tracks | none | rows removed | none (the databases start empty) |
-| 6. Commit | same | same | same |
-| 7. After the commit | nothing deleted | stale files deleted | unused files deleted, then the copy, Engine DJ library and its history deleted |
+| 6. Delete, then copy | nothing deleted | stale files deleted, then the copy | unused files, Engine DJ library and its history deleted, then the copy |
+| 7. Commit | same | same | same |
 | 8. Engine DJ library | rebuilt when on | rebuilt when on | rebuilt when on |
 | 9. Bookkeeping | same | same | same |
 
@@ -458,29 +458,32 @@ said at each step.
    format the players don't play are left off with a warning, and the export is refused when a
    library source folder is missing or a track lacks analysis (`ensure_playlist_tracks_analysis_ready`;
    a rekordbox track's analysis is rekordbox's).
-   Missing transcodes are made (the progress bar shows "Converting"). Last, what the export copies
-   is checked against the free space (`ensure_usb_has_space_for_export`); for a purge, the size of
-   the tracks it deletes counts as free (`tracks_purged`).
+   Missing transcodes are made (the progress bar shows "Converting").
 2. **Plan.** Each track gets its USB path ("Tracks already on the USB" above: names, `-N` suffixes,
    a file already on the stick reused by its fingerprint), its artwork (reused, or a new file) and
    its analysis bundle (a claimable one on the stick reused, else a new one). A rekordbox track's
    bundle goes as it is: one already on the stick is compared with it, size first, and rewritten
    when it differs. The result is the
-   manifest, what the databases will say, and the list of writes to the stick. Nothing is written yet.
-3. **Copy files** (additive and mirror). The planned audio, artwork and analysis files are written
+   manifest, what the databases will say, and the list of writes to the stick. Last, those writes
+   and the databases' growth are checked against the free space (`ensure_export_space`); the files a
+   mirror (`mirror_removed_files`) or a purge (`tracks_purged`) deletes first count as free. The
+   sizes are estimates, close to what the export writes; 64 MiB of headroom covers the difference
+   ("Space estimate" below).
+   An export that doesn't fit is refused here. Nothing is written yet.
+3. **Copy files** (additive). The planned audio, artwork and analysis files are written
    track by track (`write_planned_tracks`); these are the progress bar's steps. An artwork that
-   can't be written is left out of the manifest. A purge copies in step 7 instead, once its delete
-   has made room.
+   can't be written is left out of the manifest. A mirror and a purge copy in step 6 instead, once
+   their delete has made room.
 4. **Databases.** All database writes go to staged copies of the PDB and the eDB
-   (`usb/staging.rs`); the stick's own files don't change before step 6. When "Back up before
+   (`usb/staging.rs`); the stick's own files don't change before step 7. When "Back up before
    export" is on, the databases are backed up first ("Before export (additive)", "(mirror)" or
    "(purge)"). A purge then puts empty databases in their place, keeping the stick's name, the day
    it was made, its background color and its player menu (`start_from_empty_databases`). A stick
    with only one of the databases gets the other rebuilt (`rebuild_missing_database`). The eDB is
    written first and the PDB after it, with the eDB's playlist ids and folders. Additive appends new
    tracks to a playlist already on the USB; mirror, and "Use the app's track order", replace its
-   entries with the app's. After each database, the export checks the rows it wrote, and except in a
-   purge, that the files they name are on the stick.
+   entries with the app's. After each database, the export checks the rows it wrote, and in an
+   additive export, that the files they name are on the stick.
 5. **Stale tracks** (mirror). The tracks the target USB playlist held before the write and the new
    list dropped, read from the stick whichever source or playlist wrote them, are stale unless a
    playlist of this export uses them or another USB playlist or a play history holds them
@@ -488,17 +491,22 @@ said at each step.
    (`remove_orphaned_dropped_tracks_from_dbs`); a file a track left on the stick still names
    (shared artwork, a shared analysis bundle) isn't stale (`settle_mirror_drops`). See "Mirror vs
    additive behavior" below.
-6. **Commit.** Both staged databases go to the stick, both or neither. A failure before this point
-   leaves the stick's databases and every file the export didn't write as they were.
-7. **After the commit.**
+6. **Delete, then copy** (mirror and purge). The staged databases are checked first
+   (`check_commit`), so an export refused there has deleted nothing.
    - Additive deletes nothing.
-   - Mirror deletes the stale files, then checks that it deleted nothing the exported playlists use
-     (`validate_export_manifest_after_prune`).
+   - Mirror deletes the stale files, copies the planned files, then checks that every file the
+     exported playlists use is on the stick (`validate_export_manifest_after_prune`,
+     `verify_exported_files`).
    - Purge deletes every file in `Contents`, `PIONEER/USBANLZ` and `PIONEER/Artwork` that neither
-     database names (`delete_unused_files`), and refuses to when the databases on the stick aren't
-     the ones it wrote. Files directly in `USBANLZ` or `Artwork` (rekordbox's own) and files in a
-     library source folder on the stick stay. Then it copies the planned files, checks them, and
-     deletes the Engine DJ library with its play history (`forget_engine_history`).
+     staged database names (`delete_unused_files`), and refuses to when those aren't the ones it
+     wrote. Files directly in `USBANLZ` or `Artwork` (rekordbox's own) and files in a
+     library source folder on the stick stay. Then it deletes the
+     Engine DJ library with its play history (`forget_engine_history`), copies the planned files and
+     checks them.
+7. **Commit.** Both staged databases go to the stick, both or neither, once every file they name is
+   there. An export that stops earlier leaves the stick's databases as they were, and the next
+   export finishes the job. Until then, after a mirror or purge that stopped in step 6, they still
+   list the tracks whose files it deleted.
 8. **Engine DJ library.** Rebuilt when the stick's Engine DJ library setting is on
    (`refresh_engine_library`, see [ENGINE_DJ.md](ENGINE_DJ.md)). A failure here only warns: the
    rekordbox side is already written.
@@ -506,9 +514,8 @@ said at each step.
    the export log (a library list has only its log entry, keyed by the list); and the drive's
    export stamps.
 
-The progress bar counts the tracks to copy, plus one step for the databases. In additive and mirror
-the copy comes first and the databases last; in a purge the databases come first and the copy fills
-the bar after the delete.
+The progress bar counts the tracks to copy, plus one step for the databases. In a mirror and
+a purge the copy fills the bar after the delete. The databases go to the stick last in all three.
 
 If playlist tracks are missing required analysis, export is blocked and UI instructs the user to run "Analyze Missing Tracks" for that playlist before retrying export. That button counts the same tracks the gate blocks, including analyzed tracks whose local analysis files are gone or damaged (`local_analysis_bundle_unusable`; damaged means a `DAT`, `EXT` or, when there is one, `2EX` whose chunks do not walk to its end). A USB-side bundle path can only be checked against the target stick; when only such files are missing or damaged, the message says to Reanalyze those tracks.
 
@@ -555,6 +562,64 @@ WAV media copy has one exception to plain byte-for-byte copying: if a source WAV
 Current media-copy behavior is intentionally conservative: file copy/write steps
 are sequential per export operation. This keeps ordering deterministic and
 failure handling straightforward across USB devices.
+
+### Space estimate
+
+The export page and the export's own check add up the same parts with one function
+(`estimate_export_space` in `backend/src/service/export.rs`). The page works from recorded data and
+opens no music file; the check works from the finished plan, so more of its parts are real sizes.
+The results are estimates, close to what the export writes.
+
+An export fits when:
+
+`files to copy + database growth + database copy + headroom <= free space + freed`
+
+| Part | Export page | Export's check | Constant or function |
+|---|---|---|---|
+| Audio | size recorded in the database | size of the source file, less the file it replaces | `page_track_writes`, `planned_space_writes` |
+| Transcode not made yet | MP3: seconds × 40,000. AIFF/WAV: seconds × sample rate × bit depth / 8 × 2 (44.1 kHz and 16 bit when unknown) | already made: size of the file | `estimated_transcode_bytes` |
+| Analysis bundle (3 files) | 18,000 + 6 × waveform entries + 10 × beats | size of the local files, less the files they replace | `estimated_anlz_bundle_bytes` |
+| Artwork (2 files) | 8 KiB + 56 KiB | same, less the files they replace | `estimated_artwork_bytes` |
+| PDB growth | 1,024 per new track + 2 × comment bytes | exact: the new PDB is built in memory and compared | `PDB_NEW_TRACK_BYTES`, `planned_database_growth` |
+| eDB growth | 1,024 per new track + 2 × comment bytes, + 96 per new track's playlist entry | 1,024 per new track + 2 × comment bytes, + 96 per playlist entry | `EDB_NEW_TRACK_BYTES`, `NEW_ENTRY_BYTES` |
+| Database copy | size of the larger database on the stick: each is written beside the old one before it replaces it | same | `largest_database_file_size` |
+| Freed, mirror | size on the stick of the files the dropped tracks leave unused | same | `mirror_removed_files` |
+| Freed, purge | size on the stick of the files of every track not exported | same | `tracks_purged` |
+| Headroom | 64 MiB | same | `EXPORT_FREE_SPACE_HEADROOM_BYTES` |
+
+- Waveform entries are `ceil(seconds × 150) + 4`, at least 400. Beats are `ceil(minutes × BPM) + 1`,
+  with 200 BPM when the BPM isn't known.
+- Each file counts in whole clusters of the stick's filesystem; database growth in 4,096-byte pages.
+- A track counts once, however many playlists hold it. Files already on the stick add nothing.
+
+How the estimates compare with real output:
+
+| Part | Estimate | Measured | Source |
+|---|---|---|---|
+| Analysis bundle, 30 s at 128 BPM | 45,674 | 44,864 | test with a long path and 16 commented cues |
+| Analysis bundle, 3 min | 183,874 | 183,064 | same |
+| Analysis bundle, 10 min | 570,834 | 570,024 | same |
+| Analysis bundle, 60 min | 3,334,834 | 3,334,024 | same |
+| Artwork, small + medium | 8 + 56 KB | average 3 + 19 KB, largest 6 + 38 KB; pure noise 13 + 114 KB | about 1,650 real covers |
+| PDB growth per new track | 1,024 (page) | about 580 | export of 400 tracks with short names |
+| | | 778 | export of 100 tracks, whole pages included |
+| eDB growth per new track | 1,120 with its entry | about 400 | export of 400 tracks with short names |
+| | | 246 | export of 100 tracks, whole pages included |
+
+Bundle and database rows are in bytes. The bundle and 100-track rows come from
+`estimated_anlz_bundle_bytes_is_not_less_than_the_real_bundle` and
+`predicted_database_growth_bounds_a_real_export`, which fail when an estimate falls below the real
+size.
+
+Where the estimates are loosest, if they need improving:
+
+| Gap | Effect |
+|---|---|
+| Artwork is one size for every cover | about 42 KB too much per new track on average, so about 40 MB per 1,000 tracks |
+| Database rows are upper bounds | about 1 KB too much per new track |
+| A transcode not made yet has no measurements, and its tags and artwork aren't counted | page only; the check has the real file |
+| Cues added since the bundle was made aren't in its local size | a few KB too little per track with many cues |
+| Files no database names, which a purge also deletes, aren't counted as freed | a purge frees more than shown |
 
 ### Mirror vs additive behavior
 

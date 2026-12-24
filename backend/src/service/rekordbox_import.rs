@@ -865,11 +865,12 @@ pub(crate) fn load_rekordbox_export_tracks(
     let dropbox_roots = dropbox_roots();
     let cols = load_table_columns(conn, "djmdContent")?;
     let col = |name: &str| column_or_null(&cols, "c", name);
-    let (genre_col, genre_join) = if table_exists(conn, "djmdGenre") && cols.iter().any(|c| c == "GenreID") {
-        ("g.Name", "LEFT JOIN djmdGenre g ON g.ID = c.GenreID")
-    } else {
-        ("NULL", "")
-    };
+    let (genre_col, genre_join) =
+        if table_exists(conn, "djmdGenre") && cols.iter().any(|c| c == "GenreID") {
+            ("g.Name", "LEFT JOIN djmdGenre g ON g.ID = c.GenreID")
+        } else {
+            ("NULL", "")
+        };
     let sql = format!(
         r#"
         SELECT CAST(c.ID AS TEXT), c.FolderPath, c.Title,

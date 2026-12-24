@@ -3,16 +3,16 @@
 use super::export_helpers::{
     AnalysisBundlePlan, EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData,
     ExportTrackData, FileCloser, PdbPlaylistWrite, PlaylistPlacement, WriteExportPdbResult,
-    WrittenEdbPlaylist, WrittenPdbPlaylist, analysis_bundle_claimable,
-    analysis_bundle_path_variants, collect_manifest_referenced_paths, copy_if_different,
-    copy_wav_normalized_if_needed, ensure_analysis_bundle_ppth, export_artwork_for_player,
-    exported_media_target_path, exported_media_target_path_with_ordinal,
+    WrittenEdbPlaylist, WrittenPdbPlaylist, analysis_bundle_claimable, build_pdb_for_playlists,
+    canonical_artwork_target_paths, collect_manifest_referenced_paths, copy_if_different,
+    copy_wav_normalized_if_needed, ensure_analysis_bundle_ppth, estimated_artwork_bytes,
+    export_artwork_for_player, exported_media_target_path, exported_media_target_path_with_ordinal,
     is_safe_export_owned_path, normalize_owned_export_path, plan_analysis_bundle_for_track,
     plan_analysis_bundle_onto, plan_artwork_for_player, prune_stale_export_owned_files,
     remove_orphaned_dropped_tracks_from_dbs, stable_u32_hash, to_usb_relative_path,
-    track_row_files, usb_path_key,
-    usb_relative_path, verify_edb_content, verify_edb_content_with_conn, verify_pdb_content,
-    write_analysis_bundle, write_edb_playlists_in, write_pdb_playlists_in,
+    track_row_files, usb_path_key, usb_relative_path, verify_edb_content,
+    verify_edb_content_with_conn, verify_pdb_content, write_analysis_bundle,
+    write_edb_playlists_in, write_pdb_playlists_in,
 };
 use super::export_log::{UsbExportLogRecord, append_export_log_record, build_export_log_record};
 use super::track_matching::{ContentFingerprint, content_fingerprint_key};
@@ -20,7 +20,7 @@ use super::transcode_export::{
     ExportFile, SourceFacts, estimated_transcode_bytes, goes_as_transcode_only, plan_export_files,
     prepare_transcode_bundle, use_transcode,
 };
-use super::usb::cache::{PlaylistTrackKey, UsbTrackSizes};
+use super::usb::cache::PlaylistTrackKey;
 use super::usb::export_stamps::{
     ExportedPlaylistStamp, own_master_db_id, with_exports_from_other_computers,
 };
@@ -422,64 +422,218 @@ fn run_manifest_invariant_check(
     ))
 }
 
-/// Extra bytes kept free beyond the estimated media copy. Covers eDB/PDB
-/// growth, PDB page-allocation slack, filesystem cluster rounding across
-/// hundreds of small files, and the analysis/artwork bytes not counted for
-/// tracks whose audio is already on the drive (their bundles are reused, so
-/// the estimate skips them entirely).
+/// Extra bytes kept free beyond the estimate, for what it leaves out or gets
+/// slightly wrong: "Space estimate" in `docs/USB_EXPORT.md` has every part,
+/// its formula and how it measures against real exports.
 const EXPORT_FREE_SPACE_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Estimate the bytes an export will newly write into `Contents` (plus the
-/// optional artwork/analysis assets), skipping tracks already on the USB
-/// (`track_on_usb`, against the staged PDB's track list `on_usb`) — their
-/// audio isn't copied again and their assets are reused, not rewritten.
-fn estimate_export_new_bytes(
-    usb_root: &Path,
-    media_root: &Path,
-    playlist: &ExportPlaylistData,
-    options: &ExportToUsbOptions,
-    on_usb: &UsbTrackSizes,
-) -> u64 {
-    let mut total: u64 = 0;
-    for track in &playlist.tracks {
-        let source = PathBuf::from(&track.file_path);
-        let Ok(meta) = std::fs::metadata(&source) else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let source_len = meta.len();
-        if track_on_usb(usb_root, media_root, track, source_len, on_usb) {
-            continue;
-        }
-        total = total.saturating_add(source_len);
+/// What one new track adds to the eDB, all its rows and index entries
+/// together, and to the PDB: upper bounds, checked by a test against real
+/// exports. A comment comes on top ([`new_track_rows_bytes`]).
+const EDB_NEW_TRACK_BYTES: u64 = 1024;
+const PDB_NEW_TRACK_BYTES: u64 = 1024;
+/// What one new playlist entry adds to the eDB with its index entries (the
+/// PDB's 12-byte row is within it).
+const NEW_ENTRY_BYTES: u64 = 96;
+/// Both databases grow in pages of this size.
+const DATABASE_PAGE_BYTES: u64 = crate::pdb::convention::PAGE_SIZE as u64;
 
-        if options.include_analysis
-            && let Some(bundle) = track.waveform_peaks_path.as_deref()
-        {
-            for variant in analysis_bundle_path_variants(bundle) {
-                if let Ok(m) = std::fs::metadata(&variant) {
-                    total = total.saturating_add(m.len());
-                }
-            }
-        }
-
-        if options.include_artwork
-            && let Some(art) = track.artwork_path.as_deref()
-            && let Ok(m) = std::fs::metadata(art)
-        {
-            total = total.saturating_add(m.len());
-        }
-    }
-    total
+/// One or more files an export writes together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SpaceWrite {
+    bytes: u64,
+    /// How many files `bytes` is spread over; each takes whole clusters.
+    files: u64,
+    /// The size of the file on the stick this one is written over.
+    replaces: u64,
 }
 
-/// What the playlist heading's estimate found: the audio bytes an export
-/// would still copy and how many of the playlist's tracks they belong to.
-struct PlaylistCopyEstimate {
-    bytes: u64,
+impl SpaceWrite {
+    fn new_files(bytes: u64, files: u64) -> Self {
+        Self {
+            bytes,
+            files,
+            replaces: 0,
+        }
+    }
+
+    /// `source` copied over `target`.
+    fn copy(source: &Path, target: &Path) -> Self {
+        let len = |path: &Path| std::fs::metadata(path).map_or(0, |meta| meta.len());
+        Self {
+            bytes: len(source),
+            files: 1,
+            replaces: len(target),
+        }
+    }
+
+    /// The space it takes on a filesystem with clusters of `cluster` bytes.
+    fn space(&self, cluster: u64) -> u64 {
+        let round = |bytes| super::export_purge::cluster_round_up(bytes, cluster);
+        (round(self.bytes) + self.files.saturating_sub(1) * cluster)
+            .saturating_sub(round(self.replaces))
+    }
+}
+
+/// What an export writes and frees, for [`estimate_export_space`]: the export
+/// page fills it from the databases ([`page_track_writes`]), the export from
+/// its plan (`BackendService::ensure_export_space`).
+struct ExportSpaceRequest<'a> {
+    usb_root: &'a Path,
+    writes: &'a [SpaceWrite],
+    /// What the new rows add to the two databases.
+    database_growth: u64,
+    /// What the purge or the mirror deletes before the copy.
+    freed: u64,
+}
+
+/// What an export needs and frees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ExportSpace {
+    /// Audio, analysis and artwork, in whole clusters.
+    bytes_to_copy: u64,
+    /// The databases' growth, and the copy of one of them its write-back
+    /// keeps beside the old file.
+    database_bytes: u64,
+    freed: u64,
+}
+
+impl ExportSpace {
+    /// `(required, available)` when the export does not fit with the
+    /// free-space headroom; `None` when it fits or the free space is unknown.
+    fn shortfall(&self, free_bytes: Option<u64>) -> Option<(u64, u64)> {
+        export_space_shortfall(
+            self.bytes_to_copy.saturating_add(self.database_bytes),
+            free_bytes?.saturating_add(self.freed),
+        )
+    }
+}
+
+/// The one space calculation: the export page's rows, the playlist heading
+/// and the export's own check all use it.
+fn estimate_export_space(request: &ExportSpaceRequest<'_>) -> ExportSpace {
+    let cluster = super::usb::root::cluster_size(request.usb_root);
+    ExportSpace {
+        bytes_to_copy: request
+            .writes
+            .iter()
+            .map(|write| write.space(cluster))
+            .sum(),
+        database_bytes: request.database_growth.div_ceil(DATABASE_PAGE_BYTES) * DATABASE_PAGE_BYTES
+            + largest_database_file_size(request.usb_root),
+        freed: request.freed,
+    }
+}
+
+/// The larger of the stick's two database files: the write-back copies each
+/// beside the old one before it replaces it, one at a time.
+fn largest_database_file_size(usb_root: &Path) -> u64 {
+    [staging::DbKind::Pdb, staging::DbKind::Edb]
+        .into_iter()
+        .filter_map(|kind| std::fs::metadata(staging::vendor_path(usb_root, kind)).ok())
+        .map(|meta| meta.len())
+        .max()
+        .unwrap_or(0)
+}
+
+/// `fixed` bytes of a new track's rows, and its comment, the one text without
+/// a usual length (two bytes a character in the PDB).
+fn new_track_rows_bytes(fixed: u64, comment: Option<&str>) -> u64 {
+    fixed + comment.map_or(0, |text| text.len() as u64 * 2)
+}
+
+/// What the export page counts for a list.
+#[derive(Debug, Default)]
+struct PageWrites {
+    writes: Vec<SpaceWrite>,
+    /// How many tracks' audio is copied.
     tracks: usize,
+    database_growth: u64,
+}
+
+/// What an export of `tracks` (after [`apply_export_plan`]) writes, from
+/// recorded data only: no file is touched, so neither the music disk nor the
+/// stick is woken. A track listed more than once is copied once
+/// (`export_identity_key`); one without a recorded size adds nothing.
+fn page_track_writes(
+    usb_root: &Path,
+    tracks: &[ExportTrackData],
+    facts: &UsbTrackFacts,
+    options: &ExportToUsbOptions,
+) -> PageWrites {
+    let media_root = usb_root.join(USB_CONTENTS_DIR);
+    let mut page = PageWrites::default();
+    let mut seen = HashSet::new();
+    for track in tracks {
+        let Some(size) = track
+            .file_size_bytes
+            .and_then(|size| u64::try_from(size).ok())
+            .filter(|&size| size > 0)
+        else {
+            continue;
+        };
+        if !seen.insert(export_identity_key(track)) {
+            continue;
+        }
+        let source = Path::new(&track.file_path);
+        let own_file = usb_relative_path(usb_root, source)
+            .filter(|path| path.starts_with(USB_CONTENTS_PREFIX));
+        let plays_from_stick = own_file.is_some();
+        let target = own_file.or_else(|| {
+            let target = exported_media_target_path(
+                &media_root,
+                source,
+                &track.artist,
+                track.album.as_deref(),
+                &track.title,
+                &crate::track_formats::export_extension(source),
+            );
+            usb_relative_path(usb_root, &target)
+        });
+        let fingerprint =
+            content_fingerprint_key(track.file_size_bytes, &track.title, &track.artist);
+        let on_stick = facts.find(fingerprint.as_ref(), size, target.as_deref());
+        if on_stick.is_none() {
+            page.database_growth += new_track_rows_bytes(
+                EDB_NEW_TRACK_BYTES + PDB_NEW_TRACK_BYTES,
+                track.comment.as_deref(),
+            ) + NEW_ENTRY_BYTES;
+            if !plays_from_stick {
+                page.tracks += 1;
+                page.writes.push(SpaceWrite::new_files(size, 1));
+            }
+        }
+        // A track the stick has as several rows isn't matched to one: its
+        // files are taken to be there.
+        let lacks = |file: fn(&super::usb::track_facts::UsbRowFiles) -> Option<&str>| {
+            on_stick.is_none_or(|fact| {
+                fact.is_some_and(|fact| file(&fact.files).is_none_or(|path| path.trim().is_empty()))
+            })
+        };
+        if options.include_analysis && lacks(|files| files.analysis.as_deref()) {
+            page.writes.push(SpaceWrite::new_files(
+                crate::anlz::estimated_anlz_bundle_bytes(track.duration_ms.unwrap_or(0), track.bpm),
+                crate::anlz::BUNDLE_FILES,
+            ));
+        }
+        if options.include_artwork
+            && track.artwork_path.is_some()
+            && lacks(|files| files.artwork.as_deref())
+        {
+            page.writes
+                .extend(estimated_artwork_bytes().map(|bytes| SpaceWrite::new_files(bytes, 1)));
+        }
+    }
+    page
+}
+
+/// What the export page's exports write: analysis and artwork both on.
+fn page_export_options() -> ExportToUsbOptions {
+    ExportToUsbOptions {
+        include_artwork: true,
+        include_analysis: true,
+        ..ExportToUsbOptions::default()
+    }
 }
 
 /// The connected drive's staging identity: its name, or the unnamed-root key.
@@ -557,33 +711,20 @@ fn app_track_content_key(
     PlaylistTrackKey::Path(usb_path_key(&rel.to_string_lossy()))
 }
 
-/// Whether `track` (`size` bytes as recorded) is already on the USB, from the
-/// staged PDB's track list: by its content fingerprint wherever its file
-/// landed, or, without one, by the plain target path an export would pick.
-fn track_on_usb(
-    usb_root: &Path,
-    media_root: &Path,
-    track: &ExportTrackData,
-    size: u64,
-    on_usb: &UsbTrackSizes,
-) -> bool {
-    let fingerprint = content_fingerprint_key(Some(size as i64), &track.title, &track.artist);
-    on_usb.holds(fingerprint.as_ref(), size, || {
-        let source = Path::new(&track.file_path);
-        let extension = crate::track_formats::export_extension(source);
-        let target = exported_media_target_path(
-            media_root,
-            source,
-            &track.artist,
-            track.album.as_deref(),
-            &track.title,
-            &extension,
-        );
-        target
-            .strip_prefix(usb_root)
-            .ok()
-            .map(|rel| rel.to_string_lossy().into_owned())
-    })
+/// Applies the export plan to `tracks` once: a stored transcode swaps in its
+/// file, a transcode still to make takes its estimated size. The row and the
+/// heading then measure the same sizes.
+fn apply_export_plan(tracks: &mut [ExportTrackData], plan: &[ExportFile]) {
+    for (track, file) in tracks.iter_mut().zip(plan) {
+        match file {
+            ExportFile::Transcode(file) => use_transcode(track, file),
+            ExportFile::Make(format) => {
+                track.file_size_bytes =
+                    i64::try_from(estimated_transcode_bytes(track, *format)).ok();
+            }
+            ExportFile::Source | ExportFile::Refused(_) => {}
+        }
+    }
 }
 
 /// Takes the tracks players don't play (`.m4p`, and `.ogg`/`.opus` when the
@@ -607,41 +748,8 @@ fn split_off_unplayable_tracks(
     unplayable
 }
 
-/// The playlist heading's export estimate, from recorded data only: each
-/// track's audio size as the DB recorded it at scan time, and whether it is
-/// already on the drive (`track_on_usb`). Touches no file, so neither the
-/// music disk nor the USB is woken. Tracks without a recorded size add
-/// nothing; analysis and artwork sizes aren't recorded, so they are left to
-/// the free-space headroom.
-fn estimate_playlist_copy(
-    usb_root: &Path,
-    playlist: &ExportPlaylistData,
-    on_usb: &UsbTrackSizes,
-) -> PlaylistCopyEstimate {
-    let media_root = usb_root.join(USB_CONTENTS_DIR);
-    let mut estimate = PlaylistCopyEstimate {
-        bytes: 0,
-        tracks: 0,
-    };
-    for track in &playlist.tracks {
-        let Some(source_len) = track
-            .file_size_bytes
-            .filter(|&size| size > 0)
-            .map(|size| size as u64)
-        else {
-            continue;
-        };
-        if track_on_usb(usb_root, &media_root, track, source_len, on_usb) {
-            continue;
-        }
-        estimate.tracks += 1;
-        estimate.bytes = estimate.bytes.saturating_add(source_len);
-    }
-    estimate
-}
-
 /// `Some((required, available))` when the export cannot fit, `None` when it
-/// fits. Split out from `ensure_usb_has_space_for_export` so the arithmetic is
+/// fits. Split out from `estimate_export_space` so the arithmetic is
 /// unit-testable without a real filesystem of a known size.
 fn export_space_shortfall(estimate: u64, available: u64) -> Option<(u64, u64)> {
     let required = estimate.saturating_add(EXPORT_FREE_SPACE_HEADROOM_BYTES);
@@ -653,7 +761,17 @@ fn export_space_shortfall(estimate: u64, available: u64) -> Option<(u64, u64)> {
 /// its in-memory filesystem state without reading the drive. `None` when the
 /// query fails — callers treat that as "can't tell, don't block".
 fn usb_mount_available_bytes(usb_root: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(free) = FREE_BYTES_FOR_TEST.get() {
+        return Some(free);
+    }
     fs4::available_space(usb_root).ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The free space this thread's test pretends the stick has.
+    static FREE_BYTES_FOR_TEST: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// The playlist heading's line about what an export would copy.
@@ -924,7 +1042,7 @@ impl<'a> TrackPlanner<'a> {
     /// Plans every track of `runs`, filling each run's manifest tracks and
     /// counts. Every write to the stick is planned first and done after the
     /// manifest is built (see `write_planned_tracks`): before the database
-    /// write, or for a purge once its delete has made room.
+    /// write, or for a purge or a mirror once its delete has made room.
     fn plan_runs(
         &mut self,
         runs: &mut [PlaylistRun],
@@ -1295,7 +1413,7 @@ fn copy_progress_message(
 }
 
 /// Does the writes the export planned, track by track: before the database
-/// write, or for a purge once it has deleted what nothing uses. Returns the
+/// write, or for a purge or a mirror once its delete has made room. Returns the
 /// tracks (`(run, manifest)`) whose planned artwork could not be written
 /// after all, with a warning each.
 fn write_planned_tracks<F: crate::progress::ProgressFn>(
@@ -1447,7 +1565,7 @@ struct PlaylistRun {
     manifest_tracks: Vec<ExportManifestTrack>,
     manifest: ExportManifest,
     /// A mirror export's files of tracks that left the playlist, deleted
-    /// after the commit (see `settle_mirror_drops`).
+    /// before the copy (see `settle_mirror_drops`).
     prunable: Vec<String>,
     /// A library list's key (`external_playlist_key`); `None` for an app
     /// playlist.
@@ -1479,6 +1597,17 @@ impl PlaylistRun {
             notes: Vec::new(),
         }
     }
+
+    /// Its library folders' path, `None` at the top.
+    fn folder_path(&self) -> Option<String> {
+        (!self.folders.is_empty()).then(|| {
+            self.folders
+                .iter()
+                .map(|folder| folder.name.as_str())
+                .collect::<Vec<_>>()
+                .join(crate::usb_playlist_path::PATH_SEPARATOR)
+        })
+    }
 }
 
 /// An eDB `content` row's audio, analysis and artwork paths.
@@ -1491,6 +1620,220 @@ struct PreWriteEntries {
     pdb_track_ids: Vec<u32>,
 }
 
+/// The track rows of the stick's two databases, by the files they name.
+struct StickRowFiles {
+    /// By `content_id`.
+    edb: HashMap<i64, ContentFiles>,
+    /// By PDB track id: the audio path, and every file of the row.
+    pdb: HashMap<u32, (String, Vec<String>)>,
+}
+
+impl StickRowFiles {
+    fn read(
+        parsed: Option<&crate::pdb::reader::ParsedPdb>,
+        edb: Option<&rusqlite::Connection>,
+    ) -> BackendResult<Self> {
+        let edb = match edb {
+            Some(conn) => crate::edb::read_content_files(conn)?
+                .into_iter()
+                .map(|(id, path, analysis, artwork)| (id, (path, analysis, artwork)))
+                .collect(),
+            None => HashMap::new(),
+        };
+        let pdb = parsed
+            .iter()
+            .flat_map(|parsed| parsed.tracks.iter().map(move |track| (parsed, track)))
+            .map(|(parsed, track)| {
+                let files = track_row_files(
+                    Some(&track.track_file_path),
+                    Some(&track.anlz_path),
+                    parsed.artworks.get(&track.artwork_id).map(String::as_str),
+                );
+                (track.id, (track.track_file_path.clone(), files))
+            })
+            .collect();
+        Ok(Self { edb, pdb })
+    }
+
+    /// The files of the tracks in `before` that may go: not one the export
+    /// itself uses (`referenced`, `usb_path_key`s) or `held` holds.
+    fn dropped(
+        &self,
+        usb_root: &Path,
+        before: &PreWriteEntries,
+        referenced: &HashSet<String>,
+        held: &crate::service::export_helpers::HeldElsewhere,
+    ) -> Vec<String> {
+        let edb = before.edb_content_ids.iter().flat_map(|id| {
+            self.edb
+                .get(id)
+                .map_or_else(Vec::new, |(path, analysis, artwork)| {
+                    track_row_files(path.as_deref(), analysis.as_deref(), artwork.as_deref())
+                })
+        });
+        let pdb = before
+            .pdb_track_ids
+            .iter()
+            .filter_map(|id| self.pdb.get(id))
+            .flat_map(|(_, files)| files.iter().cloned());
+        let mut seen = HashSet::new();
+        edb.chain(pdb)
+            .filter(|path| {
+                normalize_owned_export_path(usb_root, path).is_some_and(|normalized| {
+                    let key = usb_path_key(&normalized);
+                    !referenced.contains(&key) && !held.holds_file(&normalized) && seen.insert(key)
+                })
+            })
+            .collect()
+    }
+
+    /// Every file the rows name, as `usb_path_key`s, without the rows whose
+    /// audio is among `gone`.
+    fn named(&self, usb_root: &Path, gone: &HashSet<String>) -> HashSet<String> {
+        let key_of = |path: &str| super::export_purge::file_key(usb_root, path);
+        let stays = |audio: Option<&str>| {
+            !audio
+                .and_then(key_of)
+                .is_some_and(|key| gone.contains(&key))
+        };
+        let edb = self
+            .edb
+            .values()
+            .filter(|(path, _, _)| stays(path.as_deref()))
+            .flat_map(|(path, analysis, artwork)| {
+                track_row_files(path.as_deref(), analysis.as_deref(), artwork.as_deref())
+            });
+        let pdb = self
+            .pdb
+            .values()
+            .filter(|(path, _)| stays(Some(path)))
+            .flat_map(|(_, files)| files.iter().cloned());
+        edb.chain(pdb).filter_map(|file| key_of(&file)).collect()
+    }
+}
+
+/// The files `manifests` point at, as `usb_path_key`s.
+fn manifest_file_keys<'a>(
+    usb_root: &Path,
+    manifests: impl IntoIterator<Item = &'a ExportManifest>,
+) -> HashSet<String> {
+    manifests
+        .into_iter()
+        .flat_map(|manifest| collect_manifest_referenced_paths(usb_root, manifest))
+        .map(|path| usb_path_key(&path))
+        .collect()
+}
+
+/// The files a mirror export of `lists` (each one's name and folder path)
+/// will delete before it copies, read before anything is written: what
+/// [`settle_mirror_drops`] finds once the databases are. `referenced` are the
+/// files the export keeps, as `usb_path_key`s.
+fn mirror_removed_files(
+    usb_root: &Path,
+    lists: &[(String, Option<String>)],
+    referenced: &HashSet<String>,
+) -> BackendResult<Vec<String>> {
+    let databases = staging::UsbDatabases::present(usb_root)?;
+    let parsed = databases
+        .as_ref()
+        .and_then(|databases| databases.pdb())
+        .map(crate::pdb::reader::parse_pdb)
+        .transpose()?;
+    let edb = databases
+        .as_ref()
+        .and_then(|databases| databases.open_edb(&mut Vec::new()));
+    let edb_tree = match &edb {
+        Some(conn) => crate::edb::read_edb_playlist_tree(conn)?,
+        None => Vec::new(),
+    };
+    let edb_entries = match &edb {
+        Some(conn) if crate::edb::table_exists(conn, "playlist_content") => {
+            crate::edb::read_playlist_content_pairs(conn)?
+        }
+        _ => Vec::new(),
+    };
+    let edb_entries_of = |id: u32| {
+        edb_entries
+            .iter()
+            .filter(move |(playlist, _)| *playlist == i64::from(id))
+            .map(|(_, content)| *content)
+    };
+    // The row each write picks: the PDB's first in the list, the eDB's with
+    // the most entries.
+    let mut pdb_targets = HashSet::<u32>::new();
+    let mut edb_targets = HashSet::<i64>::new();
+    let mut before = PreWriteEntries {
+        edb_content_ids: Vec::new(),
+        pdb_track_ids: Vec::new(),
+    };
+    for (name, folder_path) in lists {
+        if let Some(parsed) = &parsed
+            && let Some(row) =
+                playlist_rows_named(&parsed.playlist_tree, name, folder_path.as_deref())
+                    .into_iter()
+                    .min_by_key(|row| row.sort_order)
+        {
+            pdb_targets.insert(row.id);
+            before.pdb_track_ids.extend(
+                parsed
+                    .playlist_entries
+                    .iter()
+                    .filter(|entry| entry.playlist_id == row.id)
+                    .map(|entry| entry.track_id),
+            );
+        }
+        if let Some(row) = playlist_rows_named(&edb_tree, name, folder_path.as_deref())
+            .into_iter()
+            .min_by_key(|row| (std::cmp::Reverse(edb_entries_of(row.id).count()), row.id))
+        {
+            edb_targets.insert(i64::from(row.id));
+            before.edb_content_ids.extend(edb_entries_of(row.id));
+        }
+    }
+    let held = crate::service::export_helpers::HeldElsewhere::read(
+        usb_root,
+        parsed.as_ref().map(|parsed| (parsed, &pdb_targets)),
+        edb.as_ref().map(|conn| (conn, &edb_targets)),
+    )?;
+    let rows = StickRowFiles::read(parsed.as_ref(), edb.as_ref())?;
+    let mut files = rows.dropped(usb_root, &before, referenced, &held);
+    let gone = files
+        .iter()
+        .filter_map(|path| super::export_purge::file_key(usb_root, path))
+        .collect();
+    let named = rows.named(usb_root, &gone);
+    files.retain(|path| {
+        super::export_purge::file_key(usb_root, path).is_some_and(|key| !named.contains(&key))
+    });
+    Ok(files)
+}
+
+/// The playlists of `tree` an export of `name` can write into: in its folders
+/// (`folder_path`), or in any folder for a top-level library playlist.
+fn playlist_rows_named<'a>(
+    tree: &'a [crate::pdb::reader::PdbPlaylistTreeRow],
+    name: &str,
+    folder_path: Option<&str>,
+) -> Vec<&'a crate::pdb::reader::PdbPlaylistTreeRow> {
+    let paths = crate::usb_playlist_path::PlaylistTree::new(tree);
+    let folder_path = folder_path
+        .filter(|path| !path.is_empty())
+        .map(normalize_playlist_name_for_compare);
+    tree.iter()
+        .filter(|row| {
+            !row.is_folder
+                && row.name == name
+                && folder_path.as_ref().is_none_or(|wanted| {
+                    let folders = paths
+                        .path(row)
+                        .folders
+                        .join(crate::usb_playlist_path::PATH_SEPARATOR);
+                    normalize_playlist_name_for_compare(&folders) == *wanted
+                })
+        })
+        .collect()
+}
+
 /// Mirror export only: the files of the tracks each target USB playlist
 /// held before the write and the new list dropped, read from the stick
 /// itself, whichever source or playlist wrote them. A dropped track any
@@ -1498,57 +1841,18 @@ struct PreWriteEntries {
 /// and so does a file any track left on the stick still names (shared
 /// artwork, a bundle shared after a path-hash collision). The others' rows
 /// go from `session` now (`remove_orphaned_dropped_tracks_from_dbs`); their
-/// files (each run's `prunable`) are deleted after the commit.
+/// files (each run's `prunable`) are deleted before the copy.
 fn settle_mirror_drops(
     session: &mut staging::UsbWriteSession<'_>,
     usb_root: &Path,
     runs: &mut [PlaylistRun],
     before: &[PreWriteEntries],
 ) -> BackendResult<()> {
-    let key_of = |path: &str| normalize_owned_export_path(usb_root, path).map(|p| usb_path_key(&p));
     // What any playlist of this export points at is never dropped by
     // another one of them.
-    let referenced_by_export = runs
-        .iter()
-        .flat_map(|run| collect_manifest_referenced_paths(usb_root, &run.manifest))
-        .map(|path| usb_path_key(&path))
-        .collect::<HashSet<_>>();
-    let pdb_path = session
-        .databases()?
-        .and_then(|d| d.pdb().map(Path::to_path_buf));
-    let parsed = pdb_path
-        .as_deref()
-        .map(crate::pdb::reader::parse_pdb)
-        .transpose()?;
-    let edb_files: HashMap<i64, ContentFiles> =
-        match session.edb()? {
-            Some(conn) if crate::edb::table_exists(conn, "content") => {
-                crate::edb::read_content_files(conn)?
-                    .into_iter()
-                    .map(|(id, path, analysis, artwork)| (id, (path, analysis, artwork)))
-                    .collect()
-            }
-            _ => HashMap::new(),
-        };
-    let pdb_files: HashMap<u32, Vec<String>> = parsed
-        .as_ref()
-        .map(|parsed| {
-            parsed
-                .tracks
-                .iter()
-                .map(|track| {
-                    (
-                        track.id,
-                        track_row_files(
-                            Some(&track.track_file_path),
-                            Some(&track.anlz_path),
-                            parsed.artworks.get(&track.artwork_id).map(String::as_str),
-                        ),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let referenced_by_export = manifest_file_keys(usb_root, runs.iter().map(|run| &run.manifest));
+    let parsed = parse_session_pdb(session)?;
+    let rows = StickRowFiles::read(parsed.as_ref(), session.edb()?.map(|conn| &*conn))?;
     // Held now that the write is done: the targets hold just the new
     // lists, whose files the export references anyway.
     let held = {
@@ -1560,34 +1864,7 @@ fn settle_mirror_drops(
         )?
     };
     for (run, before) in runs.iter_mut().zip(before) {
-        let mut dropped = Vec::<String>::new();
-        for id in &before.edb_content_ids {
-            if let Some((path, analysis, artwork)) = edb_files.get(id) {
-                dropped.extend(track_row_files(
-                    path.as_deref(),
-                    analysis.as_deref(),
-                    artwork.as_deref(),
-                ));
-            }
-        }
-        for id in &before.pdb_track_ids {
-            if let Some(files) = pdb_files.get(id) {
-                dropped.extend(files.iter().cloned());
-            }
-        }
-        let mut seen = HashSet::new();
-        run.prunable = dropped
-            .into_iter()
-            .filter(|path| {
-                let Some(normalized) = normalize_owned_export_path(usb_root, path) else {
-                    return false;
-                };
-                let key = usb_path_key(&normalized);
-                !referenced_by_export.contains(&key)
-                    && !held.holds_file(&normalized)
-                    && seen.insert(key)
-            })
-            .collect();
+        run.prunable = rows.dropped(usb_root, before, &referenced_by_export, &held);
     }
     let media = runs
         .iter()
@@ -1597,40 +1874,27 @@ fn settle_mirror_drops(
     // the rows outlive the files and the USB check reports them missing.
     remove_orphaned_dropped_tracks_from_dbs(session, &media)?;
     // A file a track left on the stick still names stays.
-    let mut remaining = HashSet::<String>::new();
-    if let Some(pdb_path) = session
-        .databases()?
-        .and_then(|d| d.pdb().map(Path::to_path_buf))
-    {
-        let parsed = crate::pdb::reader::parse_pdb(&pdb_path)?;
-        for track in &parsed.tracks {
-            remaining.extend(
-                track_row_files(
-                    Some(&track.track_file_path),
-                    Some(&track.anlz_path),
-                    parsed.artworks.get(&track.artwork_id).map(String::as_str),
-                )
-                .iter()
-                .filter_map(|file| key_of(file)),
-            );
-        }
-    }
-    if let Some(conn) = session.edb()?
-        && crate::edb::table_exists(conn, "content")
-    {
-        for (_, path, analysis, artwork) in crate::edb::read_content_files(conn)? {
-            remaining.extend(
-                track_row_files(path.as_deref(), analysis.as_deref(), artwork.as_deref())
-                    .iter()
-                    .filter_map(|file| key_of(file)),
-            );
-        }
-    }
+    let parsed = parse_session_pdb(session)?;
+    let named = StickRowFiles::read(parsed.as_ref(), session.edb()?.map(|conn| &*conn))?
+        .named(usb_root, &HashSet::new());
     for run in runs.iter_mut() {
-        run.prunable
-            .retain(|path| key_of(path).is_some_and(|key| !remaining.contains(&key)));
+        run.prunable.retain(|path| {
+            super::export_purge::file_key(usb_root, path).is_some_and(|key| !named.contains(&key))
+        });
     }
     Ok(())
+}
+
+fn parse_session_pdb(
+    session: &mut staging::UsbWriteSession<'_>,
+) -> BackendResult<Option<crate::pdb::reader::ParsedPdb>> {
+    let pdb_path = session
+        .databases()?
+        .and_then(|databases| databases.pdb().map(Path::to_path_buf));
+    Ok(pdb_path
+        .as_deref()
+        .map(crate::pdb::reader::parse_pdb)
+        .transpose()?)
 }
 
 /// One playlist's export as it was recorded, and whether the stick's log has
@@ -1717,32 +1981,172 @@ fn merged_export_playlist<'a>(
     })
 }
 
-/// Best-effort free-space preflight. The copy loop writes each track's audio
-/// (and optional artwork/analysis) straight onto the USB filesystem before any
-/// database is written, so a drive that fills mid-loop leaves orphaned partial
-/// media and no updated library. Estimate the new bytes up front and refuse
-/// the export when the drive can't hold them plus headroom. Silently skipped
-/// when the mount's free space can't be read.
-fn ensure_usb_has_space_for_export(
+/// The files the export's plan writes, by their sizes now.
+fn planned_space_writes(
     usb_root: &Path,
-    media_root: &Path,
-    playlist: &ExportPlaylistData,
-    options: &ExportToUsbOptions,
-    on_usb: &UsbTrackSizes,
-    freed: u64,
-) -> BackendResult<()> {
-    let Some(available) =
-        usb_mount_available_bytes(usb_root).map(|free| free.saturating_add(freed))
-    else {
-        return Ok(());
+    planned: &[PlannedTrackWrites],
+    runs: &[PlaylistRun],
+) -> Vec<SpaceWrite> {
+    let mut writes = Vec::new();
+    for item in planned {
+        let track_id = &runs[item.run].playlist.tracks[item.track].id;
+        for write in &item.writes {
+            match write {
+                StickWrite::Audio { source, target, .. } => {
+                    writes.push(SpaceWrite::copy(source, target));
+                }
+                StickWrite::Artwork { .. } => {
+                    let (small, medium) = canonical_artwork_target_paths(usb_root, track_id);
+                    writes.extend(
+                        estimated_artwork_bytes()
+                            .into_iter()
+                            .zip([small, medium])
+                            .map(|(bytes, target)| SpaceWrite {
+                                bytes,
+                                ..SpaceWrite::copy(&target, &target)
+                            }),
+                    );
+                }
+                StickWrite::AnalysisBundle(plan) => {
+                    writes.extend(
+                        plan.writes()
+                            .map(|(source, target)| SpaceWrite::copy(source, target)),
+                    );
+                }
+                // Rewritten in place, at the size it has.
+                StickWrite::AnalysisPpth { .. } => {}
+            }
+        }
+    }
+    writes
+}
+
+/// Each run's manifest as its tracks are planned, before the export makes
+/// the one it writes.
+fn planned_manifests(usb_root: &Path, runs: &[PlaylistRun]) -> Vec<ExportManifest> {
+    runs.iter()
+        .map(|run| ExportManifest {
+            generated_at: now(),
+            usb_root: usb_root.to_string_lossy().to_string(),
+            tracks: run.manifest_tracks.clone(),
+            ..ExportManifest::default()
+        })
+        .collect()
+}
+
+/// What writing `runs` (with these manifests) adds to the two databases. The
+/// PDB is built in memory by the export's own writer, so its growth is exact;
+/// the eDB's is the new rows' upper bound. A purge writes into empty
+/// databases, which never end up larger than the stick's own grown by this.
+fn planned_database_growth(
+    usb_root: &Path,
+    runs: &[PlaylistRun],
+    manifests: &[ExportManifest],
+    mirror_playlist_entries: bool,
+) -> BackendResult<u64> {
+    let databases = staging::UsbDatabases::present(usb_root)?;
+    let edb_paths = databases
+        .as_ref()
+        .and_then(|databases| databases.open_edb(&mut Vec::new()))
+        .map(|conn| super::usb::track_facts::read_edb_content_tracks(&conn))
+        .transpose()?
+        .unwrap_or_default()
+        .iter()
+        .map(|row| usb_path_key(&row.path))
+        .collect::<HashSet<_>>();
+    let mut seen = HashSet::new();
+    let mut edb = 0u64;
+    let mut pdb_bound = 0u64;
+    for track in manifests.iter().flat_map(|manifest| &manifest.tracks) {
+        edb += NEW_ENTRY_BYTES;
+        let key = usb_path_key(&track.exported_path);
+        if seen.insert(key.clone()) {
+            pdb_bound += new_track_rows_bytes(PDB_NEW_TRACK_BYTES, track.comment.as_deref());
+            if !edb_paths.contains(&key) {
+                edb += new_track_rows_bytes(EDB_NEW_TRACK_BYTES, track.comment.as_deref());
+            }
+        }
+    }
+    let writes = runs
+        .iter()
+        .zip(manifests)
+        .map(|(run, manifest)| PdbPlaylistWrite {
+            playlist: &run.playlist,
+            manifest,
+            mirror_playlist_entries,
+            row_id: None,
+            playlist_id: None,
+            sort_order: None,
+            placement: PlaylistPlacement::KeepExisting,
+            folders: (!run.folders.is_empty()).then_some(run.folders.as_slice()),
+            tracks_only: false,
+        })
+        .collect::<Vec<_>>();
+    // A stick without a PDB gets one first; a PDB that can't be written is
+    // the write's to report.
+    let pdb = match build_pdb_for_playlists(usb_root, &writes, None, false, &[]) {
+        Ok(build) => (build.bytes.len() as u64).saturating_sub(build.before.len() as u64),
+        Err(_) => pdb_bound,
     };
-    let estimate = estimate_export_new_bytes(usb_root, media_root, playlist, options, on_usb);
-    let Some((required, available)) = export_space_shortfall(estimate, available) else {
-        return Ok(());
-    };
-    Err(insufficient_space_error(
-        usb_root, estimate, required, available,
-    ))
+    Ok(edb + pdb)
+}
+
+impl BackendService {
+    /// The export's own space check, after its plan and before its first
+    /// write to the stick: refuses when the planned files and database rows
+    /// don't fit in the free space, what the purge or the mirror deletes
+    /// first counting as free. Skipped when the free space can't be read.
+    fn ensure_export_space(
+        &self,
+        usb_root: &Path,
+        local_conn: &rusqlite::Connection,
+        runs: &[PlaylistRun],
+        planned: &[PlannedTrackWrites],
+        options: &ExportToUsbOptions,
+        layout: ExportLayout,
+    ) -> BackendResult<()> {
+        let Some(free_bytes) = usb_mount_available_bytes(usb_root) else {
+            return Ok(());
+        };
+        let manifests = planned_manifests(usb_root, runs);
+        let freed = if layout.purge {
+            let chosen = merged_export_playlist(runs.iter().map(|run| &run.playlist));
+            let facts = self.usb_track_facts(usb_root)?;
+            let sources = super::export_purge::SourceFoldersOnStick::read(local_conn, usb_root)?;
+            super::export_purge::tracks_purged(usb_root, &facts, &chosen.tracks, &sources).1
+        } else if options.prune_stale {
+            let lists = runs
+                .iter()
+                .map(|run| (run.playlist.name.clone(), run.folder_path()))
+                .collect::<Vec<_>>();
+            super::export_purge::files_size_on_stick(
+                usb_root,
+                &mirror_removed_files(usb_root, &lists, &manifest_file_keys(usb_root, &manifests))?,
+            )
+        } else {
+            0
+        };
+        let space = estimate_export_space(&ExportSpaceRequest {
+            usb_root,
+            writes: &planned_space_writes(usb_root, planned, runs),
+            database_growth: planned_database_growth(
+                usb_root,
+                runs,
+                &manifests,
+                options.prune_stale || layout.force_track_order,
+            )?,
+            freed,
+        });
+        match space.shortfall(Some(free_bytes)) {
+            None => Ok(()),
+            Some((required, available)) => Err(insufficient_space_error(
+                usb_root,
+                space.bytes_to_copy,
+                required,
+                available,
+            )),
+        }
+    }
 }
 
 fn insufficient_space_error(
@@ -2196,8 +2600,8 @@ struct OverviewLists {
 /// its formats and the tracks it holds.
 struct OverviewStick {
     contents: std::sync::Arc<super::usb::cache::UsbPlaylistContents>,
+    facts: std::sync::Arc<UsbTrackFacts>,
     formats: super::usb::identity::UsbAudioFormats,
-    on_usb: std::sync::Arc<UsbTrackSizes>,
 }
 
 /// The setting that remembers the Export playlists page's source.
@@ -2407,7 +2811,10 @@ fn export_track_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExportTrac
 }
 
 /// Fills each of `tracks`' cues from the library.
-fn with_track_cues(conn: &rusqlite::Connection, tracks: &mut [ExportTrackData]) -> BackendResult<()> {
+fn with_track_cues(
+    conn: &rusqlite::Connection,
+    tracks: &mut [ExportTrackData],
+) -> BackendResult<()> {
     let mut track_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
     track_ids.sort();
     track_ids.dedup();
@@ -2481,8 +2888,7 @@ impl BackendService {
         let rows = self.batch_export_rows(&usb_root, &usb_identity, lists)?;
         let prune_stale = export_prune_stale_setting(&conn)?;
         let unanalyzed_count = if source == crate::models::ExportSource::App {
-            let playlist_ids: Vec<&str> =
-                rows.iter().map(|row| row.playlist_id.as_str()).collect();
+            let playlist_ids: Vec<&str> = rows.iter().map(|row| row.playlist_id.as_str()).collect();
             self.collect_playlists_unanalyzed_track_ids(&conn, &playlist_ids, "")?
                 .len()
         } else {
@@ -2608,9 +3014,9 @@ impl BackendService {
         let conn = self.db.connect()?;
         let stick = OverviewStick {
             contents: self.usb_playlist_contents(usb_root, usb_identity),
-            formats: super::usb::identity::read_usb_audio_formats(usb_root),
             // A USB without a PDB yet holds no tracks.
-            on_usb: self.usb_track_sizes(usb_root).unwrap_or_default(),
+            facts: self.usb_track_facts(usb_root).unwrap_or_default(),
+            formats: super::usb::identity::read_usb_audio_formats(usb_root),
         };
         lists
             .into_iter()
@@ -2671,9 +3077,17 @@ impl BackendService {
         };
         // What exporting it alone would copy: its playable tracks the
         // stick lacks.
-        let copy = estimate_playlist_copy(usb_root, &data, &stick.on_usb);
-        let copy_text = (copy.tracks > 0)
-            .then(|| tr::batch_export_copy(copy.tracks, byte_size(copy.bytes)).render());
+        apply_export_plan(&mut data.tracks, &plan);
+        let copy = page_track_writes(usb_root, &data.tracks, &stick.facts, &page_export_options());
+        let copy_text = (copy.tracks > 0).then(|| {
+            let space = estimate_export_space(&ExportSpaceRequest {
+                usb_root,
+                writes: &copy.writes,
+                database_growth: copy.database_growth,
+                freed: 0,
+            });
+            tr::batch_export_copy(copy.tracks, byte_size(space.bytes_to_copy)).render()
+        });
         let with_copy = |mut text: String| {
             if status != BatchExportStatus::OnStick
                 && let Some(copy_text) = &copy_text
@@ -2761,7 +3175,7 @@ impl BackendService {
         Ok((None, false, plan))
     }
 
-    /// The playlist heading's export estimate (see `estimate_playlist_copy`)
+    /// The playlist heading's export estimate (see `estimate_export_space`)
     /// against the USB's free space, and its tracks in formats the USB's
     /// USB audio formats don't allow. With `purge`, what the purge deletes
     /// counts as free space, and the answer carries its confirmation.
@@ -2814,38 +3228,50 @@ impl BackendService {
         let plan = plan_export_files(&conn, &playlist.tracks, &formats, SourceFacts::Recorded)?;
         // Sized as the files export will copy: a transcode by its own size,
         // one still to make by an estimate.
+        apply_export_plan(&mut playlist.tracks, &plan);
         let mut convert = Vec::new();
         let mut refused = Vec::new();
-        for (track, file) in playlist.tracks.iter_mut().zip(&plan) {
+        for file in &plan {
             match file {
-                ExportFile::Source => {}
-                ExportFile::Transcode(file) => use_transcode(track, file),
-                ExportFile::Make(format) => {
-                    track.file_size_bytes =
-                        i64::try_from(estimated_transcode_bytes(track, *format)).ok();
-                    convert.push(format.label().to_string());
-                }
+                ExportFile::Source | ExportFile::Transcode(_) => {}
+                ExportFile::Make(format) => convert.push(format.label().to_string()),
                 ExportFile::Refused(format) => refused.push(format.label().to_string()),
             }
         }
-        let on_usb = self.usb_track_sizes(usb_root)?;
-        let estimate = estimate_playlist_copy(usb_root, &playlist, &on_usb);
         let purge = if purge {
             let summary = self.purge_summary(usb_root, &chosen, &playlist.tracks)?;
             Some((chosen.len(), summary))
         } else {
             None
         };
-        let available_bytes = usb_mount_available_bytes(usb_root);
-        let freed = purge.as_ref().map_or(0, |(_, summary)| summary.bytes);
-        let fits = available_bytes.is_none_or(|available| {
-            export_space_shortfall(estimate.bytes, available.saturating_add(freed)).is_none()
+        let facts = self.usb_track_facts(usb_root)?;
+        // What the export deletes before it copies is room too.
+        let freed = match &purge {
+            Some((_, summary)) => summary.bytes,
+            None if export_prune_stale_setting(&conn)? => {
+                let kept = super::export_purge::KeptTracks::of(usb_root, &playlist.tracks)
+                    .files(usb_root, &facts);
+                super::export_purge::files_size_on_stick(
+                    usb_root,
+                    &mirror_removed_files(usb_root, &chosen, &kept)?,
+                )
+            }
+            None => 0,
+        };
+        let copy = page_track_writes(usb_root, &playlist.tracks, &facts, &page_export_options());
+        let space = estimate_export_space(&ExportSpaceRequest {
+            usb_root,
+            writes: &copy.writes,
+            database_growth: copy.database_growth,
+            freed,
         });
+        let available_bytes = usb_mount_available_bytes(usb_root);
+        let fits = space.shortfall(available_bytes).is_none();
         let (format_notice, format_notice_blocks) = format_notice(&convert, &refused);
         let mut summary_text = export_space_text(
-            estimate.tracks,
+            copy.tracks,
             list_track_count,
-            estimate.bytes,
+            space.bytes_to_copy,
             available_bytes,
             fits,
         );
@@ -2860,8 +3286,8 @@ impl BackendService {
             summary_text.push_str(&tr::export_space_creates_database(missing.label()).render());
         }
         Ok(PlaylistExportSpace {
-            bytes_to_copy: estimate.bytes,
-            tracks_to_copy: estimate.tracks,
+            bytes_to_copy: space.bytes_to_copy,
+            tracks_to_copy: copy.tracks,
             available_bytes,
             fits,
             summary_text,
@@ -3107,13 +3533,16 @@ impl BackendService {
     /// The export of `playlist_ids` to `usb_root`, in that order, under the
     /// held USB write lock, in three phases:
     ///
-    /// 1. Plan: load and check every playlist, make room and transcodes, and
-    ///    plan each track's writes. Nothing on the stick changes.
-    /// 2. Additive export: copy the files (a purge copies after its delete)
-    ///    and write both databases once, for all the playlists.
-    /// 3. Mirror-only removal: drop the rows, and after the commit the files,
-    ///    of tracks that left a mirrored playlist; a purge deletes everything
-    ///    nothing uses instead.
+    /// 1. Plan: load and check every playlist, make transcodes, plan each
+    ///    track's writes, and check they fit. Nothing on the stick changes.
+    /// 2. Additive export: copy the files (a purge and a mirror copy after
+    ///    their delete) and write both databases once, for all the playlists,
+    ///    in their staged copies.
+    /// 3. Mirror-only removal: drop the rows and the files of tracks that left
+    ///    a mirrored playlist; a purge deletes everything nothing uses
+    ///    instead. Then their copy.
+    ///
+    /// The databases go to the stick last, once every file they name is there.
     #[allow(clippy::too_many_arguments)]
     fn run_export<F>(
         &self,
@@ -3131,7 +3560,6 @@ impl BackendService {
         // 1. Plan.
         let mut runs = self.load_export_runs(usb_root, playlist_ids, library)?;
         let media_root = usb_root.join(USB_CONTENTS_DIR);
-        std::fs::create_dir_all(&media_root)?;
         let total_steps = runs
             .iter()
             .map(|run| run.playlist.tracks.len())
@@ -3139,26 +3567,23 @@ impl BackendService {
             + 1;
         on_progress(0, total_steps, &tr::export_progress_preparing().render());
         let mut warnings = Vec::<WarningEntry>::new();
-        self.prepare_export_tracks(
-            usb_root,
-            &media_root,
-            &mut runs,
-            options,
-            layout.purge,
-            &mut warnings,
-            on_progress,
-        )?;
+        self.prepare_export_tracks(usb_root, &mut runs, &mut warnings, on_progress)?;
         let local_conn = self.db.connect()?;
         let planned = {
             let mut planner =
                 TrackPlanner::new(&local_conn, usb_root, &media_root, options, &mut warnings)?;
             planner.plan_runs(&mut runs, &mut warnings)?
         };
+        // The exact space check: after the plan (which knows the files, the
+        // targets and the rows) and before the first USB write.
+        self.ensure_export_space(usb_root, &local_conn, &runs, &planned, options, layout)?;
+        std::fs::create_dir_all(&media_root)?;
 
         // 2. Additive export.
-        // A purge writes after its databases and delete, so its progress
-        // counts the copy after this step.
-        let database_step = if layout.purge {
+        // A purge and a mirror export copy after their delete, so their
+        // progress counts the copy after this step.
+        let copy_after_removal = layout.purge || options.prune_stale;
+        let database_step = if copy_after_removal {
             0
         } else {
             let artwork_failed = write_planned_tracks(
@@ -3209,7 +3634,9 @@ impl BackendService {
             };
         }
         for run in &runs {
-            validate_export_manifest_before_db_write(usb_root, &run.manifest, !layout.purge)?;
+            // A purge and a mirror export copy after their databases are
+            // staged; the files are checked after the copy.
+            validate_export_manifest_before_db_write(usb_root, &run.manifest, !copy_after_removal)?;
         }
         // Export can add/replace a playlist, so the count is worth a
         // fresh (best-effort) parse rather than carrying forward
@@ -3235,17 +3662,17 @@ impl BackendService {
             &runs,
             options,
             layout,
+            copy_after_removal,
             &mut warnings,
         )?;
 
         // 3. Mirror-only removal (or the purge).
-        if options.prune_stale && !layout.purge {
+        if copy_after_removal && !layout.purge {
             settle_mirror_drops(&mut session, usb_root, &mut runs, &before)?;
         }
-        // Commit both databases before removing files or recording a
-        // successful export. Failed writes leave the old files available.
-        session.commit()?;
-        if options.prune_stale {
+        if copy_after_removal {
+            // Refused here, the export has deleted nothing.
+            session.check_commit()?;
             for run in &runs {
                 let prune_result = prune_stale_export_owned_files(usb_root, &run.prunable)?;
                 logging::debug(
@@ -3255,12 +3682,6 @@ impl BackendService {
                         prune_result.removed, prune_result.missing, prune_result.skipped
                     ),
                 );
-            }
-            // Bookend to the pre-DB-write manifest check: prove the prune
-            // didn't delete a file the freshly-exported playlists still
-            // reference.
-            for run in &runs {
-                validate_export_manifest_after_prune(usb_root, &run.manifest)?;
             }
         }
         if layout.purge {
@@ -3272,9 +3693,12 @@ impl BackendService {
             let manifests = runs.iter().map(|run| &run.manifest).collect::<Vec<_>>();
             let sources = super::export_purge::SourceFoldersOnStick::read(&local_conn, usb_root)?;
             super::export_purge::delete_unused_files(usb_root, &manifests, &sources)?;
-            // Now the files the purge deleted have made room for the new ones.
-            // An artwork that fails now stays named in the committed
-            // databases; `verify_exported_files` warns about it.
+            super::export_purge::forget_engine_history(usb_root)?;
+        }
+        // A purge and a mirror export copy after their files are removed, so
+        // the freed space is room. An artwork that fails now stays named in
+        // the databases; `verify_exported_files` warns about it.
+        if copy_after_removal {
             write_planned_tracks(
                 &planned,
                 &runs,
@@ -3284,12 +3708,22 @@ impl BackendService {
                 &mut warnings,
             )?;
             for run in &runs {
+                // Bookend to the pre-DB-write manifest check: prove the
+                // removal didn't delete a reused file the playlists still
+                // reference, and the copy made the rest.
                 validate_export_manifest_after_prune(usb_root, &run.manifest)?;
                 // The checks the database write left out: the files are here now.
                 warnings.extend(verify_exported_files(usb_root, &run.manifest)?);
             }
-            super::export_purge::forget_engine_history(usb_root)?;
+            on_progress(
+                total_steps,
+                total_steps,
+                &tr::export_progress_finalizing_export_metadata().render(),
+            );
         }
+        // Last, so an export that stops earlier leaves the stick's databases
+        // as they were, and the next one finishes the job.
+        session.commit()?;
 
         // After the prune, which can still drop PDB rows.
         if super::usb::identity::read_usb_engine_library(usb_root) {
@@ -3336,8 +3770,8 @@ impl BackendService {
         let formats = super::usb::identity::read_usb_audio_formats(usb_root);
         if let Some(library) = library {
             for playlist_id in playlist_ids {
-                let list = super::export_library::LibraryListRef::parse(playlist_id)
-                    .ok_or_else(|| {
+                let list =
+                    super::export_library::LibraryListRef::parse(playlist_id).ok_or_else(|| {
                         BackendError::NotFound(tr::error_playlist_not_found(playlist_id))
                     })?;
                 let found = library.list(self, &list, usb_root)?;
@@ -3415,7 +3849,10 @@ impl BackendService {
     }
 
     /// `runs`, refused when a track's source folder is missing.
-    fn refuse_missing_source_roots(&self, runs: Vec<PlaylistRun>) -> BackendResult<Vec<PlaylistRun>> {
+    fn refuse_missing_source_roots(
+        &self,
+        runs: Vec<PlaylistRun>,
+    ) -> BackendResult<Vec<PlaylistRun>> {
         let blocking_missing_roots = {
             let conn = self.db.connect()?;
             super::export_blocking_missing_source_roots(
@@ -3439,16 +3876,11 @@ impl BackendService {
     }
 
     /// Checks the planned tracks before anything is copied, and makes them
-    /// ready: their analysis, their transcodes, and room on the stick (a
-    /// purge's delete counting as room).
-    #[allow(clippy::too_many_arguments)]
+    /// ready: their analysis and their transcodes.
     fn prepare_export_tracks<F>(
         &self,
         usb_root: &Path,
-        media_root: &Path,
         runs: &mut [PlaylistRun],
-        options: &ExportToUsbOptions,
-        purge: bool,
         warnings: &mut Vec<WarningEntry>,
         on_progress: &mut F,
     ) -> BackendResult<()>
@@ -3484,41 +3916,13 @@ impl BackendService {
                 return Err(BackendError::Validation(tr::export_error_none_convertible()));
             }
         }
-        {
-            // A USB without a PDB yet holds no tracks.
-            let on_usb = self.usb_track_sizes(usb_root).unwrap_or_default();
-            let all_tracks = merged_export_playlist(runs.iter().map(|run| &run.playlist));
-            // What a purge deletes is room for the export.
-            let freed = if purge {
-                let facts = UsbTrackFacts::read(
-                    crate::service::usb::cache::parse_staged_pdb(usb_root)
-                        .ok()
-                        .as_ref(),
-                    open_edb_from_usb_root(usb_root, &mut Vec::new()).as_ref(),
-                );
-                let sources = super::export_purge::SourceFoldersOnStick::read(
-                    &*self.db.connect()?,
-                    usb_root,
-                )?;
-                super::export_purge::tracks_purged(usb_root, &facts, &all_tracks.tracks, &sources).1
-            } else {
-                0
-            };
-            ensure_usb_has_space_for_export(
-                usb_root,
-                media_root,
-                &all_tracks,
-                options,
-                &on_usb,
-                freed,
-            )?;
-        }
         Ok(())
     }
 
     /// Writes the export's playlists into both databases in `session`: the
     /// eDB first, then the PDB with the eDB's playlist ids and folders, each
     /// checked after its write.
+    #[allow(clippy::too_many_arguments)]
     fn write_export_databases(
         &self,
         session: &mut staging::UsbWriteSession<'_>,
@@ -3526,6 +3930,7 @@ impl BackendService {
         runs: &[PlaylistRun],
         options: &ExportToUsbOptions,
         layout: ExportLayout,
+        copy_after_removal: bool,
         warnings: &mut Vec<WarningEntry>,
     ) -> BackendResult<Vec<PreWriteEntries>> {
         // Same flag `playlist_locks_reorder_on_export` (above) keys off of --
@@ -3584,8 +3989,9 @@ impl BackendService {
             // Always keep exportExt.pdb byte-stable in normal export.
             // Strict integrity checks can fail when exportExt header/count
             // bytes are rewritten from eDB-derived values.
-            // A purge checks its files once it has copied them.
-            if !layout.purge {
+            // A purge and a mirror export check their files once they have
+            // copied them.
+            if !copy_after_removal {
                 warnings.extend(verify_exported_files(usb_root, &run.manifest)?);
             }
             self.verify_export_outputs(
@@ -3594,7 +4000,7 @@ impl BackendService {
                 &run.manifest,
                 Some(EdbCheck {
                     conn: session.edb()?.map(|conn| (&*conn, &written.written)),
-                    assets: !layout.purge,
+                    assets: !copy_after_removal,
                 }),
                 None,
             )?;
@@ -3629,7 +4035,7 @@ impl BackendService {
             playlists: pdb_written,
         } = write_pdb_playlists_in(session, &pdb_writes)?;
         for (run, written) in runs.iter().zip(&pdb_written) {
-            if !layout.purge {
+            if !copy_after_removal {
                 warnings.extend(verify_exported_files(usb_root, &run.manifest)?);
             }
             self.verify_export_outputs(
@@ -4120,13 +4526,14 @@ impl BackendService {
 #[cfg(test)]
 mod tests {
     use super::{
-        BackendService, ContentFingerprint, UsbPlaylistNames, UsbTrackSizes,
-        compute_playlist_usb_export_status, content_fingerprint_key,
-        ensure_playlist_tracks_analysis_ready, estimate_export_new_bytes, estimate_playlist_copy,
-        existing_usb_relative_if_file, existing_usb_relative_if_present, export_space_shortfall,
-        format_notice, has_core_analysis, has_required_analysis, insufficient_space_error,
-        normalize_playlist_name_for_compare, playlist_locks_reorder_on_export,
-        refused_formats_error, resolve_collision_free_media_target, usb_drive_label,
+        BackendService, ContentFingerprint, EXPORT_FREE_SPACE_HEADROOM_BYTES, ExportFile,
+        ExportSpace, FREE_BYTES_FOR_TEST, PageWrites, SpaceWrite, TrackPlanner, UsbPlaylistNames,
+        UsbTrackFacts, compute_playlist_usb_export_status, content_fingerprint_key,
+        ensure_playlist_tracks_analysis_ready, existing_usb_relative_if_file,
+        existing_usb_relative_if_present, export_space_shortfall, format_notice, has_core_analysis,
+        has_required_analysis, insufficient_space_error, normalize_playlist_name_for_compare,
+        playlist_locks_reorder_on_export, refused_formats_error,
+        resolve_collision_free_media_target, usb_drive_label,
         usb_playlist_names_for_export_compare, usb_root_last_segment,
         usb_tracks_removed_on_mirror_export, validate_export_manifest_after_prune,
         validate_export_manifest_before_db_write, verify_exported_files,
@@ -4136,7 +4543,6 @@ mod tests {
     use crate::pdb::reader::{ParsedPdb, PdbPlaylistTreeRow};
     use crate::service::export_helpers::{
         ExportManifest, ExportManifestTrack, ExportPlaylistData, ExportTrackData,
-        exported_media_target_path,
     };
     use crate::service::usb::cache::PlaylistTrackKey;
     use std::collections::HashMap;
@@ -5376,244 +5782,754 @@ mod tests {
         );
     }
 
-    #[test]
-    fn estimate_export_new_bytes_counts_new_audio_and_skips_files_already_on_usb() {
-        let root = tempdir().expect("root");
-        let media_src = root.path().join("src");
-        let media_root = root.path().join("usb/Contents");
-        std::fs::create_dir_all(&media_src).expect("src dir");
-        std::fs::create_dir_all(&media_root).expect("contents dir");
+    /// The stick's tracks as `(title, path, size, analysis, artwork)`.
+    fn stick_facts(rows: &[(&str, &str, u32, &str, &str)]) -> UsbTrackFacts {
+        let mut parsed = ParsedPdb::default();
+        parsed.artists.insert(1, "Artist".to_string());
+        for (index, (title, path, size, analysis, artwork)) in rows.iter().enumerate() {
+            let id = index as u32 + 1;
+            if !artwork.is_empty() {
+                parsed.artworks.insert(id, artwork.to_string());
+            }
+            parsed.tracks.push(crate::pdb::reader::PdbTrackRow {
+                id,
+                artist_id: 1,
+                artwork_id: if artwork.is_empty() { 0 } else { id },
+                title: title.to_string(),
+                track_file_path: path.to_string(),
+                file_size_bytes: Some(*size),
+                anlz_path: analysis.to_string(),
+                ..Default::default()
+            });
+        }
+        UsbTrackFacts::read(Some(&parsed), None)
+    }
 
-        // Already on the USB by the staged PDB's track list, under whatever
-        // file name the earlier export gave it.
-        let present_src = media_src.join("present.mp3");
-        std::fs::write(&present_src, vec![0u8; 4096]).expect("present src");
-        let on_usb = UsbTrackSizes {
-            by_fingerprint: content_fingerprint_key(Some(4096), "Present", "Artist")
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        };
+    /// A track in no file: the page's estimate runs on recorded data alone.
+    fn sized_track(title: &str, size: i64) -> ExportTrackData {
+        ExportTrackData {
+            id: title.to_string(),
+            title: title.to_string(),
+            file_path: format!("/music/Artist - Album - {title}.mp3"),
+            file_size_bytes: Some(size),
+            ..make_track()
+        }
+    }
 
-        let new_src = media_src.join("new.mp3");
-        std::fs::write(&new_src, vec![0u8; 10_000]).expect("new src");
-
-        let mut present = make_track();
-        present.id = "present".to_string();
-        present.title = "Present".to_string();
-        present.file_path = present_src.to_string_lossy().to_string();
-        present.waveform_peaks_path = None;
-        present.artwork_path = None;
-
-        let mut new_track = make_track();
-        new_track.id = "new".to_string();
-        new_track.title = "New".to_string();
-        new_track.file_path = new_src.to_string_lossy().to_string();
-        new_track.waveform_peaks_path = None;
-        new_track.artwork_path = None;
-
-        let playlist = ExportPlaylistData {
-            id: "pl1".to_string(),
-            name: "Playlist".to_string(),
-            tracks: vec![present, new_track],
-        };
+    fn page_writes(
+        facts: &UsbTrackFacts,
+        tracks: &[ExportTrackData],
+        analysis: bool,
+        artwork: bool,
+    ) -> PageWrites {
         let options = ExportToUsbOptions {
-            include_artwork: false,
-            include_analysis: false,
-            prune_stale: false,
+            include_analysis: analysis,
+            include_artwork: artwork,
             ..Default::default()
         };
-
-        assert_eq!(
-            estimate_export_new_bytes(
-                &root.path().join("usb"),
-                &media_root,
-                &playlist,
-                &options,
-                &on_usb
-            ),
-            10_000
-        );
+        super::page_track_writes(Path::new("/stick"), tracks, facts, &options)
     }
 
     #[test]
-    fn estimate_export_new_bytes_adds_analysis_bundle_bytes_only_when_requested() {
-        let root = tempdir().expect("root");
-        let media_src = root.path().join("src");
-        let media_root = root.path().join("usb/Contents");
-        std::fs::create_dir_all(&media_src).expect("src dir");
-        std::fs::create_dir_all(&media_root).expect("contents dir");
-
-        let src = media_src.join("song.mp3");
-        std::fs::write(&src, vec![0u8; 1000]).expect("src");
-        let dat = media_src.join("song.DAT");
-        std::fs::write(&dat, vec![0u8; 200]).expect("dat");
-        std::fs::write(media_src.join("song.EXT"), vec![0u8; 50]).expect("ext");
-        std::fs::write(media_src.join("song.2EX"), vec![0u8; 25]).expect("2ex");
-
-        let mut track = make_track();
-        track.file_path = src.to_string_lossy().to_string();
-        track.waveform_peaks_path = Some(dat.to_string_lossy().to_string());
-        track.artwork_path = None;
-
-        let playlist = ExportPlaylistData {
-            id: "pl1".to_string(),
-            name: "Playlist".to_string(),
-            tracks: vec![track],
-        };
-
-        let without = ExportToUsbOptions {
-            include_analysis: false,
-            include_artwork: false,
-            ..Default::default()
-        };
-        assert_eq!(
-            estimate_export_new_bytes(
-                &root.path().join("usb"),
-                &media_root,
-                &playlist,
-                &without,
-                &UsbTrackSizes::default()
-            ),
-            1000
-        );
-
-        let with = ExportToUsbOptions {
-            include_analysis: true,
-            include_artwork: false,
-            ..Default::default()
-        };
-        assert_eq!(
-            estimate_export_new_bytes(
-                &root.path().join("usb"),
-                &media_root,
-                &playlist,
-                &with,
-                &UsbTrackSizes::default()
-            ),
-            1000 + 200 + 50 + 25
-        );
-    }
-
-    #[test]
-    fn estimate_playlist_copy_uses_recorded_sizes_and_the_staged_track_list() {
-        let root = tempdir().expect("root");
-        let usb_root = root.path().join("usb");
-
-        // No file exists anywhere: the estimate runs on recorded data alone.
-        let mut on_drive = make_track();
-        on_drive.title = "On Drive".to_string();
-        on_drive.file_path = "/music/on_drive.mp3".to_string();
-        on_drive.file_size_bytes = Some(3_000);
-        let mut new_track = make_track();
-        new_track.title = "New".to_string();
-        new_track.file_path = "/music/new.mp3".to_string();
-        new_track.file_size_bytes = Some(4_000);
-        let mut unknown = make_track();
-        unknown.title = "Unknown".to_string();
-        unknown.file_path = "/music/unknown.mp3".to_string();
+    fn page_estimate_uses_recorded_sizes_and_skips_tracks_on_the_stick() {
+        let facts = stick_facts(&[("On Drive", "/Contents/on.mp3", 3_000, "/a.DAT", "")]);
+        let mut unknown = sized_track("Unknown", 1);
         unknown.file_size_bytes = None;
+        let on_drive = sized_track("On Drive", 3_000);
 
-        let on_usb = UsbTrackSizes {
-            by_fingerprint: content_fingerprint_key(Some(3_000), "On Drive", "Artist")
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        };
+        let page = page_writes(&facts, &[on_drive.clone(), unknown], true, true);
+        assert_eq!((page.tracks, page.database_growth), (0, 0));
+        assert_eq!(page.writes, []);
 
-        let playlist = ExportPlaylistData {
-            id: "pl1".to_string(),
-            name: "Playlist".to_string(),
-            tracks: vec![on_drive, new_track, unknown],
-        };
-        let estimate = estimate_playlist_copy(&usb_root, &playlist, &on_usb);
-        assert_eq!(estimate.bytes, 4_000);
-        assert_eq!(
-            estimate.tracks, 1,
-            "listed and size-less tracks add nothing"
-        );
+        let page = page_writes(&facts, &[on_drive, sized_track("New", 4_000)], false, false);
+        assert_eq!(page.tracks, 1);
+        assert_eq!(page.writes, [SpaceWrite::new_files(4_000, 1)]);
+        assert!(page.database_growth > 0);
     }
 
     #[test]
-    fn estimate_playlist_copy_matches_by_track_data_not_file_name() {
-        let root = tempdir().expect("root");
-        let usb_root = root.path().join("usb");
-
-        // Exported earlier under a `-1` name the plain target doesn't predict.
-        let mut suffixed = make_track();
-        suffixed.title = "Live Vol. 1".to_string();
-        suffixed.file_path = "/music/Artist - Album - Live Vol. 1.mp3".to_string();
-        suffixed.file_size_bytes = Some(5_000);
-        // A different track whose file name differs only by punctuation.
-        let mut similar = make_track();
-        similar.title = "Live Vol-1".to_string();
-        similar.file_path = "/music/Artist - Album - Live Vol-1.mp3".to_string();
-        similar.file_size_bytes = Some(6_000);
-        // Exported earlier, but the source file has changed since.
-        let mut changed = make_track();
-        changed.title = "Changed".to_string();
-        changed.file_path = "/music/Artist - Album - Changed.mp3".to_string();
-        changed.file_size_bytes = Some(7_000);
-
-        let on_usb = UsbTrackSizes {
-            by_fingerprint: [
-                content_fingerprint_key(Some(5_000), "Live Vol. 1", "Artist"),
-                content_fingerprint_key(Some(6_000), "Live Vol-1", "Artist"),
-                content_fingerprint_key(Some(6_500), "Changed", "Artist"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            ..Default::default()
-        };
-
-        let playlist = ExportPlaylistData {
-            id: "pl1".to_string(),
-            name: "Playlist".to_string(),
-            tracks: vec![suffixed, similar, changed],
-        };
-        let estimate = estimate_playlist_copy(&usb_root, &playlist, &on_usb);
-        assert_eq!(estimate.tracks, 1, "only the changed track is copied");
-        assert_eq!(estimate.bytes, 7_000);
+    fn page_estimate_matches_by_track_data_not_file_name() {
+        let facts = stick_facts(&[
+            // Exported earlier under a `-1` name the plain target doesn't predict.
+            ("Live Vol. 1", "/Contents/Live Vol-1.mp3", 5_000, "", ""),
+            ("Live Vol-1", "/Contents/Live Vol-2.mp3", 6_000, "", ""),
+            ("Changed", "/Contents/Changed.mp3", 6_500, "", ""),
+        ]);
+        let tracks = [
+            sized_track("Live Vol. 1", 5_000),
+            sized_track("Live Vol-1", 6_000),
+            // Its source file changed since it was exported.
+            sized_track("Changed", 7_000),
+        ];
+        let page = page_writes(&facts, &tracks, false, false);
+        assert_eq!(page.tracks, 1, "only the changed track is copied");
+        assert_eq!(page.writes, [SpaceWrite::new_files(7_000, 1)]);
     }
 
     #[test]
-    fn estimate_playlist_copy_falls_back_to_the_target_path_without_a_fingerprint() {
-        let root = tempdir().expect("root");
-        let usb_root = root.path().join("usb");
-
+    fn page_estimate_falls_back_to_the_target_path_without_a_fingerprint() {
         // A blank title gives no fingerprint.
-        let mut untitled = make_track();
-        untitled.title = "  ".to_string();
-        untitled.file_path = "/music/untitled.mp3".to_string();
-        untitled.file_size_bytes = Some(2_000);
-        let target = exported_media_target_path(
-            &usb_root.join("Contents"),
+        let untitled = sized_track("  ", 2_000);
+        let target = crate::service::export_helpers::exported_media_target_path(
+            Path::new("/stick/Contents"),
             Path::new(&untitled.file_path),
             &untitled.artist,
             untitled.album.as_deref(),
             &untitled.title,
             "mp3",
         );
-        let rel = target.strip_prefix(&usb_root).expect("under usb root");
-        let on_usb = UsbTrackSizes {
-            by_path: [(
-                crate::service::diagnostics::usb_path_key(&rel.to_string_lossy()),
-                2_000,
-            )]
-            .into_iter()
-            .collect(),
-            ..Default::default()
+        let target = target.to_string_lossy().replace("/stick/", "/");
+        let tracks = [untitled];
+        let page = page_writes(
+            &stick_facts(&[("  ", &target, 2_000, "", "")]),
+            &tracks,
+            false,
+            false,
+        );
+        assert_eq!(page.tracks, 0);
+        let page = page_writes(
+            &stick_facts(&[("  ", &target, 1_999, "", "")]),
+            &tracks,
+            false,
+            false,
+        );
+        assert_eq!(page.tracks, 1, "another size is another file");
+    }
+
+    #[test]
+    fn page_estimate_counts_analysis_and_artwork_only_when_enabled_and_missing() {
+        let mut track = sized_track("Song", 1_000);
+        track.artwork_path = Some("/art/song.jpg".to_string());
+        let tracks = [track];
+        let none = UsbTrackFacts::default();
+        let audio = SpaceWrite::new_files(1_000, 1);
+        let analysis = SpaceWrite::new_files(
+            crate::anlz::estimated_anlz_bundle_bytes(120_000, Some(128.0)),
+            3,
+        );
+        let artwork = crate::service::export_helpers::estimated_artwork_bytes()
+            .map(|bytes| SpaceWrite::new_files(bytes, 1));
+
+        assert_eq!(page_writes(&none, &tracks, false, false).writes, [audio]);
+        assert_eq!(
+            page_writes(&none, &tracks, true, true).writes,
+            [audio, analysis, artwork[0], artwork[1]]
+        );
+        // On the stick without them: only they are written.
+        let bare = stick_facts(&[("Song", "/Contents/s.mp3", 1_000, "", "")]);
+        let page = page_writes(&bare, &tracks, true, true);
+        assert_eq!(page.tracks, 0);
+        assert_eq!(page.writes, [analysis, artwork[0], artwork[1]]);
+        let whole = stick_facts(&[("Song", "/Contents/s.mp3", 1_000, "/a.DAT", "/a1.jpg")]);
+        assert_eq!(page_writes(&whole, &tracks, true, true).writes, []);
+    }
+
+    #[test]
+    fn page_estimate_counts_a_repeated_track_once_and_its_transcode_apart() {
+        let track = sized_track("Same", 1_000);
+        let mut transcode = track.clone();
+        transcode.transcode_format = Some("mp3");
+        transcode.file_size_bytes = Some(400);
+        let page = page_writes(
+            &UsbTrackFacts::default(),
+            &[track.clone(), track, transcode],
+            false,
+            false,
+        );
+        assert_eq!(page.tracks, 2);
+        assert_eq!(
+            page.writes,
+            [
+                SpaceWrite::new_files(1_000, 1),
+                SpaceWrite::new_files(400, 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_write_takes_whole_clusters_less_the_file_it_replaces() {
+        let cluster = 32 * 1024;
+        assert_eq!(SpaceWrite::new_files(1, 1).space(cluster), cluster);
+        assert_eq!(SpaceWrite::new_files(cluster, 1).space(cluster), cluster);
+        assert_eq!(
+            SpaceWrite::new_files(cluster + 1, 3).space(cluster),
+            4 * cluster,
+            "a bundle's files each end in a cluster of their own"
+        );
+        let over = |bytes, replaces| SpaceWrite {
+            bytes,
+            files: 1,
+            replaces,
+        };
+        assert_eq!(over(cluster * 3, cluster).space(cluster), 2 * cluster);
+        assert_eq!(over(cluster, cluster * 3).space(cluster), 0);
+        assert_eq!(over(10, 0).space(0), 10, "an unknown cluster size");
+    }
+
+    #[test]
+    fn export_space_shortfall_adds_freed_bytes_and_headroom() {
+        let space = ExportSpace {
+            bytes_to_copy: 100,
+            database_bytes: 50,
+            freed: 20,
+        };
+        let enough = 130 + EXPORT_FREE_SPACE_HEADROOM_BYTES;
+        assert_eq!(space.shortfall(Some(enough)), None);
+        assert_eq!(
+            space.shortfall(Some(enough - 1)),
+            Some((enough + 20, enough + 19))
+        );
+        assert_eq!(
+            space.shortfall(None),
+            None,
+            "unknown free space never refuses"
+        );
+    }
+
+    /// A stick, and an app whose playlists hold analyzed tracks with artwork
+    /// (`T0`, `T1`, …; each its own file).
+    struct SpaceFixture {
+        _staging: crate::service::usb::staging::CacheRootOverrideGuard,
+        _dirs: [tempfile::TempDir; 3],
+        service: BackendService,
+        usb: PathBuf,
+    }
+
+    impl Drop for SpaceFixture {
+        fn drop(&mut self) {
+            FREE_BYTES_FOR_TEST.set(None);
+        }
+    }
+
+    impl SpaceFixture {
+        fn new(tracks: usize) -> Self {
+            let cache = tempdir().unwrap();
+            let staging = crate::service::usb::staging::set_cache_root_for_test(Some(
+                cache.path().to_path_buf(),
+            ));
+            let (data, service) = test_service();
+            let usb = tempdir().unwrap();
+            crate::service::initialize_usb(usb.path()).unwrap();
+            let audio = std::fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/audio/noart/track_no_art.mp3"),
+            )
+            .unwrap();
+            let source = data.path().join("source.mp3");
+            std::fs::write(&source, &audio).unwrap();
+            let bundle = crate::anlz::AnlzBundlePaths {
+                dat_path: data.path().join("bundle.DAT"),
+                ext_path: data.path().join("bundle.EXT"),
+                twoex_path: data.path().join("bundle.2EX"),
+            };
+            crate::service::analysis::write_waveform_bundle_for_audio(&source, &bundle).unwrap();
+            let art = data.path().join("art.png");
+            image::RgbImage::from_fn(300, 300, |x, y| image::Rgb([x as u8, y as u8, 90]))
+                .save(&art)
+                .unwrap();
+            let mut conn = service.db.connect().unwrap();
+            let tx = conn.transaction().unwrap();
+            for index in 0..tracks {
+                let file = data
+                    .path()
+                    .join(format!("Some Artist {index} - T{index}.mp3"));
+                let mut bytes = audio.clone();
+                bytes.resize(audio.len() + index, 0);
+                std::fs::write(&file, &bytes).unwrap();
+                tx.execute(
+                    "INSERT INTO tracks (id, title, artist, album, file_path, format_ext, file_size_bytes, bpm,
+                         duration_ms, waveform_peaks_path, artwork_path, created_at, updated_at)
+                     VALUES (?1, ?1, ?2, ?3, ?4, 'mp3', ?5, 128, 12000, ?6, ?7, datetime('now'), datetime('now'))",
+                    rusqlite::params![
+                        format!("T{index}"),
+                        format!("Some Artist {index}"),
+                        format!("Some Longer Album Name {index}"),
+                        file.to_string_lossy(),
+                        bytes.len() as i64,
+                        bundle.dat_path.to_string_lossy(),
+                        art.to_string_lossy(),
+                    ],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+            drop(conn);
+            let root = usb.path().to_path_buf();
+            Self {
+                _staging: staging,
+                _dirs: [cache, data, usb],
+                service,
+                usb: root,
+            }
+        }
+
+        fn playlist(&self, name: &str, tracks: impl IntoIterator<Item = usize>) -> String {
+            let id = self
+                .service
+                .create_playlist(CreatePlaylistRequest {
+                    name: name.into(),
+                    folder_id: None,
+                })
+                .unwrap()
+                .playlist_id;
+            self.service
+                .add_tracks_to_playlist(crate::models::AddTracksToPlaylistRequest {
+                    playlist_id: id.clone(),
+                    track_ids: tracks
+                        .into_iter()
+                        .map(|index| format!("T{index}"))
+                        .collect(),
+                })
+                .unwrap();
+            id
+        }
+
+        fn remove(&self, playlist: &str, track: usize) {
+            self.service
+                .db
+                .connect()
+                .unwrap()
+                .execute(
+                    "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2",
+                    rusqlite::params![playlist, format!("T{track}")],
+                )
+                .unwrap();
+        }
+
+        fn options(mirror: bool) -> ExportToUsbOptions {
+            ExportToUsbOptions {
+                include_artwork: true,
+                include_analysis: true,
+                prune_stale: mirror,
+                ..Default::default()
+            }
+        }
+
+        /// Exports `playlist`, returning the progress lines.
+        fn export(&self, playlist: &str, mirror: bool) -> Result<Vec<String>, BackendError> {
+            let mut messages = Vec::new();
+            self.service.export_to_usb_with_progress(
+                ExportToUsbRequest {
+                    usb_root: Some(self.usb.to_string_lossy().into_owned()),
+                    playlist_id: playlist.to_string(),
+                    options: Some(Self::options(mirror)),
+                    sort: None,
+                },
+                |_, _, message: &str| messages.push(message.to_string()),
+            )?;
+            Ok(messages)
+        }
+
+        /// The export of `playlists` planned, nothing written.
+        fn plan(
+            &self,
+            playlists: &[&str],
+            mirror: bool,
+        ) -> (Vec<super::PlaylistRun>, Vec<super::PlannedTrackWrites>) {
+            let ids = playlists
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>();
+            let mut runs = self
+                .service
+                .load_export_runs(&self.usb, &ids, None)
+                .unwrap();
+            let conn = self.service.db.connect().unwrap();
+            let media_root = self.usb.join("Contents");
+            let options = Self::options(mirror);
+            let mut warnings = Vec::new();
+            let planned = TrackPlanner::new(&conn, &self.usb, &media_root, &options, &mut warnings)
+                .unwrap()
+                .plan_runs(&mut runs, &mut warnings)
+                .unwrap();
+            (runs, planned)
+        }
+
+        fn copy_bytes(&self, playlists: &[&str]) -> u64 {
+            let (runs, planned) = self.plan(playlists, false);
+            super::estimate_export_space(&super::ExportSpaceRequest {
+                usb_root: &self.usb,
+                writes: &super::planned_space_writes(&self.usb, &planned, &runs),
+                database_growth: 0,
+                freed: 0,
+            })
+            .bytes_to_copy
+        }
+
+        fn database_sizes(&self) -> [u64; 2] {
+            use crate::service::usb::staging::{DbKind, vendor_path};
+            [DbKind::Pdb, DbKind::Edb].map(|kind| {
+                std::fs::metadata(vendor_path(&self.usb, kind))
+                    .unwrap()
+                    .len()
+            })
+        }
+
+        /// Every music, analysis and artwork file on the stick, USB-relative.
+        fn files(&self) -> std::collections::BTreeSet<String> {
+            walkdir::WalkDir::new(&self.usb)
+                .into_iter()
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_type().is_file())
+                .filter_map(|entry| {
+                    crate::service::export_helpers::usb_relative_path(&self.usb, entry.path())
+                })
+                .filter(|path| super::is_safe_export_owned_path(&self.usb, path))
+                .collect()
+        }
+    }
+
+    /// The database growth `runs` are predicted to have, and the part of it
+    /// the in-memory PDB build gives.
+    fn predicted_growth(fixture: &SpaceFixture, playlists: &[&str]) -> u64 {
+        let (runs, _) = fixture.plan(playlists, false);
+        let manifests = super::planned_manifests(&fixture.usb, &runs);
+        super::planned_database_growth(&fixture.usb, &runs, &manifests, false).unwrap()
+    }
+
+    #[test]
+    fn predicted_database_growth_bounds_a_real_export() {
+        let fixture = SpaceFixture::new(100);
+        let list = fixture.playlist("Many", 0..100);
+        for (round, slack) in [(0, 3.0), (1, 0.0)] {
+            let before = fixture.database_sizes();
+            let predicted = predicted_growth(&fixture, &[&list]);
+            let page = fixture
+                .service
+                .playlists_export_space(
+                    crate::models::ExportSource::App,
+                    std::slice::from_ref(&list),
+                    &fixture.usb,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(page.tracks_to_copy, if round == 0 { 100 } else { 0 });
+            fixture.export(&list, false).unwrap();
+            let after = fixture.database_sizes();
+            let pdb = after[0] - before[0];
+            let edb = after[1].saturating_sub(before[1]);
+            eprintln!("round {round}: pdb {pdb} edb {edb} predicted {predicted}");
+            assert!(predicted >= pdb + edb, "{predicted} < {pdb} + {edb}");
+            if round == 0 {
+                assert!(
+                    predicted as f64 <= (pdb + edb) as f64 * slack,
+                    "{predicted} is far over {pdb} + {edb}"
+                );
+                assert!(
+                    super::PDB_NEW_TRACK_BYTES * 100 >= pdb,
+                    "the page's bound covers the PDB's growth ({pdb})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn page_and_check_agree_on_the_audio_and_the_stick_takes_no_more() {
+        let fixture = SpaceFixture::new(3);
+        // T1 is in both lists, and twice in one.
+        let a = fixture.playlist("A", [0, 1, 1]);
+        let b = fixture.playlist("B", [1, 2]);
+        let ids = [a.clone(), b.clone()];
+        let page = fixture
+            .service
+            .playlists_export_space(crate::models::ExportSource::App, &ids, &fixture.usb, false)
+            .unwrap();
+        assert_eq!(page.tracks_to_copy, 3);
+        let checked = fixture.copy_bytes(&[&a, &b]);
+        assert!(
+            page.bytes_to_copy >= checked,
+            "{} < {checked}",
+            page.bytes_to_copy
+        );
+        let audio: u64 = fixture
+            .plan(&[&a, &b], false)
+            .1
+            .iter()
+            .flat_map(|item| &item.writes)
+            .filter_map(|write| match write {
+                super::StickWrite::Audio { source, .. } => {
+                    Some(std::fs::metadata(source).unwrap().len())
+                }
+                _ => None,
+            })
+            .sum();
+        fixture.export(&a, false).unwrap();
+        fixture.export(&b, false).unwrap();
+        let written: u64 = fixture
+            .files()
+            .iter()
+            .map(|path| {
+                std::fs::metadata(fixture.usb.join(&path[1..]))
+                    .unwrap()
+                    .len()
+            })
+            .sum();
+        assert!(
+            audio < written && written <= checked,
+            "{audio} {written} {checked}"
+        );
+        // Every file is there: exporting again copies nothing.
+        assert_eq!(fixture.copy_bytes(&[&a, &b]), 0);
+    }
+
+    #[test]
+    fn an_export_that_does_not_fit_is_refused_before_anything_is_written() {
+        let fixture = SpaceFixture::new(2);
+        let list = fixture.playlist("Full", [0, 1]);
+        let sizes = fixture.database_sizes();
+        let needed = fixture.copy_bytes(&[&list])
+            + predicted_growth(&fixture, &[&list]).div_ceil(4096) * 4096
+            + sizes[0].max(sizes[1])
+            + EXPORT_FREE_SPACE_HEADROOM_BYTES;
+        FREE_BYTES_FOR_TEST.set(Some(needed - 1));
+        let contents = fixture.usb.join("Contents");
+        let had_contents = contents.exists();
+        let before = fixture.files();
+        let error = fixture.export(&list, false).expect_err("one byte short");
+        assert!(
+            matches!(
+                &error,
+                BackendError::ValidationWithDetails(..) | BackendError::Validation(_)
+            ),
+            "{error:?}"
+        );
+        assert_eq!(fixture.files(), before);
+        assert_eq!(fixture.database_sizes(), sizes);
+        assert_eq!(contents.exists(), had_contents);
+
+        FREE_BYTES_FOR_TEST.set(Some(needed));
+        fixture.export(&list, false).expect("it just fits");
+    }
+
+    #[test]
+    fn mirror_prediction_is_what_the_mirror_deletes() {
+        let fixture = SpaceFixture::new(5);
+        let list = fixture.playlist("Mirror", [0, 1, 2, 3]);
+        let other = fixture.playlist("Other", [1]);
+        fixture.export(&list, false).unwrap();
+        fixture.export(&other, false).unwrap();
+        // T0 and T1 leave; Other still holds T1. T4 is new.
+        fixture.remove(&list, 0);
+        fixture.remove(&list, 1);
+        fixture
+            .service
+            .add_tracks_to_playlist(crate::models::AddTracksToPlaylistRequest {
+                playlist_id: list.clone(),
+                track_ids: vec!["T4".into()],
+            })
+            .unwrap();
+
+        let (runs, _) = fixture.plan(&[&list], true);
+        let manifests = super::planned_manifests(&fixture.usb, &runs);
+        let lists = [("Mirror".to_string(), None)];
+        let predict = |referenced: &std::collections::HashSet<String>| {
+            super::mirror_removed_files(&fixture.usb, &lists, referenced)
+                .unwrap()
+                .into_iter()
+                .filter(|path| fixture.usb.join(path.trim_start_matches('/')).is_file())
+                .map(|path| format!("/{}", path.trim_start_matches('/')))
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let predicted = predict(&super::manifest_file_keys(&fixture.usb, &manifests));
+        // What the page predicts without a plan is the same.
+        let facts = fixture.service.usb_track_facts(&fixture.usb).unwrap();
+        let kept =
+            crate::service::export_purge::KeptTracks::of(&fixture.usb, &runs[0].playlist.tracks)
+                .files(&fixture.usb, &facts);
+        assert_eq!(predict(&kept), predicted);
+
+        let before = fixture.files();
+        let messages = fixture.export(&list, true).unwrap();
+        let after = fixture.files();
+        let deleted = before.difference(&after).cloned().collect();
+        assert_eq!(predicted, deleted);
+        assert_eq!(
+            predicted.len(),
+            6,
+            "audio, 3 analysis, 2 artwork: {predicted:?}"
+        );
+        // The databases (and the delete) come before the copy.
+        let position = |text: &str| {
+            messages
+                .iter()
+                .position(|message| message.contains(text))
+                .unwrap_or_else(|| panic!("{text}: {messages:?}"))
+        };
+        assert!(position("inalizing") < position("Copying"), "{messages:?}");
+    }
+
+    #[test]
+    fn a_mirror_export_fits_in_the_space_it_frees() {
+        let fixture = SpaceFixture::new(2);
+        let list = fixture.playlist("Swap", [0]);
+        fixture.export(&list, false).unwrap();
+        fixture.remove(&list, 0);
+        fixture
+            .service
+            .add_tracks_to_playlist(crate::models::AddTracksToPlaylistRequest {
+                playlist_id: list.clone(),
+                track_ids: vec!["T1".into()],
+            })
+            .unwrap();
+        let sizes = fixture.database_sizes();
+        let without_freed = fixture.copy_bytes(&[&list])
+            + sizes[0].max(sizes[1])
+            + EXPORT_FREE_SPACE_HEADROOM_BYTES;
+        FREE_BYTES_FOR_TEST.set(Some(without_freed - 1));
+        fixture
+            .export(&list, false)
+            .expect_err("additive frees nothing");
+        fixture
+            .export(&list, true)
+            .expect("the mirror frees T0's files first");
+    }
+
+    /// Exports `Swap` holding T0, swaps T0 for T1 and T2, and stops the next
+    /// export as it copies T2. The stick's databases are still the old ones;
+    /// the export after that finishes the job.
+    fn stopped_copy_leaves_the_databases_and_the_next_export_finishes(purge: bool) {
+        let fixture = SpaceFixture::new(3);
+        let list = fixture.playlist("Swap", [0]);
+        fixture.export(&list, false).unwrap();
+        fixture.remove(&list, 0);
+        fixture
+            .service
+            .add_tracks_to_playlist(crate::models::AddTracksToPlaylistRequest {
+                playlist_id: list.clone(),
+                track_ids: vec!["T1".into(), "T2".into()],
+            })
+            .unwrap();
+        let source: String = fixture
+            .service
+            .db
+            .connect()
+            .unwrap()
+            .query_row("SELECT file_path FROM tracks WHERE id = 'T2'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let pdb = crate::service::usb::vendor_compat::vendor_pdb_path(&fixture.usb);
+        let edb = crate::service::usb::vendor_compat::vendor_edb_path(&fixture.usb);
+        let databases = || (std::fs::read(&pdb).unwrap(), std::fs::read(&edb).unwrap());
+        let before = databases();
+        let media = || {
+            walkdir::WalkDir::new(fixture.usb.join("Contents"))
+                .into_iter()
+                .map(Result::unwrap)
+                .filter(|entry| entry.file_type().is_file())
+                .count()
+        };
+        let export = |on_progress: &mut dyn FnMut(&str)| {
+            fixture.service.export_playlists_to_usb_with_progress(
+                crate::models::ExportPlaylistsToUsbRequest {
+                    source: Default::default(),
+                    usb_root: Some(fixture.usb.to_string_lossy().into_owned()),
+                    playlist_ids: vec![list.clone()],
+                    force_playlist_order: false,
+                    force_track_order: false,
+                    purge,
+                    options: Some(SpaceFixture::options(!purge)),
+                },
+                |_, _, message: &str| on_progress(message),
+            )
         };
 
-        let playlist = ExportPlaylistData {
-            id: "pl1".to_string(),
-            name: "Playlist".to_string(),
-            tracks: vec![untitled],
+        // T2's file goes away once the copy has started.
+        let mut copying = false;
+        let hidden = format!("{source}.gone");
+        export(&mut |message| {
+            if message.contains("Copying") && !copying {
+                copying = true;
+                assert_eq!(media(), 0, "T0's file made room first");
+                std::fs::rename(&source, &hidden).unwrap();
+            }
+        })
+        .expect_err("the copy stops");
+        assert!(copying);
+        assert_eq!(media(), 1, "T1 was copied");
+        assert!(databases() == before, "the databases were not written");
+
+        std::fs::rename(&hidden, &source).unwrap();
+        export(&mut |_| {}).expect("the next export finishes");
+        assert_eq!(media(), 2);
+        let parsed = crate::pdb::reader::parse_pdb(&pdb).unwrap();
+        let mut titles = Vec::new();
+        for track in &parsed.tracks {
+            titles.push(track.title.clone());
+            for path in [&track.track_file_path, &track.anlz_path] {
+                let file = fixture.usb.join(path.trim_start_matches('/'));
+                assert!(file.is_file(), "{path}");
+            }
+        }
+        titles.sort();
+        assert_eq!(titles, ["T1", "T2"]);
+        assert!(databases().1 != before.1, "the eDB is written too");
+    }
+
+    #[test]
+    fn a_mirror_export_stopped_in_its_copy_is_finished_by_the_next() {
+        stopped_copy_leaves_the_databases_and_the_next_export_finishes(false);
+    }
+
+    #[test]
+    fn a_purge_export_stopped_in_its_copy_is_finished_by_the_next() {
+        stopped_copy_leaves_the_databases_and_the_next_export_finishes(true);
+    }
+
+    #[test]
+    fn purge_freed_bytes_leave_out_files_kept_tracks_share() {
+        let usb = tempdir().unwrap();
+        let cluster = crate::service::usb::root::cluster_size(usb.path()).max(1);
+        let put = |path: &str, clusters: u64| {
+            let file = usb.path().join(path.trim_start_matches('/'));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::File::create(file)
+                .unwrap()
+                .set_len(clusters * cluster)
+                .unwrap();
         };
+        put("/Contents/keep.mp3", 100);
+        put("/Contents/drop.mp3", 10);
+        for extension in ["DAT", "EXT", "2EX"] {
+            put(
+                &format!("/PIONEER/USBANLZ/P001/00000001/ANLZ0000.{extension}"),
+                1,
+            );
+        }
+        put("/PIONEER/Artwork/00001/a1.jpg", 50);
+        let dat = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
+        let art = "/PIONEER/Artwork/00001/a1.jpg";
+        let facts = stick_facts(&[
+            ("Keep", "/Contents/keep.mp3", 1_000, "", art),
+            ("Drop", "/Contents/drop.mp3", 2_000, dat, art),
+        ]);
+        let (_data, service) = test_service();
+        let sources = crate::service::export_purge::SourceFoldersOnStick::read(
+            &service.db.connect().unwrap(),
+            usb.path(),
+        )
+        .unwrap();
+        let purged = |tracks: &[ExportTrackData]| {
+            crate::service::export_purge::tracks_purged(usb.path(), &facts, tracks, &sources)
+        };
+        assert_eq!(purged(&[sized_track("Keep", 1_000)]), (1, 13 * cluster));
+        assert_eq!(purged(&[]), (2, 163 * cluster), "shared artwork goes once");
+    }
+
+    #[test]
+    fn apply_export_plan_sets_the_make_size_from_the_estimate() {
+        let mut track = make_track();
+        track.file_size_bytes = Some(100);
+        track.duration_ms = Some(60_000);
+        let mut tracks = [track];
+        super::apply_export_plan(
+            &mut tracks,
+            &[ExportFile::Make(crate::audio::TranscodeFormat::Mp3)],
+        );
         assert_eq!(
-            estimate_playlist_copy(&usb_root, &playlist, &on_usb).tracks,
-            0
+            tracks[0].file_size_bytes,
+            Some(60 * 40_000),
+            "60 s of MP3 320 kbps"
         );
     }
 

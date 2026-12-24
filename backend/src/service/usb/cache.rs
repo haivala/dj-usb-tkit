@@ -15,8 +15,9 @@ use crate::service::export::normalize_playlist_name_for_compare;
 use crate::service::track_matching::{ContentFingerprint, content_fingerprint_key};
 use crate::service::usb::playlist_tree::UsbTreeNode;
 use crate::service::usb::staging::{open_edb, resolve_cache_key};
+use crate::service::usb::track_facts::UsbTrackFacts;
 use crate::usb_playlist_path::{PATH_SEPARATOR, PlaylistPath};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -253,44 +254,11 @@ pub(crate) type ParsedPdbCache = OneEntryCache<StagedFileKey, StagedPdbParse>;
 pub(crate) type UsbHistoriesCache =
     OneEntryCache<UsbParseCacheKey, crate::models::FetchUsbHistoriesData>;
 
-/// Every track either staged database lists (`UsbTrackFacts`).
-#[derive(Debug, Default)]
-pub(crate) struct UsbTrackSizes {
-    /// By `content_fingerprint_key` (recorded size, title, artist), so a local
-    /// track is found by its data wherever its file landed.
-    pub by_fingerprint: HashSet<ContentFingerprint>,
-    /// Recorded size by `usb_path_key` of the track file.
-    pub by_path: HashMap<String, u64>,
-}
-
-impl UsbTrackSizes {
-    /// Whether a local track of `size` bytes is already on the USB: by its
-    /// fingerprint, or, for a track without one (no size or a blank title),
-    /// by the USB-relative path it would be exported to.
-    pub(crate) fn holds(
-        &self,
-        fingerprint: Option<&ContentFingerprint>,
-        size: u64,
-        target_relative: impl FnOnce() -> Option<String>,
-    ) -> bool {
-        match fingerprint {
-            Some(fingerprint) => self.by_fingerprint.contains(fingerprint),
-            None => {
-                target_relative().and_then(|rel| {
-                    self.by_path
-                        .get(&crate::service::diagnostics::usb_path_key(&rel))
-                        .copied()
-                }) == Some(size)
-            }
-        }
-    }
-}
-
-/// `UsbTrackSizes`, keyed by the stick and both staged databases'
-/// signatures, so the playlist heading's export estimate doesn't re-read
-/// them on every page load.
-pub(crate) type UsbTrackSizesCache =
-    OneEntryCache<(String, Option<StagedFileSig>, Option<StagedFileSig>), UsbTrackSizes>;
+/// What both staged databases say about the stick's tracks, keyed by the
+/// stick and both files' signatures, so the export page's space estimates
+/// don't re-read them for every playlist.
+pub(crate) type UsbTrackFactsCache =
+    OneEntryCache<(String, Option<StagedFileSig>, Option<StagedFileSig>), UsbTrackFacts>;
 
 /// The connected USB's playlist contents, keyed by the drive's identity and
 /// both staged databases' signatures.
@@ -323,7 +291,7 @@ impl BackendService {
         self.usb_playlists_cache.clear();
         self.usb_playlist_contents_cache.clear();
         self.usb_histories_cache.clear();
-        self.usb_track_sizes_cache.clear();
+        self.usb_track_facts_cache.clear();
         self.edb_library_cache.clear();
         self.parsed_pdb_cache.clear();
     }
@@ -483,18 +451,18 @@ impl BackendService {
         found
     }
 
-    /// The staged databases' track files and sizes (see `UsbTrackSizes`).
-    /// Reads only the local staged copies; staging touches the drive only
-    /// when this stick's databases haven't been staged and verified yet.
-    pub(crate) fn usb_track_sizes(&self, usb_root: &Path) -> BackendResult<Arc<UsbTrackSizes>> {
+    /// The staged databases' tracks (see `UsbTrackFacts`). Reads only the
+    /// local staged copies; staging touches the drive only when this stick's
+    /// databases haven't been staged and verified yet.
+    pub(crate) fn usb_track_facts(&self, usb_root: &Path) -> BackendResult<Arc<UsbTrackFacts>> {
         let databases = UsbDatabases::of(usb_root)?;
         let key = (
             resolve_cache_key(usb_root),
             databases.pdb().and_then(StagedFileSig::of),
             databases.edb().and_then(StagedFileSig::of),
         );
-        if let Some(sizes) = self.usb_track_sizes_cache.get(&key) {
-            return Ok(sizes);
+        if let Some(facts) = self.usb_track_facts_cache.get(&key) {
+            return Ok(facts);
         }
         let staged = databases
             .pdb()
@@ -502,26 +470,12 @@ impl BackendService {
             .transpose()?;
         // Its open warnings are the USB view's to report, not the estimate's.
         let edb = databases.open_edb(&mut Vec::new());
-        let facts = crate::service::usb::track_facts::UsbTrackFacts::read(
+        let facts = Arc::new(UsbTrackFacts::read(
             staged.as_deref().map(|staged| &*staged.parsed),
             edb.as_ref(),
-        );
-        let mut sizes = UsbTrackSizes::default();
-        for fact in facts.by_path.into_values() {
-            let Some(size) = fact.size else {
-                continue;
-            };
-            if let Some(fingerprint) = fact.fingerprint {
-                sizes.by_fingerprint.insert(fingerprint);
-            }
-            sizes.by_path.insert(
-                crate::service::diagnostics::usb_path_key(&fact.path),
-                u64::from(size),
-            );
-        }
-        let sizes = Arc::new(sizes);
-        self.usb_track_sizes_cache.put(key, &sizes);
-        Ok(sizes)
+        ));
+        self.usb_track_facts_cache.put(key, &facts);
+        Ok(facts)
     }
 
     /// The resolved USB histories for a stick, from cache or a fresh parse.

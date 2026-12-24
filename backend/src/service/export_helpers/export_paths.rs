@@ -259,6 +259,14 @@ pub fn stable_u32_hash(input: &str) -> u32 {
 const PLAYER_ART_SMALL: u32 = 80;
 const PLAYER_ART_MEDIUM: u32 = 240;
 
+/// What each file [`export_artwork_for_player`] writes is counted as in the
+/// space estimate, small then medium. Not a strict bound: the largest of
+/// 1,650 real covers took 6 and 38 KB (3 and 19 on average), but pure noise
+/// would take 13 and 114. The free-space headroom covers the odd one.
+pub fn estimated_artwork_bytes() -> [u64; 2] {
+    [8 * 1024, 56 * 1024]
+}
+
 /// Returns (small_path, medium_path) for player artwork.
 /// Small = `a{id}.jpg` (80x80), medium = `a{id}_m.jpg` (240x240).
 pub fn canonical_artwork_target_paths(usb_root: &Path, track_id: &str) -> (PathBuf, PathBuf) {
@@ -583,6 +591,18 @@ impl AnalysisBundlePlan {
             .unwrap_or_else(|| self.target.dat_path.to_string_lossy().to_string())
     }
 
+    /// Each file the bundle writes: the local one it is made from, and where
+    /// it goes on the stick.
+    pub fn writes(&self) -> impl Iterator<Item = (&Path, &Path)> {
+        [
+            (Some(&self.local_dat), &self.target.dat_path),
+            (Some(&self.local_ext), &self.target.ext_path),
+            (self.local_twoex.as_ref(), &self.target.twoex_path),
+        ]
+        .into_iter()
+        .filter_map(|(local, target)| Some((local?.as_path(), target.as_path())))
+    }
+
     /// How many files the bundle writes.
     pub fn files(&self) -> usize {
         if self.local_twoex.is_some() { 3 } else { 2 }
@@ -646,7 +666,8 @@ pub fn plan_analysis_bundle_onto(
 ) -> Option<AnalysisBundlePlan> {
     let target = AnlzBundlePaths::from_dat(resolve_usb_side_path(usb_root, existing)?);
     let mut planned = HashMap::new();
-    let mut plan = plan_analysis_bundle_for_track(track, usb_root, existing, &mut planned, warnings)?;
+    let mut plan =
+        plan_analysis_bundle_for_track(track, usb_root, existing, &mut planned, warnings)?;
     plan.target = target;
     Some(plan)
 }

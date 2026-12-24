@@ -46,7 +46,9 @@
 
 ## Unreleased
 
+- **Fix:** The space shown on the export page and the export's own check now use one calculation. It counts audio, analysis, artwork and the databases' growth, and what a mirror or purge export deletes first counts as free space. An export that doesn't fit is refused before anything is written to the USB. A mirror export now deletes the dropped tracks' files before it copies the new ones. Mirror and purge exports write the databases last, so one that stops halfway is finished by the next export.
 - **New feature:** Export playlists can export rekordbox's and Mixxx's playlists straight to the USB without importing them first: pick rekordbox or Mixxx at the top of the page. rekordbox lists go with rekordbox's own analysis, cues and artwork, and rekordbox's folders become folders on the USB. Mixxx tracks the app hasn't analyzed yet are analyzed during the export. A mirror export now removes the tracks a playlist dropped by reading the USB itself, whichever playlist or library put them there.
+- **Fix:** Tracks sent to analysis just as a paused analysis finished its last track no longer stay waiting until Resume is pressed. They start as a new analysis.
 
 ## 0.8.8
 

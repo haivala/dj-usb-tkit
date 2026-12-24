@@ -215,6 +215,12 @@ pub(crate) fn statvfs(path: &Path) -> Option<libc::statvfs> {
     Some(unsafe { stats.assume_init() })
 }
 
+/// The cluster size of the filesystem backing `path`, the least space a file
+/// takes; zero when the OS doesn't say.
+pub(crate) fn cluster_size(path: &Path) -> u64 {
+    fs4::allocation_granularity(path).unwrap_or(0)
+}
+
 /// Whether a file can really be written at `root`. Unlike `has_write_access`
 /// this sees a read-only mount, whose folders keep their normal permission
 /// bits, and ignores a Windows folder's read-only attribute, which doesn't stop

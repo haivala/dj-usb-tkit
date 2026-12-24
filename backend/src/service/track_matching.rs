@@ -26,7 +26,7 @@ pub(crate) type ContentFingerprint = (u32, String, String);
 /// When: to pair two records of one track whose paths can't be compared,
 /// as the step after the path match, never instead of it:
 /// - a track and a file already on the stick under another path (export's
-///   reuse and collision checks in `export.rs`, `UsbTrackSizes` in
+///   reuse and collision checks in `export.rs`, `UsbTrackFacts` in
 ///   `usb/cache.rs`, the purge's count of tracks it deletes);
 /// - a USB row and its library track (`cues.rs`, `repair/app_analysis.rs`);
 /// - a row whose file is gone and an unindexed file that moved

@@ -7,13 +7,46 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::service::export_helpers::usb_path_key;
+use crate::service::export_helpers::{track_row_files, usb_path_key};
 use crate::service::track_matching::{
     ContentFingerprint, content_fingerprint_key, pdb_track_fingerprint,
 };
 
 /// (master_db_id, master_content_id, content_link, artwork_path) for a USB track.
 pub(crate) type UsbTrackIdentity = (Option<u32>, Option<u32>, Option<u32>, Option<String>);
+
+/// The paths of one USB track's files: the audio, the analysis bundle's
+/// files, and the artwork's size variants.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct UsbRowFiles {
+    pub audio: Option<String>,
+    pub analysis: Option<String>,
+    pub artwork: Option<String>,
+}
+
+impl UsbRowFiles {
+    /// The audio, the bundle files and the artwork variants, as stored.
+    pub(crate) fn paths(&self) -> Vec<String> {
+        track_row_files(
+            self.audio.as_deref(),
+            self.analysis.as_deref(),
+            self.artwork.as_deref(),
+        )
+    }
+
+    /// Takes over from the other database's row what this one leaves blank.
+    fn fill_from(&mut self, other: UsbRowFiles) {
+        for (mine, theirs) in [
+            (&mut self.audio, other.audio),
+            (&mut self.analysis, other.analysis),
+            (&mut self.artwork, other.artwork),
+        ] {
+            if mine.as_deref().is_none_or(|path| path.trim().is_empty()) {
+                *mine = theirs;
+            }
+        }
+    }
+}
 
 /// One track file the USB's databases point at.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -26,6 +59,8 @@ pub(crate) struct UsbTrackFact {
     pub fingerprint: Option<ContentFingerprint>,
     /// The PDB row's IDs and artwork; `None` for a track only the eDB holds.
     pub identity: Option<UsbTrackIdentity>,
+    /// The files the databases' rows name for this track.
+    pub files: UsbRowFiles,
 }
 
 #[derive(Debug, Default)]
@@ -43,6 +78,28 @@ pub(crate) struct UsbTrackFacts {
 }
 
 impl UsbTrackFacts {
+    /// Whether a local track of `size` bytes that would be exported to
+    /// `target` (USB-relative) is already on the stick, by its fingerprint
+    /// wherever its file landed or by that path with the same size; and the
+    /// row it is there as, when that is one row.
+    pub(crate) fn find(
+        &self,
+        fingerprint: Option<&ContentFingerprint>,
+        size: u64,
+        target: Option<&str>,
+    ) -> Option<Option<&UsbTrackFact>> {
+        let at_target = target
+            .and_then(|path| self.by_path.get(&usb_path_key(path)))
+            .filter(|fact| fact.size.map(u64::from) == Some(size));
+        if at_target.is_some() {
+            return Some(at_target);
+        }
+        self.path_by_fingerprint.get(fingerprint?).map(|path| {
+            path.as_deref()
+                .and_then(|path| self.by_path.get(&usb_path_key(path)))
+        })
+    }
+
     /// Both databases' tracks: the PDB's rows first, then the eDB's `content`
     /// rows filling in what the PDB doesn't know.
     pub(crate) fn read(
@@ -89,6 +146,12 @@ impl UsbTrackFacts {
                     &track.track_file_path,
                 );
             }
+            let artwork = parsed.artworks.get(&track.artwork_id).cloned();
+            let files = UsbRowFiles {
+                audio: Some(track.track_file_path.clone()),
+                analysis: Some(track.anlz_path.clone()),
+                artwork: artwork.clone(),
+            };
             self.by_path.insert(
                 usb_path_key(&track.track_file_path),
                 UsbTrackFact {
@@ -99,8 +162,9 @@ impl UsbTrackFacts {
                         track.master_db_id,
                         track.master_content_id,
                         track.content_link,
-                        parsed.artworks.get(&track.artwork_id).cloned(),
+                        artwork,
                     )),
+                    files,
                 },
             );
         }
@@ -135,6 +199,7 @@ impl UsbTrackFacts {
             if fact.fingerprint.is_none() {
                 fact.fingerprint = row.fingerprint;
             }
+            fact.files.fill_from(row.files);
         }
     }
 }
@@ -149,6 +214,8 @@ pub(crate) struct EdbContentTrack {
     pub size: Option<u32>,
     /// `content_fingerprint_key` of `fileSize`, `title` and the artist's name.
     pub fingerprint: Option<ContentFingerprint>,
+    /// The files the row names.
+    pub files: UsbRowFiles,
 }
 
 /// Every eDB `content` row as an `EdbContentTrack`. Columns a schema lacks
@@ -157,6 +224,17 @@ pub(crate) struct EdbContentTrack {
 pub(crate) fn read_edb_content_tracks(
     conn: &rusqlite::Connection,
 ) -> crate::error::BackendResult<Vec<EdbContentTrack>> {
+    let mut files: HashMap<i64, UsbRowFiles> = HashMap::new();
+    for (content_id, path, analysis, artwork) in crate::edb::read_content_files(conn)? {
+        files.insert(
+            content_id,
+            UsbRowFiles {
+                audio: path,
+                analysis,
+                artwork,
+            },
+        );
+    }
     Ok(crate::edb::read_content_identities(conn)?
         .into_iter()
         .map(|row| EdbContentTrack {
@@ -171,6 +249,10 @@ pub(crate) fn read_edb_content_tracks(
                 .file_size
                 .and_then(|size| u32::try_from(size).ok())
                 .filter(|&size| size > 0),
+            files: row
+                .content_id
+                .and_then(|id| files.get(&id).cloned())
+                .unwrap_or_default(),
         })
         .collect())
 }
@@ -188,9 +270,13 @@ fn edb_track_rows(conn: &rusqlite::Connection) -> Vec<EdbContentTrack> {
             .into_iter()
             .map(|path| EdbContentTrack {
                 content_id: None,
-                path,
+                path: path.clone(),
                 size: None,
                 fingerprint: None,
+                files: UsbRowFiles {
+                    audio: Some(path),
+                    ..UsbRowFiles::default()
+                },
             })
             .collect()
     };

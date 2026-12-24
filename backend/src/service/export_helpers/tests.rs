@@ -6302,3 +6302,39 @@ fn content_name_limits_match_vendor_style_caps() {
         "all path components should respect 48-char limit: {parts:?}"
     );
 }
+
+#[test]
+fn estimated_artwork_bytes_cover_a_detailed_picture() {
+    let dir = tempdir().unwrap();
+    // Hard-edged colored blocks with grain over them: busier than a real
+    // cover, short of pure noise. At the medium size, so nothing is smoothed.
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let img = image::RgbImage::from_fn(240, 240, |x, y| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let grain = (state >> 32) as u8 % 100;
+        let block = (x / 10 * 7 + y / 10 * 13) as u8;
+        image::Rgb([31u8, 67, 101].map(|step| block.wrapping_mul(step) / 2 + grain))
+    });
+    let source = dir.path().join("cover.png");
+    img.save(&source).unwrap();
+    export_artwork_for_player(
+        source.to_str().unwrap(),
+        dir.path(),
+        "1",
+        &mut Vec::new(),
+        &FileCloser::new(),
+    )
+    .unwrap()
+    .expect("artwork written");
+    let (small, medium) = canonical_artwork_target_paths(dir.path(), "1");
+    let sizes = [small, medium].map(|path| std::fs::metadata(path).unwrap().len());
+    for (estimate, size) in estimated_artwork_bytes().into_iter().zip(sizes) {
+        assert!(estimate >= size, "{estimate} < {size} of {sizes:?}");
+    }
+    assert!(
+        sizes[1] > 38 * 1024,
+        "as large as the largest real cover: {sizes:?}"
+    );
+}

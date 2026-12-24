@@ -329,7 +329,8 @@ pub struct GetPlaylistExportSpaceData {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistExportSpace {
-    /// Audio of the tracks not on the USB yet, by their recorded sizes.
+    /// What the export copies: audio, analysis bundles and artwork of the
+    /// tracks not on the USB yet, each file rounded up to the cluster size.
     pub bytes_to_copy: u64,
     /// How many of the playlist's tracks aren't on the USB yet.
     pub tracks_to_copy: usize,

@@ -1585,3 +1585,62 @@ fn waveform_chunks_are_swapped_and_everything_else_kept() {
     // Bytes that aren't an analysis file are left alone.
     assert!(with_waveform_chunks(b"not anlz", &source).is_none());
 }
+
+#[test]
+fn estimated_anlz_bundle_bytes_is_not_less_than_the_real_bundle() {
+    let long_path = format!(
+        "/Contents/Artist/{}/{}",
+        "Album ".repeat(6),
+        "Track ".repeat(6)
+    );
+    let cues: Vec<AnlzCue> = (0..8)
+        .map(|slot| AnlzCue {
+            position_ms: 1_000 * (slot + 1),
+            hot_cue: slot + 1,
+            color_id: slot as u8,
+            color_rgb: (200, 100, 50),
+            color_code: 1,
+            comment: "Cue comment text".to_string(),
+        })
+        .chain((0..8).map(|i| AnlzCue {
+            position_ms: 10_000 + 1_000 * i,
+            hot_cue: 0,
+            color_id: 0,
+            color_rgb: (0, 0, 0),
+            color_code: 0,
+            comment: "Memory point comment".to_string(),
+        }))
+        .collect();
+    for seconds in [30u64, 180, 600, 3600] {
+        let duration_ms = seconds * 1000;
+        let bins = (seconds as usize * 150).max(400);
+        let waveform = varied_waveform(bins, 3);
+        let dat = build_anlz_dat_file(
+            &waveform,
+            &long_path,
+            Some(128.0),
+            duration_ms,
+            Some(50),
+            &cues,
+        );
+        let ext = build_anlz_ext_file(
+            &waveform,
+            &long_path,
+            Some(128.0),
+            duration_ms,
+            Some(50),
+            &cues,
+        );
+        let twoex = build_anlz_2ex_file(&waveform, &long_path, duration_ms);
+        let real = (dat.len() + ext.len() + twoex.len()) as u64;
+        let estimate = estimated_anlz_bundle_bytes(duration_ms, Some(128.0));
+        assert!(
+            estimate >= real && estimate <= real + 4096,
+            "{seconds}s: estimate {estimate}, real {real}"
+        );
+        assert!(
+            estimated_anlz_bundle_bytes(duration_ms, None) >= real,
+            "{seconds}s: an unknown tempo is sized for a fast one"
+        );
+    }
+}

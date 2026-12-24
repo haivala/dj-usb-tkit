@@ -210,13 +210,13 @@ impl Setup {
             .expect("playlist data")
             .data
             .playlist_id;
-        let added = self
-            .backend
-            .add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        let added = self.backend.add_library_selection_to_playlists(
+            AddLibrarySelectionToPlaylistsRequest {
                 playlist_ids: vec![id.clone()],
                 track_ids,
                 ..Default::default()
-            });
+            },
+        );
         assert!(added.ok, "add: {added:?}");
         id
     }
@@ -449,7 +449,10 @@ fn a_rekordbox_list_exports_straight_from_master_db() {
     let friday = row(&rows, "Friday");
     assert_eq!(friday.playlist_id, "rekordbox:playlist:11");
     assert_eq!(friday.track_count, 2);
-    assert_eq!(friday.analyze_count, 0, "rekordbox's lists need no analysis");
+    assert_eq!(
+        friday.analyze_count, 0,
+        "rekordbox's lists need no analysis"
+    );
     assert!(friday.disabled_reason.is_none(), "{friday:?}");
     assert!(
         rows.iter().all(|row| row.name != "Sets"),
@@ -608,7 +611,11 @@ fn a_rekordbox_list_mirrors_over_an_app_export_of_the_same_name() {
         audio.iter().any(|name| name.contains("Cobalt")),
         "another playlist holds it: {audio:?}"
     );
-    assert_eq!(setup.count("tracks"), app_rows_before, "app tracks untouched");
+    assert_eq!(
+        setup.count("tracks"),
+        app_rows_before,
+        "app tracks untouched"
+    );
 }
 
 /// Gives `content_ids` one artwork file under rekordbox's `share`.
@@ -690,7 +697,12 @@ fn a_purge_leaves_only_the_chosen_library_lists() {
     );
     assert_eq!(setup.usb_audio().len(), 2);
 
-    setup.export_with(ExportSource::Rekordbox, &["rekordbox:playlist:13"], true, true);
+    setup.export_with(
+        ExportSource::Rekordbox,
+        &["rekordbox:playlist:13"],
+        true,
+        true,
+    );
     setup.check_usb();
     let names: Vec<String> = setup
         .edb()
@@ -703,7 +715,10 @@ fn a_purge_leaves_only_the_chosen_library_lists() {
     assert_eq!(names, ["Openers"]);
     let audio = setup.usb_audio();
     assert_eq!(audio.len(), 1, "{audio:?}");
-    assert!(audio.iter().all(|name| name.contains("Basalt")), "{audio:?}");
+    assert!(
+        audio.iter().all(|name| name.contains("Basalt")),
+        "{audio:?}"
+    );
 }
 
 #[test]
@@ -852,15 +867,14 @@ fn a_mixxx_list_imports_and_analyzes_only_what_the_app_lacks() {
     assert!(scan.ok, "scan: {scan:?}");
     let conn = setup.app_db();
     let amber: String = conn
-        .query_row("SELECT id FROM tracks WHERE title LIKE '%Amber%'", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT id FROM tracks WHERE title LIKE '%Amber%'",
+            [],
+            |r| r.get(0),
+        )
         .expect("amber");
-    conn.execute(
-        "DELETE FROM tracks WHERE id != ?1",
-        [&amber],
-    )
-    .expect("keep only Amber");
+    conn.execute("DELETE FROM tracks WHERE id != ?1", [&amber])
+        .expect("keep only Amber");
     drop(conn);
     seed_tracks_as_analyzed(&setup.data_dir, std::slice::from_ref(&amber));
 

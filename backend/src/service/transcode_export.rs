@@ -222,6 +222,10 @@ fn recorded_source_facts(
 }
 
 /// What export puts on the stick for each of `tracks`, in order.
+///
+/// Stored transcodes are keyed by app track id (`tracks.id`). Library tracks
+/// come from `exportLibrary.db` and have no row in `tracks`, so they have no
+/// stored transcodes and are always converted fresh when needed.
 pub(crate) fn plan_export_files(
     conn: &rusqlite::Connection,
     tracks: &[ExportTrackData],
@@ -683,6 +687,20 @@ mod tests {
             plan(&fx, &tracks[1..2], &only_alac)[0],
             ExportFile::Refused(UsbAudioFormat::Flac)
         );
+    }
+
+    #[test]
+    fn a_library_track_id_has_no_stored_transcode() {
+        // Library ids come from exportLibrary.db and have no row in `tracks`,
+        // so a same-numbered app transcode must not be used for them.
+        let fx = fixture(&[("7", "mp3", 100)]);
+        let tracks = [
+            track("7", "/m/a.flac", Some(16)),
+            track("lib:7", "/m/a.flac", Some(16)),
+        ];
+        let got = plan(&fx, &tracks, &no(&["flac", "aac"]));
+        assert!(matches!(got[0], ExportFile::Transcode(_)), "{:?}", got[0]);
+        assert_eq!(got[1], ExportFile::Make(TranscodeFormat::Aiff));
     }
 
     #[test]
