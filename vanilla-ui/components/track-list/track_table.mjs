@@ -50,6 +50,22 @@ export function fillYearCell(cell, track) {
   cell.textContent = track.year ? String(track.year) : "";
 }
 
+const RATING_LABELS = [
+  "ui-rating-1-star-aria-label",
+  "ui-rating-2-stars-aria-label",
+  "ui-rating-3-stars-aria-label",
+  "ui-rating-4-stars-aria-label",
+  "ui-rating-5-stars-aria-label",
+];
+
+// The rating cell: its stars (`rating`, 0 to 5), or blank without a rating.
+export function fillRatingCell(cell, track) {
+  const rating = track.rating || 0;
+  cell.textContent = "\u2605".repeat(rating);
+  if (rating) cell.setAttribute("aria-label", t(RATING_LABELS[rating - 1]));
+  else cell.removeAttribute("aria-label");
+}
+
 // The cue editor button: enabled once the track is analyzed (`ready`) and
 // its row has a waveform to edit on -- a reanalysis clears the waveform, so
 // the button waits for the new one. `ready` is kept on the button, because
@@ -202,6 +218,7 @@ export function createTrackRow(ctx, track, options) {
   cell("album").textContent = track.album ?? "";
   cell("genre").textContent = track.genre ?? "";
   fillYearCell(cell("year"), track);
+  fillRatingCell(cell("rating"), track);
 
   fillFormatCell(row.querySelector(".td-format"), track);
   cell("length").textContent = track.durationText ?? "";

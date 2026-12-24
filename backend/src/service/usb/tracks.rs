@@ -66,6 +66,7 @@ fn usb_track_from_pdb_row(
             .get(&t.genre_id)
             .map(|g| g.trim().to_string())
             .filter(|g| !g.is_empty()),
+        rating: t.rating.min(5),
         track_number: (t.track_number > 0).then_some(t.track_number),
         bpm: (t.tempo_x100 > 0).then(|| f64::from(t.tempo_x100) / 100.0),
         key: parsed.keys.get(&t.key_id).cloned(),
@@ -569,6 +570,7 @@ impl BackendService {
             album: usb_row.map_or_else(|| candidate.album.clone(), |row| row.album.clone()),
             year: usb_row.and_then(|row| row.year),
             genre: usb_row.and_then(|row| row.genre.clone()),
+            rating: usb_row.map_or(0, |row| row.rating),
             track_number: candidate.track_number,
             bpm: candidate.bpm,
             key: candidate.key.clone(),

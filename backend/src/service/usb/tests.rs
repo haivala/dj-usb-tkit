@@ -108,6 +108,7 @@ fn make_track(id: &str, file_path: &str) -> UsbTrack {
         album: None,
         year: None,
         genre: None,
+        rating: 0,
         track_number: None,
         bpm: None,
         key: None,
@@ -943,7 +944,7 @@ fn make_indexed_pdb_track(
 fn build_usb_track_index_resolves_metadata_and_paths() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let usb_root = tmp.path();
-    let parsed = crate::pdb::reader::ParsedPdb {
+    let mut parsed = crate::pdb::reader::ParsedPdb {
         tracks: vec![make_indexed_pdb_track(
             1,
             "Song One",
@@ -963,6 +964,8 @@ fn build_usb_track_index_resolves_metadata_and_paths() {
         ..Default::default()
     };
 
+    parsed.tracks[0].rating = 3;
+
     let index = build_usb_track_index(&parsed, usb_root);
     let track = index.get(&1).expect("track present");
     assert_eq!(track.title, "Song One");
@@ -971,6 +974,7 @@ fn build_usb_track_index_resolves_metadata_and_paths() {
     assert_eq!(track.key.as_deref(), Some("8A"));
     assert_eq!(track.track_number, Some(5));
     assert_eq!(track.bpm, Some(125.0));
+    assert_eq!(track.rating, 3);
     assert!(track.artwork_path.is_some());
     assert!(track.file_path.ends_with("Song One.mp3"));
     assert_eq!(track.format_ext.as_deref(), Some("mp3"));

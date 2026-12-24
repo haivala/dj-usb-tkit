@@ -120,8 +120,8 @@
   // The library and the app's playlists, as `seed` sets them; the default
   // answers below read and change them as the backend does.
   // `trackColumns`: the column layout (set_track_columns keeps what it gets; an empty one is the default).
-  const TRACK_COLUMNS = ["album", "genre", "year", "bpm", "key", "length", "format"];
-  const defaultTrackColumns = () => ({ order: TRACK_COLUMNS.slice(), hidden: ["genre"] });
+  const TRACK_COLUMNS = ["album", "genre", "year", "bpm", "key", "rating", "length", "format"];
+  const defaultTrackColumns = () => ({ order: TRACK_COLUMNS.slice(), hidden: ["genre", "rating"] });
   const EXPORT_PLAYLIST_COLUMNS = [
     "tracks", "length", "size", "rekordboxTracks", "rekordboxLength",
     "mixxxTracks", "mixxxLength", "status", "last"

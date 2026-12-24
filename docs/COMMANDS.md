@@ -38,7 +38,7 @@ ids never change with the language.
 `browse_source_files`, `get_playlist_tracks` and the USB per-list track
 commands (`fetch_usb_playlist_tracks`, `fetch_usb_history_tracks`) share a
 pagination shape: the request carries `query`, `sortBy` (`title` | `artist` |
-`album` | `genre` | `year` | `format` | `bpm` | `durationMs` | `key`; absent ⇒ natural order),
+`album` | `genre` | `year` | `format` | `bpm` | `durationMs` | `key` | `rating`; absent ⇒ natural order),
 `sortDir` (`asc` | `desc`), `offset` (absent ⇒ the start) and `limit` (rows
 to return; `0` ⇒ the rest of the list). The response carries `items`, `total`
 (filtered count), plus any whole-set aggregates (`totalDurationMs`,

@@ -4899,8 +4899,10 @@ fn frontend_setting_key_engine_persists_and_reads_back() {
     // The track column layout: saved cleaned, by its own command only.
     let strings = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
     let default_layout = TrackColumnLayout {
-        order: strings(&["album", "genre", "year", "bpm", "key", "length", "format"]),
-        hidden: strings(&["genre"]),
+        order: strings(&[
+            "album", "genre", "year", "bpm", "key", "rating", "length", "format",
+        ]),
+        hidden: strings(&["genre", "rating"]),
     };
     let columns = backend.get_track_columns();
     let columns = columns.data.expect("track columns");
@@ -4918,8 +4920,10 @@ fn frontend_setting_key_engine_persists_and_reads_back() {
         },
     });
     let cleaned = TrackColumnLayout {
-        order: strings(&["bpm", "key", "length", "format", "album", "genre", "year"]),
-        hidden: strings(&["genre", "year"]),
+        order: strings(&[
+            "bpm", "key", "rating", "length", "format", "album", "genre", "year",
+        ]),
+        hidden: strings(&["rating", "genre", "year"]),
     };
     assert_eq!(set_columns.data.expect("set track columns").layout, cleaned);
     let set_raw = backend.set_frontend_setting(SetFrontendSettingRequest {

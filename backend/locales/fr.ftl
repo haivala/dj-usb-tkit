@@ -2463,6 +2463,7 @@ ui-track-table-key = Ton.
 ui-track-table-length = Durée
 ui-track-table-library-tracks-aria-label = Morceaux de la bibliothèque
 ui-track-table-playlist-tracks-aria-label = Morceaux de la playlist
+ui-track-table-rating = Note
 ui-track-table-select-all-aria-label = Tout sélectionner
 ui-track-table-sort-hint = trié par →
 ui-track-table-sort-artist = Artiste

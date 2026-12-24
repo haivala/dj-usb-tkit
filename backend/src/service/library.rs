@@ -732,6 +732,7 @@ fn listed_file_track(scanned: ScannedTrack) -> Track {
         album: scanned.album,
         year: scanned.release_year,
         genre: scanned.genre,
+        rating: 0,
         track_number: scanned.track_number,
         bpm: None,
         bpm_min: None,
@@ -2197,6 +2198,7 @@ pub(crate) fn row_to_track(
             .unwrap_or(None)
             .map(|genre| genre.trim().to_string())
             .filter(|genre| !genre.is_empty()),
+        rating: super::track_metadata::rating_byte(row.get("rating").unwrap_or(None)),
         track_number: row.get(4)?,
         bpm,
         bpm_min: row.get("bpm_min").unwrap_or(None),

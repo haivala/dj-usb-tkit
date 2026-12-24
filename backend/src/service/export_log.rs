@@ -531,6 +531,7 @@ mod tests {
             album: None,
             year: None,
             genre: None,
+            rating: 0,
             track_number: None,
             bpm: None,
             key: None,

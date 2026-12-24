@@ -3122,6 +3122,7 @@ ui-track-table-key = Sävel
 ui-track-table-length = Kesto
 ui-track-table-library-tracks-aria-label = Kirjaston kappaleet
 ui-track-table-playlist-tracks-aria-label = Soittolistan kappaleet
+ui-track-table-rating = Arvio
 ui-track-table-select-all-aria-label = Valitse kaikki
 ui-track-table-sort-hint = järjestetty →
 # The Track column's label while the list is sorted by artist, then by title.

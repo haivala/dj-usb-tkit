@@ -3417,6 +3417,7 @@ ui-track-table-key = Key
 ui-track-table-length = Length
 ui-track-table-library-tracks-aria-label = Library tracks
 ui-track-table-playlist-tracks-aria-label = Playlist tracks
+ui-track-table-rating = Rating
 ui-track-table-select-all-aria-label = Select all
 ui-track-table-sort-hint = sorted by →
 # The Track column's label while the list is sorted by artist, then by title.

@@ -622,6 +622,7 @@ pub(super) fn sample_track(id: &str, file_path: &str) -> Track {
         album: None,
         year: None,
         genre: None,
+        rating: 0,
         track_number: None,
         bpm: None,
         bpm_min: None,

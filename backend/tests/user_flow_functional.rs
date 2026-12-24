@@ -2660,17 +2660,17 @@ fn save_usb_track_metadata_edits_writes_only_genre_rating_and_release_date() {
         saved
             .tracks
             .iter()
-            .map(|t| (t.usb_media_path.as_deref(), t.year))
+            .map(|t| (t.usb_media_path.as_deref(), t.year, t.rating))
             .collect::<Vec<_>>(),
-        [(Some(media_raw.as_str()), Some(2016))]
+        [(Some(media_raw.as_str()), Some(2016), 4)]
     );
     assert_eq!(
         saved
             .local_tracks
             .iter()
-            .map(|t| (t.id.as_str(), t.year))
+            .map(|t| (t.id.as_str(), t.year, t.rating))
             .collect::<Vec<_>>(),
-        [(track_id.as_str(), Some(2016))]
+        [(track_id.as_str(), Some(2016), 4)]
     );
 
     let parsed = parse_pdb(&pdb_path(&usb)).expect("parse pdb");

@@ -387,6 +387,9 @@ pub struct UsbTrack {
     /// Genre from the PDB track row.
     #[serde(default)]
     pub genre: Option<String>,
+    /// Star rating, 0 (none) to 5.
+    #[serde(default)]
+    pub rating: u8,
     pub track_number: Option<u32>,
     pub bpm: Option<f64>,
     pub key: Option<String>,

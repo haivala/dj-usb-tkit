@@ -22,6 +22,9 @@ pub struct Track {
     /// Genre: the file's tag, or the one set in the cue editor.
     #[serde(default)]
     pub genre: Option<String>,
+    /// Star rating, 0 (none) to 5.
+    #[serde(default)]
+    pub rating: u8,
     pub track_number: Option<u32>,
     pub bpm: Option<f64>,
     /// Lowest and highest tempo of a beat grid whose tempo changes within the

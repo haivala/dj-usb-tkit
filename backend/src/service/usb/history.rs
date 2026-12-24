@@ -358,6 +358,7 @@ pub(super) fn unknown_history_track(track_id: u32) -> UsbTrack {
         album: None,
         year: None,
         genre: None,
+        rating: 0,
         track_number: None,
         bpm: None,
         key: None,

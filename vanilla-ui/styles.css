@@ -3724,6 +3724,11 @@ ul[data-loaded]:empty::before {
   min-width: 100px;
 }
 
+.track-grid-body .td-rating {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
 .td-track {
   min-width: 100px;
   overflow: hidden;

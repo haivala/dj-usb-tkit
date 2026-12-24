@@ -698,6 +698,7 @@ usb-not-for-ui = Not sent
         ],
         &["ui-track-detail-key", "ui-track-table-key"],
         &["ui-common-genre", "ui-track-table-genre"],
+        &["ui-common-rating", "ui-track-table-rating"],
         // A status word vs a button.
         &["ui-job-done", "ui-track-columns-done"],
         // A library's history lists vs the USB History page.

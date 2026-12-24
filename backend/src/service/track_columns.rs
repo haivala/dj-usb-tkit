@@ -22,6 +22,7 @@ pub(crate) enum TrackColumn {
     Year,
     Bpm,
     Key,
+    Rating,
     Length,
     Format,
     Action,
@@ -29,7 +30,7 @@ pub(crate) enum TrackColumn {
 
 impl TrackColumn {
     /// Every column, in the default order.
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Drag,
         Self::Select,
         Self::Cover,
@@ -40,6 +41,7 @@ impl TrackColumn {
         Self::Year,
         Self::Bpm,
         Self::Key,
+        Self::Rating,
         Self::Length,
         Self::Format,
         Self::Action,
@@ -57,6 +59,7 @@ impl TrackColumn {
             Self::Year => "year",
             Self::Bpm => "bpm",
             Self::Key => "key",
+            Self::Rating => "rating",
             Self::Length => "length",
             Self::Format => "format",
             Self::Action => "action",
@@ -72,6 +75,7 @@ impl TrackColumn {
             Self::Year => Some("year"),
             Self::Bpm => Some("bpm"),
             Self::Key => Some("key"),
+            Self::Rating => Some("rating"),
             Self::Length => Some("durationMs"),
             Self::Format => Some("format"),
             Self::Drag | Self::Select | Self::Cover | Self::Waveform | Self::Action => None,
@@ -86,6 +90,7 @@ impl TrackColumn {
             Self::Year => Some("ui-track-table-year"),
             Self::Bpm => Some("ui-track-table-bpm"),
             Self::Key => Some("ui-track-table-key"),
+            Self::Rating => Some("ui-track-table-rating"),
             Self::Length => Some("ui-track-table-length"),
             Self::Format => Some("ui-track-table-fmt"),
             Self::Drag | Self::Select | Self::Cover | Self::Waveform | Self::Action => None,
@@ -104,7 +109,7 @@ impl TrackColumn {
 
     /// Hidden until the user shows it: what a column added later starts as.
     fn hidden_by_default(self) -> bool {
-        matches!(self, Self::Genre)
+        matches!(self, Self::Genre | Self::Rating)
     }
 }
 
@@ -200,8 +205,10 @@ mod tests {
         assert_eq!(
             cleaned,
             layout(
-                &["album", "genre", "bpm", "key", "length", "format", "year"],
-                &["album", "genre"],
+                &[
+                    "album", "genre", "bpm", "key", "rating", "length", "format", "year"
+                ],
+                &["album", "genre", "rating"],
             )
         );
     }
@@ -211,9 +218,11 @@ mod tests {
         let cleaned = normalize(&layout(&["format", "key", "album"], &[]));
         assert_eq!(
             cleaned.order,
-            ["format", "key", "length", "album", "genre", "year", "bpm"]
+            [
+                "format", "key", "rating", "length", "album", "genre", "year", "bpm"
+            ]
         );
-        assert_eq!(cleaned.hidden, ["genre"]);
+        assert_eq!(cleaned.hidden, ["rating", "genre"]);
         assert_eq!(normalize(&TrackColumnLayout::default()), default_layout());
     }
 
@@ -223,20 +232,23 @@ mod tests {
             &["format", "album", "year", "bpm", "key", "length"],
             &["album", "format"],
         ));
-        assert_eq!(cleaned.hidden, ["format", "album", "genre"]);
+        assert_eq!(cleaned.hidden, ["format", "album", "genre", "rating"]);
     }
 
     #[test]
-    fn genre_starts_hidden_and_stays_shown_once_shown() {
-        assert_eq!(default_layout().hidden, ["genre"]);
-        // A layout saved before Genre existed: it comes in hidden, after Album.
+    fn genre_and_rating_start_hidden_and_stay_shown_once_shown() {
+        assert_eq!(default_layout().hidden, ["genre", "rating"]);
+        // A layout saved before Genre and Rating existed: they come in hidden, in
+        // their default places.
         let older = normalize(&layout(
             &["album", "year", "bpm", "key", "length", "format"],
             &[],
         ));
         assert_eq!(older, default_layout());
         let shown = layout(
-            &["genre", "album", "year", "bpm", "key", "length", "format"],
+            &[
+                "genre", "album", "year", "bpm", "key", "rating", "length", "format",
+            ],
             &[],
         );
         assert_eq!(normalize(&shown), shown);

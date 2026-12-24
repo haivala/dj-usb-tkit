@@ -198,6 +198,7 @@ fn content_track(row: EdbContentRow) -> UsbTrack {
         album: row.album,
         year: row.release_year,
         genre: None,
+        rating: crate::service::track_metadata::rating_byte(row.rating),
         track_number: row.track_number,
         bpm: row.bpmx100.map(|v| v as f64 / 100.0),
         key: row.key,

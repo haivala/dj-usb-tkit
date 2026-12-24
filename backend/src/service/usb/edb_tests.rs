@@ -207,7 +207,8 @@ fn read_edb_reads_basic_track_data() {
           analysisDataFilePath TEXT,
           bpmx100 INTEGER,
           length INTEGER,
-          fileSize INTEGER
+          fileSize INTEGER,
+          rating INTEGER
         );
         INSERT INTO artist (artist_id, name) VALUES (1, 'Artist');
         INSERT INTO album (album_id, name) VALUES (1, 'Album');
@@ -215,10 +216,10 @@ fn read_edb_reads_basic_track_data() {
         INSERT INTO image (image_id, path) VALUES (1, '/Contents/art.jpg');
         INSERT INTO content (
           content_id, title, artist_id_artist, album_id, key_id, image_id,
-          path, analysisDataFilePath, bpmx100, length, fileSize
+          path, analysisDataFilePath, bpmx100, length, fileSize, rating
         ) VALUES (
           10, 'Track', 1, 1, 1, 1,
-          '/Contents/track.mp3', '/PIONEER/USBANLZ/P001/T/ANLZ0000.DAT', 12800, 180, 4096
+          '/Contents/track.mp3', '/PIONEER/USBANLZ/P001/T/ANLZ0000.DAT', 12800, 180, 4096, 4
         );
         "#,
     )
@@ -242,6 +243,7 @@ fn read_edb_reads_basic_track_data() {
     assert_eq!(track.bpm, Some(128.0));
     assert_eq!(track.duration_ms, Some(180_000));
     assert_eq!(track.file_size_bytes, Some(4096), "the recorded size");
+    assert_eq!(track.rating, 4);
 }
 
 #[test]

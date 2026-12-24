@@ -195,7 +195,8 @@ pub(super) fn library_metadata(
     })
 }
 
-fn rating_byte(rating: Option<i64>) -> u8 {
+/// A stored star rating as 0 (none) to 5.
+pub(super) fn rating_byte(rating: Option<i64>) -> u8 {
     rating.unwrap_or(0).clamp(0, i64::from(MAX_RATING)) as u8
 }
 
