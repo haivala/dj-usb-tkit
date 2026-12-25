@@ -578,7 +578,8 @@ as they were. The library remembers each USB track's cues as it last read or wro
   key edit changes nothing.
 - **App export.** The app's own cues are added and the ones deleted in the app removed; every other
   entry stays byte for byte, so pads and loops set on the player are kept
-  (`merge_cues_into_anlz`). A player's loop renamed or recoloured in the app stays a loop. A new hot cue takes the first free pad, and with all eight in use goes
+  (`merge_cues_into_anlz`). A player's loop renamed or recoloured in the app stays a loop, as
+  far as the app knows one (`TODO.md`, "1.0.0: loops"). A cue save from a USB row merges the same way. A new hot cue takes the first free pad, and with all eight in use goes
   as a memory point only. When the file has no loop, no unknown cue and its pads are A, B, C… in
   position order, the list is written whole as before, so the letters match the cue editor's.
 - **rekordbox and Mixxx exports** always write that library's own cues over all of the track's,

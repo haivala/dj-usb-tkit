@@ -5352,3 +5352,67 @@ fn cues_copied_from_a_player_unmark_the_playlists_export() {
     export_again(&backend, &usb, &playlist_id);
     assert!(exported());
 }
+
+#[test]
+fn a_cue_save_on_the_usb_leaves_the_players_loop() {
+    let root = tempdir().expect("temp root");
+    let (backend, _, usb, _, _) =
+        export_one_track_with_cues(root.path(), vec![hot(2_000), hot(6_000)]);
+    // The assumed shape of a loop: type 2 with an end time.
+    rewrite_bundle_on_player(&usb, |mut bytes| {
+        for at in 0..bytes.len() - 48 {
+            let (kind, time) = match &bytes[at..at + 4] {
+                b"PCPT" => (at + 28, at + 32),
+                b"PCP2" => (at + 16, at + 20),
+                _ => continue,
+            };
+            if bytes[time..time + 4] == 2_000u32.to_be_bytes() {
+                bytes[kind] = 2;
+                bytes[time + 4..time + 8].copy_from_slice(&3_000u32.to_be_bytes());
+            }
+        }
+        bytes
+    });
+    let loops = || -> Vec<Vec<u8>> {
+        let ext = only_exported_ext(&usb);
+        [ext.with_extension("DAT"), ext]
+            .iter()
+            .flat_map(|path| {
+                let bytes = fs::read(path).unwrap();
+                bytes
+                    .windows(48)
+                    .filter(|entry| match &entry[..4] {
+                        b"PCPT" => entry[28] == 2,
+                        b"PCP2" => entry[16] == 2,
+                        _ => false,
+                    })
+                    .map(<[u8]>::to_vec)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let before = loops();
+    assert!(!before.is_empty());
+
+    let row = first_page_row(&backend, &usb);
+    let saved = backend.save_usb_track_analysis_edits_with_progress(
+        SaveUsbTrackAnalysisEditsRequest {
+            usb_root: usb.to_string_lossy().to_string(),
+            usb_analysis_path_raw: row.usb_analysis_path_raw.clone().unwrap(),
+            usb_media_path_raw: row.usb_media_path.clone().unwrap(),
+            bpm: row.bpm,
+            key: None,
+            duration_ms: row.duration_ms,
+            first_beat_ms: None,
+            cues: Some(vec![hot(2_000), hot(9_000)]),
+            local_track_id: row.local_track_id.clone(),
+            title: Some(row.title.clone()),
+            artist: Some(row.artist.clone()),
+            album: row.album.clone(),
+        },
+        |_, _, _| {},
+    );
+    assert!(saved.ok, "{saved:?}");
+    assert_eq!(stick_hot_cues(&usb), [2_000, 9_000]);
+    assert_eq!(loops(), before);
+}

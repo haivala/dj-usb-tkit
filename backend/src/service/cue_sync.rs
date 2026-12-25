@@ -253,6 +253,13 @@ impl CueChange {
 }
 
 impl CueWrite {
+    /// For an edit of the stick's own list, whose cues are all known.
+    pub(crate) fn of_edited(stick: &[TrackCue]) -> Self {
+        Self {
+            seen: stick.iter().map(SeenCue::of).collect(),
+        }
+    }
+
     /// What has to change in the bundle whose cue file is `bytes` for the
     /// track to have `library`'s cues.
     pub(crate) fn change(&self, bytes: &[u8], library: &[TrackCue]) -> CueChange {

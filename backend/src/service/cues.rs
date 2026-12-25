@@ -15,6 +15,7 @@
 //! grid, and export/import plumb the same data onto the USB Rekordbox database
 //! (see `anlz`, `service::export`).
 
+use super::cue_sync::{CueChange, CueWrite};
 use super::export_helpers::key_names_match;
 use super::key_notation::{self, KeyNotation, key_notation_setting};
 use super::track_matching::{content_fingerprint_key, pdb_track_fingerprint};
@@ -419,15 +420,25 @@ pub(super) fn report_usb_database_gaps(media_path: &str, gaps: &[DbKind]) {
 }
 
 /// Read/rewrite an ANLZ `.DAT` bundle and its sibling `.EXT` in place with
-/// `edits` applied (`.EXT` only when it exists). Shared by the local
-/// analysis-cache regenerator and the USB-native save.
-fn rewrite_anlz_bundle_files(dat_path: &Path, edits: &AnlzAnalysisEdits<'_>) -> BackendResult<()> {
+/// `edits`, then `cues` applied (`.EXT` only when it exists). Shared by the
+/// local analysis-cache regenerator and the USB-native save.
+fn rewrite_anlz_bundle_files(
+    dat_path: &Path,
+    edits: &AnlzAnalysisEdits<'_>,
+    cues: &CueChange,
+) -> BackendResult<()> {
     let ext_path = dat_path.with_extension("EXT");
     let dat = std::fs::read(dat_path)?;
-    atomic_write_bytes(dat_path, &apply_analysis_edits_to_anlz(&dat, edits))?;
+    atomic_write_bytes(
+        dat_path,
+        &cues.apply(apply_analysis_edits_to_anlz(&dat, edits)),
+    )?;
     if ext_path.is_file() {
         let ext = std::fs::read(&ext_path)?;
-        atomic_write_bytes(&ext_path, &apply_analysis_edits_to_anlz(&ext, edits))?;
+        atomic_write_bytes(
+            &ext_path,
+            &cues.apply(apply_analysis_edits_to_anlz(&ext, edits)),
+        )?;
     }
     Ok(())
 }
@@ -1389,7 +1400,14 @@ impl BackendService {
             &tr::track_detail_cues_progress_writing_analysis_files().render(),
         );
         let anlz_cues = new_cues.map(anlz_cues_from_track_cues);
-        let cues_before = collapse_anlz_cues(&read_bundle_cue_bytes(dat_path));
+        let bytes_before = read_bundle_cue_bytes(dat_path);
+        let cues_before = collapse_anlz_cues(&bytes_before);
+        // Loops and pads set on a player stay, as in an app export.
+        let cue_change = match new_cues {
+            Some(cues) => CueWrite::of_edited(&cues_before).change(&bytes_before, cues),
+            None => CueChange::Keep,
+        };
+        let whole_list = matches!(cue_change, CueChange::Replace);
         session.writes_analysis_files();
         rewrite_anlz_bundle_files(
             dat_path,
@@ -1397,8 +1415,9 @@ impl BackendService {
                 bpm: req.bpm,
                 duration_ms: req.duration_ms,
                 first_beat_ms: req.first_beat_ms,
-                cues: anlz_cues.as_deref(),
+                cues: anlz_cues.as_deref().filter(|_| whole_list),
             },
+            &cue_change,
         )?;
 
         // The cue list as it landed on the device (see step 8).
@@ -1685,7 +1704,7 @@ impl BackendService {
             cues: Some(&cues),
         };
 
-        rewrite_anlz_bundle_files(dat_path, &edits)?;
+        rewrite_anlz_bundle_files(dat_path, &edits, &CueChange::Replace)?;
         Ok(true)
     }
 }

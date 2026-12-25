@@ -52,6 +52,27 @@ sync, the Engine DJ library, page footer transaction (a crashed rekordbox write
 breaks it too), damaged page headers, the damaged track row merge and rebuild,
 and the damaged playlist repair.
 
+## 1.0.0: loops
+
+Loops are assumed, not known: the code takes a cue entry of type 2 with an end
+time for one, from the public descriptions of the format. No stick we have
+holds a loop (checked 2026-12-25: every entry in the `USB_*` folders is type 1
+without an end), and the tests use a plain cue changed to that shape. On that
+assumption an app export and a USB cue edit leave a loop's entry as it is, or
+change only its name and colour (`merge_cues_into_anlz`,
+`has_player_cue_layout`). A loop that looks otherwise could be rewritten as a
+plain cue.
+
+Before 1.0.0:
+
+- Get real ones: a loop on a hot cue pad and one as a memory loop, saved on a
+  CDJ, and the same exported by rekordbox. Keep the `PIONEER` folder.
+- Check the assumption against them: the type, the end time and the beat size
+  in the `.DAT` (`PCPT`) and the `.EXT` (`PCP2`), and the eDB `cue` row.
+- Then decide whether the library keeps loops. Today the rekordbox and Mixxx
+  imports and the copy from a player make them plain cues at their start, so
+  another USB gets no loop.
+
 ## Hardware: CDJ-3000 eDB history on an app-initialized stick
 
 A CDJ-3000 writes play history to both databases on a `dbVersion` 10000 stick
@@ -82,9 +103,6 @@ untouched. Still unchecked:
 - Whether the background count is noticeable on a slow USB: the first time a
   page is shown, the cue lists of each track's `.EXT` are read once, a track at
   a time between page loads.
-- Not built: a cue save in the cue editor opened from a USB row writes the whole
-  list, so the player's loops there become plain cues and its pads are lettered
-  by position. Only exports merge (`merge_cues_into_anlz`).
 - How rekordbox counts a moved, renamed or recoloured cue in `cueUpdateCount`.
   The app counts a move as two edits, a new name or colour as none.
 
