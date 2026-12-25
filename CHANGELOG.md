@@ -46,6 +46,10 @@
 
 ## Unreleased
 
+## 0.9.1
+
+**Severity:** feature
+
 - **New feature:** Cues set on a CDJ are kept. Opening a USB track's cue editor copies them to the matching library track, and exporting an app playlist adds the app's cues without touching the ones set on the player, their pads and loops included. Before, the next export replaced them. This applies to USBs you have exported to.
 - **New feature:** The cue button on USB playlist and history rows is lit with the number of cues, as on library rows, also for tracks that aren't in the library and cues set on a CDJ.
 - **Improvement:** rekordbox's count of cue edits on the USB (`cueUpdateCount`) goes up by one for each cue added or removed, as in rekordbox.
