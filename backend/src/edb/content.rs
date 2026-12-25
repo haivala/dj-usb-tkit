@@ -569,18 +569,23 @@ pub fn set_content_analysis_path(
     Ok(())
 }
 
-/// Adds one to a `content` row's `cueUpdateCount`, rekordbox's tally of cue
-/// edits; nothing without the column.
-pub fn bump_cue_update_count(
+/// Adds `edits` cue edits to a `content` row's `cueUpdateCount`, rekordbox's
+/// tally of them (one per cue added or removed). A row without one starts at
+/// `before`, the cues it had, as if each was added once. Nothing without the
+/// column.
+pub fn add_cue_updates(
     conn: &rusqlite::Connection,
     content_id: i64,
+    before: usize,
+    edits: usize,
     content_columns: &HashSet<String>,
 ) -> EdbResult<()> {
-    if content_columns.contains("cueUpdateCount") {
+    if before + edits > 0 && content_columns.contains("cueUpdateCount") {
         conn.execute(
-            "UPDATE content SET cueUpdateCount = (COALESCE(CAST(cueUpdateCount AS INTEGER), 0) + 1) \
-             WHERE content_id = ?1",
-            params![content_id],
+            "UPDATE content SET cueUpdateCount = ?3 + CASE COALESCE(cueUpdateCount, '') \
+             WHEN '' THEN ?2 ELSE CAST(cueUpdateCount AS INTEGER) END \
+             WHERE content_id = ?1 AND (?3 > 0 OR COALESCE(cueUpdateCount, '') = '')",
+            params![content_id, before as i64, edits as i64],
         )?;
     }
     Ok(())
@@ -658,14 +663,12 @@ pub fn content_exists(conn: &rusqlite::Connection, content_id: i64) -> EdbResult
 
 /// rekordbox's update counters for a re-exported track: the first re-export
 /// of a row sets `analysisDataUpdateCount` and `informationUpdateCount` from
-/// NULL to 2, later ones leave them. `cueUpdateCount`, rekordbox's tally of
-/// cue edits (the app has none), becomes the track's cue count as if each
-/// was added once, empty without cues; a count already set stays. Columns
-/// the schema lacks are left out.
+/// NULL to 2, later ones leave them. A NULL `cueUpdateCount` becomes empty;
+/// [`add_cue_updates`] counts from there. Columns the schema lacks are left
+/// out.
 pub fn set_reexport_update_counts(
     conn: &rusqlite::Connection,
     content_id: i64,
-    cue_count: usize,
     content_columns: &HashSet<String>,
 ) -> EdbResult<()> {
     for column in ["analysisDataUpdateCount", "informationUpdateCount"] {
@@ -679,19 +682,11 @@ pub fn set_reexport_update_counts(
         }
     }
     if content_columns.contains("cueUpdateCount") {
-        if cue_count == 0 {
-            conn.execute(
-                "UPDATE content SET cueUpdateCount = '' WHERE content_id = ?1 \
-                 AND cueUpdateCount IS NULL",
-                params![content_id],
-            )?;
-        } else {
-            conn.execute(
-                "UPDATE content SET cueUpdateCount = ?2 WHERE content_id = ?1 \
-                 AND COALESCE(cueUpdateCount, '') = ''",
-                params![content_id, cue_count as i64],
-            )?;
-        }
+        conn.execute(
+            "UPDATE content SET cueUpdateCount = '' WHERE content_id = ?1 \
+             AND cueUpdateCount IS NULL",
+            params![content_id],
+        )?;
     }
     Ok(())
 }

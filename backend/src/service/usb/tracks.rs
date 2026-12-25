@@ -76,6 +76,7 @@ fn usb_track_from_pdb_row(
         file_path: resolve_usb_side_path_lexical_text(usb_root, &t.track_file_path)
             .unwrap_or_else(|| t.track_file_path.clone()),
         needs_hydration: false,
+        edit_mark: None,
         // Judged when the row is hydrated for a page.
         format_compat: Default::default(),
         format_ext: crate::audio::format_ext_from_path(&t.track_file_path).or_else(|| {
@@ -593,6 +594,7 @@ impl BackendService {
             file_size_bytes: candidate.file_size_bytes,
             format_compat: Default::default(),
             needs_hydration: false,
+            edit_mark: None,
         };
 
         let mut conn = self.db.connect()?;
@@ -900,6 +902,7 @@ impl BackendService {
                 // display data filled in the same way.
                 let mut tracks = vec![track];
                 let files = self.resolve_usb_track_page_local_ids(&mut tracks, &usb_root)?;
+                self.mark_usb_cues_now(&files, &usb_root, &mut tracks);
                 let mut track = tracks.pop().expect("one track");
                 hydrate_usb_track_in_place(
                     &mut track,
@@ -949,6 +952,7 @@ impl BackendService {
         }
         let mut found: Vec<UsbTrack> = rows.into_values().collect();
         let files = self.resolve_usb_track_page_local_ids(&mut found, usb_root)?;
+        self.mark_usb_cues_now(&files, usb_root, &mut found);
         hydrate_usb_page(
             "usb_track_rows",
             &mut found,

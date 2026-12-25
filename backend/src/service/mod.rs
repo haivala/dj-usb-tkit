@@ -5,6 +5,7 @@
 pub(crate) mod analysis;
 pub use analysis::{AnalysisEvent, AnalysisJobSummary, AnalysisObserver, analysis_event_payload};
 pub mod anlz_bundles;
+pub mod cue_sync;
 pub mod cues;
 mod diagnostics;
 mod dropbox_paths;
@@ -249,6 +250,9 @@ pub struct BackendService {
     /// each one read-modify-writes the same staged `export.pdb` / eDB.
     /// Shared across `.clone()`s (the Tauri state and the job threads).
     pub(crate) usb_write_lock: Arc<std::sync::Mutex<()>>,
+    /// USB rows whose cue lists wait to be read from the USB.
+    /// Shared across `.clone()`s.
+    pub(crate) cue_read_queue: Arc<cue_sync::CueReadQueue>,
     /// The USB view's order edit (`usb::order_edit`): the pending order of one
     /// USB's playlists and tracks, until it's saved or cancelled. Shared
     /// across `.clone()`s.
@@ -312,6 +316,7 @@ impl BackendService {
             usb_autoconnect_wake: Arc::new(std::sync::Condvar::new()),
             selected_usb_root: Arc::new(std::sync::Mutex::new(None)),
             usb_write_lock: Arc::new(std::sync::Mutex::new(())),
+            cue_read_queue: Arc::default(),
             usb_order_edit: Arc::new(std::sync::Mutex::new(None)),
             usb_order_edit_gate: Arc::new(std::sync::Mutex::new(None)),
             usb_playlist_page_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),

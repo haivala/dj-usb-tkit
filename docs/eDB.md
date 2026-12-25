@@ -120,7 +120,7 @@ Known `content` columns:
 | `analysedBits` | analysis/status bitfield: 41 on a new row with analysis, 105 once the row is re-exported (as rekordbox) |
 | `contentLink` | app-owned identity/linkage value |
 | `hasModified` | change state tracking |
-| `cueUpdateCount` | cue-update counter metadata: NULL on a new row, empty string once re-exported without cues. rekordbox's value is its tally of cue edits, +1 for each add or removal (it rose from 9 to 13 after 4 edits, with 9 cues on the track both times). The app doesn't have that history, so export writes the track's cue count when the row has no count yet, then leaves it; the USB cue editor adds 1 per save |
+| `cueUpdateCount` | cue-update counter metadata: NULL on a new row without cues, empty string once re-exported without cues. rekordbox's value is its tally of cue edits, +1 for each add or removal (it rose from 9 to 13 after 4 edits, with 9 cues on the track both times). The app counts the same way, from the analysis files before and after its write: an export or a USB cue editor save adds one per cue added and one per cue removed (a moved cue is both; a new name or colour adds nothing). A row without a count starts at the cues the track had. A CDJ-2000NXS2 leaves it alone, so cues set there are missing from it |
 | `analysisDataUpdateCount` | analysis-update counter metadata: NULL on a new row, 2 once re-exported, then unchanged (as rekordbox) |
 | `informationUpdateCount` | information-update counter metadata: NULL on a new row, 2 once re-exported, then unchanged (as rekordbox) |
 
@@ -345,8 +345,8 @@ rows for each exported track's `content_id` from the app's `track_cues`
 - MPEG-frame / block-offset / decoding-start columns are written `0` — the
   player recomputes precise seek anchors from `inUsec` + the ANLZ file (**risk
   flagged**: unverified on hardware);
-- `content.cueUpdateCount` is incremented (only when ≥1 cue is written; the
-  historical `''` reset stays for tracks with no cues) and
+- `content.cueUpdateCount` goes up by the cues added and removed (`''` stays for
+  tracks that never had one) and
   `isHotCueAutoLoadOn` is set.
 
 `hotCueBankList` / `hotCueBankList_cue` are still left empty — CDJs read A–H

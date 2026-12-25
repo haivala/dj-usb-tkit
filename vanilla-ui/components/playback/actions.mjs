@@ -504,12 +504,13 @@ export function handlePlaybackEvent(ctx, payload) {
 export async function unregisterBackendJobEvents(ctx) {
   const { state } = ctx;
   const unlistenFns = [state.unlistenJobEvent, state.unlistenJobsBlocked, state.unlistenPlaybackEvent,
-    state.unlistenBackendLogEvent, state.unlistenListingChanged, state.unlistenUsbDrivesChanged].filter((fn) => typeof fn === "function");
+    state.unlistenBackendLogEvent, state.unlistenListingChanged, state.unlistenUsbTrackChanged, state.unlistenUsbDrivesChanged].filter((fn) => typeof fn === "function");
   state.unlistenJobEvent = null;
   state.unlistenJobsBlocked = null;
   state.unlistenPlaybackEvent = null;
   state.unlistenBackendLogEvent = null;
   state.unlistenListingChanged = null;
+  state.unlistenUsbTrackChanged = null;
   state.unlistenUsbDrivesChanged = null;
   for (const fn of unlistenFns) {
     try {
@@ -569,6 +570,16 @@ export async function registerBackendJobEvents(ctx) {
   });
   if (typeof unlistenListingChanged === "function") {
     state.unlistenListingChanged = unlistenListingChanged;
+  }
+
+  // Cues set on a player, found on the USB after its list was shown: the
+  // track's rows there and in the library, whole.
+  const unlistenUsbTrackChanged = await listen("usb:track-changed", (event) => {
+    ctx.showTrackRow(event?.payload?.track);
+    ctx.showTrackRow(event?.payload?.localTrack);
+  });
+  if (typeof unlistenUsbTrackChanged === "function") {
+    state.unlistenUsbTrackChanged = unlistenUsbTrackChanged;
   }
 }
 

@@ -64,49 +64,26 @@ untested: whether the CDJ-3000X behaves like the CDJ-3000, and whether
 rekordbox 7 imports the app's 10000 stick as before. Sticks initialized
 before this change stay at 1000; nothing bumps them.
 
-## Possibility: copy cues added on a CDJ back to the library
+## Hardware: cues set on a player
 
-Cues added on a CDJ don't reach a library track that already has cues:
-`import_anlz_cues_for_track` (`backend/src/service/cues.rs`) skips those. The
-next export then replaces the stick's cues with the library's
-(`ensure_analysis_bundle_ppth` in
-`backend/src/service/export_helpers/export_paths.rs`), so the CDJ's cues are
-lost. Found by reading the code; the loss itself hasn't been seen on a stick
-yet, but the CDJ side is now known (below).
+Built (`docs/USB_EXPORT.md`, "Cues set on a player") from what a CDJ-2000NXS2
+(firmware 1.87) wrote: hot cues in the `.DAT` and `.EXT`, both databases
+untouched. Still unchecked:
 
-Idea: when a track's cues on the stick have changed since the last export,
-replace the library track's cues with the stick's, all of them, with no
-cue-by-cue merge. CDJ removals then carry over too.
-
-- Export saves the ANLZ cue list it wrote for each track on that stick, and the
-  stick's list is compared with it. `cueUpdateCount` can't be used: the CDJ
-  doesn't touch it (below).
-- "The `.EXT` changed" isn't a cue change either: the CDJ also rewrites the
-  `.EXT` of tracks it only played, to add `PVB2`. Compare the cue lists.
-- Ask when the track was also edited in the library since the last export: a
-  rewrite would lose those edits, and "local edits win" is the rule today.
-- The import's time shift for transcoded files still applies.
-
-Checked on a CDJ-2000NXS2 (firmware 1.87). The app exported at 15:58, and the CDJ's own writes
-are the files dated 2024-01-01 02:00, since it has no clock:
-
-- `export.pdb` and `exportLibrary.db` are untouched. The eDB still has no `cue`
-  rows and a NULL `cueUpdateCount` for every track.
-- "Horse On Wheels" (`P051/00018F1B`) got two hot cues, A at 23 ms and B at
-  9620 ms. They were written to both the `.DAT` (`PCOB`) and the `.EXT` (`PCOB`
-  plus `PCO2`, colour 0), and the `.EXT` also got a `PVB2` tag. The `.2EX` was
-  left alone.
-- "Dry Your Eyes" (`P04C/00014CD0`) only had its `.EXT` rewritten, to add
-  `PVB2`. Its cue lists are still empty.
-
-Still unchecked:
-
-- Memory cues. None were found on the stick, so the player may write them
-  differently.
-- Loops, cue comments and colours from players that have them.
-- Other models: a CDJ-3000 or a player that reads `exportLibrary.db` may update
-  `cueUpdateCount` or the eDB `cue` table as well.
-- Re-exporting the stick to see the CDJ's cues get replaced.
+- A merged stick back on a CDJ: the player's cues on their pads, the app's new
+  one on a free pad.
+- Memory cues, loops, comments and colours set on a player. The code reads
+  them as rekordbox writes them; a colour is matched to the nearest of the
+  app's.
+- A CDJ-3000, or another player that reads `exportLibrary.db`: it may write the
+  eDB `cue` table or `cueUpdateCount` too. Export still replaces a track's eDB
+  `cue` rows with the library's list, which has no loops and letters the pads
+  by position.
+- Whether the background count is noticeable on a slow USB: the first time a
+  page is shown, the cue lists of each track's `.EXT` are read once, a track at
+  a time between page loads.
+- How rekordbox counts a moved, renamed or recoloured cue in `cueUpdateCount`.
+  The app counts a move as two edits, a new name or colour as none.
 
 ## Hardware glance: Engine library from a stick without a PDB
 

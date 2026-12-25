@@ -1254,6 +1254,17 @@ impl BackendService {
                 Default::default()
             })
         };
+        if !media_path.is_empty()
+            && let Err(err) = self.pull_opened_track_cues(&usb_root, media_path)
+        {
+            logging::debug(
+                "cues",
+                format!(
+                    "player cues of {media_path} not copied: {err}",
+                    err = err.english()
+                ),
+            );
+        }
         let notation = self.key_notation()?;
         Ok(UsbTrackAnalysisDetail {
             first_beat_ms: read_first_beat_from_anlz(bytes),
@@ -1375,6 +1386,7 @@ impl BackendService {
             &tr::track_detail_cues_progress_writing_analysis_files().render(),
         );
         let anlz_cues = new_cues.map(anlz_cues_from_track_cues);
+        let cues_before = collapse_anlz_cues(&read_bundle_cue_bytes(dat_path));
         session.writes_analysis_files();
         rewrite_anlz_bundle_files(
             dat_path,
@@ -1385,6 +1397,9 @@ impl BackendService {
                 cues: anlz_cues.as_deref(),
             },
         )?;
+
+        // The cue list as it landed on the device (see step 8).
+        let written_cues = collapse_anlz_cues(&read_bundle_cue_bytes(dat_path));
 
         // 5b. PDB tempo/key, in place on the device.
         on_progress(
@@ -1463,9 +1478,14 @@ impl BackendService {
             let content_columns = load_table_column_set(&tx, "content")?;
             if let Some(cues) = new_cues {
                 write_edb_cues_for_content(&tx, content_id, cues, &content_columns)?;
-                if !cues.is_empty() {
-                    crate::edb::bump_cue_update_count(&tx, content_id, &content_columns)?;
-                }
+                let update = super::cue_sync::CueUpdate::between(&cues_before, &written_cues);
+                crate::edb::add_cue_updates(
+                    &tx,
+                    content_id,
+                    update.before,
+                    update.edits,
+                    &content_columns,
+                )?;
             }
             if let Some(bpm) = req.bpm {
                 crate::edb::set_content_bpm(&tx, content_id, bpm, &content_columns)?;
@@ -1491,8 +1511,16 @@ impl BackendService {
         // (a page the device refuses, a point it rounds away), so the memory
         // cues the edit sent are checked against what the device holds and a
         // loss is reported instead of a save that claims success.
-        let written_cues = collapse_anlz_cues(&read_bundle_cue_bytes(dat_path));
         let cue_count = written_cues.len();
+        // The app's own edit, not a player's.
+        self.remember_usb_cues(
+            &*self.db.connect()?,
+            &usb_root,
+            &req.usb_media_path_raw,
+            raw,
+            &written_cues,
+            None,
+        )?;
         let cue_warning = cue_warning(edits.cues.as_deref(), &written_cues);
         let track = self
             .usb_track_rows(&usb_root, std::slice::from_ref(&req.usb_media_path_raw))?
@@ -1592,7 +1620,7 @@ impl BackendService {
     /// [`Self::regenerate_cached_anlz_analysis_edits`], with a filesystem
     /// failure logged, not fatal: the edits are persisted and get re-applied
     /// at the next analysis/export. True when the bundle was rewritten.
-    fn regenerate_cached_anlz_or_log(&self, track_id: &str) -> bool {
+    pub(crate) fn regenerate_cached_anlz_or_log(&self, track_id: &str) -> bool {
         self.regenerate_cached_anlz_analysis_edits(track_id)
             .unwrap_or_else(|err| {
                 logging::debug(

@@ -626,6 +626,11 @@ impl<'a> MixxxSource<'a> {
     }
 }
 
+/// `t`'s cues in Mixxx, as the import converts them.
+pub(crate) fn mixxx_track_cues(mixxx: &Connection, t: &MixxxTrack) -> BackendResult<Vec<TrackCue>> {
+    MixxxSource::new(mixxx).load_cues(t)
+}
+
 impl ExternalSource for MixxxSource<'_> {
     type Track = MixxxTrack;
     type Id = i64;

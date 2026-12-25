@@ -13,15 +13,21 @@
 //!    size + mtime -- a `stat` doesn't trigger a scan, opening the file does;
 //! 3. the stick itself, storing the result in that cache.
 //!
+//! The number of cues in a row's analysis file is cached the same way, but
+//! never read while the page loads (`service::cue_sync`).
+//!
 //! The same cache file remembers which audio files the seek data repair had
 //! to skip (`SeekSkipMemory`).
 
+use super::edb_library::EdbLibrary;
 use super::identity::{UsbAudioFormats, read_usb_audio_formats};
 use crate::anlz::SeekIndexSkip;
 use crate::anlz::{load_waveform_preview_from_analysis_path, waveform_preview_candidates};
 use crate::error::BackendResult;
 use crate::logging;
 use crate::models::UsbTrack;
+use crate::service::cue_sync::{cue_file, cues_in};
+use crate::service::diagnostics::usb_path_key;
 use crate::service::{BackendService, browse_path_matches_root};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -57,6 +63,8 @@ impl DisplayReadCounts {
 enum FileKind {
     Waveform,
     Artwork,
+    /// The number of cues in the analysis file, as decimal text.
+    Cues,
 }
 
 impl FileKind {
@@ -64,8 +72,24 @@ impl FileKind {
         match self {
             Self::Waveform => "waveform",
             Self::Artwork => "artwork",
+            Self::Cues => "cues",
         }
     }
+}
+
+/// A USB row whose cue lists haven't been read since its file last changed.
+#[derive(Debug)]
+pub(crate) struct UnreadCues {
+    pub usb_root: PathBuf,
+    /// `UsbTrack::usb_media_path`.
+    pub media_path: String,
+    device_key: String,
+    /// The analysis file with its cues.
+    pub file: PathBuf,
+    /// The count its row shows meanwhile.
+    pub shown: u32,
+    /// The eDB tells of cue edits (`cueUpdateCount`).
+    pub edited: bool,
 }
 
 struct ReadCache {
@@ -80,6 +104,31 @@ pub(crate) struct UsbDisplaySource {
     cache: Option<ReadCache>,
     /// Keyed by local track id.
     library: HashMap<String, LibraryDisplayFiles>,
+}
+
+impl ReadCache {
+    /// Counts the cues of the row's analysis file, reading only its cue
+    /// lists, and stores the count.
+    fn read_cues(&self, row: &UnreadCues) -> Option<u32> {
+        let sig = file_signature(&row.file)?;
+        let count = crate::anlz::read_cue_chunks(&row.file)
+            .as_deref()
+            .and_then(cues_in)
+            .map(|cues| cues.len() as u32);
+        let usb_path = stick_path(&row.usb_root, &row.file);
+        let data = count.map(|count| count.to_string().into_bytes());
+        if let Err(err) = store_read(self, FileKind::Cues, &usb_path, &sig, data.as_deref()) {
+            logging::debug(
+                "usb-import",
+                format!("USB read cache store failed for {usb_path}: {err}"),
+            );
+        }
+        count
+    }
+}
+
+fn decode_count(data: Vec<u8>) -> Option<u32> {
+    String::from_utf8(data).ok()?.parse().ok()
 }
 
 impl UsbDisplaySource {
@@ -123,6 +172,60 @@ impl UsbDisplaySource {
 
     pub(crate) fn formats(&self) -> &UsbAudioFormats {
         &self.formats
+    }
+
+    /// Lights the cue button of the rows with cues, no file opened: the count
+    /// read from the row's analysis file while that is unchanged, else the
+    /// eDB's. Returns the rows whose file is still to be read.
+    pub(crate) fn mark_cues(
+        &self,
+        tracks: &mut [UsbTrack],
+        edb: Option<&EdbLibrary>,
+    ) -> Vec<UnreadCues> {
+        let mut unread = Vec::new();
+        for track in tracks {
+            let Some(media_path) = track.usb_media_path.as_deref() else {
+                continue;
+            };
+            let in_edb = edb
+                .and_then(|edb| edb.cues.get(&usb_path_key(media_path)))
+                .copied()
+                .unwrap_or_default();
+            let mut count = in_edb.count;
+            if let Some(cache) = &self.cache
+                && let Some(analysis) = track.usb_analysis_path.as_deref()
+                && let Some((file, ..)) = cue_file(Path::new(analysis))
+                && let Some(sig) = file_signature(&file)
+            {
+                let usb_path = stick_path(&self.usb_root, &file);
+                match cached_read(cache, FileKind::Cues, &usb_path, &sig) {
+                    // A file without readable cue lists says nothing.
+                    Ok(Some(read)) => count = read.and_then(decode_count).unwrap_or(count),
+                    _ => unread.push(UnreadCues {
+                        usb_root: self.usb_root.clone(),
+                        media_path: media_path.to_string(),
+                        device_key: cache.device_key.clone(),
+                        file,
+                        shown: count,
+                        edited: in_edb.edited,
+                    }),
+                }
+            }
+            track.edit_mark = crate::service::settings::edit_mark(count, false);
+        }
+        unread
+    }
+
+    /// Reads the row's cue lists off the USB into the cache.
+    pub(crate) fn read_cues(&self, row: &UnreadCues) -> Option<u32> {
+        self.cache.as_ref().and_then(|cache| cache.read_cues(row))
+    }
+
+    /// [`Self::read_cues`] for a row whose page is long loaded.
+    pub(crate) fn read_queued(data_dir: &Path, row: &UnreadCues) -> Option<u32> {
+        let conn = open_cache(&data_dir.join(CACHE_FILE_NAME)).ok()?;
+        let device_key = row.device_key.clone();
+        ReadCache { conn, device_key }.read_cues(row)
     }
 
     /// Fills a row's missing waveform preview / artwork data URL.
@@ -176,6 +279,7 @@ impl UsbDisplaySource {
         let read = || match kind {
             FileKind::Waveform => load_waveform_preview_from_analysis_path(path),
             FileKind::Artwork => artwork_path_to_data_url(path).map(String::into_bytes),
+            FileKind::Cues => None,
         };
         let Some(cache) = &self.cache else {
             counts.usb += 1;
@@ -183,7 +287,7 @@ impl UsbDisplaySource {
         };
         let sig = match kind {
             FileKind::Waveform => waveform_signature(path),
-            FileKind::Artwork => file_signature(path),
+            FileKind::Artwork | FileKind::Cues => file_signature(path),
         };
         // Nothing to stat -> nothing to read either.
         let sig = sig?;

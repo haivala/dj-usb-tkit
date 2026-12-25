@@ -144,6 +144,7 @@ export function createInitialState() {
     unlistenPlaybackEvent: null,
     unlistenBackendLogEvent: null,
     unlistenListingChanged: null,
+    unlistenUsbTrackChanged: null,
     unlistenUsbDrivesChanged: null,
     // Last applied backend autoconnect generation (stale payloads are ignored).
     usbAutoconnectGeneration: -1,

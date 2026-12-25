@@ -901,6 +901,9 @@ enum StickWrite {
     /// A reused bundle's PPTH and edits, as `ensure_analysis_bundle_ppth`.
     AnalysisPpth {
         analysis: String,
+        /// Set for an app export (`BackendService::pull_player_cues_for_export`);
+        /// without it the bundle's cues are replaced.
+        cues: Option<super::cue_sync::CueWrite>,
     },
 }
 
@@ -1366,6 +1369,7 @@ impl TrackPlanner<'_> {
             } else {
                 Some(StickWrite::AnalysisPpth {
                     analysis: existing.clone(),
+                    cues: None,
                 })
             };
             return AssetPlan::reused(existing, write);
@@ -1412,6 +1416,44 @@ fn copy_progress_message(
     }
 }
 
+/// The cues each exported path's analysis files had and got.
+type WrittenCues = HashMap<String, super::cue_sync::BundleCues>;
+
+fn note_written_cues(written: &mut WrittenCues, path: &str, cues: super::cue_sync::BundleCues) {
+    match written.entry(path.to_string()) {
+        std::collections::hash_map::Entry::Occupied(mut earlier) => earlier.get_mut().then(cues),
+        std::collections::hash_map::Entry::Vacant(first) => {
+            first.insert(cues);
+        }
+    }
+}
+
+/// Counts the export's cue changes in the eDB (`cueUpdateCount`), once the
+/// files are written.
+fn count_cue_updates(
+    session: &mut staging::UsbWriteSession<'_>,
+    written: &WrittenCues,
+) -> BackendResult<()> {
+    if written.is_empty() {
+        return Ok(());
+    }
+    let Some(edb) = session.edb()? else {
+        return Ok(());
+    };
+    let tx = edb.transaction()?;
+    let columns = crate::edb::load_table_column_set(&tx, "content")?;
+    for (path, cues) in written {
+        let update = cues.update();
+        if update.before + update.edits > 0
+            && let Some(id) = crate::edb::find_content_id_by_path(&tx, path)?
+        {
+            crate::edb::add_cue_updates(&tx, id, update.before, update.edits, &columns)?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// Does the writes the export planned, track by track: before the database
 /// write, or for a purge or a mirror once its delete has made room. Returns the
 /// tracks (`(run, manifest)`) whose planned artwork could not be written
@@ -1423,6 +1465,7 @@ fn write_planned_tracks<F: crate::progress::ProgressFn>(
     total_steps: usize,
     on_progress: &mut F,
     warnings: &mut Vec<WarningEntry>,
+    written_cues: &mut WrittenCues,
 ) -> BackendResult<Vec<(usize, usize)>> {
     // Written files close off-thread; see `deferred_close`.
     let closer = FileCloser::new();
@@ -1467,16 +1510,24 @@ fn write_planned_tracks<F: crate::progress::ProgressFn>(
                     }
                 }
                 StickWrite::AnalysisBundle(plan) => {
-                    write_analysis_bundle(plan, track, &item.exported_path, &closer)?;
+                    if let Some(cues) =
+                        write_analysis_bundle(plan, track, &item.exported_path, &closer)?
+                    {
+                        note_written_cues(written_cues, &item.exported_path, cues);
+                    }
                 }
-                StickWrite::AnalysisPpth { analysis } => {
-                    ensure_analysis_bundle_ppth(
+                StickWrite::AnalysisPpth { analysis, cues } => {
+                    let written = ensure_analysis_bundle_ppth(
                         usb_root,
                         analysis,
                         &item.exported_path,
                         track,
+                        cues.as_ref(),
                         &closer,
                     )?;
+                    if let Some(cues) = written {
+                        note_written_cues(written_cues, &item.exported_path, cues);
+                    }
                 }
             }
         }
@@ -3569,11 +3620,14 @@ impl BackendService {
         let mut warnings = Vec::<WarningEntry>::new();
         self.prepare_export_tracks(usb_root, &mut runs, &mut warnings, on_progress)?;
         let local_conn = self.db.connect()?;
-        let planned = {
+        let mut planned = {
             let mut planner =
                 TrackPlanner::new(&local_conn, usb_root, &media_root, options, &mut warnings)?;
             planner.plan_runs(&mut runs, &mut warnings)?
         };
+        if library.is_none() {
+            self.pull_player_cues_for_export(&local_conn, usb_root, &mut runs, &mut planned)?;
+        }
         // The exact space check: after the plan (which knows the files, the
         // targets and the rows) and before the first USB write.
         self.ensure_export_space(usb_root, &local_conn, &runs, &planned, options, layout)?;
@@ -3582,6 +3636,7 @@ impl BackendService {
         // 2. Additive export.
         // A purge and a mirror export copy after their delete, so their
         // progress counts the copy after this step.
+        let mut written_cues = WrittenCues::new();
         let copy_after_removal = layout.purge || options.prune_stale;
         let database_step = if copy_after_removal {
             0
@@ -3593,6 +3648,7 @@ impl BackendService {
                 total_steps,
                 on_progress,
                 &mut warnings,
+                &mut written_cues,
             )?;
             // Not on the stick after all: the databases don't name it.
             // The same exported track can appear in several manifest entries,
@@ -3706,6 +3762,7 @@ impl BackendService {
                 total_steps,
                 on_progress,
                 &mut warnings,
+                &mut written_cues,
             )?;
             for run in &runs {
                 // Bookend to the pre-DB-write manifest check: prove the
@@ -3721,6 +3778,7 @@ impl BackendService {
                 &tr::export_progress_finalizing_export_metadata().render(),
             );
         }
+        count_cue_updates(&mut session, &written_cues)?;
         // Last, so an export that stops earlier leaves the stick's databases
         // as they were, and the next one finishes the job.
         session.commit()?;
@@ -3739,6 +3797,13 @@ impl BackendService {
             recorded.push(self.record_playlist_export(&local_conn, usb_root, run)?);
         }
         self.record_export_on_stick(&local_conn, usb_root, &runs, &recorded)?;
+        self.remember_exported_cues(
+            &local_conn,
+            usb_root,
+            &runs,
+            &written_cues,
+            library.is_none(),
+        )?;
 
         let playlists = runs
             .into_iter()
@@ -3756,6 +3821,79 @@ impl BackendService {
             playlists,
             warnings,
         })
+    }
+
+    /// Takes the cues set on a player into the library, for the tracks of an
+    /// app export whose analysis is already on the stick, and gives the
+    /// export the merged list (see `service::cue_sync`).
+    fn pull_player_cues_for_export(
+        &self,
+        local_conn: &rusqlite::Connection,
+        usb_root: &Path,
+        runs: &mut [PlaylistRun],
+        planned: &mut [PlannedTrackWrites],
+    ) -> BackendResult<()> {
+        let mut merged = HashMap::<String, Vec<crate::models::TrackCue>>::new();
+        for item in planned {
+            let track = &runs[item.run].playlist.tracks[item.track];
+            for write in &mut item.writes {
+                let StickWrite::AnalysisPpth { analysis, cues } = write else {
+                    continue;
+                };
+                if let Some((list, write)) = self.pull_cues_for_export(
+                    local_conn,
+                    usb_root,
+                    &track.id,
+                    Path::new(&track.file_path),
+                    &item.exported_path,
+                    analysis,
+                )? {
+                    merged.insert(item.exported_path.clone(), list);
+                    *cues = Some(write);
+                }
+            }
+            // The write below reads the playlist's track, the eDB its manifest.
+            if let Some(list) = merged.get(&item.exported_path) {
+                runs[item.run].playlist.tracks[item.track]
+                    .cues
+                    .clone_from(list);
+            }
+        }
+        for track in runs.iter_mut().flat_map(|run| &mut run.manifest_tracks) {
+            if let Some(list) = merged.get(&track.exported_path) {
+                track.cues.clone_from(list);
+            }
+        }
+        Ok(())
+    }
+
+    /// Remembers the cues the exported tracks now have on the stick, so the
+    /// next change there is known for a player's.
+    fn remember_exported_cues(
+        &self,
+        local_conn: &rusqlite::Connection,
+        usb_root: &Path,
+        runs: &[PlaylistRun],
+        written: &WrittenCues,
+        from_app: bool,
+    ) -> BackendResult<()> {
+        let mut seen = HashSet::new();
+        for track in runs.iter().flat_map(|run| &run.manifest.tracks) {
+            if let Some(analysis) = track.waveform_path.as_deref()
+                && let Some(cues) = written.get(&track.exported_path)
+                && seen.insert(track.exported_path.as_str())
+            {
+                self.remember_usb_cues(
+                    local_conn,
+                    usb_root,
+                    &track.exported_path,
+                    analysis,
+                    &cues.now,
+                    from_app.then_some(track.cues.as_slice()),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// Each of `playlist_ids` with its playable tracks and library folders,

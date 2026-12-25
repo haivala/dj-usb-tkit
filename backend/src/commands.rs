@@ -444,6 +444,10 @@ impl BackendCommands {
 
     /// Where a change to the source folders' listings is told: the desktop
     /// app sets it once at startup, to reload the library.
+    pub fn set_usb_track_changed_sink(&self, sink: crate::service::cue_sync::UsbTrackChangedSink) {
+        self.service.set_usb_track_changed_sink(sink);
+    }
+
     pub fn set_listing_changed_sink(&self, sink: crate::scanner::ListingChangedSink) {
         self.service.set_listing_changed_sink(sink);
     }

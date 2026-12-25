@@ -1116,6 +1116,10 @@ pub(crate) fn forget_usb_device(
         "DELETE FROM usb_device_exports WHERE usb_device_id = ?1",
         rusqlite::params![id],
     )?;
+    conn.execute(
+        "DELETE FROM usb_track_cues WHERE usb_device_id = ?1",
+        rusqlite::params![id],
+    )?;
     let path_has_other_rows: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM usb_devices WHERE root_path_key = ?1 AND id != ?2)",
         rusqlite::params![key, id],

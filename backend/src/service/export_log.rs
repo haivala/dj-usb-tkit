@@ -541,6 +541,7 @@ mod tests {
             file_path: usb_media_path.to_string(),
             format_ext: crate::audio::format_ext_from_path(usb_media_path),
             needs_hydration: false,
+            edit_mark: None,
             format_compat: Default::default(),
             usb_media_path: Some(usb_media_path.to_string()),
             artwork_path: None,

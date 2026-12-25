@@ -95,6 +95,9 @@ mount/first-seen/last-seen state. A named drive's row is found by its name
 (`name_slug`), wherever it mounts; an unnamed drive's by its mount path, one
 row per path. So sticks that share a mount path (one drive letter on Windows,
 one volume label on Linux) each keep their own row once named.
+`usb_track_cues` holds the cues each USB track had when the library last read or
+wrote it, to tell cues set on a player apart (`service::cue_sync`).
+
 `track_usb_links` records which local track row corresponds to a given
 media path on a drive, and `usb_device_exports` records per-drive playlist
 export history even when that drive is not currently mounted. A rekordbox or

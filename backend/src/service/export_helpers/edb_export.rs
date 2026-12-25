@@ -269,12 +269,7 @@ fn upsert_edb_content(
             // doesn't matter where the track sits or whether it was already
             // in this playlist.
             if track.from_library {
-                crate::edb::set_reexport_update_counts(
-                    tx,
-                    existing,
-                    track.cues.len(),
-                    content_columns,
-                )?;
+                crate::edb::set_reexport_update_counts(tx, existing, content_columns)?;
             }
             existing
         }

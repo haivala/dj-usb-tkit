@@ -19,6 +19,8 @@ pub(crate) struct EdbRead {
     pub playlists: bool,
     /// Each track's `dateCreated` (`EdbLibrary::date_created`).
     pub date_created: bool,
+    /// What each track's rows tell of its cues (`EdbLibrary::cues`).
+    pub cues: bool,
     /// Track file, artwork and analysis paths resolved against the USB root
     /// (which looks each one up on disk), instead of as the eDB stores them.
     pub resolve_paths: bool,
@@ -30,6 +32,7 @@ impl EdbRead {
         tracks: true,
         playlists: true,
         date_created: true,
+        cues: true,
         resolve_paths: false,
     };
 }
@@ -54,6 +57,8 @@ pub(crate) struct EdbLibrary {
     pub folders: Vec<(PlaylistPath, i64)>,
     /// `content_id` -> `dateCreated`, for the tracks that have one.
     pub date_created: HashMap<u32, String>,
+    /// By the media path's `usb_path_key`, the tracks known to have cues.
+    pub cues: HashMap<String, crate::edb::EdbCueInfo>,
 }
 
 impl EdbLibrary {
@@ -65,6 +70,7 @@ impl EdbLibrary {
             playlists: self.resolved_playlists(usb_root),
             folders: self.folders.clone(),
             date_created: self.date_created.clone(),
+            cues: self.cues.clone(),
         }
     }
 
@@ -148,6 +154,13 @@ pub(crate) fn read_edb(
             ),
         );
     }
+    if what.cues {
+        library.cues = crate::edb::read_content_cue_info(conn)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(path, info)| (crate::service::diagnostics::usb_path_key(&path), info))
+            .collect();
+    }
     if !what.tracks {
         library.tracks.clear();
     }
@@ -207,6 +220,7 @@ fn content_track(row: EdbContentRow) -> UsbTrack {
         key_color: None,
         file_path: row.path.clone().unwrap_or_default(),
         needs_hydration: false,
+        edit_mark: None,
         format_compat: crate::service::format_compat::compute_format_compat(
             format_ext.as_deref(),
             None,

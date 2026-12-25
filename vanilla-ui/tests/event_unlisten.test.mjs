@@ -28,6 +28,7 @@ test("registerBackendJobEvents unregisters old listeners and stores new ones", a
       if (eventName === "backend:log") return () => {};
       if (eventName === "jobs:blocked") return () => {};
       if (eventName === "library:listing-changed") return () => {};
+      if (eventName === "usb:track-changed") return () => {};
       throw new Error(`unexpected event ${eventName}`);
     },
     handleJobEvent: () => {},

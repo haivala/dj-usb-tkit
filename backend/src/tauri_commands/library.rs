@@ -76,11 +76,17 @@ pub async fn log_library_copies(
 /// the folders' files found while walking them, then the tags read of the
 /// files not yet in the library. A listing that changed (files found by the
 /// background walk or the focus check, or gone at the walk's end) reloads
-/// the library through `library:listing-changed`. Called once, at startup.
+/// the library through `library:listing-changed`, and a USB track whose cues
+/// turned out to have changed sends its rows through
+/// `usb:track-changed`. Called once, at startup.
 pub fn report_listing_progress(app: AppHandle, commands: &BackendCommands) {
     let changed_app = app.clone();
     commands.set_listing_changed_sink(std::sync::Arc::new(move || {
         let _ = changed_app.emit("library:listing-changed", ());
+    }));
+    let usb_app = app.clone();
+    commands.set_usb_track_changed_sink(std::sync::Arc::new(move |changed| {
+        let _ = usb_app.emit("usb:track-changed", changed);
     }));
     commands.set_listing_sink(std::sync::Arc::new(move |run_id, step| {
         let identity = JobIdentity {

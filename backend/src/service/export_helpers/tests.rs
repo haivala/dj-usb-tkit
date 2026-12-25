@@ -1606,6 +1606,7 @@ fn ensure_analysis_bundle_ppth_rebuilds_beatgrid_from_bpm_alone_on_retain_path()
         &dat_path.to_string_lossy(),
         exported_path,
         &track,
+        None,
         &FileCloser::new(),
     )
     .expect("ensure analysis bundle ppth");
@@ -3822,7 +3823,6 @@ fn write_edb_playlist_matches_rekordbox_reexport_bookkeeping() {
             })
             .collect()
     };
-    let t1_cues = std::cell::Cell::new(0);
     let export = |name: &str, tracks: &[(&str, &str, &str)]| {
         let playlist = ExportPlaylistData {
             id: name.to_string(),
@@ -3832,10 +3832,8 @@ fn write_edb_playlist_matches_rekordbox_reexport_bookkeeping() {
         let mut manifest = make_test_manifest(name, name, usb_root, tracks);
         for track in &mut manifest.tracks {
             track.waveform_path = Some("/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT".to_string());
-            match track.id.as_str() {
-                "t1" => track.cues = cues(t1_cues.get()),
-                "t3" => track.cues = cues(5),
-                _ => {}
+            if track.id == "t3" {
+                track.cues = cues(5);
             }
         }
         let mut session = UsbWriteSession::without_service(usb_root);
@@ -3865,8 +3863,6 @@ fn write_edb_playlist_matches_rekordbox_reexport_bookkeeping() {
         .expect("read content row")
     };
     let reexported = || -> Row { (105, Some(2), Some(2), Some(String::new())) };
-    let reexported_with_cues =
-        |count: &str| -> Row { (105, Some(2), Some(2), Some(count.to_string())) };
 
     let t1 = ("t1", "T1", "t1.mp3");
     let t2 = ("t2", "T2", "t2.mp3");
@@ -3881,7 +3877,7 @@ fn write_edb_playlist_matches_rekordbox_reexport_bookkeeping() {
 
     export("A", &[t1, t3]);
     assert_eq!(row("T1"), reexported());
-    assert_eq!(row("T3"), reexported_with_cues("5"));
+    assert_eq!(row("T3"), reexported());
     assert_eq!(
         row("T2"),
         NEW,
@@ -3895,18 +3891,8 @@ fn write_edb_playlist_matches_rekordbox_reexport_bookkeeping() {
         reexported(),
         "joining the playlist re-exports it"
     );
-    assert_eq!(row("T3"), reexported_with_cues("5"));
+    assert_eq!(row("T3"), reexported());
     assert_eq!(row("T4"), NEW, "a brand-new track at the end");
-
-    // A first cue fills the empty count; the information count stays.
-    t1_cues.set(1);
-    export("A", &[t1, t2, t3, t4]);
-    assert_eq!(row("T1"), reexported_with_cues("1"));
-
-    // A count already set stays, even when the cues change.
-    t1_cues.set(2);
-    export("A", &[t1, t2, t3, t4]);
-    assert_eq!(row("T1"), reexported_with_cues("1"));
 }
 
 #[test]

@@ -411,6 +411,7 @@ pub fn plan_artwork_for_player(
 }
 
 // Re-export analysis helpers so they're available via export_helpers::*
+use super::super::cue_sync::{BundleCues, CueChange, CueWrite, cues_in};
 use super::super::cues::anlz_cues_from_track_cues;
 use crate::anlz::{
     AnlzAnalysisEdits, AnlzBundlePaths, AnlzCue, apply_analysis_edits_to_anlz, ensure_ppth_chunk,
@@ -478,13 +479,14 @@ fn write_anlz_with_export_path(
     track_path: &str,
     edits: Option<&AnlzAnalysisEdits<'_>>,
     closer: &FileCloser,
-) -> BackendResult<()> {
+) -> BackendResult<Vec<u8>> {
     let source_bytes = std::fs::read(source)?;
     let mut bytes = ensure_ppth_chunk(&source_bytes, track_path);
     if let Some(edits) = edits {
         bytes = apply_analysis_edits_to_anlz(&bytes, edits);
     }
-    write_bytes_if_different(target, &bytes, closer)
+    write_bytes_if_different(target, &bytes, closer)?;
+    Ok(bytes)
 }
 
 /// Ensure a reused on-USB analysis bundle has the exported track's PPTH, and
@@ -496,13 +498,15 @@ fn write_anlz_with_export_path(
 /// analysis/repair pass) gets corrected once the track's real BPM is known,
 /// even if the track has no cues and no explicit first-beat edit. See
 /// `docs/DIAGNOSTICS_REPAIRS.md` for the failure mode this closes.
-pub fn ensure_analysis_bundle_ppth(
+/// Answers the cues the bundle had and has now.
+pub(crate) fn ensure_analysis_bundle_ppth(
     usb_root: &Path,
     analysis_path: &str,
     track_path: &str,
     track: &ExportTrackData,
+    cue_write: Option<&CueWrite>,
     closer: &FileCloser,
-) -> BackendResult<()> {
+) -> BackendResult<Option<BundleCues>> {
     let AnlzBundlePaths {
         dat_path,
         ext_path,
@@ -517,7 +521,14 @@ pub fn ensure_analysis_bundle_ppth(
     // grid against whatever anchor is already embedded, an empty cue list
     // clears cues, and an already-correct bundle is a no-op via
     // `write_bytes_if_different`.
-    let edits = anlz_edits_from_export_track(track, cues.as_slice());
+    let mut edits = anlz_edits_from_export_track(track, cues.as_slice());
+    let (dat, ext) = (std::fs::read(&dat_path)?, std::fs::read(&ext_path)?);
+    let before = cues_in(&ext);
+    // An app export leaves the cues others put there as they are.
+    let cue_change = cue_write.map_or(CueChange::Replace, |write| write.change(&ext, &track.cues));
+    if !matches!(cue_change, CueChange::Replace) {
+        edits.cues = None;
+    }
     // The waveforms too: the library's bundle is what the stick shows, so a
     // waveform an earlier version drew wrong (stretched, coarse) is replaced
     // once the library has drawn it again. Only the waveform chunks change;
@@ -531,10 +542,12 @@ pub fn ensure_analysis_bundle_ppth(
         None => bytes,
     };
 
-    for (index, path) in [(0, &dat_path), (1, &ext_path)] {
-        let bytes = with_library(index, std::fs::read(path)?);
+    let mut written = None;
+    for (index, path, bytes) in [(0, &dat_path, dat), (1, &ext_path, ext)] {
+        let bytes = cue_change.apply(with_library(index, bytes));
         let out = apply_analysis_edits_to_anlz(&ensure_ppth_chunk(&bytes, track_path), &edits);
         write_bytes_if_different(path, &out, closer)?;
+        written = cues_in(&out);
     }
     // The `.2EX` is optional (see `bundle_usable`).
     if twoex_path.is_file() {
@@ -542,7 +555,7 @@ pub fn ensure_analysis_bundle_ppth(
         let with_ppth = ensure_ppth_chunk(&bytes, track_path);
         write_bytes_if_different(&twoex_path, &with_ppth, closer)?;
     }
-    Ok(())
+    Ok(BundleCues::new(before, written))
 }
 
 /// Copy a track's analysis bundle onto the USB. Returns the USB-relative
@@ -674,13 +687,14 @@ pub fn plan_analysis_bundle_onto(
 
 /// Writes the bundle `plan` picked for `track` (exported at `track_path`).
 /// A bundle that goes as it is (`ExportTrackData::analysis_as_is`) gets only
-/// its `PPTH`, as rekordbox's own export does.
-pub fn write_analysis_bundle(
+/// its `PPTH`, as rekordbox's own export does. Answers the cues
+/// the target had and has now.
+pub(crate) fn write_analysis_bundle(
     plan: &AnalysisBundlePlan,
     track: &ExportTrackData,
     track_path: &str,
     closer: &FileCloser,
-) -> BackendResult<()> {
+) -> BackendResult<Option<BundleCues>> {
     if let Some(parent) = plan.target.dat_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -690,6 +704,9 @@ pub fn write_analysis_bundle(
     let cues = anlz_cues_from_track_cues(&track.cues);
     let edits = anlz_edits_from_export_track(track, cues.as_slice());
     let edits = (!track.analysis_as_is).then_some(&edits);
+    let before = crate::anlz::read_cue_chunks(&plan.target.ext_path)
+        .as_deref()
+        .and_then(cues_in);
     write_anlz_with_export_path(
         &plan.local_dat,
         &plan.target.dat_path,
@@ -697,7 +714,7 @@ pub fn write_analysis_bundle(
         edits,
         closer,
     )?;
-    write_anlz_with_export_path(
+    let ext = write_anlz_with_export_path(
         &plan.local_ext,
         &plan.target.ext_path,
         track_path,
@@ -716,7 +733,7 @@ pub fn write_analysis_bundle(
         // Left by an earlier export of a different bundle for this path.
         std::fs::remove_file(&plan.target.twoex_path)?;
     }
-    Ok(())
+    Ok(BundleCues::new(before, cues_in(&ext)))
 }
 
 pub fn exported_media_target_path(

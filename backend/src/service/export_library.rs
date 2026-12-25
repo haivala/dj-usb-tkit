@@ -387,7 +387,22 @@ impl MixxxExport {
     ) -> BackendResult<LibraryList> {
         let found = load_mixxx_export_list(&self.conn, list.kind, &list.id)?;
         let app = AppTracks::load(service, self.tracks.values())?;
-        Ok(self.library_list(found, &app, usb_root))
+        let mixxx_ids = found.track_ids.clone();
+        let mut list = self.library_list(found, &app, usb_root);
+        // Mixxx's own cues go to the stick, whatever the app's track has.
+        let mut by_track = HashMap::new();
+        for mixxx in mixxx_ids.iter().filter_map(|id| self.tracks.get(id)) {
+            let cues = super::mixxx_import::mixxx_track_cues(&self.conn, mixxx)?;
+            if let Some(track) = app.track_for(&mixxx.file_path) {
+                by_track.insert(track.id.clone(), cues);
+            }
+        }
+        for track in &mut list.playlist.tracks {
+            if let Some(cues) = by_track.get(&track.id) {
+                track.cues.clone_from(cues);
+            }
+        }
+        Ok(list)
     }
 
     fn library_list(&self, list: MixxxExportList, app: &AppTracks, usb_root: &Path) -> LibraryList {

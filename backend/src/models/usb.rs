@@ -439,6 +439,19 @@ pub struct UsbTrack {
     /// returns.
     #[serde(default)]
     pub needs_hydration: bool,
+    /// The row's cue button is lit: the USB track has cues (see
+    /// `BackendService::mark_usb_cues`). Display only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_mark: Option<crate::models::TrackEditMark>,
+}
+
+/// A USB track whose cue count or cues turned out to have changed, sent to the
+/// UI: its row, and its library track's when that changed too.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbTrackChanged {
+    pub track: Option<UsbTrack>,
+    pub local_track: Option<crate::models::Track>,
 }
 
 impl UsbTrack {

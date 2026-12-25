@@ -909,3 +909,86 @@ fn a_mixxx_list_imports_and_analyzes_only_what_the_app_lacks() {
     assert_eq!(row(&rows, "Warmup").analyze_count, 0);
     assert_eq!(row(&rows, "Warmup").status, BatchExportStatus::OnStick);
 }
+
+/// Adds a hot cue to a bundle on the stick, as a player does.
+fn add_hot_cue_on_player(ext: &Path, position_ms: u32) {
+    use backend::anlz::{AnlzAnalysisEdits, AnlzCue, apply_analysis_edits_to_anlz};
+    let cues = [AnlzCue {
+        position_ms,
+        hot_cue: 1,
+        ..Default::default()
+    }];
+    let edits = AnlzAnalysisEdits {
+        bpm: None,
+        duration_ms: None,
+        first_beat_ms: None,
+        cues: Some(&cues),
+    };
+    for path in [ext.with_extension("DAT"), ext.to_path_buf()] {
+        let bytes = fs::read(&path).unwrap();
+        fs::write(&path, apply_analysis_edits_to_anlz(&bytes, &edits)).unwrap();
+    }
+    assert_eq!(hot_cues(ext), [position_ms], "the player's cue");
+}
+
+fn hot_cues(ext: &Path) -> Vec<u32> {
+    backend::anlz::read_cues_from_anlz(&fs::read(ext).unwrap())
+        .iter()
+        .filter(|cue| cue.hot_cue != 0)
+        .map(|cue| cue.position_ms)
+        .collect()
+}
+
+#[test]
+fn a_rekordbox_export_replaces_cues_set_on_a_player() {
+    let setup = Setup::new(&["Amber"]);
+    let master = create_master_db(&setup, &[("201", "Amber")]);
+    set_rekordbox_list(&master, "11", &["201"]);
+    let _libraries = Libraries::point_at(Some(&master), None);
+    setup.export(ExportSource::Rekordbox, &["rekordbox:playlist:11"], false);
+    let ext = usb_analysis_file(&setup, "Amber").with_extension("EXT");
+    let before = hot_cues(&ext);
+    add_hot_cue_on_player(&ext, 1_620);
+
+    setup.export(ExportSource::Rekordbox, &["rekordbox:playlist:11"], false);
+    assert_eq!(hot_cues(&ext), before, "rekordbox's own cues");
+}
+
+#[test]
+fn a_mixxx_export_replaces_the_players_and_the_apps_cues_with_mixxxs() {
+    let setup = Setup::new(&["Amber"]);
+    let mixxx = create_mixxx_db(&setup, &["Amber"]);
+    // A hot cue at 1 s: Mixxx counts interleaved stereo samples.
+    Connection::open(&mixxx)
+        .unwrap()
+        .execute(
+            "INSERT INTO cues (track_id, type, position, hotcue) VALUES (1, 1, 88200, 0)",
+            [],
+        )
+        .unwrap();
+    let _libraries = Libraries::point_at(None, Some(&mixxx));
+    setup.export(ExportSource::Mixxx, &["mixxx:playlist:1"], false);
+    let title = setup.usb_titles("Warmup").pop().expect("one track");
+    let ext = usb_analysis_file_in(&setup, "Warmup", &title).with_extension("EXT");
+    assert_eq!(hot_cues(&ext), [1_000]);
+    let library_cues = || -> Vec<i64> {
+        setup
+            .app_db()
+            .prepare("SELECT position_ms FROM track_cues ORDER BY position_ms")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(library_cues(), [1_000], "imported with the track");
+    setup
+        .app_db()
+        .execute("UPDATE track_cues SET position_ms = 1500", [])
+        .unwrap();
+    add_hot_cue_on_player(&ext, 1_620);
+
+    setup.export(ExportSource::Mixxx, &["mixxx:playlist:1"], false);
+    assert_eq!(hot_cues(&ext), [1_000], "Mixxx's cue");
+    assert_eq!(library_cues(), [1_500], "the app track is unchanged");
+}

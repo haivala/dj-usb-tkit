@@ -260,3 +260,160 @@ pub(super) fn pco2_chunk(cue_type: u32, cues: &[AnlzCue]) -> Vec<u8> {
     let payload: Vec<u8> = entries.iter().flat_map(|cue| pcp2_entry(cue)).collect();
     anlz_chunk(b"PCO2", &header, &payload)
 }
+
+/// Whether an ANLZ file's cue entries hold something a rewrite from the
+/// app's cue list would lose: a loop, or hot cues on other pads than A, B, C…
+/// in position order.
+pub fn has_player_cue_layout(data: &[u8]) -> bool {
+    let is_loop = anlz_chunks(data).any(|chunk| {
+        let kind_at = match &chunk.tag {
+            b"PCOB" => 28,
+            b"PCO2" => 16,
+            _ => return false,
+        };
+        let body = &data[chunk.body];
+        chunk_entries(body).any(|entry| body[entry.range].get(kind_at) == Some(&2))
+    });
+    let mut hot: Vec<(u32, u32)> = read_cues_from_anlz(data)
+        .iter()
+        .filter(|cue| cue.is_hot())
+        .map(|cue| (cue.position_ms, cue.hot_cue))
+        .collect();
+    hot.sort_unstable();
+    is_loop || hot.iter().zip(1..).any(|((_, pad), slot)| *pad != slot)
+}
+
+/// Takes the cues at the positions in `removed` out of an ANLZ file and puts
+/// `added` in. Every other entry stays byte for byte, with its pad and loop.
+pub fn merge_cues_into_anlz(
+    data: &[u8],
+    removed: &std::collections::HashSet<u32>,
+    added: &[AnlzCue],
+) -> Vec<u8> {
+    if !has_anlz_header(data) || (removed.is_empty() && added.is_empty()) {
+        return data.to_vec();
+    }
+    let mut out = data[..28].to_vec();
+    let mut chunks = anlz_chunks(data);
+    for chunk in chunks.by_ref() {
+        let extended = match &chunk.tag {
+            b"PCOB" => false,
+            b"PCO2" => true,
+            _ => {
+                out.extend_from_slice(&data[chunk.range]);
+                continue;
+            }
+        };
+        let mut header = data[chunk.range.start + 12..chunk.body.start].to_vec();
+        let hot = read_u32_be_at(&header, 0) == Some(1);
+        let body = &data[chunk.body];
+        // (pad, position, entry)
+        let mut entries: Vec<(u32, u32, Vec<u8>)> = chunk_entries(body)
+            .filter_map(|entry| {
+                let bytes = &body[entry.range];
+                let cue = if extended {
+                    parse_pcp2_entry(bytes)?
+                } else {
+                    parse_pcpt_entry(bytes)?
+                };
+                (!removed.contains(&cue.position_ms))
+                    .then(|| (cue.hot_cue, cue.position_ms, bytes.to_vec()))
+            })
+            .collect();
+        entries.extend(cues_for_type(added, hot).into_iter().map(|cue| {
+            let bytes = if extended {
+                pcp2_entry(cue)
+            } else {
+                pcpt_entry(cue, hot, 0)
+            };
+            (cue.hot_cue, cue.position_ms, bytes)
+        }));
+        entries.sort_by_key(|(pad, position, _)| (*pad, *position));
+
+        let count = entries.len() as u16;
+        let count_at = if extended { 4 } else { 6 };
+        if let Some(field) = header.get_mut(count_at..count_at + 2) {
+            field.copy_from_slice(&count.to_be_bytes());
+        }
+        if !extended {
+            // As `pcob_chunk` writes them: the memory list's last index, and
+            // each memory point's 1-based place in it.
+            let last = match count {
+                0 => u32::MAX,
+                _ if hot => u32::MAX,
+                count => u32::from(count) - 1,
+            };
+            if let Some(field) = header.get_mut(8..12) {
+                field.copy_from_slice(&last.to_be_bytes());
+            }
+            if !hot {
+                for ((_, _, bytes), ordinal) in entries.iter_mut().zip(1u16..) {
+                    bytes[24..26].copy_from_slice(&ordinal.to_be_bytes());
+                    bytes[26..28].copy_from_slice(&ordinal.to_be_bytes());
+                }
+            }
+        }
+        let payload = entries
+            .into_iter()
+            .flat_map(|(_, _, bytes)| bytes)
+            .collect::<Vec<u8>>();
+        out.extend_from_slice(&anlz_chunk(&chunk.tag, &header, &payload));
+    }
+    out.extend_from_slice(&data[chunks.end()..]);
+    set_file_len(&mut out);
+    out
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    /// A file with one memory and one hot list of each kind, holding `cues`.
+    fn file(cues: &[AnlzCue]) -> Vec<u8> {
+        let mut out = build_anlz_file_header();
+        for hot in [1, 0] {
+            out.extend(pcob_chunk(hot, cues));
+            out.extend(pco2_chunk(hot, cues));
+        }
+        set_file_len(&mut out);
+        out
+    }
+
+    fn cue(position_ms: u32, hot_cue: u32) -> AnlzCue {
+        AnlzCue {
+            position_ms,
+            hot_cue,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_merge_keeps_a_players_loop_and_equals_a_whole_write_otherwise() {
+        let before = [cue(1_000, 0), cue(1_000, 1), cue(9_000, 0)];
+        let after = [cue(1_000, 0), cue(1_000, 1), cue(5_000, 0), cue(5_000, 2)];
+        let merged = merge_cues_into_anlz(
+            &file(&before),
+            &HashSet::from([9_000]),
+            &[cue(5_000, 0), cue(5_000, 2)],
+        );
+        assert_eq!(merged, file(&after), "counts, order and ordinals");
+        assert!(!has_player_cue_layout(&merged));
+
+        // Hot cue A becomes a loop, as a player writes one.
+        let mut looped = file(&before);
+        let entry = looped
+            .windows(4)
+            .position(|tag| tag == b"PCP2")
+            .expect("hot PCP2");
+        looped[entry + 16] = 2;
+        looped[entry + 24..entry + 28].copy_from_slice(&3_000u32.to_be_bytes());
+        let loop_entry = looped[entry..entry + 48].to_vec();
+        assert!(has_player_cue_layout(&looped));
+        let merged = merge_cues_into_anlz(&looped, &HashSet::new(), &[cue(5_000, 2)]);
+        assert!(
+            merged.windows(48).any(|bytes| bytes == loop_entry),
+            "the loop is left as it is"
+        );
+    }
+}

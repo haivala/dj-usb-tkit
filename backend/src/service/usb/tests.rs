@@ -118,6 +118,7 @@ fn make_track(id: &str, file_path: &str) -> UsbTrack {
         file_path: file_path.to_string(),
         format_ext: crate::audio::format_ext_from_path(file_path),
         needs_hydration: false,
+        edit_mark: None,
         format_compat: Default::default(),
         usb_media_path: None,
         artwork_path: None,

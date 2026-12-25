@@ -282,6 +282,13 @@ fn stream_anlz_chunks(
     Some((out, true))
 }
 
+/// The cue lists of the ANLZ file at `path`, as an ANLZ file of only those,
+/// read without the rest of the file; `None` for a damaged or missing one.
+pub fn read_cue_chunks(path: &Path) -> Option<Vec<u8>> {
+    stream_anlz_chunks(path, |tag| matches!(tag, b"PCOB" | b"PCO2"), 64)
+        .and_then(|(bytes, clean)| clean.then_some(bytes))
+}
+
 /// Whether the ANLZ file at `path` is there and walks to its end. Reads only
 /// the chunk headers, so it is cheap enough to run per listed track.
 pub fn anlz_file_walks_cleanly(path: &Path) -> bool {

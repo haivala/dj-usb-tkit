@@ -98,7 +98,8 @@ them as app playlists:
   so a track the app hasn't analyzed is imported quietly and analyzed inside the export job, then
   exported as that app track; the row says how many tracks the export analyzes first ("Export
   analyzes 3 tracks first") and can be chosen as it is. A file Mixxx lists but that is gone is left
-  out with a warning; one retagged since Mixxx's last scan is sized from disk.
+  out with a warning; one retagged since Mixxx's last scan is sized from disk. The cues are Mixxx's,
+  not the app track's.
 
 A file that is both an app track and a library track goes to the USB with the values of the source
 being exported; the app track isn't changed. Its USB track is matched as any other (path, then
@@ -551,11 +552,36 @@ In the eDB, `write_edb_cues_for_content` replaces the `cue` rows for the track's
 memory cue; `inUsec = position_ms × 1000`, `colorTableIndex` = palette index
 for the hot row and a memory cue's row (`-1` when uncoloured) / `-1` for a hot
 cue's memory row and the start cue's; MPEG/decoder seek fields left `0` — the
-player recomputes them), bumps `content.cueUpdateCount`, and sets
+player recomputes them), adds the cues added and removed to `content.cueUpdateCount` (see
+`docs/eDB.md`), and sets
 `isHotCueAutoLoadOn`. `hotCueBankList` is intentionally left empty. In the PDB
 the `autoload_hotcues` flag is already written `ON` for every exported track.
 Unedited tracks are byte-identical to before (empty `PCOB`/`PCO2` placeholders,
 `cueUpdateCount` untouched).
+
+#### Cues set on a player
+
+A CDJ writes the cues a DJ sets on it into the track's `.DAT` and `.EXT` only; both databases stay
+as they were. The library remembers each USB track's cues as it last read or wrote them
+(`usb_track_cues`), so a difference is the player's change (`backend/src/service/cue_sync.rs`):
+
+- **Into the library.** Opening a USB row's cue editor copies the changes to the matched library
+  track, silently, and so does an app export before it writes. Browsing only counts the cues (see
+  `docs/CUE_EDITOR.md`). Cues added, renamed, recoloured or deleted on the player follow; the player
+  wins on a cue both sides changed. A file that has lost every cue never empties the library's (it
+  may be damaged or redrawn), and a hot cue past the library's eight isn't copied.
+- **App export.** The app's own cues are added and the ones deleted in the app removed; every other
+  entry stays byte for byte, so pads and loops set on the player are kept
+  (`merge_cues_into_anlz`). A new hot cue takes the first free pad, and with all eight in use goes
+  as a memory point only. When the file has no loop, no unknown cue and its pads are A, B, C… in
+  position order, the list is written whole as before, so the letters match the cue editor's.
+- **rekordbox and Mixxx exports** always write that library's own cues over all of the track's,
+  none included. The app's library isn't changed.
+
+Only a USB this library has exported to feeds cues back, never another DJ's that holds the same
+songs. For one exported to by 0.9.0 or earlier the remembered cues start from the eDB's `cue` rows,
+which still hold what the app wrote. On a USB without an eDB, a cue deleted or moved in the app
+since its last export comes back once.
 
 WAV media copy has one exception to plain byte-for-byte copying: if a source WAV's `fmt ` chunk uses `WAVE_FORMAT_EXTENSIBLE` and wraps plain PCM or IEEE-float data (flagged during scan — see `docs/LIBRARY_ANALYSIS.md`), export rewrites the header to a standard 16-byte PCM/float `fmt ` chunk before writing it to the USB drive, since some Pioneer CDJs reject the extensible form outright. This is a lossless, header-only rewrite: only the `fmt ` chunk bytes and the overall RIFF size are changed, sample data is streamed through unmodified. If the extensible header wraps some other subformat, there's nothing safe to rewrite and the file is copied unchanged (`copy_if_different`), keeping the hard warning from scan surfaced in the UI. See `backend/src/audio/wav.rs` (`rewrite_extensible_to_pcm`) and `copy_wav_normalized_if_needed` in `export_paths.rs`.
 

@@ -526,12 +526,14 @@ impl BackendService {
     /// waveform-preview bytes + artwork data URLs hydrated server-side for that
     /// page. The playlist list is resolved from the parse cache (or once, on a
     /// cache miss); only the returned page pays the per-track hydration I/O.
-    /// Read-only: it never writes to the local DB.
+    /// Cue counts it doesn't know yet follow in the background
+    /// (`UsbPageLoad`).
     pub fn fetch_usb_playlist_tracks(
         &self,
         req: FetchUsbTracksRequest,
     ) -> BackendResult<FetchUsbTracksData> {
         let usb_root = resolve_usb_root(req.usb_root.as_deref())?;
+        let page_load = self.usb_page_load();
         logging::debug(
             "usb-import",
             format!("fetch_usb_playlist_tracks: loading {}", req.id),
@@ -564,6 +566,7 @@ impl BackendService {
         // Local ids first: a matched track's waveform + artwork come from the
         // library's own files instead of the stick.
         let files = self.resolve_usb_track_page_local_ids(&mut data.items, &usb_root)?;
+        let unread = self.mark_usb_cues(&files, &usb_root, &mut data.items);
         hydrate_usb_page(
             "fetch_usb_playlist_tracks",
             &mut data.items,
@@ -571,6 +574,9 @@ impl BackendService {
             &files,
             || generation.load(std::sync::atomic::Ordering::SeqCst) != this_load,
         );
+        if generation.load(std::sync::atomic::Ordering::SeqCst) == this_load {
+            page_load.queue_cue_reads(unread);
+        }
         Ok(data)
     }
 }
@@ -695,6 +701,7 @@ mod tests {
             file_path: file_path.to_string(),
             format_ext: crate::audio::format_ext_from_path(file_path),
             needs_hydration: false,
+            edit_mark: None,
             format_compat: Default::default(),
             usb_media_path: None,
             artwork_path: None,

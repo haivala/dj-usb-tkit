@@ -277,7 +277,9 @@ function installUsbTrackDetailMock(page, mockOpts = {}) {
       usbAnalysisPath: "/Volumes/USB-TEST/PIONEER/USBANLZ/P001/0000A1B2/ANLZ0000.DAT",
       usbAnalysisPathRaw: "/PIONEER/USBANLZ/P001/0000A1B2/ANLZ0000.DAT",
       waveformPreview: Array.from({ length: 80 }, (_, i) => (i % 7) * 12),
+      editMark: { countText: "2", tooltip: "2 cues, edit" },
     };
+    window.__usbRow = (fields) => backend.track({ ...usbTrack, ...fields });
 
     // When set, save_usb_track_analysis_edits fails (USB yanked mid-edit).
     window.__usbSaveFails = false;
@@ -2177,6 +2179,10 @@ test("cue editor on USB rows", async ({ page }) => {
     const row = page.locator("#historyTracks .track-grid-row");
     await expect(row).toHaveCount(1);
     await expect(row.locator('[data-action="analyze-track"]')).toHaveCount(0);
+    // Its cue button is lit with the cues the backend knows of.
+    const cueButton = row.locator('[data-action="edit-track-detail"]');
+    await expect(cueButton).toHaveClass(/is-marked/);
+    await expect(cueButton.locator(".cue-count")).toHaveText("2");
     await row.locator('[data-action="edit-track-detail"]').click();
     await expect(page.locator("#trackDetailView")).toBeVisible();
     const detailCall = await page.evaluate(() => window.__calls.find((c) => c.command === "get_usb_track_detail"));
@@ -2361,6 +2367,18 @@ test("USB save as a job", async ({ page }) => {
 
   await openUsb(page, "usb-playlists");
   const row = page.locator("#usbPlaylistTracks .track-grid-row");
+
+  // Cues set on a player, found after the list was shown: the row follows.
+  const cueButton = row.locator('[data-action="edit-track-detail"]');
+  await expect(cueButton.locator(".cue-count")).toHaveText("2");
+  await page.waitForFunction(() => window.__hasListener("usb:track-changed"));
+  await page.evaluate(() => window.__emit("usb:track-changed", {
+    track: window.__usbRow({ editMark: { countText: "3", tooltip: "3 cues, edit" } }),
+    localTrack: null,
+  }));
+  await expect(cueButton.locator(".cue-count")).toHaveText("3");
+  await expect(cueButton).toHaveAttribute("data-tooltip", "3 cues, edit");
+
   await row.locator('[data-action="edit-track-detail"]').click();
   await page.locator("#trackDetailBpm").fill("128.5");
   await page.locator("#trackDetailBpm").dispatchEvent("change");

@@ -175,6 +175,18 @@ impl Db {
               UNIQUE(usb_device_id, usb_file_path)
             );
 
+            -- The cues each USB track had when the library last read or wrote
+            -- it (service::cue_sync): what differs since, a player changed.
+            CREATE TABLE IF NOT EXISTS usb_track_cues (
+              usb_device_id TEXT NOT NULL,
+              usb_file_key TEXT NOT NULL,
+              cues TEXT NOT NULL,
+              file_size INTEGER,
+              file_modified_at INTEGER,
+              PRIMARY KEY (usb_device_id, usb_file_key),
+              FOREIGN KEY(usb_device_id) REFERENCES usb_devices(id) ON DELETE CASCADE
+            );
+
             CREATE TABLE IF NOT EXISTS usb_device_exports (
               id TEXT PRIMARY KEY,
               usb_device_id TEXT NOT NULL,

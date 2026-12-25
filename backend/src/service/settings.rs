@@ -381,7 +381,7 @@ pub(crate) fn apply_frontend_track_fields(
 
 /// A row's lit cue button for a track with `cues` cues; `None` when it has
 /// none and its beat grid wasn't set by hand.
-fn edit_mark(cues: u32, grid_edited: bool) -> Option<TrackEditMark> {
+pub(crate) fn edit_mark(cues: u32, grid_edited: bool) -> Option<TrackEditMark> {
     let tooltip = match (cues, grid_edited) {
         (0, false) => return None,
         (0, true) => tr::track_row_edit_mark_grid(),
