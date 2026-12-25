@@ -284,7 +284,8 @@ pub fn has_player_cue_layout(data: &[u8]) -> bool {
 }
 
 /// Takes the cues at the positions in `removed` out of an ANLZ file and puts
-/// `added` in. Every other entry stays byte for byte, with its pad and loop.
+/// `added` in. Every other entry stays byte for byte, with its pad and loop;
+/// one put back at its position on its pad keeps its loop.
 pub fn merge_cues_into_anlz(
     data: &[u8],
     removed: &std::collections::HashSet<u32>,
@@ -308,6 +309,7 @@ pub fn merge_cues_into_anlz(
         let hot = read_u32_be_at(&header, 0) == Some(1);
         let body = &data[chunk.body];
         // (pad, position, entry)
+        let mut replaced: Vec<(u32, u32, Vec<u8>)> = Vec::new();
         let mut entries: Vec<(u32, u32, Vec<u8>)> = chunk_entries(body)
             .filter_map(|entry| {
                 let bytes = &body[entry.range];
@@ -316,16 +318,37 @@ pub fn merge_cues_into_anlz(
                 } else {
                     parse_pcpt_entry(bytes)?
                 };
-                (!removed.contains(&cue.position_ms))
-                    .then(|| (cue.hot_cue, cue.position_ms, bytes.to_vec()))
+                let entry = (cue.hot_cue, cue.position_ms, bytes.to_vec());
+                if removed.contains(&cue.position_ms) {
+                    replaced.push(entry);
+                    return None;
+                }
+                Some(entry)
             })
             .collect();
         entries.extend(cues_for_type(added, hot).into_iter().map(|cue| {
-            let bytes = if extended {
+            let mut bytes = if extended {
                 pcp2_entry(cue)
             } else {
                 pcpt_entry(cue, hot, 0)
             };
+            // Only renamed or recoloured: a loop stays one (its type, end
+            // and beat size).
+            if let Some((_, _, old)) = replaced
+                .iter()
+                .find(|(pad, at, _)| (*pad, *at) == (cue.hot_cue, cue.position_ms))
+            {
+                let fields: &[std::ops::Range<usize>] = if extended {
+                    &[16..20, 24..28, 36..40]
+                } else {
+                    &[28..32, 36..56]
+                };
+                for field in fields {
+                    if let Some(kept) = old.get(field.clone()) {
+                        bytes[field.clone()].copy_from_slice(kept);
+                    }
+                }
+            }
             (cue.hot_cue, cue.position_ms, bytes)
         }));
         entries.sort_by_key(|(pad, position, _)| (*pad, *position));
@@ -414,6 +437,25 @@ mod merge_tests {
         assert!(
             merged.windows(48).any(|bytes| bytes == loop_entry),
             "the loop is left as it is"
+        );
+
+        // Renamed in the app, it is still a loop.
+        let renamed = AnlzCue {
+            comment: "Loop".to_string(),
+            ..cue(1_000, 1)
+        };
+        let merged =
+            merge_cues_into_anlz(&looped, &HashSet::from([1_000]), &[cue(1_000, 0), renamed]);
+        let entry = merged
+            .windows(4)
+            .position(|tag| tag == b"PCP2")
+            .expect("hot PCP2");
+        assert_eq!(merged[entry + 16], 2);
+        assert_eq!(merged[entry + 24..entry + 28], 3_000u32.to_be_bytes());
+        assert!(
+            read_cues_from_anlz(&merged)
+                .iter()
+                .any(|cue| cue.comment == "Loop")
         );
     }
 }

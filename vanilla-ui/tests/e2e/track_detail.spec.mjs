@@ -2372,6 +2372,12 @@ test("USB save as a job", async ({ page }) => {
   const cueButton = row.locator('[data-action="edit-track-detail"]');
   await expect(cueButton.locator(".cue-count")).toHaveText("2");
   await page.waitForFunction(() => window.__hasListener("usb:track-changed"));
+  // The same track on the USB shown before is not this row.
+  await page.evaluate(() => window.__emit("usb:track-changed", {
+    track: window.__usbRow({ filePath: "/other-usb/Contents/a.mp3", editMark: { countText: "7", tooltip: "7" } }),
+    localTrack: null,
+  }));
+  await expect(cueButton.locator(".cue-count")).toHaveText("2");
   await page.evaluate(() => window.__emit("usb:track-changed", {
     track: window.__usbRow({ editMark: { countText: "3", tooltip: "3 cues, edit" } }),
     localTrack: null,

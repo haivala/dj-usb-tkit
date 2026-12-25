@@ -5133,3 +5133,222 @@ fn cue_update_count_tallies_every_cue_edit_written_to_the_usb() {
     export_again(&backend, &usb, &playlist_id);
     assert_eq!(tally(), 1);
 }
+
+/// Opens the stick's track in the cue editor, as the UI does.
+fn open_usb_cue_editor(backend: &BackendCommands, usb: &Path) {
+    let row = first_page_row(backend, usb);
+    let detail = backend.get_usb_track_detail(GetUsbTrackDetailRequest {
+        usb_root: usb.to_string_lossy().to_string(),
+        usb_analysis_path_raw: row.usb_analysis_path_raw.clone().unwrap(),
+        usb_media_path_raw: row.usb_media_path.clone(),
+    });
+    assert!(detail.ok, "{detail:?}");
+}
+
+/// Rewrites the exported `.DAT` and `.EXT` as a CDJ without a clock does:
+/// always dated the same.
+fn rewrite_bundle_on_player(usb: &Path, change: impl Fn(Vec<u8>) -> Vec<u8>) {
+    let ext = only_exported_ext(usb);
+    for path in [ext.with_extension("DAT"), ext] {
+        fs::write(&path, change(fs::read(&path).unwrap())).unwrap();
+        let player_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_704_067_200);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(player_time).unwrap();
+    }
+}
+
+fn move_cue(bytes: Vec<u8>, from: u32, to: u32) -> Vec<u8> {
+    let mut out = bytes;
+    for at in 0..out.len() - 40 {
+        let time_at = match &out[at..at + 4] {
+            b"PCPT" => at + 32,
+            b"PCP2" => at + 20,
+            _ => continue,
+        };
+        if out[time_at..time_at + 4] == from.to_be_bytes() {
+            out[time_at..time_at + 4].copy_from_slice(&to.to_be_bytes());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_second_change_on_a_player_without_a_clock_is_seen() {
+    let root = tempdir().expect("temp root");
+    let (backend, _, usb, track_id, _) = export_one_track_with_cues(root.path(), vec![hot(2_000)]);
+    add_hot_cue_on_player(&usb, 8_000, 2);
+    rewrite_bundle_on_player(&usb, |bytes| bytes);
+    open_usb_cue_editor(&backend, &usb);
+    assert_eq!(library_cues(&backend, &track_id), [2_000, 8_000]);
+    // Moved at the next gig: same size, same date.
+    rewrite_bundle_on_player(&usb, |bytes| move_cue(bytes, 8_000, 9_000));
+    open_usb_cue_editor(&backend, &usb);
+    assert_eq!(library_cues(&backend, &track_id), [2_000, 9_000]);
+}
+
+#[test]
+fn a_cue_deleted_in_the_app_stays_deleted_after_an_upgrade() {
+    let root = tempdir().expect("temp root");
+    let (backend, data_dir, usb, track_id, playlist_id) =
+        export_one_track_with_cues(root.path(), vec![hot(2_000), hot(6_000)]);
+    // 0.9.0 remembered nothing; this version has written another track since.
+    let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+    db.execute(
+        "UPDATE usb_track_cues SET usb_file_key = '/contents/other.mp3'",
+        [],
+    )
+    .unwrap();
+    save_library_cues(&backend, &track_id, vec![hot(6_000)]);
+    export_again(&backend, &usb, &playlist_id);
+    assert_eq!(library_cues(&backend, &track_id), [6_000]);
+    assert_eq!(stick_hot_cues(&usb), [6_000]);
+}
+
+#[test]
+fn a_cue_imported_from_a_usb_and_moved_leaves_no_copy_there() {
+    let root = tempdir().expect("temp root");
+    let (_, _, usb, _, _) = export_one_track_with_cues(root.path(), vec![hot(2_000)]);
+    let other = BackendCommands::new(root.path().join("other")).expect("other library");
+    let row = first_usb_playlist_track(&other, &usb);
+    let playlist_id = other
+        .create_playlist(CreatePlaylistRequest {
+            name: "USB Cue Edit".to_string(),
+            folder_id: None,
+        })
+        .data
+        .expect("playlist")
+        .data
+        .playlist_id;
+    let added = other.add_track_candidates_to_playlists(AddTrackCandidatesToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
+        tracks: vec![AddTrackCandidate {
+            track_id: Some(row.id.clone()),
+            title: row.title.clone(),
+            artist: row.artist.clone(),
+            file_path: Some(row.file_path.clone()),
+            file_size_bytes: row.file_size_bytes,
+            usb_analysis_path: row.usb_analysis_path.clone(),
+            ..Default::default()
+        }],
+        usb_root: Some(usb.to_string_lossy().to_string()),
+        usb_root_valid: true,
+    });
+    let track_id = added.data.expect("added").data.resolutions[0]
+        .track_id
+        .clone()
+        .expect("library id");
+    assert_eq!(library_cues(&other, &track_id), [2_000]);
+    other.analyze_new_tracks(AnalyzeNewTracksRequest {
+        track_ids: vec![track_id.clone()],
+        ..Default::default()
+    });
+    save_library_cues(&other, &track_id, vec![hot(3_000)]);
+    export_again(&other, &usb, &playlist_id);
+    assert_eq!(stick_hot_cues(&usb), [3_000]);
+    export_again(&other, &usb, &playlist_id);
+    assert_eq!(library_cues(&other, &track_id), [3_000]);
+}
+
+#[test]
+fn a_cue_written_by_a_failed_export_is_the_apps_own() {
+    let root = tempdir().expect("temp root");
+    let (backend, _, usb, track_id, playlist_id) =
+        export_one_track_with_cues(root.path(), vec![hot(2_000)]);
+    save_library_cues(&backend, &track_id, vec![hot(2_000), hot(5_000)]);
+    // It stops between the analysis files and the databases.
+    let ext = only_exported_ext(&usb);
+    let export = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        backend.export_to_usb_with_progress(
+            ExportToUsbRequest {
+                usb_root: Some(usb.to_string_lossy().to_string()),
+                playlist_id: playlist_id.clone(),
+                options: None,
+                sort: None,
+            },
+            |_, _, _| {
+                let written = read_cues_from_anlz(&fs::read(&ext).unwrap());
+                let stop = written.iter().any(|cue| cue.position_ms == 5_000);
+                assert!(!stop, "the stick is pulled out");
+            },
+        )
+    }));
+    assert!(export.is_err(), "the export was to stop");
+    assert_eq!(stick_hot_cues(&usb), [2_000, 5_000]);
+    save_library_cues(&backend, &track_id, vec![hot(2_000)]);
+    export_again(&backend, &usb, &playlist_id);
+    assert_eq!(library_cues(&backend, &track_id), [2_000]);
+    assert_eq!(stick_hot_cues(&usb), [2_000]);
+}
+
+#[test]
+fn a_tempo_save_on_the_usb_leaves_cues_the_library_lacks() {
+    let root = tempdir().expect("temp root");
+    let first: Vec<_> = (1..=7).map(|n| hot(n * 1_000)).collect();
+    let (backend, _, usb, track_id, playlist_id) = export_one_track_with_cues(root.path(), first);
+    // The library's eighth and the player's: no room for the player's.
+    let eight: Vec<_> = (1..=8).map(|n| hot(n * 1_000)).collect();
+    save_library_cues(&backend, &track_id, eight);
+    add_hot_cue_on_player(&usb, 9_000, 8);
+    open_usb_cue_editor(&backend, &usb);
+    let row = first_page_row(&backend, &usb);
+    let saved = backend.save_usb_track_analysis_edits_with_progress(
+        SaveUsbTrackAnalysisEditsRequest {
+            usb_root: usb.to_string_lossy().to_string(),
+            usb_analysis_path_raw: row.usb_analysis_path_raw.clone().unwrap(),
+            usb_media_path_raw: row.usb_media_path.clone().unwrap(),
+            bpm: Some(127.0),
+            key: None,
+            duration_ms: row.duration_ms,
+            first_beat_ms: None,
+            cues: None,
+            local_track_id: row.local_track_id.clone(),
+            title: Some(row.title.clone()),
+            artist: Some(row.artist.clone()),
+            album: row.album.clone(),
+        },
+        |_, _, _| {},
+    );
+    assert!(saved.ok, "{saved:?}");
+    export_again(&backend, &usb, &playlist_id);
+    assert!(
+        stick_pads(&usb).contains(&(9_000, 8)),
+        "{:?}",
+        stick_pads(&usb)
+    );
+}
+
+#[test]
+fn another_tracks_analysis_bundle_changes_no_library_cues() {
+    let root = tempdir().expect("temp root");
+    let (backend, _, usb, track_id, _) = export_one_track_with_cues(root.path(), vec![hot(2_000)]);
+    rewrite_bundle_on_player(&usb, |bytes| {
+        let bytes = backend::anlz::ensure_ppth_chunk(&bytes, "/Contents/Other/other.mp3");
+        move_cue(bytes, 2_000, 7_000)
+    });
+    open_usb_cue_editor(&backend, &usb);
+    assert_eq!(library_cues(&backend, &track_id), [2_000]);
+}
+
+#[test]
+fn cues_copied_from_a_player_unmark_the_playlists_export() {
+    let root = tempdir().expect("temp root");
+    let (backend, data_dir, usb, _, playlist_id) =
+        export_one_track_with_cues(root.path(), vec![hot(2_000)]);
+    let db = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open db");
+    let exported = || -> bool {
+        db.query_row(
+            "SELECT last_exported_at IS NOT NULL FROM playlists WHERE id = ?1",
+            [&playlist_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert!(exported());
+    add_hot_cue_on_player(&usb, 8_000, 2);
+    open_usb_cue_editor(&backend, &usb);
+    assert!(!exported(), "another USB may lack the new cue");
+    // Copied by the export itself, the playlist it writes is exported.
+    add_hot_cue_on_player(&usb, 9_000, 3);
+    export_again(&backend, &usb, &playlist_id);
+    assert!(exported());
+}

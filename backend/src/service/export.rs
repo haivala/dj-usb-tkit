@@ -3637,6 +3637,24 @@ impl BackendService {
         // A purge and a mirror export copy after their delete, so their
         // progress counts the copy after this step.
         let mut written_cues = WrittenCues::new();
+        self.note_cues_to_write(
+            &local_conn,
+            usb_root,
+            planned
+                .iter()
+                .filter(|item| {
+                    item.writes.iter().any(|write| {
+                        matches!(
+                            write,
+                            StickWrite::AnalysisBundle(_) | StickWrite::AnalysisPpth { .. }
+                        )
+                    })
+                })
+                .map(|item| {
+                    let track = &runs[item.run].playlist.tracks[item.track];
+                    (item.exported_path.as_str(), track.cues.as_slice())
+                }),
+        )?;
         let copy_after_removal = layout.purge || options.prune_stale;
         let database_step = if copy_after_removal {
             0
@@ -3833,6 +3851,22 @@ impl BackendService {
         runs: &mut [PlaylistRun],
         planned: &mut [PlannedTrackWrites],
     ) -> BackendResult<()> {
+        let updated_at = |playlist_id: &str| -> BackendResult<Option<String>> {
+            Ok(local_conn
+                .query_row(
+                    "SELECT updated_at FROM playlists WHERE id = ?1",
+                    params![playlist_id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten())
+        };
+        // A playlist nobody edited since it was read.
+        let mut unedited = Vec::with_capacity(runs.len());
+        for run in runs.iter() {
+            unedited.push(updated_at(&run.playlist.id)? == run.updated_at);
+        }
+        let stamp = now();
         let mut merged = HashMap::<String, Vec<crate::models::TrackCue>>::new();
         for item in planned {
             let track = &runs[item.run].playlist.tracks[item.track];
@@ -3840,17 +3874,19 @@ impl BackendService {
                 let StickWrite::AnalysisPpth { analysis, cues } = write else {
                     continue;
                 };
-                if let Some((list, write)) = self.pull_cues_for_export(
-                    local_conn,
-                    usb_root,
-                    &track.id,
-                    Path::new(&track.file_path),
-                    &item.exported_path,
-                    analysis,
-                )? {
-                    merged.insert(item.exported_path.clone(), list);
-                    *cues = Some(write);
-                }
+                let Some(dat) = resolve_usb_side_path(usb_root, analysis) else {
+                    continue;
+                };
+                let copy = super::cue_sync::UsbCopy {
+                    track_id: &track.id,
+                    media: Path::new(&track.file_path),
+                    usb_path: &item.exported_path,
+                    dat: &dat,
+                };
+                let (list, write) =
+                    self.pull_cues_for_export(local_conn, usb_root, &copy, &stamp)?;
+                merged.insert(item.exported_path.clone(), list);
+                *cues = Some(write);
             }
             // The write below reads the playlist's track, the eDB its manifest.
             if let Some(list) = merged.get(&item.exported_path) {
@@ -3862,6 +3898,13 @@ impl BackendService {
         for track in runs.iter_mut().flat_map(|run| &mut run.manifest_tracks) {
             if let Some(list) = merged.get(&track.exported_path) {
                 track.cues.clone_from(list);
+            }
+        }
+        // The cues just taken in are part of this export.
+        for (run, unedited) in runs.iter_mut().zip(unedited) {
+            let now_at = updated_at(&run.playlist.id)?;
+            if unedited && now_at.as_deref() == Some(stamp.as_str()) {
+                run.updated_at = now_at;
             }
         }
         Ok(())
@@ -3879,15 +3922,13 @@ impl BackendService {
     ) -> BackendResult<()> {
         let mut seen = HashSet::new();
         for track in runs.iter().flat_map(|run| &run.manifest.tracks) {
-            if let Some(analysis) = track.waveform_path.as_deref()
-                && let Some(cues) = written.get(&track.exported_path)
+            if let Some(cues) = written.get(&track.exported_path)
                 && seen.insert(track.exported_path.as_str())
             {
                 self.remember_usb_cues(
                     local_conn,
                     usb_root,
                     &track.exported_path,
-                    analysis,
                     &cues.now,
                     from_app.then_some(track.cues.as_slice()),
                 )?;

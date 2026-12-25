@@ -34,7 +34,7 @@ export async function refreshLibrarySources(ctx) {
 // and its drawn rows are redrawn. Nothing is merged from the old copy.
 // `replaces`: the id the track's rows had before (a listed file, whose id
 // was its path, just given its library row); those rows take the new one.
-export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
+export function showTrackRow(ctx, rawTrack, { replaces = null, sameFile = false } = {}) {
   if (!rawTrack) return;
   const track = normalizeTrack(ctx, rawTrack);
   // Each loaded row is its own occurrence. A whole-track update replaces the
@@ -55,7 +55,8 @@ export function showTrackRow(ctx, rawTrack, { replaces = null } = {}) {
     const path = track.usbMediaPath;
     if (!path) return;
     for (const ctl of [ctx.usbPlaylistTracksCtl, ctx.usbHistoryTracksCtl]) {
-      const copies = (ctl?.items || []).filter((item) => item?.usbMediaPath === path);
+      const copies = (ctl?.items || []).filter((item) =>
+        item?.usbMediaPath === path && (!sameFile || item.filePath === track.filePath));
       for (const copy of copies) {
         ctl.keepPlace(copy, track);
         replace(copy);

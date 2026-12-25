@@ -575,7 +575,8 @@ export async function registerBackendJobEvents(ctx) {
   // Cues set on a player, found on the USB after its list was shown: the
   // track's rows there and in the library, whole.
   const unlistenUsbTrackChanged = await listen("usb:track-changed", (event) => {
-    ctx.showTrackRow(event?.payload?.track);
+    // Another USB may be shown by now, with the same tracks.
+    ctx.showTrackRow(event?.payload?.track, { sameFile: true });
     ctx.showTrackRow(event?.payload?.localTrack);
   });
   if (typeof unlistenUsbTrackChanged === "function") {

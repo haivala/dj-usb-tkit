@@ -82,6 +82,9 @@ untouched. Still unchecked:
 - Whether the background count is noticeable on a slow USB: the first time a
   page is shown, the cue lists of each track's `.EXT` are read once, a track at
   a time between page loads.
+- Not built: a cue save in the cue editor opened from a USB row writes the whole
+  list, so the player's loops there become plain cues and its pads are lettered
+  by position. Only exports merge (`merge_cues_into_anlz`).
 - How rekordbox counts a moved, renamed or recoloured cue in `cueUpdateCount`.
   The app counts a move as two edits, a new name or colour as none.
 

@@ -16,13 +16,12 @@
 
 use super::cues::{
     MAX_HOT_CUES, anlz_cues_from_track_cues, collapse_anlz_cues, is_valid_color_id,
-    load_track_cues, replace_track_cues,
+    load_track_cues, mark_track_edited_tx, replace_track_cues,
 };
 use super::diagnostics::usb_path_key;
 use super::transcode_export::transcode_offset_for_usb_file;
 use super::usb::display_files::{UnreadCues, UsbDisplaySource};
 use super::usb::identity::usb_device_id_for_root;
-use super::usb::root::resolve_usb_side_path;
 use super::usb::staging::{UsbDatabases, UsbDatabasesExt};
 use super::{BackendService, now};
 use crate::anlz::{AnlzCue, anlz_chunks, has_player_cue_layout, merge_cues_into_anlz};
@@ -67,6 +66,12 @@ fn find<'a>(list: &'a [SeenCue], cue: &SeenCue) -> Option<&'a SeenCue> {
     list.iter().find(|other| other.is_at(cue))
 }
 
+/// Whether the stick's cue is what the library's cue `own` is there: the same
+/// kind, or only the memory point of a hot cue that found no free pad.
+fn covers(own: &SeenCue, on_stick: &SeenCue) -> bool {
+    own.position_ms == on_stick.position_ms && (own.hot == on_stick.hot || own.hot)
+}
+
 /// The cues in an ANLZ file's bytes; `None` when it is damaged or has no cue
 /// lists at all, which says nothing about the track's cues.
 pub(crate) fn cues_in(bytes: &[u8]) -> Option<Vec<TrackCue>> {
@@ -75,68 +80,80 @@ pub(crate) fn cues_in(bytes: &[u8]) -> Option<Vec<TrackCue>> {
         .then(|| collapse_anlz_cues(bytes))
 }
 
-/// The file of the bundle at `dat` that carries its cues, with its size and
-/// modification time (Unix seconds).
-pub(crate) fn cue_file(dat: &Path) -> Option<(PathBuf, i64, i64)> {
+/// The file of the bundle at `dat` that carries its cues.
+pub(crate) fn cue_file(dat: &Path) -> Option<PathBuf> {
     [dat.with_extension("EXT"), dat.to_path_buf()]
         .into_iter()
-        .find_map(|path| {
-            let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
-            let modified = meta
-                .modified()
-                .ok()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64);
-            Some((path, meta.len() as i64, modified))
-        })
+        .find(|path| path.is_file())
+}
+
+/// The cues of the bundle at `dat`, read without the rest of its files. Read
+/// each time they matter: a CDJ without a clock dates every write the same,
+/// and a moved cue keeps the file's size.
+fn read_stick_cues(dat: &Path) -> Option<Vec<TrackCue>> {
+    crate::anlz::read_cue_chunks(&cue_file(dat)?)
+        .as_deref()
+        .and_then(cues_in)
 }
 
 /// What the library remembers of a USB track's cues.
+#[derive(Default)]
 struct Seen {
     cues: Vec<SeenCue>,
-    file: Option<(i64, i64)>,
+    /// The cues an export was about to write; empty once it was done.
+    writing: Vec<SeenCue>,
+}
+
+impl Seen {
+    /// The remembered cues, with those an export that stopped part way did
+    /// get onto the stick.
+    fn on_stick(&self, stick: &[TrackCue]) -> Vec<SeenCue> {
+        let mut known = self.cues.clone();
+        for cue in stick.iter().map(SeenCue::of) {
+            let written = self
+                .writing
+                .iter()
+                .any(|own| *own == cue || (own.hot && !cue.hot && covers(own, &cue)));
+            if written && find(&known, &cue) != Some(&cue) {
+                known.retain(|old| old.position_ms != cue.position_ms);
+                known.push(cue);
+            }
+        }
+        known
+    }
 }
 
 fn load_seen(conn: &Connection, device: &str, key: &str) -> BackendResult<Option<Seen>> {
-    let row: Option<(String, Option<i64>, Option<i64>)> = conn
+    let row: Option<(String, Option<String>)> = conn
         .query_row(
-            "SELECT cues, file_size, file_modified_at FROM usb_track_cues
+            "SELECT cues, writing FROM usb_track_cues
              WHERE usb_device_id = ?1 AND usb_file_key = ?2",
             params![device, key],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    Ok(row.and_then(|(cues, size, modified)| {
+    Ok(row.and_then(|(cues, writing)| {
         Some(Seen {
             cues: serde_json::from_str(&cues).ok()?,
-            file: size.zip(modified),
+            writing: writing
+                .and_then(|list| serde_json::from_str(&list).ok())
+                .unwrap_or_default(),
         })
     }))
 }
 
-fn save_seen(
-    conn: &Connection,
-    device: &str,
-    key: &str,
-    cues: &[SeenCue],
-    file: Option<(i64, i64)>,
-) -> BackendResult<()> {
-    let json = serde_json::to_string(cues)
-        .map_err(|err| crate::error::BackendError::Internal(err.to_string()))?;
-    conn.execute(
-        "INSERT INTO usb_track_cues (usb_device_id, usb_file_key, cues, file_size, file_modified_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (usb_device_id, usb_file_key) DO UPDATE SET
-           cues = excluded.cues, file_size = excluded.file_size,
-           file_modified_at = excluded.file_modified_at",
-        params![device, key, json, file.map(|f| f.0), file.map(|f| f.1)],
-    )?;
-    Ok(())
+fn to_json(cues: &[SeenCue]) -> BackendResult<String> {
+    serde_json::to_string(cues).map_err(|err| crate::error::BackendError::Internal(err.to_string()))
 }
 
-/// FAT keeps times to 2 seconds.
-fn same_file(a: (i64, i64), b: (i64, i64)) -> bool {
-    a.0 == b.0 && (a.1 - b.1).abs() <= 2
+fn save_seen(conn: &Connection, device: &str, key: &str, cues: &[SeenCue]) -> BackendResult<()> {
+    conn.execute(
+        "INSERT INTO usb_track_cues (usb_device_id, usb_file_key, cues) VALUES (?1, ?2, ?3)
+         ON CONFLICT (usb_device_id, usb_file_key) DO UPDATE SET
+           cues = excluded.cues, writing = NULL",
+        params![device, key, to_json(cues)?],
+    )?;
+    Ok(())
 }
 
 /// `library` with what the player changed since `seen` was on the stick,
@@ -149,19 +166,39 @@ fn with_player_changes(
 ) -> Vec<TrackCue> {
     let mut out = library.to_vec();
     let on_stick: Vec<SeenCue> = stick.iter().map(SeenCue::of).collect();
+    // First, so a cue moved on the player finds its pad free. A stick track
+    // with no cue left may be a redrawn or damaged file: that never empties
+    // the library's. A cue still there as the other kind is changed below.
+    if !stick.is_empty() {
+        for gone in seen.unwrap_or_default() {
+            if !on_stick
+                .iter()
+                .any(|cue| cue.position_ms == gone.position_ms)
+            {
+                out.retain(|cue| !SeenCue::of(cue).is_at(gone));
+            }
+        }
+    }
     for (cue, now_there) in stick.iter().zip(&on_stick) {
         let before = seen.and_then(|seen| find(seen, now_there));
         if before == Some(now_there) {
             continue;
         }
+        let pads_left = out.iter().filter(|c| c.is_hot()).count() < MAX_HOT_CUES as usize;
         if let Some(own) = out.iter_mut().find(|c| c.position_ms == cue.position_ms) {
             if seen.is_some() {
                 own.color_id = cue.color_id;
                 own.name.clone_from(&cue.name);
-                if own.is_hot() != cue.is_hot() {
+                // The start cue has neither: with one it is a memory cue.
+                if own.playback_start && (own.color_id.is_some() || own.name.is_some()) {
                     own.playback_start = false;
-                    own.memory = !cue.is_hot();
+                    own.memory = true;
                 }
+            }
+            let becomes_hot = cue.is_hot() && !own.is_hot() && pads_left;
+            if becomes_hot || (own.is_hot() && !cue.is_hot() && seen.is_some()) {
+                own.playback_start = false;
+                own.memory = !cue.is_hot();
             }
             continue;
         }
@@ -181,15 +218,6 @@ fn with_player_changes(
             memory: !cue.is_hot() && !start,
             ..cue.clone()
         });
-    }
-    // A stick track with no cue left may be a redrawn or damaged file: that
-    // never empties the library's.
-    if !stick.is_empty() {
-        for gone in seen.unwrap_or_default() {
-            if find(&on_stick, gone).is_none() {
-                out.retain(|cue| !SeenCue::of(cue).is_at(gone));
-            }
-        }
     }
     out.sort_by_key(|cue| (!cue.playback_start, cue.position_ms));
     out
@@ -234,8 +262,9 @@ impl CueWrite {
         let stick: Vec<SeenCue> = stick.iter().map(SeenCue::of).collect();
         let wanted: Vec<SeenCue> = library.iter().map(SeenCue::of).collect();
         let is_wanted = |cue: &SeenCue| find(&wanted, cue) == Some(cue);
-        let is_others =
-            |cue: &SeenCue| find(&wanted, cue).is_none() && find(&self.seen, cue).is_none();
+        let is_others = |cue: &SeenCue| {
+            !wanted.iter().any(|own| covers(own, cue)) && find(&self.seen, cue).is_none()
+        };
 
         let others = stick.iter().any(is_others);
         let to_write = anlz_cues_from_track_cues(library);
@@ -313,18 +342,16 @@ fn own_device(conn: &Connection, usb_root: &Path) -> BackendResult<Option<String
     Ok(exported.then_some(device))
 }
 
+/// The key of the row that says a USB's eDB was read ([`seed_from_edb`]); no
+/// file has it.
+const SEEDED_KEY: &str = "";
+
 /// For a USB exported to before the library remembered its cues: what the
 /// app wrote then is still in the eDB's `cue` rows, which players leave
-/// alone. Without it, a cue moved or deleted in the app since would come back.
+/// alone. Without it, a cue moved or deleted in the app since would come
+/// back. Once per USB, for the tracks nothing is remembered of yet.
 fn seed_from_edb(conn: &Connection, device: &str, usb_root: &Path) -> BackendResult<()> {
-    let known = || {
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM usb_track_cues WHERE usb_device_id = ?1)",
-            params![device],
-            |row| row.get::<_, bool>(0),
-        )
-    };
-    if known()? {
+    if load_seen(conn, device, SEEDED_KEY)?.is_some() {
         return Ok(());
     }
     let databases = UsbDatabases::present(usb_root)?;
@@ -333,9 +360,6 @@ fn seed_from_edb(conn: &Connection, device: &str, usb_root: &Path) -> BackendRes
     };
     let content = crate::edb::read_content_cues(&edb)?;
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    if known()? {
-        return Ok(());
-    }
     for (path, rows) in content {
         let mut by_position: BTreeMap<u32, SeenCue> = BTreeMap::new();
         for row in rows {
@@ -358,10 +382,46 @@ fn seed_from_edb(conn: &Connection, device: &str, usb_root: &Path) -> BackendRes
             }
         }
         let cues: Vec<SeenCue> = by_position.into_values().collect();
-        save_seen(&tx, device, &usb_path_key(&path), &cues, None)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO usb_track_cues (usb_device_id, usb_file_key, cues)
+             VALUES (?1, ?2, ?3)",
+            params![device, usb_path_key(&path), to_json(&cues)?],
+        )?;
     }
+    save_seen(&tx, device, SEEDED_KEY, &[])?;
     tx.commit()?;
     Ok(())
+}
+
+/// Remembers the cues a library track was just given from the USB file at
+/// `media`: moved or deleted in the app, an export changes them there.
+pub(crate) fn remember_imported_cues(
+    conn: &Connection,
+    media: &Path,
+    cues: &[TrackCue],
+) -> BackendResult<()> {
+    let path = media.to_string_lossy();
+    let root = super::usb::identity::all_usb_device_root_paths(conn)?
+        .into_iter()
+        .filter(|root| super::browse_path_matches_root(&path, root))
+        .max_by_key(String::len);
+    let Some(root) = root else { return Ok(()) };
+    let Some(device) = usb_device_id_for_root(conn, Path::new(&root))? else {
+        return Ok(());
+    };
+    let cues: Vec<SeenCue> = cues.iter().map(SeenCue::of).collect();
+    save_seen(conn, &device, &usb_path_key(&path), &cues)
+}
+
+/// A library track's copy on a USB.
+pub(crate) struct UsbCopy<'a> {
+    pub track_id: &'a str,
+    /// The audio file, on this machine.
+    pub media: &'a Path,
+    /// The audio file as the USB's databases name it.
+    pub usb_path: &'a str,
+    /// Its analysis bundle's `.DAT`.
+    pub dat: &'a Path,
 }
 
 /// The cues of an analysis bundle before and after an export wrote it.
@@ -451,11 +511,12 @@ pub(crate) struct UsbPageLoad {
 
 impl UsbPageLoad {
     /// Queues the loaded page's unread rows, ahead of an earlier page's.
-    pub(crate) fn queue_cue_reads(&self, unread: Vec<UnreadCues>) {
+    /// Another USB's rows are no longer shown.
+    pub(crate) fn queue_cue_reads(&self, usb_root: &Path, unread: Vec<UnreadCues>) {
         let mut state = self.service.cue_read_queue.lock();
-        state
-            .rows
-            .retain(|row| !unread.iter().any(|new| new.file == row.file));
+        state.rows.retain(|row| {
+            row.usb_root == usb_root && !unread.iter().any(|new| new.file == row.file)
+        });
         for row in unread.into_iter().rev() {
             state.rows.push_front(row);
         }
@@ -476,36 +537,31 @@ impl Drop for UsbPageLoad {
 
 impl BackendService {
     /// Copies what a player changed in a USB track's cues into its library
-    /// track. True when the library's cues changed.
+    /// track, stamped as edited at `stamp`. True when the library's cues
+    /// changed. The caller holds the USB write lock.
     fn pull_track_cues(
         &self,
         conn: &Connection,
         device: &str,
-        track_id: &str,
-        media: &Path,
-        key: &str,
-        dat: &Path,
+        copy: &UsbCopy<'_>,
+        stamp: &str,
     ) -> BackendResult<bool> {
-        let Some((path, size, modified)) = cue_file(dat) else {
-            return Ok(false);
-        };
-        let is_read = |seen: &Option<Seen>| {
-            seen.as_ref()
-                .and_then(|seen| seen.file)
-                .is_some_and(|file| same_file(file, (size, modified)))
-        };
-        if is_read(&load_seen(conn, device, key)?) {
+        let UsbCopy {
+            track_id,
+            media,
+            usb_path,
+            dat,
+        } = *copy;
+        let key = &usb_path_key(usb_path);
+        // Another track's bundle holds that track's cues.
+        if !super::anlz_bundles::analysis_bundle_claimable(dat, key) {
             return Ok(false);
         }
-        let Some(stick) = std::fs::read(&path).ok().as_deref().and_then(cues_in) else {
+        let Some(stick) = read_stick_cues(dat) else {
             return Ok(false);
         };
-        // An export may have written the file, and what it wrote, meanwhile.
         let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-        let seen = load_seen(&tx, device, key)?;
-        if is_read(&seen) || cue_file(dat).is_none_or(|now| (now.1, now.2) != (size, modified)) {
-            return Ok(false);
-        }
+        let seen = load_seen(&tx, device, key)?.map(|seen| seen.on_stick(&stick));
         // A transcode's audio starts later than the track's own.
         let shift = transcode_offset_for_usb_file(conn, track_id, media)?.unwrap_or(0);
         let own_time = |position: u32| position.saturating_sub(shift);
@@ -517,8 +573,7 @@ impl BackendService {
             })
             .collect();
         let seen_own: Option<Vec<SeenCue>> = seen.as_ref().map(|seen| {
-            seen.cues
-                .iter()
+            seen.iter()
                 .map(|cue| SeenCue {
                     position_ms: own_time(cue.position_ms),
                     ..cue.clone()
@@ -537,10 +592,7 @@ impl BackendService {
                 |row| row.get(0),
             )?;
             replace_track_cues(&tx, track_id, &merged, source.as_deref().unwrap_or("usb"))?;
-            tx.execute(
-                "UPDATE tracks SET updated_at = ?1 WHERE id = ?2",
-                params![now(), track_id],
-            )?;
+            mark_track_edited_tx(&tx, track_id, stamp)?;
         }
         // A cue the library couldn't take (all eight pads used) isn't known:
         // an export leaves it on the stick.
@@ -549,14 +601,14 @@ impl BackendService {
             .iter()
             .zip(list(&stick_own))
             .filter(|(_, own)| {
-                find(&merged, own).is_some()
+                merged.iter().any(|cue| covers(cue, own))
                     || seen_own
                         .as_deref()
                         .is_some_and(|seen| find(seen, own).is_some())
             })
             .map(|(cue, _)| SeenCue::of(cue))
             .collect();
-        save_seen(&tx, device, key, &known, Some((size, modified)))?;
+        save_seen(&tx, device, key, &known)?;
         tx.commit()?;
         Ok(changed)
     }
@@ -683,7 +735,10 @@ impl BackendService {
         media_path: &str,
     ) -> BackendResult<()> {
         // An export takes the cues in itself.
-        if self.try_lock_usb_writes().is_none() || self.ensure_no_data_migration().is_err() {
+        let Some(_guard) = self.try_lock_usb_writes() else {
+            return Ok(());
+        };
+        if self.ensure_no_data_migration().is_err() {
             return Ok(());
         }
         let conn = self.db.connect()?;
@@ -701,11 +756,18 @@ impl BackendService {
             return Ok(());
         };
         seed_from_edb(&conn, &device, usb_root)?;
-        let key = usb_path_key(media_path);
-        let media = Path::new(&track.file_path);
-        if self.pull_track_cues(&conn, &device, id, media, &key, Path::new(analysis))? {
+        let copy = UsbCopy {
+            track_id: id,
+            media: Path::new(&track.file_path),
+            usb_path: media_path,
+            dat: Path::new(analysis),
+        };
+        if self.pull_track_cues(&conn, &device, &copy, &now())? {
             self.regenerate_cached_anlz_or_log(id);
-            logging::debug("cues", format!("copied player cues of {key} to {id}"));
+            logging::debug(
+                "cues",
+                format!("copied player cues of {media_path} to {id}"),
+            );
             self.tell_usb_track_changed(usb_root, media_path, Some(id))?;
         }
         Ok(())
@@ -718,52 +780,74 @@ impl BackendService {
         &self,
         conn: &Connection,
         usb_root: &Path,
-        track_id: &str,
-        exported_file: &Path,
-        exported_path: &str,
-        analysis: &str,
-    ) -> BackendResult<Option<(Vec<TrackCue>, CueWrite)>> {
-        let Some(dat) = resolve_usb_side_path(usb_root, analysis) else {
-            return Ok(None);
-        };
-        let key = usb_path_key(exported_path);
+        copy: &UsbCopy<'_>,
+        stamp: &str,
+    ) -> BackendResult<(Vec<TrackCue>, CueWrite)> {
         let mut write = CueWrite::default();
         if let Some(device) = own_device(conn, usb_root)? {
             seed_from_edb(conn, &device, usb_root)?;
-            if self.pull_track_cues(conn, &device, track_id, exported_file, &key, &dat)? {
-                self.regenerate_cached_anlz_or_log(track_id);
+            if self.pull_track_cues(conn, &device, copy, stamp)? {
+                self.regenerate_cached_anlz_or_log(copy.track_id);
             }
-            write.seen = load_seen(conn, &device, &key)?
-                .map(|seen| seen.cues)
-                .unwrap_or_default();
         }
-        let shift = transcode_offset_for_usb_file(conn, track_id, exported_file)?.unwrap_or(0);
-        let mut cues = load_track_cues(conn, track_id)?;
+        if let Some(device) = usb_device_id_for_root(conn, usb_root)?
+            && let Some(seen) = load_seen(conn, &device, &usb_path_key(copy.usb_path))?
+        {
+            write.seen = if seen.writing.is_empty() {
+                seen.cues
+            } else {
+                seen.on_stick(&read_stick_cues(copy.dat).unwrap_or_default())
+            };
+        }
+        let shift = transcode_offset_for_usb_file(conn, copy.track_id, copy.media)?.unwrap_or(0);
+        let mut cues = load_track_cues(conn, copy.track_id)?;
         for cue in &mut cues {
             cue.position_ms = cue.position_ms.saturating_add(shift);
         }
-        Ok(Some((cues, write)))
+        Ok((cues, write))
     }
 
-    /// Remembers the cues a USB track has after the app wrote it (`written`,
-    /// so the file isn't read again). With
-    /// `library` (an app export) only the cues it holds: any other is the
-    /// player's. Without it (another library's export, a USB edit) all.
+    /// Before an export writes analysis files: notes the cues it is about to
+    /// write, by exported path, so those of an export that stops part way
+    /// aren't taken for a player's.
+    pub(crate) fn note_cues_to_write<'a>(
+        &self,
+        conn: &Connection,
+        usb_root: &Path,
+        tracks: impl Iterator<Item = (&'a str, &'a [TrackCue])>,
+    ) -> BackendResult<()> {
+        if let Some(device) = own_device(conn, usb_root)? {
+            seed_from_edb(conn, &device, usb_root)?;
+        }
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let device = super::usb::identity::upsert_usb_device(&tx, usb_root, false, &now())?;
+        for (path, cues) in tracks {
+            let cues: Vec<SeenCue> = cues.iter().map(SeenCue::of).collect();
+            tx.execute(
+                "INSERT INTO usb_track_cues (usb_device_id, usb_file_key, cues, writing)
+                 VALUES (?1, ?2, '[]', ?3)
+                 ON CONFLICT (usb_device_id, usb_file_key) DO UPDATE SET
+                   writing = excluded.writing",
+                params![device, usb_path_key(path), to_json(&cues)?],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remembers the cues a USB track has after the app wrote it (`written`).
+    /// With `library` only the cues it holds: any other is the player's.
+    /// Without it (another library's export, a cue edit that also went to the
+    /// library track) all.
     pub(crate) fn remember_usb_cues(
         &self,
         conn: &Connection,
         usb_root: &Path,
         exported_path: &str,
-        analysis: &str,
         written: &[TrackCue],
         library: Option<&[TrackCue]>,
     ) -> BackendResult<()> {
         let Some(device) = usb_device_id_for_root(conn, usb_root)? else {
-            return Ok(());
-        };
-        let Some((_, size, modified)) =
-            resolve_usb_side_path(usb_root, analysis).and_then(|dat| cue_file(&dat))
-        else {
             return Ok(());
         };
         let library: Option<Vec<SeenCue>> =
@@ -774,15 +858,95 @@ impl BackendService {
             .filter(|cue| {
                 library
                     .as_deref()
-                    .is_none_or(|own| find(own, cue).is_some())
+                    .is_none_or(|own| own.iter().any(|own| covers(own, cue)))
             })
             .collect();
-        save_seen(
-            conn,
-            &device,
-            &usb_path_key(exported_path),
-            &known,
-            Some((size, modified)),
-        )
+        save_seen(conn, &device, &usb_path_key(exported_path), &known)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::anlz::{AnlzAnalysisEdits, apply_analysis_edits_to_anlz};
+
+    fn cue(position_ms: u32, hot: bool) -> TrackCue {
+        TrackCue {
+            id: String::new(),
+            position_ms,
+            color_id: None,
+            name: None,
+            playback_start: false,
+            memory: !hot,
+        }
+    }
+
+    fn seen(cues: &[TrackCue]) -> Vec<SeenCue> {
+        cues.iter().map(SeenCue::of).collect()
+    }
+
+    /// An analysis file with these cues, written as the app does.
+    fn file(cues: &[TrackCue]) -> Vec<u8> {
+        let empty = crate::anlz::build_anlz_dat_file(
+            &crate::anlz::WaveformData::from_peaks(vec![128; 10]),
+            "",
+            Some(120.0),
+            30_000,
+            None,
+            &anlz_cues_from_track_cues(cues),
+        );
+        let edits = AnlzAnalysisEdits {
+            bpm: None,
+            duration_ms: None,
+            first_beat_ms: None,
+            cues: Some(&anlz_cues_from_track_cues(cues)),
+        };
+        apply_analysis_edits_to_anlz(&empty, &edits)
+    }
+
+    #[test]
+    fn a_hot_cue_moved_on_the_player_fits_with_all_pads_used() {
+        let library: Vec<TrackCue> = (1..=8).map(|n| cue(n * 1_000, true)).collect();
+        let mut stick = library.clone();
+        stick[2].position_ms = 3_500;
+        let merged = with_player_changes(&library, Some(&seen(&library)), &stick);
+        let positions: Vec<u32> = merged.iter().map(|cue| cue.position_ms).collect();
+        assert_eq!(
+            positions,
+            [1_000, 2_000, 3_500, 4_000, 5_000, 6_000, 7_000, 8_000]
+        );
+    }
+
+    #[test]
+    fn a_start_cue_coloured_on_the_player_becomes_a_memory_cue() {
+        let start = TrackCue {
+            playback_start: true,
+            memory: false,
+            ..cue(0, false)
+        };
+        let library = [start, cue(2_000, true)];
+        let mut stick = library.clone();
+        stick[0] = TrackCue {
+            color_id: Some(1),
+            ..cue(0, false)
+        };
+        let merged = with_player_changes(&library, Some(&seen(&library)), &stick);
+        assert!(merged[0].memory && !merged[0].playback_start);
+        assert_eq!(merged[0].color_id, Some(1));
+    }
+
+    #[test]
+    fn a_hot_cue_is_written_over_an_unknown_memory_cue_at_its_place() {
+        let bytes = file(&[cue(1_000, false), cue(9_000, false)]);
+        let library = [cue(1_000, true)];
+        let change = CueWrite::default().change(&bytes, &library);
+        let written = cues_in(&match change {
+            CueChange::Replace => file(&library),
+            other => other.apply(bytes),
+        })
+        .unwrap();
+        let at = |ms| written.iter().find(|cue| cue.position_ms == ms);
+        assert!(at(1_000).is_some_and(TrackCue::is_hot), "{written:?}");
+        assert!(at(9_000).is_some(), "the unknown one stays");
     }
 }

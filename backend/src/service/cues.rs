@@ -85,6 +85,9 @@ pub fn import_anlz_cues_for_track(
     }
 
     let mut cues = collapse_anlz_cues(&bytes);
+    if let Some(media) = media_path {
+        super::cue_sync::remember_imported_cues(tx, media, &cues)?;
+    }
     for cue in &mut cues {
         cue.position_ms = cue.position_ms.saturating_sub(shift);
     }
@@ -1512,15 +1515,17 @@ impl BackendService {
         // cues the edit sent are checked against what the device holds and a
         // loss is reported instead of a save that claims success.
         let cue_count = written_cues.len();
-        // The app's own edit, not a player's.
-        self.remember_usb_cues(
-            &*self.db.connect()?,
-            &usb_root,
-            &req.usb_media_path_raw,
-            raw,
-            &written_cues,
-            None,
-        )?;
+        // The app's own edit, not a player's: the library has these cues, or
+        // none of them without a library track.
+        if new_cues.is_some() {
+            self.remember_usb_cues(
+                &*self.db.connect()?,
+                &usb_root,
+                &req.usb_media_path_raw,
+                &written_cues,
+                local_track_id.is_none().then_some(&[]),
+            )?;
+        }
         let cue_warning = cue_warning(edits.cues.as_deref(), &written_cues);
         let track = self
             .usb_track_rows(&usb_root, std::slice::from_ref(&req.usb_media_path_raw))?

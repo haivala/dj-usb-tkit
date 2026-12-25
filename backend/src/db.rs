@@ -181,8 +181,8 @@ impl Db {
               usb_device_id TEXT NOT NULL,
               usb_file_key TEXT NOT NULL,
               cues TEXT NOT NULL,
-              file_size INTEGER,
-              file_modified_at INTEGER,
+              -- What an export was about to write, until it is done.
+              writing TEXT,
               PRIMARY KEY (usb_device_id, usb_file_key),
               FOREIGN KEY(usb_device_id) REFERENCES usb_devices(id) ON DELETE CASCADE
             );
@@ -400,6 +400,7 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("tracks", "peak_dbfs", "REAL"),
     ("tracks", "bpm_min", "REAL"),
     ("tracks", "bpm_max", "REAL"),
+    ("usb_track_cues", "writing", "TEXT"),
     ("playlists", "last_exported_at", "TEXT"),
     ("playlists", "last_exported_usb_root", "TEXT"),
     ("playlists", "last_exported_track_count", "INTEGER"),

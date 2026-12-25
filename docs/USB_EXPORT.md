@@ -569,10 +569,16 @@ as they were. The library remembers each USB track's cues as it last read or wro
   track, silently, and so does an app export before it writes. Browsing only counts the cues (see
   `docs/CUE_EDITOR.md`). Cues added, renamed, recoloured or deleted on the player follow; the player
   wins on a cue both sides changed. A file that has lost every cue never empties the library's (it
-  may be damaged or redrawn), and a hot cue past the library's eight isn't copied.
+  may be damaged or redrawn), and a hot cue past the library's eight isn't copied. The cue lists are
+  read every time: a CDJ without a clock dates every write the same, and a moved cue keeps the
+  file's size. A bundle whose `PPTH` names another track is that track's and is left out.
+- **Which cues are the app's.** An export notes the cues it is about to write first (`writing`), so
+  one that stops part way doesn't make them look like the player's. Cues imported from a USB with a
+  track count as known there. A USB cue edit without a library track makes none known, and a tempo or
+  key edit changes nothing.
 - **App export.** The app's own cues are added and the ones deleted in the app removed; every other
   entry stays byte for byte, so pads and loops set on the player are kept
-  (`merge_cues_into_anlz`). A new hot cue takes the first free pad, and with all eight in use goes
+  (`merge_cues_into_anlz`). A player's loop renamed or recoloured in the app stays a loop. A new hot cue takes the first free pad, and with all eight in use goes
   as a memory point only. When the file has no loop, no unknown cue and its pads are A, B, C… in
   position order, the list is written whole as before, so the letters match the cue editor's.
 - **rekordbox and Mixxx exports** always write that library's own cues over all of the track's,

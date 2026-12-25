@@ -575,7 +575,7 @@ impl BackendService {
             || generation.load(std::sync::atomic::Ordering::SeqCst) != this_load,
         );
         if generation.load(std::sync::atomic::Ordering::SeqCst) == this_load {
-            page_load.queue_cue_reads(unread);
+            page_load.queue_cue_reads(&usb_root, unread);
         }
         Ok(data)
     }

@@ -194,7 +194,7 @@ impl UsbDisplaySource {
             let mut count = in_edb.count;
             if let Some(cache) = &self.cache
                 && let Some(analysis) = track.usb_analysis_path.as_deref()
-                && let Some((file, ..)) = cue_file(Path::new(analysis))
+                && let Some(file) = cue_file(Path::new(analysis))
                 && let Some(sig) = file_signature(&file)
             {
                 let usb_path = stick_path(&self.usb_root, &file);
