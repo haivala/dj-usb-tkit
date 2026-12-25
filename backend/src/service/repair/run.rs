@@ -372,70 +372,6 @@ impl<'a> ApplyProgress<'a> {
     }
 }
 
-#[cfg(test)]
-mod progress_tests {
-    use super::{ApplyProgress, RepairFixProposal, fix_proposal};
-    use crate::i18n::tr;
-
-    fn proposal(title: crate::i18n::Text, work_items: usize) -> RepairFixProposal {
-        RepairFixProposal {
-            work_items,
-            ..fix_proposal("fix", title, "")
-        }
-    }
-
-    #[test]
-    fn fixes_share_the_range_by_their_work_and_items_move_inside_theirs() {
-        let fixes = [
-            proposal(tr::repair_fix_header(), 1),
-            proposal(tr::repair_fix_bpm_key(), 6),
-            proposal(tr::repair_fix_t19(), 1),
-        ];
-        let mut events = Vec::new();
-        let mut record = |value, _, label: &str| events.push((value, label.to_string()));
-        let mut progress = ApplyProgress::new(&mut record, (8, 96), &fixes);
-        // 8 units of fixes, the backup and the save: 10 units of 8.8%.
-        progress.backup();
-        progress.open();
-        progress.start(&tr::repair_fix_header());
-        progress.finish();
-        progress.start(&tr::repair_fix_bpm_key());
-        progress.item_done(3, 6);
-        progress.finish();
-        progress.start(&tr::repair_fix_t19());
-        progress.finish();
-        progress.save();
-        let values = events.iter().map(|(value, _)| *value).collect::<Vec<_>>();
-        assert_eq!(values, [8, 16, 16, 25, 25, 52, 78, 78, 87, 87]);
-        assert_eq!(
-            events[5].1,
-            crate::progress::with_detail(
-                tr::repair_progress_applying(tr::repair_fix_bpm_key().render()).render(),
-                "3/6"
-            )
-        );
-    }
-
-    #[test]
-    fn a_fix_proposed_twice_runs_once_and_an_unproposed_one_never_passes_the_range() {
-        let fixes = [
-            proposal(tr::repair_fix_strict_parity(), 1),
-            proposal(tr::repair_fix_strict_parity(), 1),
-        ];
-        let mut events = Vec::new();
-        let mut record = |value, _, _: &str| events.push(value);
-        let mut progress = ApplyProgress::new(&mut record, (0, 100), &fixes);
-        progress.backup();
-        progress.start(&tr::repair_fix_strict_parity());
-        progress.finish();
-        progress.start(&tr::repair_fix_header());
-        progress.finish();
-        progress.save();
-        // 2 units of strict parity, the backup and the save: 25% each.
-        assert_eq!(events, [0, 25, 75, 75, 100, 100]);
-    }
-}
-
 /// What a fix did, after its title.
 pub(super) enum Detail {
     /// What a user reads: one catalog key holding all its values.
@@ -3064,4 +3000,68 @@ fn detect_strict_parity(
         ));
     }
     found
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::{ApplyProgress, RepairFixProposal, fix_proposal};
+    use crate::i18n::tr;
+
+    fn proposal(title: crate::i18n::Text, work_items: usize) -> RepairFixProposal {
+        RepairFixProposal {
+            work_items,
+            ..fix_proposal("fix", title, "")
+        }
+    }
+
+    #[test]
+    fn fixes_share_the_range_by_their_work_and_items_move_inside_theirs() {
+        let fixes = [
+            proposal(tr::repair_fix_header(), 1),
+            proposal(tr::repair_fix_bpm_key(), 6),
+            proposal(tr::repair_fix_t19(), 1),
+        ];
+        let mut events = Vec::new();
+        let mut record = |value, _, label: &str| events.push((value, label.to_string()));
+        let mut progress = ApplyProgress::new(&mut record, (8, 96), &fixes);
+        // 8 units of fixes, the backup and the save: 10 units of 8.8%.
+        progress.backup();
+        progress.open();
+        progress.start(&tr::repair_fix_header());
+        progress.finish();
+        progress.start(&tr::repair_fix_bpm_key());
+        progress.item_done(3, 6);
+        progress.finish();
+        progress.start(&tr::repair_fix_t19());
+        progress.finish();
+        progress.save();
+        let values = events.iter().map(|(value, _)| *value).collect::<Vec<_>>();
+        assert_eq!(values, [8, 16, 16, 25, 25, 52, 78, 78, 87, 87]);
+        assert_eq!(
+            events[5].1,
+            crate::progress::with_detail(
+                tr::repair_progress_applying(tr::repair_fix_bpm_key().render()).render(),
+                "3/6"
+            )
+        );
+    }
+
+    #[test]
+    fn a_fix_proposed_twice_runs_once_and_an_unproposed_one_never_passes_the_range() {
+        let fixes = [
+            proposal(tr::repair_fix_strict_parity(), 1),
+            proposal(tr::repair_fix_strict_parity(), 1),
+        ];
+        let mut events = Vec::new();
+        let mut record = |value, _, _: &str| events.push(value);
+        let mut progress = ApplyProgress::new(&mut record, (0, 100), &fixes);
+        progress.backup();
+        progress.start(&tr::repair_fix_strict_parity());
+        progress.finish();
+        progress.start(&tr::repair_fix_header());
+        progress.finish();
+        progress.save();
+        // 2 units of strict parity, the backup and the save: 25% each.
+        assert_eq!(events, [0, 25, 75, 75, 100, 100]);
+    }
 }

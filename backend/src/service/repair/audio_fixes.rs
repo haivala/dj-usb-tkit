@@ -612,7 +612,7 @@ impl BackendService {
         };
         if let Some(parsed) = parsed_pdb_ref {
             for t in &parsed.tracks {
-                let bpm = (t.tempo_x100 > 0).then(|| t.tempo_x100 as f64 / 100.0);
+                let bpm = (t.tempo_x100 > 0).then_some(t.tempo_x100 as f64 / 100.0);
                 add_target(&t.anlz_path, &t.track_file_path, bpm, true);
             }
         }
