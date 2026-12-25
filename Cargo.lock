@@ -237,7 +237,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "backend"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "alsa-sys",
  "base64 0.23.1",
@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "dj_usb_tkit_desktop"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "backend",
  "chrono",
@@ -3273,9 +3273,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "1963008aae6e8f70ab88410a96388f7c8b11b0e49e6bc8f346fbb2fb4f25985c"
 dependencies = [
  "unicode-ident",
 ]
