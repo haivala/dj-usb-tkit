@@ -30,7 +30,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, SeekedTo, Track};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::units::{Duration as Frames, Time};
+use symphonia::core::units::{Time, Timestamp};
 
 // Decode errors are not considered fatal — retry on the next packet, up to a point.
 const MAX_DECODE_RETRIES: usize = 3;
@@ -166,44 +166,106 @@ pub fn timeline_frames(path: &Path, track: &Track, params: &AudioCodecParameters
     track.num_frames.map(|frames| frames + extra + lead_in)
 }
 
-/// Frames of silence rekordbox plays before what symphonia decodes from `path`: an MP3
-/// whose first frame is a Xing/Info header with the MPEG CRC flag set (old LAME versions
-/// with error protection on) has that header frame played as audio by rekordbox, which
-/// symphonia skips as a header. Checked against rekordbox's first beats (2026-12-04);
-/// symphonia 0.5 didn't recognize these headers and decoded them the same way. Readers on
-/// the timeline put this much silence before the first decoded frame. 0 for anything else.
+/// Frames of silence rekordbox and the players play before what symphonia decodes from
+/// `path`: an MP3's Xing/Info header frame, which symphonia skips, when they play it as
+/// audio (`FirstFrame::header_played`). Readers on the timeline put this much silence
+/// before the first decoded frame. 0 for anything else.
 pub fn timeline_lead_in_frames(path: &Path, params: &AudioCodecParameters) -> usize {
     if ![CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3].contains(&params.codec) {
         return 0;
     }
-    crc_protected_header_frame_samples(path).unwrap_or(0)
+    FirstFrame::read(path)
+        .filter(|frame| frame.header_played == Some(true))
+        .map_or(0, |frame| frame.samples)
 }
 
-/// The samples per channel of `path`'s first MPEG Layer III frame when it's a Xing/Info
-/// header frame with the CRC flag set; `None` otherwise.
-fn crc_protected_header_frame_samples(path: &Path) -> Option<usize> {
-    let mut file = File::open(path).ok()?;
-    let mut id3 = [0u8; 10];
-    file.read_exact(&mut id3).ok()?;
-    let start = crate::mp3_frame::id3v2_tag_len(&id3)?;
-    file.seek(SeekFrom::Start(start as u64)).ok()?;
-    let mut buf = Vec::new();
-    file.take(4096).read_to_end(&mut buf).ok()?;
-    let pos = buf
-        .windows(2)
-        .position(|pair| pair[0] == 0xff && pair[1] & 0xe0 == 0xe0)?;
-    let header = u32::from_be_bytes(buf.get(pos..pos + 4)?.try_into().ok()?);
-    // Version: 3 MPEG-1, 2 MPEG-2, 0 MPEG-2.5, 1 reserved. Layer: 1 is Layer III.
-    let version = (header >> 19) & 0x3;
-    let layer = (header >> 17) & 0x3;
-    let crc_present = (header >> 16) & 0x1 == 0;
-    if version == 1 || layer != 1 || !crc_present {
-        return None;
+/// How many ms later an MP3's audio is on the timeline than analysis up to 0.9.1 had it:
+/// that version left out the header frame unless it had the CRC flag. `None` when it had
+/// it right, or the file can't be read.
+pub fn mp3_shift_since_0_9_1_ms(path: &Path) -> Option<u32> {
+    FirstFrame::read(path)
+        .filter(|frame| frame.header_played == Some(true) && !frame.crc)
+        .map(|frame| frame.ms())
+}
+
+/// How many ms later an MP3's audio is on the timeline than in Mixxx, which always drops
+/// the first frame of an MP3, header or not (its `soundsourcemp3.cpp`), and keeps the
+/// encoder delay. 0 for a file that isn't an MP3 or can't be read.
+pub fn mp3_shift_from_mixxx_ms(path: &Path) -> u32 {
+    if super::AudioFormat::of_path(path) != Some(super::AudioFormat::Mp3) {
+        return 0;
     }
-    let mpeg1 = version == 3;
-    let tag_at = pos + crate::mp3_frame::xing_tag_offset(header);
-    let tag = buf.get(tag_at..tag_at + 4)?;
-    (tag == b"Xing" || tag == b"Info").then_some(if mpeg1 { 1152 } else { 576 })
+    FirstFrame::read(path)
+        .filter(|frame| frame.header_played != Some(false))
+        .map_or(0, |frame| frame.ms())
+}
+
+/// The first MPEG Layer III frame of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FirstFrame {
+    /// Samples per channel.
+    samples: usize,
+    sample_rate: u32,
+    crc: bool,
+    /// For a Xing/Info header frame, whether rekordbox and the players play it as audio;
+    /// `None` for a frame of audio. They play one with the CRC flag whatever wrote it (old
+    /// LAME versions with error protection on; checked against rekordbox's first beats,
+    /// 2026-12-04), else it depends on the encoder (`mp3_frame::header_frame_is_played`).
+    header_played: Option<bool>,
+}
+
+impl FirstFrame {
+    fn read(path: &Path) -> Option<Self> {
+        let mut file = File::open(path).ok()?;
+        let mut id3 = [0u8; 10];
+        file.read_exact(&mut id3).ok()?;
+        let start = crate::mp3_frame::id3v2_tag_len(&id3)?;
+        file.seek(SeekFrom::Start(start as u64)).ok()?;
+        let mut buf = Vec::new();
+        file.take(8192).read_to_end(&mut buf).ok()?;
+        (0..buf.len().saturating_sub(3)).find_map(|at| Self::parse(&buf[at..]))
+    }
+
+    /// The frame `bytes` starts with.
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let header = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?);
+        // Version: 3 MPEG-1, 2 MPEG-2, 0 MPEG-2.5, 1 reserved. Layer: 1 is Layer III.
+        let version = (header >> 19) & 0x3;
+        let rate_index = ((header >> 10) & 0x3) as usize;
+        if header >> 21 != 0x7ff
+            || version == 1
+            || (header >> 17) & 0x3 != 1
+            || matches!((header >> 12) & 0xf, 0 | 0xf)
+            || rate_index == 3
+        {
+            return None;
+        }
+        let base_rate = [44_100, 48_000, 32_000][rate_index];
+        let (samples, sample_rate) = match version {
+            3 => (1152, base_rate),
+            2 => (576, base_rate / 2),
+            _ => (576, base_rate / 4),
+        };
+        let crc = (header >> 16) & 0x1 == 0;
+        let tag_at = crate::mp3_frame::xing_tag_offset(header);
+        let is_header = bytes
+            .get(tag_at..tag_at + 4)
+            .is_some_and(|tag| tag == b"Xing" || tag == b"Info");
+        Some(Self {
+            samples,
+            sample_rate,
+            crc,
+            header_played: is_header.then(|| {
+                crc || crate::mp3_frame::xing_fields(bytes, tag_at)
+                    .and_then(|(_, encoder)| crate::mp3_frame::header_frame_is_played(encoder))
+                    .unwrap_or(false)
+            }),
+        })
+    }
+
+    fn ms(self) -> u32 {
+        (self.samples as f64 * 1000.0 / f64::from(self.sample_rate)).round() as u32
+    }
 }
 
 fn to_decoder_error(err: SymphoniaError) -> AudioError {
@@ -212,13 +274,21 @@ fn to_decoder_error(err: SymphoniaError) -> AudioError {
 
 /// A streaming, seekable audio source backed directly by symphonia. Produces `f32` samples,
 /// rodio's sample type, so it's a drop-in for `sink.append(...)`.
-/// Gapless: the encoder delay and padding are trimmed.
+/// On rekordbox's timeline (`make_timeline_decoder`), so a position heard here is the same
+/// position in the waveform, the beat grid and on the players.
 pub struct SeekableSymphoniaSource {
     decoder: Box<dyn AudioDecoder>,
     format: Box<dyn FormatReader>,
     track_id: u32,
     current_frame_offset: usize,
     total_duration: Option<Time>,
+    /// Frames of silence before the first decoded one (`timeline_lead_in_frames`).
+    lead_in: usize,
+    /// The timestamp of the first decoded frame: negative for an MP3 whose encoder delay
+    /// is played.
+    first_ts: Timestamp,
+    /// How far before a seek target decoding starts: MP3 and AAC frames overlap.
+    preroll: i64,
     /// The last decoded packet, interleaved.
     buffer: Vec<f32>,
     rate: u32,
@@ -230,12 +300,15 @@ impl SeekableSymphoniaSource {
         let format = probe_format(path, None).map_err(to_decoder_error)?;
         let (track, params) = audio_track(format.as_ref())
             .ok_or_else(|| AudioError::Invalid("no track with a supported codec".to_string()))?;
-        let decoder = make_decoder(params, true).map_err(to_decoder_error)?;
+        let decoder = make_timeline_decoder(params).map_err(to_decoder_error)?;
         let track_id = track.id;
-        let total_duration = track
-            .time_base
-            .zip(track.num_frames)
-            .and_then(|(base, frames)| base.calc_duration(Frames::new(frames)));
+        let lead_in = timeline_lead_in_frames(path, params);
+        let total_duration = params
+            .sample_rate
+            .filter(|rate| *rate > 0)
+            .zip(timeline_frames(path, track, params))
+            .and_then(|(rate, frames)| Time::try_from_secs_f64(frames as f64 / f64::from(rate)));
+        let keeps_delay = rekordbox_keeps_encoder_delay(params);
 
         let mut source = Self {
             decoder,
@@ -243,6 +316,9 @@ impl SeekableSymphoniaSource {
             track_id,
             current_frame_offset: 0,
             total_duration,
+            lead_in,
+            first_ts: Timestamp::ZERO,
+            preroll: if keeps_delay { 2048 } else { 0 },
             buffer: Vec::new(),
             rate: 0,
             channels: 0,
@@ -268,6 +344,9 @@ impl SeekableSymphoniaSource {
             if packet.track_id != track_id {
                 continue;
             }
+            if keeps_delay {
+                source.first_ts = source.first_ts.min(packet.pts);
+            }
             match source.decoder.decode(&packet) {
                 Ok(_) => break,
                 Err(SymphoniaError::DecodeError(_)) => {
@@ -282,7 +361,16 @@ impl SeekableSymphoniaSource {
             }
         }
         source.take_decoded();
+        source.prepend_silence(lead_in);
         Ok(source)
+    }
+
+    /// Puts `frames` of silence before what `buffer` holds.
+    fn prepend_silence(&mut self, frames: usize) {
+        self.buffer.splice(
+            0..0,
+            std::iter::repeat_n(0.0, frames * usize::from(self.channels)),
+        );
     }
 
     /// Copies the decoder's last packet into `buffer`.
@@ -322,39 +410,40 @@ impl SeekableSymphoniaSource {
         Some(())
     }
 
-    fn refine_position(&mut self, seek_res: SeekedTo) -> AudioResult<()> {
-        let mut samples_to_pass = u64::try_from(
-            seek_res
-                .required_ts
-                .get()
-                .saturating_sub(seek_res.actual_ts.get()),
-        )
-        .unwrap_or(0);
-        let packet = loop {
-            let candidate = self
+    /// Decodes from where a seek landed up to the frame at `wanted_ts`. The packets before
+    /// its own are decoded too: MP3 and AAC frames need the ones before them.
+    fn refine_position(&mut self, seek_res: SeekedTo, wanted_ts: i64) -> AudioResult<()> {
+        self.decoder.reset();
+        let mut left =
+            u64::try_from(wanted_ts.saturating_sub(seek_res.actual_ts.get())).unwrap_or(0);
+        let mut failed = 0usize;
+        loop {
+            let packet = self
                 .next_track_packet()
                 .ok_or_else(|| AudioError::Invalid("end of stream while seeking".to_string()))?;
-            if candidate.dur.get() > samples_to_pass {
-                break candidate;
-            }
-            samples_to_pass -= candidate.dur.get();
-        };
-
-        let mut decoded = self.decoder.decode(&packet).map(|_| ());
-        for _ in 0..MAX_DECODE_RETRIES {
-            if decoded.is_err() {
-                let packet = self.next_track_packet().ok_or_else(|| {
-                    AudioError::Invalid("end of stream while seeking".to_string())
-                })?;
-                decoded = self.decoder.decode(&packet).map(|_| ());
-            } else {
-                break;
+            // With the delay and padding, which the timeline decoder keeps.
+            let block = packet.block_dur().get();
+            let reached = block > left;
+            match self.decoder.decode(&packet).map(|_| ()) {
+                Ok(()) if reached => {
+                    self.take_decoded();
+                    // A timestamp isn't always one frame (HE-AAC's core runs at half rate).
+                    let frames = self.buffer.len() / usize::from(self.channels.max(1));
+                    let skip = (left as f64 * frames as f64 / block as f64).round() as usize;
+                    self.current_frame_offset = skip.min(frames) * usize::from(self.channels);
+                    return Ok(());
+                }
+                Err(err) if reached => {
+                    failed += 1;
+                    if failed > MAX_DECODE_RETRIES {
+                        return Err(to_decoder_error(err));
+                    }
+                    left = 0;
+                }
+                // Data from before the seek point may be missing here.
+                _ => left -= block,
             }
         }
-        decoded.map_err(to_decoder_error)?;
-        self.take_decoded();
-        self.current_frame_offset = samples_to_pass as usize * usize::from(self.channels);
-        Ok(())
     }
 }
 
@@ -407,23 +496,49 @@ impl Source for SeekableSymphoniaSource {
 
         let to_skip = self.current_frame_offset % usize::from(self.channels().get());
 
+        // Where `time` is after the silence, and how much of the silence is left there.
+        let rate = f64::from(self.sample_rate().get());
+        let wanted = (time_secs(time) * rate).round() as usize;
+        let silence_left = self.lead_in.saturating_sub(wanted);
+        let after = Time::try_from_secs_f64(wanted.saturating_sub(self.lead_in) as f64 / rate)
+            .unwrap_or(Time::ZERO);
+        let wanted_ts = self
+            .format
+            .tracks()
+            .iter()
+            .find(|track| track.id == self.track_id)
+            .and_then(|track| track.time_base)
+            .and_then(|base| base.calc_timestamp(after))
+            .map(|ts| ts.get().saturating_add(self.first_ts.get()));
+        let to = match wanted_ts {
+            Some(ts) => SeekTo::Timestamp {
+                ts: Timestamp::new(ts.saturating_sub(self.preroll).max(self.first_ts.get())),
+                track_id: self.track_id,
+            },
+            None => SeekTo::Time {
+                time: after,
+                track_id: None,
+            },
+        };
+
         let seek_res = self
             .format
-            .seek(
-                SeekMode::Accurate,
-                SeekTo::Time {
-                    time,
-                    track_id: None,
-                },
-            )
+            .seek(SeekMode::Accurate, to)
             .map_err(|err| RodioSeekError::Other(Arc::new(to_decoder_error(err))))?;
 
-        self.refine_position(seek_res)
+        let wanted_ts = wanted_ts.unwrap_or(seek_res.required_ts.get());
+        self.refine_position(seek_res, wanted_ts)
             .map_err(|err| RodioSeekError::Other(Arc::new(err)))?;
+        self.prepend_silence(silence_left);
         self.current_frame_offset += to_skip;
 
         Ok(())
     }
+}
+
+fn time_secs(time: Time) -> f64 {
+    let (seconds, nanos) = time.parts();
+    seconds as f64 + f64::from(nanos) / 1e9
 }
 
 /// 0.1 ms before `time`, not before zero: a seek target just inside the end of the track.
@@ -516,31 +631,47 @@ mod tests {
 
     /// An ID3v2 tag, then one MPEG-1 Layer III stereo frame header (`second` is its second
     /// byte: 0xFA with the CRC flag, 0xFB without) with `tag` written right after the
-    /// 32 bytes of side information.
-    fn write_header_frame(path: &Path, second: u8, tag: &[u8; 4]) {
+    /// 32 bytes of side information, then no flags and `encoder`.
+    fn write_header_frame(path: &Path, second: u8, tag: &[u8; 4], encoder: &[u8; 9]) {
         let mut bytes = b"ID3\x04\x00\x00\x00\x00\x00\x05".to_vec();
         bytes.extend_from_slice(&[0; 5]);
         bytes.extend_from_slice(&[0xff, second, 0x90, 0x44]);
         bytes.extend_from_slice(&[0x12; 32]);
         bytes.extend_from_slice(tag);
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(encoder);
         bytes.extend_from_slice(&[0; 400]);
         std::fs::write(path, bytes).unwrap();
     }
 
     #[test]
-    fn a_crc_protected_header_frame_is_played_as_audio() {
+    fn the_header_frame_is_played_as_rekordbox_does() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("frame.mp3");
-        write_header_frame(&path, 0xfa, b"Xing");
-        assert_eq!(crc_protected_header_frame_samples(&path), Some(1152));
-        write_header_frame(&path, 0xfa, b"Info");
-        assert_eq!(crc_protected_header_frame_samples(&path), Some(1152));
-        // Without the CRC flag rekordbox skips the header, as symphonia does.
-        write_header_frame(&path, 0xfb, b"Xing");
-        assert_eq!(crc_protected_header_frame_samples(&path), None);
-        // An audio frame with the CRC flag isn't a header.
-        write_header_frame(&path, 0xfa, b"\x12\x34\x56\x78");
-        assert_eq!(crc_protected_header_frame_samples(&path), None);
+        for (second, tag, encoder, played) in [
+            // With the CRC flag, whatever wrote it.
+            (0xfa, b"Xing", b"\0\0\0\0\0\0\0\0\0", Some(true)),
+            (0xfa, b"Info", b"Lavc58.13", Some(true)),
+            // Without it, by encoder.
+            (0xfb, b"Info", b"LAME3.100", Some(true)),
+            (0xfb, b"Xing", b"LAME3.99r", Some(true)),
+            (0xfb, b"Info", b"iTunes 12", Some(true)),
+            (0xfb, b"Info", b"Lavc58.13", Some(false)),
+            (0xfb, b"Xing", b"\0\0\0\0\0\0\0\0\0", Some(false)),
+            // Audio, not a header.
+            (0xfa, b"\x12\x34\x56\x78", b"LAME3.100", None),
+        ] {
+            write_header_frame(&path, second, tag, encoder);
+            let frame = FirstFrame::read(&path).unwrap();
+            assert_eq!(frame.header_played, played, "{second:x} {encoder:?}");
+            assert_eq!((frame.samples, frame.sample_rate), (1152, 44_100));
+            // 0.9.1 already had the ones with the CRC flag right.
+            let old_was_early = played == Some(true) && second == 0xfb;
+            assert_eq!(mp3_shift_since_0_9_1_ms(&path), old_was_early.then_some(26));
+            // Mixxx drops the first frame, header or not.
+            let expected = if played == Some(false) { 0 } else { 26 };
+            assert_eq!(mp3_shift_from_mixxx_ms(&path), expected);
+        }
     }
 
     #[test]

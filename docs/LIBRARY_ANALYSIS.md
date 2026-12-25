@@ -43,7 +43,7 @@ analysis keeps (step 1).
    (low under 350 Hz, high over 1000 Hz, mid what's left) and fills one bin
    per stretch of the track: its peak, the RMS of each band and how often the
    signal crosses zero. The bin count follows the length,
-   `max(2400, ceil(seconds × 150) + 4)`, so each bin covers the same time on
+   `max(2400, ceil(seconds × 150))`, so each bin covers the same time on
    any track, and the whole track is drawn however long it is. The same pass
    builds the track's onset envelope (`OnsetAccumulator`: the rise in energy
    per 512 samples). It keeps a rolling three minutes of samples and copies
@@ -350,7 +350,7 @@ A key the analysis detects is stored with the engine as its source
 instead of taking it for its own; a kept key keeps its source.
 See `docs/CUE_EDITOR.md`, `docs/APP_DATA_MODEL.md` (TrackCue) and `docs/USB_EXPORT.md`.
 
-Waveform output has two resolutions. The frontend receives a downsampled preview (`2400` bins), but local `DAT/EXT/2EX` cache files are generated from detail-resolution waveform data: `max(2400, ceil(duration_seconds * 150) + 4)`. This keeps `PWV3`, `PWV5`, and `PWV7` dense enough for CDJ detailed waveform views while avoiding large UI payloads. See `docs/WAVEFORMS.md`.
+Waveform output has two resolutions. The frontend receives a downsampled preview (`2400` bins), but local `DAT/EXT/2EX` cache files are generated from detail-resolution waveform data: `max(2400, ceil(duration_seconds * 150))`. This keeps `PWV3`, `PWV5`, and `PWV7` dense enough for CDJ detailed waveform views while avoiding large UI payloads. See `docs/WAVEFORMS.md`.
 
 This means export depends on prior successful analysis state instead of trying to infer missing analysis from USB metadata at export time. If required fields are missing, that is surfaced as validation or workflow state rather than silently fabricating values.
 

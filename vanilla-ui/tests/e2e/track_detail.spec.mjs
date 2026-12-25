@@ -85,6 +85,7 @@ function installTrackDetailMock(page, opts = {}) {
             colorId: 1,
             releaseDate: "2009-10-09",
             genreOptions: ["Breakbeat", "Techno"],
+            ...(window.__detailWaveform ? { detailWaveform: window.__detailWaveform } : {}),
           }, keyLabel));
         case "reveal_track_file":
           window.__revealed = payload?.path ?? null;
@@ -1599,6 +1600,54 @@ test("adding, editing and saving cues", async ({ page }) => {
       expect(barXs[i] - barXs[i - 1]).toBeGreaterThanOrEqual(7.5);
     }
   }
+
+  // Entry i of the waveform is the audio at i / 150 s, whatever the entry count
+  // (files up to 0.9.1 have 4 extra): a click on a beat is drawn on its beat
+  // line, at the end of the track too.
+  await page.evaluate(() => {
+    const bytes = new Uint8Array(27004 * 2);
+    for (let ms = 120; ms < 180000; ms += 60000 / 128) {
+      const entry = Math.floor((ms * 150) / 1000);
+      bytes[entry * 2] = 0xff;
+      bytes[entry * 2 + 1] = 0xfc;
+    }
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    window.__detailWaveform = btoa(bin);
+  });
+  await reopen(page);
+  {
+    await page.keyboard.press("End");
+    for (let i = 0; i < 6; i += 1) await page.locator("#trackDetailZoomIn").click();
+    const offsets = () =>
+      page.evaluate(() => {
+        const canvas = document.querySelector("#trackDetailWaveform .waveform-canvas-el");
+        const box = canvas.getBoundingClientRect();
+        const row = canvas
+          .getContext("2d")
+          .getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data;
+        const starts = [];
+        for (let x = 1; x < canvas.width; x += 1) {
+          if (row[x * 4 + 3] && !row[(x - 1) * 4 + 3]) starts.push((x * box.width) / canvas.width);
+        }
+        return [...document.querySelectorAll("#trackDetailBeatgrid .beatgrid-line")]
+          .map((n) => n.getBoundingClientRect())
+          .map((line) => line.left + line.width / 2 - box.left)
+          .filter((x) => x > 20 && x < box.width - 20)
+          .map((x) => Math.min(...starts.map((start) => Math.abs(start - x))));
+      });
+    await expect.poll(async () => (await offsets()).length).toBeGreaterThan(1);
+    // An entry is up to 7 ms wide; 4 of them would be 27 ms.
+    const pxPerMs = await page.evaluate(() => {
+      const lines = [...document.querySelectorAll("#trackDetailBeatgrid .beatgrid-line")]
+        .map((n) => n.getBoundingClientRect().left)
+        .sort((a, b) => a - b);
+      return (lines[2] - lines[1]) / (60000 / 128);
+    });
+    expect(27 * pxPerMs).toBeGreaterThan(5);
+    for (const px of await offsets()) expect(px).toBeLessThanOrEqual(7 * pxPerMs + 2);
+  }
+  await page.evaluate(() => { window.__detailWaveform = undefined; });
 
   await reopen(page);
   {

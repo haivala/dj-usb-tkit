@@ -315,7 +315,16 @@ pub(crate) struct MixxxTrack {
     sample_rate: Option<u32>,
     cover_location: Option<String>,
     pub(crate) genre: Option<String>,
+    /// At Mixxx's own time ([`Self::timeline_shift_ms`]).
     first_beat_ms: Option<u32>,
+}
+
+impl MixxxTrack {
+    /// How much later the track's audio is for rekordbox, the players and
+    /// this app than in Mixxx.
+    fn timeline_shift_ms(&self) -> u32 {
+        crate::audio::mp3_shift_from_mixxx_ms(Path::new(&self.file_path))
+    }
 }
 
 /// Older Mixxx versions lack some of the optional columns this reads: they
@@ -619,10 +628,13 @@ impl<'a> MixxxSource<'a> {
         let Some(sample_rate) = t.sample_rate.filter(|_| self.has_cues_table) else {
             return Ok(Vec::new());
         };
-        Ok(mixxx_cues_to_track_cues(
-            &load_mixxx_cues(self.mixxx, t.mixxx_id)?,
-            sample_rate,
-        ))
+        let shift = t.timeline_shift_ms();
+        let mut cues =
+            mixxx_cues_to_track_cues(&load_mixxx_cues(self.mixxx, t.mixxx_id)?, sample_rate);
+        for cue in &mut cues {
+            cue.position_ms = cue.position_ms.saturating_add(shift);
+        }
+        Ok(cues)
     }
 }
 
@@ -678,7 +690,9 @@ impl ExternalSource for MixxxSource<'_> {
             },
         };
         Ok(SourceExtras {
-            first_beat_ms: t.first_beat_ms.map(i64::from),
+            first_beat_ms: t
+                .first_beat_ms
+                .map(|ms| i64::from(ms.saturating_add(t.timeline_shift_ms()))),
             // Mixxx stores one tempo, no grid with a tempo change in it.
             bpm_min: None,
             bpm_max: None,
@@ -1160,6 +1174,51 @@ mod tests {
             mixxx_cues_to_track_cues(&cues, 44_100).len(),
             MAX_HOT_CUES as usize
         );
+    }
+
+    /// Mixxx leaves out the MP3's first frame, which the players play.
+    #[test]
+    fn mixxx_cues_and_beats_of_an_mp3_move_to_the_players_timeline() {
+        let root = tempfile::tempdir().expect("root");
+        let (_service_dir, service) = test_service();
+        let mp3 = root.path().join("lame.mp3");
+        crate::timeline_tests::write_lame_click_mp3(&mp3, 2, 200);
+        let path = mp3.to_str().unwrap().to_string();
+        let mixxx_path = create_mixxx_db_fixture(
+            root.path(),
+            &[(&path, "Lame", Some(22), 44_100, 0, None, 0)],
+            &[(1, MIXXX_CUE_HOT, 88_200.0, 0, None, 0)],
+        );
+        let mixxx = Connection::open(&mixxx_path).expect("open mixxx fixture");
+        mixxx
+            .execute_batch(
+                "ALTER TABLE library ADD COLUMN beats BLOB;
+                 ALTER TABLE library ADD COLUMN beats_version TEXT;",
+            )
+            .expect("add beats columns");
+        mixxx
+            .execute(
+                "UPDATE library SET beats_version = 'BeatGrid-2.0', beats = ?1",
+                params![proto_beat_grid(124.0, 22_050)],
+            )
+            .expect("set beats");
+        service
+            .scan_mixxx_db(ScanMixxxDbRequest {
+                path: Some(mixxx_path.to_string_lossy().to_string()),
+            })
+            .expect("scan mixxx db");
+        let saved: (u32, u32) = service
+            .db
+            .connect()
+            .expect("service db")
+            .query_row(
+                "SELECT first_beat_ms, position_ms
+                 FROM tracks JOIN track_cues ON track_id = tracks.id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("track row");
+        assert_eq!(saved, (526, 1026));
     }
 
     #[test]

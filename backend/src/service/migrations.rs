@@ -169,6 +169,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
             Ok(Outcome::Done)
         },
     },
+    Migration {
+        id: "0.9.2-mp3-timeline",
+        phase: Phase::Background,
+        label: tr::migration_mp3_timeline,
+        run: super::mp3_timeline::move_to_player_timeline,
+    },
 ];
 
 impl BackendService {

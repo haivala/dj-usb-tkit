@@ -705,9 +705,7 @@ fn waveform_preview_if_persisted(
 const MIN_WAVEFORM_BINS: usize = 2400;
 
 pub(crate) fn waveform_detail_entries_for_duration(duration_ms: u64) -> usize {
-    (((duration_ms as f64 / 1000.0) * ANLZ_DETAIL_BINS_PER_SECOND).ceil() as usize)
-        .saturating_add(4)
-        .max(400)
+    (((duration_ms as f64 / 1000.0) * ANLZ_DETAIL_BINS_PER_SECOND).ceil() as usize).max(400)
 }
 
 pub(crate) fn waveform_detail_bins_for_duration(duration_ms: u64) -> usize {
@@ -1384,7 +1382,8 @@ pub(crate) fn write_waveform_bundle_for_audio(
 
 pub(crate) fn detect_track_duration_ms(path: &Path) -> Option<u64> {
     // Deterministic single-source duration resolution: Symphonia metadata only, on
-    // rekordbox's timeline: an MP3's frame count includes the encoder delay and padding
+    // rekordbox's timeline: an MP3's frame count includes the encoder delay, padding and
+    // played header frame
     // (see `anlz::detail_entry_count`).
     let format = crate::audio::probe_format(path, None).ok()?;
     let (track, params) = crate::audio::audio_track(format.as_ref())?;
@@ -3396,13 +3395,13 @@ mod tests {
 
     #[test]
     fn waveform_detail_entries_follow_cdj_detail_rate() {
-        assert_eq!(waveform_detail_entries_for_duration(30_000), 4_504);
+        assert_eq!(waveform_detail_entries_for_duration(30_000), 4_500);
         assert_eq!(
             waveform_detail_bins_for_duration(8_000),
             super::MIN_WAVEFORM_BINS,
             "short tracks still keep enough bins for the preview chunks"
         );
-        assert_eq!(waveform_detail_bins_for_duration(180_000), 27_004);
+        assert_eq!(waveform_detail_bins_for_duration(180_000), 27_000);
     }
 
     #[test]

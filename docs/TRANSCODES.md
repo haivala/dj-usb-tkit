@@ -149,6 +149,8 @@ converted keep their files; a half-written file is deleted.
   gets `TRANSCODE.*` at its first export.
 - MP3s are written without the Info/LAME header frame. rekordbox plays the
   header frame LAME writes as one more frame of audio, which would move the
-  file's timeline by 1152 samples; a CBR file needs no header frame.
+  file's timeline by 1152 samples; a CBR file needs no header frame. A
+  transcode made *from* an MP3 has the played header frame of its source in
+  it, as silence (`docs/WAVEFORMS.md`, "MP3 timeline").
 - Encoding: `backend/src/audio/encode.rs` (symphonia decoding, a PCM
   AIFF/WAV writer, LAME through `mp3lame-encoder`, tags through lofty).

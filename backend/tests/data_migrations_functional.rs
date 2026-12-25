@@ -11,6 +11,7 @@ use tempfile::tempdir;
 const BEAT_GRIDS: &str = "0.3.7-cache-beat-grids";
 const MP3_SEEK: &str = "0.3.7-cache-mp3-seek-index";
 const FLAC_SEEK: &str = "0.7.3-cache-flac-seek-index";
+const MP3_TIMELINE: &str = "0.9.2-mp3-timeline";
 
 /// A bundle's `.DAT` and `.EXT` bytes.
 type Bundle = (Vec<u8>, Vec<u8>);
@@ -88,10 +89,10 @@ fn cached_beat_grids_are_upgraded_once() {
     // 1. Pending, then rewritten to exactly what the app writes today.
     assert_eq!(
         commands.pending_data_migrations().data.unwrap(),
-        [BEAT_GRIDS, MP3_SEEK, FLAC_SEEK]
+        [BEAT_GRIDS, MP3_SEEK, FLAC_SEEK, MP3_TIMELINE]
     );
     let first = run(&commands);
-    assert_eq!(first.ran, [BEAT_GRIDS, MP3_SEEK, FLAC_SEEK]);
+    assert_eq!(first.ran, [BEAT_GRIDS, MP3_SEEK, FLAC_SEEK, MP3_TIMELINE]);
     assert_eq!(read_bundle(&a), fresh_a);
     assert!(commands.pending_data_migrations().data.unwrap().is_empty());
 

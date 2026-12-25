@@ -227,6 +227,16 @@ stay in `db.rs` `migrate()` and are versioned by `schema_version`.
   rebuilt, seek data included, once the file is back. `0.7.3-cache-flac-seek-index` adds
   the `PVB2` seek index to cached FLAC bundles the same way; a FLAC whose file is missing
   keeps its bundle as it is, since it works without `PVB2`.
+  `0.9.2-mp3-timeline` (`service/mp3_timeline.rs`) moves what was saved up to 0.9.1 to
+  where the players have an MP3's audio (`docs/WAVEFORMS.md`, "MP3 timeline"): cached
+  detail waveforms (4 entries at 44.1 kHz, without drawing them again), length, first beats
+  and cues, 26 ms later. Values from rekordbox or a player stay; Mixxx's move by Mixxx's own
+  offset. A first beat set by hand then snaps to the beat in the audio, at the track's BPM,
+  when that is within 40 ms, since one set by ear was 25 ms further off; cues set by hand
+  move with it. A track whose file is missing is told by its bundle's `PVBR`. Transcodes
+  made from such an MP3 become outdated. `PWV3` of every format also loses the up to 4
+  entries it was stretched by. A track has no waveform while its files are written, so one
+  stopped there needs analysis and is never moved twice.
 
 A migration that finishes is recorded and never runs again. One that reports
 `RetryLater` or fails is logged, isn't recorded, and runs again on the next launch; it

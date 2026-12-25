@@ -146,7 +146,7 @@ match the device's byte for byte (unit tests in `enginedb/src/tests.rs`).
 
 Mapping from the USB:
 
-- **Sample count:** from the `.EXT`'s `PWV3` detail waveform, which has `ceil(seconds × 150) + 4`
+- **Sample count:** from the `.EXT`'s `PWV3` detail waveform, which has `ceil(seconds × 150)`
   entries, so it is exact to 1/150 s. The PDB length is whole seconds only and is used when
   there is no detail waveform.
 - **Beat grid:** from the `.DAT`'s `PQTZ`. There is one marker per tempo change. The first
@@ -201,8 +201,8 @@ those changes (`hm.db` history and the play state are kept):
 
 - **Main cue set on the player** is replaced by ours.
 - **`trackData`** is rewritten with the player's own per-band loudness values. Its sample
-  count is one MPEG frame (1152 samples) more than ours on LAME-tagged MP3s, so the player
-  counts the Xing/Info frame. `beatData` (our grid) is left as we wrote it.
+  count was one MPEG frame (1152 samples) more than ours on LAME-tagged MP3s: the player
+  counts the Xing/Info frame, as this app does after 0.9.1. `beatData` (our grid) is left as we wrote it.
 
 ## Not written
 
@@ -221,7 +221,7 @@ and its play state in `m.db`.
 
 An Engine OS 3.4 player refuses a 3.0.2 library (files only, see above).
 
-Still to check: whether the grid lines up by ear on LAME MP3s, given the player's one-frame
-longer sample count (see above); a 2.21.0 library on an Engine 3.4 player; and what an
+Still to check: whether the grid lines up by ear on LAME MP3s, now that the header frame is
+counted (see above); a 2.21.0 library on an Engine 3.4 player; and what an
 Engine 4.1 or newer player keeps of a 2.21.0 library when it converts it (grid, cues,
 overview, and whether it imports the PDB again).

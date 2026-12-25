@@ -1386,6 +1386,7 @@ migration-long-track-waveforms = Piirretään pitkien kappaleiden aaltomuodot uu
 migration-stratum-v1-analysis = Merkitään vanhentuneen BPM-analyysin kappaleita analysoitaviksi
 migration-forget-removed-usb-drives = Poistetaan luettelosta poistettujen USB-laitteiden kappaletietoja
 migration-split-analysis-engine = Jaetaan analyysimoottorin asetus erikseen BPM:lle ja sävellajille
+migration-mp3-timeline = Kohdistetaan aaltomuodot, beat gridit ja cue-pisteet soittimien mukaan
 
 # Event Log warnings when a data upgrade fails. $migration: the upgrade (migration-*). $error: the reason.
 migration-warning-failed = { $migration } epäonnistui ({ $error }); yritetään uudelleen seuraavalla käynnistyskerralla

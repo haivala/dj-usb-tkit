@@ -715,8 +715,8 @@ fn ext_pwv3_entry_count_scales_with_duration() {
     let pwv3 = anlz_chunk_payload(&ext, b"PWV3").expect("PWV3");
     assert_eq!(
         pwv3.len(),
-        4504,
-        "30s detail count follows ceil(duration × 150) + 4"
+        4500,
+        "30s detail count follows ceil(duration × 150)"
     );
 }
 
@@ -818,7 +818,7 @@ fn twoex_has_correct_chunk_order() {
 fn twoex_pwv7_is_3_bytes_per_entry() {
     let twoex = build_anlz_2ex_file(&WaveformData::from_peaks(vec![128; 100]), "", 30_000);
     let pwv7 = anlz_chunk_payload(&twoex, b"PWV7").expect("PWV7");
-    assert_eq!(pwv7.len(), 4504 * 3);
+    assert_eq!(pwv7.len(), 4500 * 3);
 }
 
 #[test]

@@ -1075,6 +1075,7 @@ migration-long-track-waveforms = Nouveau tracé des formes d’onde des longs mo
 migration-stratum-v1-analysis = Marquage pour analyse des morceaux dont l’analyse du BPM est ancienne
 migration-forget-removed-usb-drives = Oubli des morceaux des clés USB retirées de la liste
 migration-split-analysis-engine = Séparation du réglage du moteur d’analyse en BPM et tonalité
+migration-mp3-timeline = Alignement des formes d’onde, des grilles et des cues sur les lecteurs
 
 migration-warning-failed = Échec de { $migration } ({ $error }) ; nouvelle tentative au prochain lancement
 migration-warning-startup-failed = Échec des mises à niveau de données au démarrage ({ $error }) ; nouvelle tentative au prochain lancement

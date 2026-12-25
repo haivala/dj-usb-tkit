@@ -35,6 +35,48 @@ pub(crate) fn xing_tag_offset(header: u32) -> usize {
     4 + side_info
 }
 
+/// What a header frame's Xing/Info tag, starting at `tag_at` in `frame`, says:
+/// the declared frame count, if any, and the encoder string. `None` when it is
+/// cut short.
+pub(crate) fn xing_fields(frame: &[u8], tag_at: usize) -> Option<(Option<u32>, &[u8])> {
+    let read_u32 = |at: usize| {
+        frame
+            .get(at..at + 4)
+            .map(|bytes| u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    };
+    let flags = read_u32(tag_at + 4)?;
+    let mut cursor = tag_at + 8;
+    let declared = if flags & 0x1 != 0 {
+        cursor += 4;
+        Some(read_u32(cursor - 4)?)
+    } else {
+        None
+    };
+    // Byte count, seek table and quality.
+    for (flag, len) in [(0x2, 4), (0x4, 100), (0x8, 4)] {
+        if flags & flag != 0 {
+            cursor += len;
+        }
+    }
+    Some((declared, frame.get(cursor..cursor + 9)?))
+}
+
+/// Whether rekordbox and the players play the header frame `encoder` wrote as
+/// one more frame of (silent) audio, and count it, or skip it. `None` for an
+/// encoder not seen in a rekordbox export. The count is checked against
+/// rekordbox's `PVBR` (docs/WAVEFORMS.md), the silence against its waveforms of
+/// LAME files (2026-12-25).
+pub(crate) fn header_frame_is_played(encoder: &[u8]) -> Option<bool> {
+    let is = |name: &[u8]| encoder.starts_with(name);
+    if is(b"LAME") || is(b"iTunes") {
+        Some(true)
+    } else if is(b"Lavc") || is(b"Lavf") || is(b"Lame") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// One MPEG-1 Layer III frame at `offset` in a file.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Mp3Frame {

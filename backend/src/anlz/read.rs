@@ -61,7 +61,7 @@ pub fn waveform_preview_candidates(path: &Path) -> Vec<PathBuf> {
 /// Extract the raw PWV5 colour-detail waveform payload from a desktop library
 /// ANLZ `.EXT` file (no conversion). 2 bytes/entry, BE u16:
 /// `R(3) | G(3) | B(3) | Height(5) | _(2)`. Entry count is duration-derived
-/// (`ceil(duration_s * 150) + 4`), so this can be tens of thousands of entries.
+/// (`ceil(duration_s * 150)`), so this can be tens of thousands of entries.
 /// Read from the `.EXT` sibling of `dat_path` (or `dat_path` itself when it
 /// already is the `.EXT`).
 pub fn read_pwv5_from_anlz(dat_path: &Path) -> Option<Vec<u8>> {

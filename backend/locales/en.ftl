@@ -1566,6 +1566,7 @@ migration-long-track-waveforms = Redrawing the waveforms of long tracks
 migration-stratum-v1-analysis = Marking tracks with an outdated BPM analysis for analysis
 migration-forget-removed-usb-drives = Forgetting the tracks of USB devices removed from the list
 migration-split-analysis-engine = Splitting the analysis engine setting into BPM and key
+migration-mp3-timeline = Lining up waveforms, beat grids and cues with the players
 
 # Event Log warnings when a data upgrade fails. $migration: the upgrade (migration-*). $error: the reason.
 migration-warning-failed = { $migration } failed ({ $error }); it runs again next launch

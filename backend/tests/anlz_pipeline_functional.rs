@@ -253,9 +253,9 @@ fn anlz_pipeline_with_generated_kick_pattern() {
         "EXT chunk order"
     );
 
-    // PWV3: detail count uses ceil(duration × 150) + 4 entries
+    // PWV3: detail count uses ceil(duration × 150) entries
     let pwv3 = backend::anlz::anlz_chunk_payload(&ext, b"PWV3").expect("PWV3 in EXT");
-    assert_eq!(pwv3.len(), 4504, "PWV3 entry count = ceil(30s × 150) + 4");
+    assert_eq!(pwv3.len(), 4500, "PWV3 entry count = ceil(30s × 150)");
 
     // PWV4: 1200 entries × 6 bytes = 7200
     let pwv4 = backend::anlz::anlz_chunk_payload(&ext, b"PWV4").expect("PWV4 in EXT");
@@ -310,7 +310,7 @@ fn anlz_pipeline_with_generated_kick_pattern() {
 
     // PWV7: detail count matches PWV3
     let pwv7 = backend::anlz::anlz_chunk_payload(&twoex, b"PWV7").expect("PWV7 in 2EX");
-    assert_eq!(pwv7.len(), 4504 * 3, "PWV7 = 4504 × 3 bytes");
+    assert_eq!(pwv7.len(), 4500 * 3, "PWV7 = 4500 × 3 bytes");
 
     // PWV7: entries are encoded as [low, mid, high], so bass-heavy input
     // should still show low-band dominance after decoding in that order.

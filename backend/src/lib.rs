@@ -28,6 +28,8 @@ pub mod progress;
 pub mod scanner;
 pub mod service;
 pub mod shape_compare;
+#[cfg(test)]
+mod timeline_tests;
 pub mod track_formats;
 pub mod usb_playlist_path;
 pub mod utils;

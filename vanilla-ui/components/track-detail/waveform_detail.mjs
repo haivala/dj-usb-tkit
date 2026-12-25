@@ -1,7 +1,7 @@
 // PWV5 colour-detail waveform rendering for the track-detail editor.
 //
 // PWV5 entries are 2 bytes each, big-endian u16: R(3) | G(3) | B(3) | H(5) | _(2).
-// Entry count is duration-derived (~150/sec), so a 4-minute track is ~36k
+// Entry i is the audio at i / 150 s, as the players draw it, so a 4-minute track is 36k
 // entries — far more than the canvas is wide. `drawDetailWaveform` renders only
 // the visible [startMs, endMs] slice so zoom shows real detail; a slice reaching
 // past the track's ends (the centred playhead at its start or end) leaves that
@@ -45,6 +45,8 @@ export function computeWaveNorm(bytes) {
   const p = (q) => sample[Math.min(sample.length - 1, Math.floor(sample.length * q))] || 0;
   return { lo: p(0.05), hi: Math.max(p(0.95), p(0.05) + 1) };
 }
+
+const ENTRY_MS = 1000 / 150;
 
 /// Draw the [startMs, endMs] slice of a PWV5 payload onto the wrapper's canvas.
 /// `norm` is the whole-track {lo, hi} from `computeWaveNorm` — the vertical
@@ -98,7 +100,7 @@ export function drawDetailWaveform(wrapperEl, bytes, { startMs, endMs, durationM
   // changes with the fraction, so the waveform pulsed while it moved.
   const startPx = (startMs / viewSpan) * W;
   const base = Math.round(startPx);
-  const entryPx = (dur / n / viewSpan) * W;
+  const entryPx = (ENTRY_MS / viewSpan) * W;
   const perCol = Math.max(1, 1 / entryPx);
   const colPx = perCol * entryPx;
   const colCount = Math.ceil(n / perCol);

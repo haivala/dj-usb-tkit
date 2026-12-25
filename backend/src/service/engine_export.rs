@@ -635,11 +635,11 @@ fn engine_track(
 }
 
 /// The track's length in samples from the `.EXT`'s `PWV3` detail waveform,
-/// which has `ceil(seconds × 150) + 4` one-byte entries (at least 400), so it
+/// which has `ceil(seconds × 150)` one-byte entries (at least 400), so it
 /// is exact to 1/150 s where the PDB has whole seconds only.
 fn detail_sample_count(ext: &[u8], rate: f64) -> Option<i64> {
     let entries = anlz_chunk_payload(ext, b"PWV3")?.len();
-    (entries > 400).then(|| ((entries - 4) as f64 / 150.0 * rate).round() as i64)
+    (entries > 400).then(|| (entries as f64 / 150.0 * rate).round() as i64)
 }
 
 /// The rekordbox palette colour as ARGB. A Mixstream Pro snaps some colours

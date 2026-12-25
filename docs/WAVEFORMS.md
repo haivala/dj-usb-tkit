@@ -9,10 +9,10 @@ The track tables' small waveform is read from each track's bundle, never drawn s
 ## Resolution Rules
 
 - The track tables' waveform (`waveformPreview`) is the bundle's `PWV4` read back, rekordbox's or this app's alike (`row_waveform_from_pwv4` in `anlz/read.rs`): its 1,200 entries shrunk to 600, each the loudest of the two it covers, as four values (height, low, mid, high, 0–127). The file is never changed. A bundle without `PWV4` gives the heights of its `PWV3`, `PWAV` or `PWV2` with no bands. During analysis, the row gets the same values from the `PWV4` the writer builds for the file (`pwv4_payload`). The UI draws every track the same way, in the theme's colours: each column's height from the heights, its shade from the bands of its loudest entry, from the theme hue for bass up to 60° round and lighter for treble (`waveformBarColors` in `waveform.mjs`); without bands, the theme's colours as they are. rekordbox's own `PWV4` colours are not shown.
-- Local ANLZ cache generation uses detail-resolution waveform data: `max(2400, ceil(duration_seconds * 150) + 4)` bins (`MIN_WAVEFORM_BINS` keeps a short track enough bins for the preview chunks).
+- Local ANLZ cache generation uses detail-resolution waveform data: `max(2400, ceil(duration_seconds * 150))` bins (`MIN_WAVEFORM_BINS` keeps a short track enough bins for the preview chunks).
 - USB export does not generate ANLZ; it copies previously generated `DAT/EXT/2EX` bundles.
 - Normal USB export requires waveform path, BPM, duration, and existing `DAT` + `EXT` files before media copy starts. A `2EX` is copied when present; it is optional, though every bundle seen so far has one.
-- ANLZ detail chunk entry counts are `ceil(duration_seconds * 150) + 4`, with a minimum of `400`.
+- ANLZ detail chunk entry counts are `ceil(duration_seconds * 150)`, with a minimum of `400`.
 - Preview chunks stay fixed-size:
   - `PWAV` = 400 entries in `.DAT`
   - `PWV2` = 100 entries in `.DAT`
@@ -23,7 +23,7 @@ The track tables' small waveform is read from each track's bundle, never drawn s
   - `PWV5` = color detail in `.EXT`
   - `PWV7` = 3-band detail in `.2EX`
 
-For example, a 180 second track needs `27004` detail entries (`ceil(180 * 150) + 4`).
+For example, a 180 second track needs `27000` detail entries (`ceil(180 * 150)`).
 
 ### 3-band waveforms (`PWV6`, `PWV7`)
 
@@ -63,25 +63,47 @@ Drawn from the same levels as the 3-band waveforms, also fitted to rekordbox's f
   strongest band, so bass on its own is pure red however quiet it is.
 - **Height:** the square of the full-range peak, on an absolute scale, up to 31.
 
-### Why `+ 4`
+### Entry count
 
-The `+ 4` is not a rounding fudge factor — it is a verified fixed tail pad that only
-becomes a flat constant once the right "duration" is fed into the formula.
+Detail entry `i` is the audio at `i / 150` s, in the files, on the players and in the cue
+editor (`drawDetailWaveform`). There are `ceil(duration_seconds * 150)` of them, at least 400;
+entries past the audio are empty. The duration is `detect_track_duration_ms`: the length on the
+timeline below, not the trimmed one `ffmpeg` and `mutagen` report.
 
-The duration used here is `detect_track_duration_ms` (`backend/src/service/analysis.rs`),
-which comes from Symphonia's `codec_params.n_frames`: the MP3 header's declared total
-frame count (`n_frames * samples_per_frame / sample_rate`). This is the **raw, encoder
-delay/padding-unstripped** duration — it is *longer* than the gapless-trimmed playable
-length that `ffmpeg`/`mutagen` report, because it does not subtract the LAME/Xing encoder
-priming and padding samples.
+In rekordbox's exports the count is exactly `ceil(PVBR total ÷ sample rate × 150)` for MP3s.
+Up to 0.9.1 this app added 4 entries. That was the header frame it left out of the duration:
+1,152 samples are 3.9 entries.
 
-This was verified against a real rekordbox-generated export covering many tracks of varied
-duration and encoder settings: comparing rekordbox's actual on-disk `PWV3` entry counts to
-`ceil(duration_seconds * 150)` computed from the stored integer `length` (seconds) field
-gives deltas scattered across a wide range per track — clearly not a flat `+4`. But computed
-from the raw MP3 frame count (total encoded frames × `1152` samples/frame ÷ sample rate,
-i.e. what Symphonia's `n_frames` reflects), the delta is **exactly `+4` on every track** in
-the sample.
+Two differences from rekordbox are left. The duration is stored in whole milliseconds, so the
+count is one short on a few tracks. On FLACs rekordbox has one more block of entries (4,096
+samples, about 14) at the end; ours end with the audio.
+
+### MP3 timeline
+
+rekordbox and the players play three things at the start of an MP3 that other software trims:
+
+| Part | Samples | At 44.1 kHz |
+|---|---|---|
+| Header frame (`Xing`/`Info`), as silence | 1,152 | 26.1 ms |
+| LAME's encoder delay | 576 | 13.1 ms |
+| The decoder's delay | 529 | 12.0 ms |
+
+Whether the header frame is played follows the encoder in it, the same rule as for `PVBR`
+("Counted frames" below): `LAME…` and `iTunes…` are, ffmpeg's and `Lame…` aren't. One with the
+MPEG CRC flag always is. An encoder not seen in a rekordbox export counts as not played.
+`audio/decode.rs` (`make_timeline_decoder`, `timeline_lead_in_frames`) puts all of it into
+analysis, transcodes and the app's own playback, so a position is the same audio everywhere.
+
+- Checked against rekordbox's own waveforms of two LAME 3.99r files (2026-12-25): the audio is
+  26 ms after where it is without the header frame, in 1 ms steps, correlation 0.94 and 0.95.
+  For iTunes and ffmpeg headers only the frame count is checked.
+- **Mixxx** keeps the delays but always drops the first frame, header or not (its
+  `soundsourcemp3.cpp` says so), so the import moves its cues and grids one frame later unless
+  the players skip that frame too (`mp3_shift_from_mixxx_ms`).
+- **Up to 0.9.1** analysis left the header frame out unless it had the CRC flag, and playback
+  trimmed the delays as well. The `0.9.2-mp3-timeline` migration moves what was saved then
+  (`docs/APP_DATA_MODEL.md`, "Data migrations").
+- **AAC** is played with its priming, which symphonia doesn't trim either.
 
 ## Export Cache Policy
 

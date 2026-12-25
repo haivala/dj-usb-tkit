@@ -217,6 +217,58 @@ pub fn apply_analysis_edits_to_anlz(data: &[u8], edits: &AnlzAnalysisEdits<'_>) 
     out
 }
 
+/// The detail waveforms (`PWV3`, `PWV5`, `PWV7`) of a file this app drew up to
+/// 0.9.1 (`WAVEFORM_GENERATION` 4), on the timeline of generation 5: the audio
+/// starts `shift_ms` later, `PWV3` isn't stretched over 4 extra entries, and
+/// the entries end with the audio. Within half an entry (3 ms) of what a new
+/// analysis draws. `old_duration_ms` is the length the file was drawn with.
+/// Everything else in the file is kept.
+pub fn shift_detail_waveforms(data: &[u8], old_duration_ms: u64, shift_ms: u32) -> Vec<u8> {
+    if !has_anlz_header(data) {
+        return data.to_vec();
+    }
+    let lead = (f64::from(shift_ms) * f64::from(DETAIL_ENTRIES_PER_SECOND) / 1000.0).round();
+    let lead = lead as usize;
+    let old_audio = detail_audio_entries(old_duration_ms) as usize;
+    let count = detail_entry_count(old_duration_ms + u64::from(shift_ms)) as usize;
+
+    let mut out = Vec::with_capacity(data.len());
+    out.extend_from_slice(&data[..28]);
+    let mut chunks = anlz_chunks(data);
+    for chunk in chunks.by_ref() {
+        let (entry_len, silent): (usize, &[u8]) = match &chunk.tag {
+            b"PWV3" => (1, &[3 << 5]),
+            b"PWV5" => (2, &[0, 0]),
+            b"PWV7" => (3, &[0, 0, 0]),
+            _ => {
+                out.extend_from_slice(&data[chunk.range]);
+                continue;
+            }
+        };
+        let old: Vec<&[u8]> = data[chunk.body.clone()].chunks_exact(entry_len).collect();
+        let entries = (0..count).flat_map(|i| {
+            let at = i
+                .checked_sub(lead)
+                .filter(|at| *at < old_audio)
+                .map(|at| match entry_len {
+                    1 => at * old.len() / old_audio,
+                    _ => at,
+                });
+            at.and_then(|at| old.get(at).copied()).unwrap_or(silent)
+        });
+        let start = out.len();
+        out.extend_from_slice(&data[chunk.range.start..chunk.body.start]);
+        out.extend(entries);
+        let total_len = (out.len() - start) as u32;
+        out[start + 8..start + 12].copy_from_slice(&total_len.to_be_bytes());
+        out[start + 16..start + 20].copy_from_slice(&(count as u32).to_be_bytes());
+    }
+    // A damaged tail is kept as it is.
+    out.extend_from_slice(&data[chunks.end()..]);
+    set_file_len(&mut out);
+    out
+}
+
 /// The track path in an ANLZ file's `PPTH` chunk, if it has one.
 pub fn ppth_path_from_anlz(data: &[u8]) -> Option<String> {
     let chunk = anlz_chunks(data).find(|chunk| &chunk.tag == b"PPTH")?;
@@ -351,14 +403,18 @@ pub fn build_anlz_ext_file(
             .flat_map(u32::to_be_bytes)
             .collect::<Vec<u8>>()
     };
-    let levels = peaks_to_levels(&waveform.peaks, detail_count as usize);
+    // The bins cover the audio, not the entries a short clip is filled up with.
+    let audio_entries = detail_audio_entries(duration_ms) as usize;
+    let mut levels = peaks_to_levels(&waveform.peaks, audio_entries);
+    levels.resize(detail_count as usize, 0);
 
     // 1. PPTH
     append_ppth_chunk(&mut file, track_path);
 
     // 2. PWV3 — mono detail waveform (1 byte per entry)
     {
-        let freq_bands = bands_to_levels(&waveform.bands, detail_count as usize);
+        let mut freq_bands = bands_to_levels(&waveform.bands, audio_entries);
+        freq_bands.resize(detail_count as usize, 0);
         let payload: Vec<u8> = levels
             .iter()
             .zip(freq_bands.iter())

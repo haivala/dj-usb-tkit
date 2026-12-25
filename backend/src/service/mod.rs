@@ -21,6 +21,7 @@ pub(crate) mod key_notation;
 mod m3u_import;
 mod migrations;
 mod mixxx_import;
+mod mp3_timeline;
 mod rekordbox_import;
 mod repair;
 pub mod update_check;

@@ -34,6 +34,11 @@ turns the chip on:
 | Hot cues | yes: hot cues (and hot loops) on pads A–H, with colour and name | yes: hot cues and saved loops on pads 1–8, with colour and label; the main cue becomes the playback-start cue |
 | Memory cues | yes, every one, with colour and name (see below) | no (Mixxx has none) |
 
+Mixxx leaves out the first frame of every MP3, which rekordbox and the players
+mostly play as 26 ms of silence. The import adds it to Mixxx's cues and first
+beats, so they are on the same audio here and on the players
+(`docs/WAVEFORMS.md`, "MP3 timeline").
+
 Mixxx stores its waveforms in its own format, so Mixxx tracks need the app's
 analysis before export, like any folder track. Only the first beat of a Mixxx
 beat grid is used; the app's grid is built from it and the BPM. rekordbox tracks

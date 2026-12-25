@@ -46,6 +46,11 @@
 
 ## Unreleased
 
+- **Fix (CRITICAL: analysis-files, audio):** Beat grids, waveforms and cues of most MP3s were 26 ms early on the players, and the cue editor's playback and metronome were another 25 ms off from the waveform. What you see and hear in the cue editor is now what the player shows and plays at the same position. Other formats were right already. The first start moves the waveforms, beat grids and cues you already have, without analyzing again; a grid you set by hand goes to the nearest beat in the audio. Export your playlists again to update your USBs.
+- **Fix:** Cues and beat grids imported from Mixxx, and playlists exported from it, were 26 ms early on most MP3s.
+- **Fix:** The cue editor's waveform, and the one on older players, drifted up to 27 ms from the beat grid towards the end of a track, in every format.
+- **Fix:** A track whose first beat is right at the start got its beat grid from the second beat.
+
 ## 0.9.1
 
 **Severity:** feature

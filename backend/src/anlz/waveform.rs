@@ -419,22 +419,18 @@ pub(super) fn resample_energy(energy: &[u8], count: usize) -> Vec<u8> {
         .collect()
 }
 
-/// Compute detail entry count from duration.
-///
-/// `duration_ms` here is the raw, encoder-delay/padding-*unstripped* duration
-/// from `detect_track_duration_ms` (Symphonia `n_frames * samples_per_frame /
-/// sample_rate` — the MP3 header's declared frame count, not the gapless-
-/// trimmed playable length ffmpeg/mutagen would report). Reference RB exports
-/// were verified to use exactly `ceil(that_raw_duration_seconds * 150) + 4`
-/// entries — a fixed 4-entry tail pad on top of the raw duration, not a
-/// rounding artifact. Using a gapless-trimmed duration instead reproduces
-/// deltas of 10-140+ entries per track rather than a flat +4; see
-/// `docs/WAVEFORMS.md` "Why + 4" for the full derivation.
+/// Detail entries a track of `duration_ms` has audio for: entry `i` is the
+/// audio at `i / 150` s, as rekordbox writes and the players draw it.
+pub(super) fn detail_audio_entries(duration_ms: u64) -> u32 {
+    (duration_ms as f64 * f64::from(super::DETAIL_ENTRIES_PER_SECOND) / 1000.0).ceil() as u32
+}
+
+/// The detail waveforms' entry count: the entries with audio, at least 400.
+/// `duration_ms` is the length on rekordbox's timeline
+/// (`audio::timeline_frames`), with an MP3's encoder delay, padding and played
+/// header frame. See docs/WAVEFORMS.md "Entry count".
 pub(super) fn detail_entry_count(duration_ms: u64) -> u32 {
-    let duration_secs = duration_ms as f64 / 1000.0;
-    ((duration_secs * 150.0).ceil() as u32)
-        .saturating_add(4)
-        .max(400)
+    detail_audio_entries(duration_ms).max(400)
 }
 
 // ===========================================================================

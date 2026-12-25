@@ -754,7 +754,15 @@ pub fn first_beat_secs(start: &Onsets, bpm: f64) -> Option<f64> {
         // The subdivision onset nearest the beat found so far.
         first = Some(first.map_or(offset, |t| offset + ((t - offset) / step).round() * step));
     }
-    first.map(|t| t.rem_euclid(period))
+    // A beat at the very start is measured up to half a frame early, which is
+    // the start and not the end of the first beat period.
+    first.map(|t| t.rem_euclid(period)).map(|t| {
+        if period - t <= start.frame_secs / 2.0 {
+            0.0
+        } else {
+            t
+        }
+    })
 }
 
 /// How consistently the onsets fall on the same beat phase at `bpm`, over
@@ -1086,6 +1094,17 @@ mod tests {
         )
         .unwrap();
         assert!((first - 0.2).abs() <= 0.01, "{first}");
+    }
+
+    #[test]
+    fn a_beat_at_the_very_start_is_the_first() {
+        for (lead_ms, expected) in [(0, 0.0), (25, 0.025), (485, 0.485)] {
+            let mut samples = vec![0f32; 44_100 * lead_ms / 1000];
+            samples.extend(click_track(120.0, 44_100));
+            let onsets = Onsets::start_of(&samples, 44_100, FIRST_BEAT_WINDOW_SECS);
+            let first = first_beat_secs(&onsets, 120.0).unwrap();
+            assert!((first - expected).abs() <= 0.01, "{lead_ms} ms in: {first}");
+        }
     }
 
     #[test]

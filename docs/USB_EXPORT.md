@@ -620,7 +620,7 @@ An export fits when:
 | Freed, purge | size on the stick of the files of every track not exported | same | `tracks_purged` |
 | Headroom | 64 MiB | same | `EXPORT_FREE_SPACE_HEADROOM_BYTES` |
 
-- Waveform entries are `ceil(seconds × 150) + 4`, at least 400. Beats are `ceil(minutes × BPM) + 1`,
+- Waveform entries are `ceil(seconds × 150)`, at least 400. Beats are `ceil(minutes × BPM) + 1`,
   with 200 BPM when the BPM isn't known.
 - Each file counts in whole clusters of the stick's filesystem; database growth in 4,096-byte pages.
 - A track counts once, however many playlists hold it. Files already on the stick add nothing.

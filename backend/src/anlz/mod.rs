@@ -43,10 +43,11 @@ pub use waveform::*;
 /// library (`tracks.waveform_generation`) or a transcode
 /// (`track_transcodes.waveform_generation`): 3 is the whole-track waveforms
 /// of stratum-v3, 4 the 3-band waveforms in rekordbox's band order and the
-/// RGB colours of 0.8.7. Raise it with every change to how waveforms are
+/// RGB colours of 0.8.7, 5 has an MP3's played header frame in it and every
+/// entry at its own 1/150 s (`shift_detail_waveforms` turns 4 into 5). Raise it with every change to how waveforms are
 /// drawn, so bundles drawn before it can be told apart. BPM and key engines
 /// don't change it.
-pub const WAVEFORM_GENERATION: i64 = 4;
+pub const WAVEFORM_GENERATION: i64 = 5;
 
 #[cfg(test)]
 pub(crate) mod tests;

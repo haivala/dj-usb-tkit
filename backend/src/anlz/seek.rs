@@ -401,34 +401,10 @@ fn mp3_header_frame(frame: &[u8]) -> Result<Option<XingHeader>, SeekIndexSkip> {
         return Ok(None);
     }
 
-    let flags = read_u32(xing_offset + 4)?;
-    let mut cursor = xing_offset + 8;
-    let declared_frames = if flags & 0x1 != 0 {
-        cursor += 4;
-        Some(read_u32(cursor - 4)?)
-    } else {
-        None
-    };
-    if flags & 0x2 != 0 {
-        cursor += 4;
-    }
-    if flags & 0x4 != 0 {
-        cursor += 100;
-    }
-    if flags & 0x8 != 0 {
-        cursor += 4;
-    }
-    let encoder = frame.get(cursor..cursor + 9).ok_or(truncated)?;
-    let skip = if encoder.starts_with(b"LAME") || encoder.starts_with(b"iTunes") {
-        false
-    } else if encoder.starts_with(b"Lavc")
-        || encoder.starts_with(b"Lavf")
-        || encoder.starts_with(b"Lame")
-    {
-        true
-    } else {
-        return Err(SeekIndexSkip::UnknownEncoder);
-    };
+    let (declared_frames, encoder) =
+        crate::mp3_frame::xing_fields(frame, xing_offset).ok_or(truncated)?;
+    let skip =
+        !crate::mp3_frame::header_frame_is_played(encoder).ok_or(SeekIndexSkip::UnknownEncoder)?;
     Ok(Some(XingHeader {
         skip,
         declared_frames,
