@@ -111,7 +111,10 @@ point **and** a hot-cue pad (see `docs/USB_EXPORT.md`).
 - **Move**: drag a marker. A plain click on a marker plays from that cue.
 - **Quantize ("Q")**, on by default and remembered: added and dragged cues snap
   to the nearest beat. Hold **Shift** to place one freely. With Q off it is the
-  other way round: Shift snaps.
+  other way round: Shift snaps. With Q off, a cue added at the
+  playhead **while the track plays** snaps too: the playhead is ahead of what you
+  hear by the audio output's delay (about 150 ms measured on one computer). Pause
+  to place one freely.
 - **Delete**: × on the cue's row.
 
 ![Dragging cues: A snaps beat to beat with Q on, B moves freely with Shift](assets/cue-editor-drag-cues.webp)

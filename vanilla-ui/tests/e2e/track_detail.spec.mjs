@@ -2065,6 +2065,29 @@ test("cue editor playback", async ({ page }) => {
 
   await reopen(page);
   {
+    // Quantize off: added while playing, a cue lands on a beat all the same. Quantize on: Shift
+    // still places one freely. Each is added clearly between two beats.
+    const playToBetweenBeats = (afterMs) => expect.poll(async () => {
+      const ms = await modalPlayheadMs(page);
+      return ms > afterMs && ((ms - 120) % BEAT_MS) > 100 && ((ms - 120) % BEAT_MS) < 200;
+    }, { intervals: [20] }).toBe(true);
+    await page.locator("#trackDetailPlayPause").click();
+    await playToBetweenBeats(500);
+    await page.keyboard.press("c");
+    await page.locator("#trackDetailQuantize").click();
+    await playToBetweenBeats(1500);
+    await page.keyboard.press("Shift+M");
+    await page.locator("#trackDetailQuantize").click(); // off again
+    await page.locator("#trackDetailSaveBtn").click();
+    const { cues } = (await callsTo(page, "save_track_analysis_edits"))[0].request;
+    const [snapped, freed] = cues.filter((c) => !c.playbackStart);
+    expect(offBeat(snapped.positionMs)).toBeLessThanOrEqual(1);
+    expect(freed.memory).toBe(true);
+    expect(offBeat(freed.positionMs)).toBeGreaterThan(20);
+  }
+
+  await reopen(page);
+  {
     const btn = page.locator("#trackDetailPlayPause");
 
     await btn.click();

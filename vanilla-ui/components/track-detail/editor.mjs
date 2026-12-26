@@ -191,10 +191,14 @@ export function createTrackDetailController(el, prefs = {}) {
   }
 
   /// A new cue's position: `positionMs`, or the playhead without one; on the
-  /// nearest beat when it snaps; within the track.
+  /// nearest beat when it snaps; within the track. At a running playhead it
+  /// snaps with Quantize off too: the playhead is ahead of what is heard by the
+  /// output's delay.
   function placementMs(positionMs, free) {
-    let ms = Number.isFinite(positionMs) ? positionMs : view.currentPositionMs();
-    if (snaps(free)) ms = snapToBeat(ms);
+    const given = Number.isFinite(positionMs);
+    let ms = given ? positionMs : view.currentPositionMs();
+    const forced = !given && hasGrid() && !getQuantizePref() && view.isPlaying();
+    if (forced || snaps(free)) ms = snapToBeat(ms);
     return Math.max(0, Math.min(working.durationMs, Math.round(ms)));
   }
 
@@ -374,7 +378,7 @@ export function createTrackDetailController(el, prefs = {}) {
     /// renumbered later, and always user-editable afterward.
     /// The first cue on a track also applies the remembered "Start the
     /// playback on first beat" setting.
-    /// With Quantize on it lands on the nearest beat; `free` (Shift) inverts that.
+    /// Where it lands: see `placementMs`.
     /// On a memory cue it turns that one into the hot cue (a hot cue is a
     /// memory point too), keeping its name and colour if it had them.
     addCue(positionMs, { free = false } = {}) {
@@ -407,8 +411,7 @@ export function createTrackDetailController(el, prefs = {}) {
     /// Add a memory cue at `positionMs`, or at the playhead ("+" or M), unnamed
     /// and coloured like a hot cue unless `colorId` says otherwise, and select
     /// it. The first one also adds the playback-start cue on the first beat.
-    /// With Quantize on it lands on the nearest beat; `free` (Shift) inverts
-    /// that. Null when another cue already sits exactly there.
+    /// Where it lands: see `placementMs`. Null when another cue already sits exactly there.
     addMemoryCue(positionMs, { free = false, colorId = null } = {}) {
       const cue = {
         tempId: newTempId(),

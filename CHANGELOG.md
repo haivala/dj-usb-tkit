@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+- **Improvement:** With Quantize off, a cue added while the track plays now goes to the nearest beat. The playhead is slightly ahead of what you hear, so such a cue landed late. Pause to place one freely.
+
 ## 0.9.2
 
 - **Fix (CRITICAL: analysis-files, audio):** Beat grids, waveforms and cues of most MP3s were 26 ms early on the players, and the cue editor's playback and metronome were another 25 ms off from the waveform. What you see and hear in the cue editor is now what the player shows and plays at the same position. Other formats were right already. The first start moves the waveforms, beat grids and cues you already have, without analyzing again; a grid you set by hand goes to the nearest beat in the audio. Export your playlists again to update your USBs.
