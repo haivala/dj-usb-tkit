@@ -85,7 +85,7 @@ areas:
 | USB drive | Only when the selected folder is exactly the mount point of a USB device; a folder used as a USB, or a folder on a stick, gets no check. Warns when the drive differs from [USB_PREPARE.md](USB_PREPARE.md)'s layout: a filesystem other than FAT32 or HFS+, a partition table other than MBR (or none), the USB not being the drive's first partition or the drive having more than one, and a filesystem under 90% of its partition. Linux reads `/proc/mounts`, udev's database and sysfs, all without root; Windows and macOS check only the filesystem type. The Event Log names each difference. No repair: it is listed under "Needs your attention" |
 | PDB integrity | `export.pdb` exists, parses, has expected header/page state, and has parseable playlists/history |
 | eDB access | encrypted DB can be opened, required tables can be read, and history counts can be inspected |
-| Contents integrity | PDB and eDB indexed media-path sets agree at DB level, matched by the same path key as Check files' raw audio coverage (a playlist's folder names and name joined by `" / "` and canonicalized, `PlaylistPath::key` in `backend/src/usb_playlist_path.rs`) |
+| Contents integrity | PDB and eDB indexed media-path sets agree at DB level, matched by the same path key as Check files' raw audio coverage (a playlist's folder names and name joined by `" / "`, ignoring case and extra spaces, `PlaylistPath::key` in `backend/src/usb_playlist_path.rs`) |
 | Analysis integrity | PDB/eDB analysis-path references exist in database rows |
 | Shared analysis files (under Analysis integrity) | Database-only: warns when several PDB track rows point at the same analysis bundle, so players can show one track's waveform and beat grid for another. The Event Log lists each bundle and its tracks. Points to `update_app_analysis_files`; Check files also reads each bundle's `PPTH` (see "Analysis file ownership") |
 | Beat grid format (under Analysis integrity, Check files only) | Warns about tracks whose latest export on the stick was written by an app version before 0.3.7 (an export-log record without `appVersion`) and whose `.DAT` still has the old `PQTZ` header. Only those tracks' `.DAT` files are read, and only their first 4 KB. Passes with "no tracks on this USB were exported by this app" when the stick has no export log. When the log can't be read, every track's `.DAT` is checked (first 4 KB each) instead. The window gives the count and links to the Event Log, which names each track. Points to `update_app_analysis_files` or a re-export |
@@ -430,8 +430,9 @@ one only on purpose, and update this list with it.
 
 - Membership is the union: eDB members in eDB order, then members only the
   PDB has. Membership on one side is never pruned.
-- Playlists are matched by folder path and name, the name ignoring case and
-  punctuation: same-named playlists in different folders stay apart, and
+- Playlists are matched by folder path and name, ignoring case and extra
+  spaces but not punctuation: `[CD 2]` and `CD2` are two playlists, as they
+  are in rekordbox. Same-named playlists in different folders stay apart, and
   same-named ones in one folder become one. rekordbox doesn't allow two (it
   offers to overwrite the existing one), so two in one folder are left over
   from a damaged write or made by a user working around that, and merging

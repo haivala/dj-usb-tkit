@@ -929,8 +929,8 @@ top level, as export writes it). Each item's row in each database is found
 from the stick's tree before anything is written, folders by path and eDB
 playlists by their path key, since a move changes the paths the rows pair
 by. A path key is the playlist's folder names and name joined with
-`PATH_SEPARATOR` (`" / "`) and canonicalized
-(`PlaylistPath::key`, `backend/src/usb_playlist_path.rs`:43), so both
+`PATH_SEPARATOR` (`" / "`), ignoring case and extra spaces but keeping
+punctuation (`PlaylistPath::key`, `backend/src/usb_playlist_path.rs`), so both
 databases' trees can be matched by one string. An item in only one database
 is placed there; a moved item whose new folder has no row in a database that
 holds the item stops the save before any write, pointing at the strict parity

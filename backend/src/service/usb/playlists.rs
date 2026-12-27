@@ -250,9 +250,9 @@ impl BackendService {
                 .pdb_id
                 .map(super::ids::pdb_playlist_view_id)
                 .unwrap_or_else(|| {
-                    super::ids::edb_only_playlist_view_id(&canonicalize_playlist_name(
-                        &candidate.display_name,
-                    ))
+                    super::ids::edb_only_playlist_view_id(
+                        &crate::usb_playlist_path::playlist_path_key(&candidate.display_name),
+                    )
                 });
             placed
                 .entry(id.clone())

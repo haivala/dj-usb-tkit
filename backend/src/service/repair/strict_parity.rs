@@ -250,7 +250,8 @@ pub(super) fn flattened_edb_copies(
         let path = tree.path(leaf);
         let key = path.key();
         if !path.folders.is_empty() && !edb_keys.contains(&key) {
-            names_only_in_pdb_folders.insert(canonicalize_playlist_name(&path.name));
+            names_only_in_pdb_folders
+                .insert(crate::usb_playlist_path::playlist_path_key(&path.name));
         }
         pdb_keys.insert(key);
     }
@@ -259,8 +260,9 @@ pub(super) fn flattened_edb_copies(
         .filter(|playlist| {
             playlist.path.folders.is_empty()
                 && !pdb_keys.contains(&playlist.path.key())
-                && names_only_in_pdb_folders
-                    .contains(&canonicalize_playlist_name(&playlist.path.name))
+                && names_only_in_pdb_folders.contains(&crate::usb_playlist_path::playlist_path_key(
+                    &playlist.path.name,
+                ))
         })
         .map(|playlist| (playlist.path.key(), playlist.path.name.clone()))
         .collect()

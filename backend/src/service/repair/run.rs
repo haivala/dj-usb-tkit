@@ -2947,7 +2947,7 @@ fn detect_strict_parity(
         let strict_count = failing.len();
         found.targets = failing
             .iter()
-            .map(|d| canonicalize_playlist_name(&d.name))
+            .map(|d| crate::usb_playlist_path::playlist_path_key(&d.name))
             .collect();
         // Empty folders only one database has: the merge writes every
         // folder into the other database.

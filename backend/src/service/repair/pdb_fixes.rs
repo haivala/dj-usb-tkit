@@ -109,7 +109,10 @@ pub(in crate::service) fn empty_duplicate_playlists_in(
         .map(|e| e.playlist_id)
         .collect::<HashSet<_>>();
     let key = |p: &crate::pdb::reader::PdbPlaylistTreeRow| {
-        (p.parent_id, canonicalize_playlist_name(&p.name))
+        (
+            p.parent_id,
+            crate::usb_playlist_path::playlist_path_key(&p.name),
+        )
     };
     let filled = tree
         .iter()
@@ -166,7 +169,8 @@ pub(super) fn remove_edb_empty_duplicate_playlists(
     for playlist in removed {
         let name = crate::edb::playlist_name(conn, i64::from(playlist.id))?;
         if name.is_none_or(|n| {
-            canonicalize_playlist_name(&n) != canonicalize_playlist_name(&playlist.name)
+            crate::usb_playlist_path::playlist_path_key(&n)
+                != crate::usb_playlist_path::playlist_path_key(&playlist.name)
         }) {
             continue;
         }

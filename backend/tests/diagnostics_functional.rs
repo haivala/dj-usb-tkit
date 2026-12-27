@@ -2114,8 +2114,8 @@ fn repair_removes_an_empty_duplicate_pdb_playlist_before_strict_parity() {
     assert!(removed.ok, "missing-audio removal failed: {removed:?}");
 
     // The empty playlist becomes a PDB-only copy of the target's name
-    // (same canonical name, same byte length).
-    replace_bytes_in_file(&pdb_path, &control, "Repair-Target.");
+    // (the same name but for an extra space, the same byte length).
+    replace_bytes_in_file(&pdb_path, &control, "Repair  Target");
     let conn = open_edb(&edb_path);
     conn.execute("DELETE FROM playlist WHERE name = ?1", [&control])
         .expect("drop the eDB copy");

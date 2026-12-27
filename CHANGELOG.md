@@ -47,6 +47,7 @@
 ## Unreleased
 
 - **Improvement:** With Quantize off, a cue added while the track plays now goes to the nearest beat. The playhead is slightly ahead of what you hear, so such a cue landed late. Pause to place one freely.
+- **Fix:** Repair USB treated playlists whose names differ only in punctuation or spaces, such as `[CD 2]` and `CD2`, as copies of one playlist and merged them. One of them could lose its tracks from the eDB, and Repair USB couldn't fix that afterwards. They are now two playlists, as in rekordbox. Only names that differ in case or extra spaces count as the same.
 
 ## 0.9.2
 

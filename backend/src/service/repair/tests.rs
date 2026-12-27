@@ -2418,38 +2418,9 @@ fn strict_parity_keeps_same_named_playlists_in_other_folders() {
 #[test]
 fn strict_parity_merges_same_named_playlists_of_one_folder_into_the_first() {
     let (_td, usb_root, _data_dir, service) = folder_tree_stick_with_rebuilt_edb();
-    // A second "Warm-up" next to Style A's "Warmup" (the same name ignoring
-    // case and punctuation), holding Track 2.
-    {
-        let edb_rows = edb_tree_of(&usb_root);
-        let tree = crate::usb_playlist_path::PlaylistTree::new(&edb_rows);
-        let warmup = edb_rows
-            .iter()
-            .find(|row| tree.path(row).display() == "Style A / Opening / Warmup")
-            .expect("Style A Warmup")
-            .clone();
-        let conn = staging::UsbDatabases::of(&usb_root)
-            .expect("databases")
-            .open_edb_writable()
-            .expect("open eDB");
-        let new_id: i64 = conn
-            .query_row("SELECT MAX(playlist_id) + 1 FROM playlist", [], |r| {
-                r.get(0)
-            })
-            .expect("free id");
-        conn.execute(
-            "INSERT INTO playlist (playlist_id, sequenceNo, name, attribute, playlist_id_parent) \
-             VALUES (?1, ?2, 'Warm-up', 0, ?3)",
-            rusqlite::params![new_id, i64::from(warmup.sort_order) + 1, warmup.parent_id],
-        )
-        .expect("add the copy");
-        conn.execute(
-            "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) \
-             SELECT ?1, content_id, 1 FROM content WHERE path LIKE '%Track 2.mp3'",
-            rusqlite::params![new_id],
-        )
-        .expect("fill the copy");
-    }
+    // A second "warmup" next to Style A's "Warmup" (the same name ignoring
+    // case), holding Track 2.
+    add_edb_playlist_next_to_warmup(&usb_root, "warmup");
 
     apply_strict_parity(&service, &usb_root);
 
@@ -2463,25 +2434,113 @@ fn strict_parity_merges_same_named_playlists_of_one_folder_into_the_first() {
     );
     let edb = tree_paths(&edb_tree_of(&usb_root));
     assert!(
-        !edb.iter().any(|(path, _)| path.ends_with("Warm-up")),
+        !edb.iter().any(|(path, _)| path.ends_with("warmup")),
         "the copy is merged away: {edb:?}"
     );
     assert_eq!(edb, tree_paths(&pdb_tree_of(&usb_root)));
-    let parsed = parse_pdb(&vendor_pdb_path(&usb_root)).expect("parse PDB");
-    let pdb_tree = crate::usb_playlist_path::PlaylistTree::new(&parsed.playlist_tree);
-    let warmup = parsed
-        .playlist_tree
-        .iter()
-        .find(|row| pdb_tree.path(row).display() == "Style A / Opening / Warmup")
-        .expect("PDB Warmup");
     assert_eq!(
-        parsed
-            .playlist_entries
-            .iter()
-            .filter(|e| e.playlist_id == warmup.id)
-            .count(),
+        pdb_playlist_entry_count(&usb_root, "Style A / Opening / Warmup"),
         2
     );
+}
+
+/// Names that differ in punctuation or spacing are two playlists, as
+/// rekordbox keeps them: a stick's `[CD 2]` beside its `CD2` lost the second
+/// and its tracks from the eDB when the repair merged them.
+#[test]
+fn strict_parity_keeps_playlists_whose_names_differ_in_punctuation() {
+    let (_td, usb_root, _data_dir, service) = folder_tree_stick_with_rebuilt_edb();
+    add_edb_playlist_next_to_warmup(&usb_root, "Warm-up");
+
+    apply_strict_parity(&service, &usb_root);
+
+    assert_eq!(
+        edb_playlist_tracks(&usb_root, "Style A / Opening / Warmup"),
+        ["/Contents/Fixture Artist/Track 1.mp3"]
+    );
+    assert_eq!(
+        edb_playlist_tracks(&usb_root, "Style A / Opening / Warm-up"),
+        ["/Contents/Fixture Artist/Track 2.mp3"]
+    );
+    assert_eq!(
+        tree_paths(&edb_tree_of(&usb_root)),
+        tree_paths(&pdb_tree_of(&usb_root))
+    );
+    assert_eq!(
+        pdb_playlist_entry_count(&usb_root, "Style A / Opening / Warmup"),
+        1
+    );
+    assert_eq!(
+        pdb_playlist_entry_count(&usb_root, "Style A / Opening / Warm-up"),
+        1
+    );
+}
+
+#[test]
+fn playlist_path_keys_keep_punctuation_and_name_boundaries() {
+    use crate::usb_playlist_path::playlist_path_key;
+    assert_ne!(playlist_path_key("[CD 2]"), playlist_path_key("CD2"));
+    assert_ne!(playlist_path_key("AB / C"), playlist_path_key("A / BC"));
+    assert_eq!(
+        playlist_path_key("  Sets /  Friday  Night "),
+        playlist_path_key("sets / friday night")
+    );
+}
+
+/// The PDB entries of the playlist at `display`.
+fn pdb_playlist_entry_count(usb_root: &std::path::Path, display: &str) -> usize {
+    let parsed = parse_pdb(&vendor_pdb_path(usb_root)).expect("parse PDB");
+    let pdb_tree = crate::usb_playlist_path::PlaylistTree::new(&parsed.playlist_tree);
+    let playlist = parsed
+        .playlist_tree
+        .iter()
+        .find(|row| pdb_tree.path(row).display() == display)
+        .unwrap_or_else(|| panic!("PDB {display}"));
+    parsed
+        .playlist_entries
+        .iter()
+        .filter(|e| e.playlist_id == playlist.id)
+        .count()
+}
+
+/// An eDB-only playlist `name` right after Style A's "Warmup" in its folder,
+/// holding Track 2.
+fn add_edb_playlist_next_to_warmup(usb_root: &std::path::Path, name: &str) {
+    {
+        let edb_rows = edb_tree_of(usb_root);
+        let tree = crate::usb_playlist_path::PlaylistTree::new(&edb_rows);
+        let warmup = edb_rows
+            .iter()
+            .find(|row| tree.path(row).display() == "Style A / Opening / Warmup")
+            .expect("Style A Warmup")
+            .clone();
+        let conn = staging::UsbDatabases::of(usb_root)
+            .expect("databases")
+            .open_edb_writable()
+            .expect("open eDB");
+        let new_id: i64 = conn
+            .query_row("SELECT MAX(playlist_id) + 1 FROM playlist", [], |r| {
+                r.get(0)
+            })
+            .expect("free id");
+        conn.execute(
+            "INSERT INTO playlist (playlist_id, sequenceNo, name, attribute, playlist_id_parent) \
+             VALUES (?1, ?2, ?3, 0, ?4)",
+            rusqlite::params![
+                new_id,
+                i64::from(warmup.sort_order) + 1,
+                name,
+                warmup.parent_id
+            ],
+        )
+        .expect("add the copy");
+        conn.execute(
+            "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) \
+             SELECT ?1, content_id, 1 FROM content WHERE path LIKE '%Track 2.mp3'",
+            rusqlite::params![new_id],
+        )
+        .expect("fill the copy");
+    }
 }
 
 #[test]
@@ -3354,4 +3413,28 @@ fn strict_parity_merge_pairs_rows_of_one_file_by_their_analysis_file() {
         pairs("Both"),
         vec![(Some(10), Some(100), Some(old.to_string()))]
     );
+}
+
+/// An empty `[CD 2]` beside a `CD2` with tracks is a playlist of its own,
+/// not an empty copy for the repair to remove; an empty second `cd2` is.
+#[test]
+fn empty_duplicate_playlists_compare_names_with_their_punctuation() {
+    use crate::pdb::reader::{PdbPlaylistEntryRow, PdbPlaylistTreeRow};
+    let row = |id, name: &str| PdbPlaylistTreeRow {
+        id,
+        parent_id: 0,
+        sort_order: id,
+        is_folder: false,
+        name: name.to_string(),
+    };
+    let entries = [PdbPlaylistEntryRow {
+        entry_index: 1,
+        track_id: 1,
+        playlist_id: 1,
+    }];
+    let found = super::pdb_fixes::empty_duplicate_playlists_in(
+        &[row(1, "CD2"), row(2, "[CD 2]"), row(3, " cd2 ")],
+        &entries,
+    );
+    assert_eq!(found.iter().map(|p| p.id).collect::<Vec<_>>(), [3]);
 }

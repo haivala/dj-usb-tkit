@@ -37,12 +37,31 @@ impl PlaylistPath {
         parts.join(PATH_SEPARATOR)
     }
 
-    /// The key the two databases' playlists are matched by: the canonical
-    /// form of [`Self::display`], so a top-level playlist's key is its
-    /// name's.
+    /// The key the two databases' playlists are matched by, and by which two
+    /// playlists in one folder count as the same name: each folder name and
+    /// the name with case, surrounding spaces and repeated spaces ignored,
+    /// joined by [`PATH_SEPARATOR`]. A top-level playlist's key is its
+    /// name's. Punctuation counts, as it does for rekordbox: `[CD 2]` and
+    /// `CD2` are two playlists, and so are `AB / C` and `A / BC`.
     pub fn key(&self) -> String {
-        crate::service::usb::text::canonicalize_playlist_name(&self.display())
+        playlist_path_key(&self.display())
     }
+}
+
+/// [`PlaylistPath::key`] of a path written out as [`PlaylistPath::display`]
+/// writes it (a parity row's name, a USB view's display name), or of one
+/// folder or playlist name: lowercased, control characters dropped,
+/// whitespace runs one space, and trimmed. Each name of a path comes out as
+/// it would on its own, since names are trimmed and the separator is spaced.
+pub fn playlist_path_key(display: &str) -> String {
+    display
+        .chars()
+        .filter(|c| !c.is_control())
+        .flat_map(char::to_lowercase)
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A database's playlist tree (PDB t07 rows, or the eDB's `playlist` table

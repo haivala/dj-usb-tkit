@@ -22,7 +22,6 @@ use super::ids::{
 use super::playlist_tree::{self, MoveRefusal, PendingTree, Placement, UsbTreeNode};
 use super::root::{can_write_file_at, has_write_access, resolve_usb_root};
 use super::staging::{SessionBackup, UsbDatabases, UsbWriteGuard};
-use super::text::canonicalize_playlist_name;
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
 use crate::logging;
@@ -165,7 +164,7 @@ pub(crate) fn move_before<T>(rows: &mut Vec<T>, from: usize, before: Option<usiz
 /// playlist's path key.
 fn edb_playlist_names(id: &str, parsed: Option<&ParsedPdb>) -> Vec<String> {
     if let Some(name) = edb_only_playlist_key_of(id) {
-        return vec![name.to_string()];
+        return vec![name];
     }
     let (Some(pdb_id), Some(parsed)) = (pdb_playlist_id_of(id), parsed) else {
         return Vec::new();
@@ -372,7 +371,9 @@ fn verify_saved_order(
                     .iter()
                     .filter(|detail| {
                         detail.order_mismatch
-                            && track_edited.contains(&canonicalize_playlist_name(&detail.name))
+                            && track_edited.contains(&crate::usb_playlist_path::playlist_path_key(
+                                &detail.name,
+                            ))
                     })
                     .map(|detail| detail.name.clone()),
             );
