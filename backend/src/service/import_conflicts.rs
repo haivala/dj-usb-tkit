@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::error::BackendResult;
+use crate::error::{BackendError, BackendResult};
 use crate::i18n::tr;
 use crate::models::{
     ApplyExternalTrackDataData, ApplyExternalTrackDataRequest, ExternalLibrary, ImportConflictRow,
@@ -350,7 +350,11 @@ impl BackendService {
         match req.library {
             ExternalLibrary::Rekordbox => self.apply_rekordbox_track_data(&req),
             ExternalLibrary::Mixxx => self.apply_mixxx_track_data(&req),
-            ExternalLibrary::M3u => self.apply_m3u_track_data(&req),
+            // M3U imports have no conflict path: their entries are indexed
+            // through the folder scan's storage, which never conflicts.
+            ExternalLibrary::M3u => Err(BackendError::Internal(
+                "M3U playlists are imported by import_m3u_playlists".into(),
+            )),
         }
     }
 }

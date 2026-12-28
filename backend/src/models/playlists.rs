@@ -26,6 +26,15 @@ pub struct Playlist {
     /// What the dialog asks before deleting the playlist.
     #[serde(default)]
     pub delete_confirm_text: String,
+    /// Whether the playlist can be updated from its source file: its
+    /// `import_source` is an M3U file import (`m3u:playlist:<path>`). No file
+    /// I/O — it only decides whether the Update playlist button shows.
+    #[serde(default)]
+    pub can_update_from_file: bool,
+    /// What the dialog asks before updating the playlist from its file: what
+    /// the update does. Shaped like `delete_confirm_text`.
+    #[serde(default)]
+    pub update_confirm_text: String,
     /// The line under the playlist's title with no USB selected: "Last exported
     /// 2026-04-07 13:00 to MY USB (12 tracks)." or "Not exported yet."
     #[serde(default)]
@@ -383,6 +392,11 @@ pub struct GetPlaylistTracksData {
     pub analyze_missing_label: String,
     #[serde(default)]
     pub analyze_missing_tooltip: String,
+    /// The Update playlist button's tooltip for this playlist: whether its
+    /// source file changed since the import, still matches it, or is gone.
+    /// Empty for a playlist that isn't from a file (the button is hidden).
+    #[serde(default)]
+    pub update_tooltip: String,
     /// Whole list before the search filter -- see `track_list::list_totals`.
     #[serde(default)]
     pub list_track_count: usize,

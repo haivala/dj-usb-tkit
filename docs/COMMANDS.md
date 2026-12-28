@@ -385,7 +385,7 @@ aren't lost.
 Every command that changes playlists (`create_playlist`, `rename_playlist`, `delete_playlist`,
 the folder commands below,
 `remove_tracks_from_playlist`, `reorder_playlist_tracks`, the `add_*_to_playlist(s)` commands,
-`import_external_playlists`, `import_m3u_playlists`, `export_to_usb`, `export_to_usb_with_progress`,
+`import_external_playlists`, `import_m3u_playlists`, `reload_playlist_from_file`, `export_to_usb`, `export_to_usb_with_progress`,
 `set_usb_device_name`, `restore_usb_backup`, and `select_usb`, `set_export_sync_mode`,
 `fetch_usb_playlists`, `run_usb_diagnostics` and `repair_usb_diagnostics`, which change or re-read
 the export status) also answers with the whole playlist state, the same fields
@@ -642,6 +642,17 @@ The M3U pickers answer a bare path list (`pick_m3u_files`) or a folder path
   per file. A file whose entries are all unimportable makes no playlist; when
   nothing imported, `statusText` says so. A repeated call for the same file
   updates the playlist it made before. See `docs/M3U_IMPORT.md`.
+- `reload_playlist_from_file` — `{ playlistId }`: re-imports the playlist from
+  the M3U file it was imported from, the same import `import_m3u_playlists`
+  runs for that file. The file's entries replace the playlist's tracks and
+  order; the playlist keeps its name and place, and tracks whose files cannot
+  be reached drop out. Answers like `import_m3u_playlists` (`imported: 1`,
+  `added`, `skipped`, `playlistIds`, `warnings`, `statusText` naming the
+  updated playlist and the skipped entries). A playlist that wasn't imported
+  from a file is refused (`Validation`); a source file that is gone, or
+  nothing in it can be imported, answers `failed: 1` with a `statusText`
+  saying why and leaves the playlist as it was. The whole playlist state is
+  returned next to it.
 
 `export_to_usb` takes `sort` (`{ sortBy, sortDir }`, or `null`), the open playlist's column
 sort: it is saved as the playlist's track order before the export, as `reorder_playlist_tracks`'s

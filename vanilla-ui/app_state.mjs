@@ -178,6 +178,8 @@ export function createInitialState() {
     analysisWaitingTrackIds: new Set(),
     analysisWaitingTooltip: "",
     deletingPlaylistId: null,
+    // The playlist whose Update playlist command is running (updatePlaylistFromFile).
+    updatingPlaylistId: null,
     startupPhase: true,
     // A source folder listing changed while the start was running: the
     // library is read again once it ends.

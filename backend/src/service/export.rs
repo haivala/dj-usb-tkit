@@ -7023,6 +7023,8 @@ mod tests {
             imported_from: None,
             last_exported_usb_name: None,
             delete_confirm_text: String::new(),
+            can_update_from_file: false,
+            update_confirm_text: String::new(),
             export_status_text: String::new(),
             export_status_tooltip: None,
             folder_id: None,

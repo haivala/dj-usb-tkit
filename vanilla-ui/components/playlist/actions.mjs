@@ -122,6 +122,66 @@ function promptNewSidebarItem(ctx, { template, folderId, create }) {
   requestAnimationFrameFn(() => input.focus());
 }
 
+// The playlist header's Update playlist button: only a playlist imported from
+// an M3U file has one (the backend's `canUpdateFromFile`), and its tooltip is
+// the backend's `updateTooltip` (the file changed since import, still matches,
+// or is gone), which `get_playlist_tracks` computes for the open playlist.
+function renderUpdatePlaylistButton(ctx, playlist) {
+  const { el } = ctx;
+  const show = !!playlist?.canUpdateFromFile;
+  el.updatePlaylistBtn.hidden = !show;
+  el.updatePlaylistBtn.disabled = !show;
+  if (show && playlist.updateTooltip) {
+    el.updatePlaylistBtn.dataset.tooltip = playlist.updateTooltip;
+  } else {
+    delete el.updatePlaylistBtn.dataset.tooltip;
+  }
+}
+
+// Asks first: an update replaces the playlist's tracks and order with its
+// file's (the backend's `updateConfirmText` says so), then reloads the
+// playlist from the file and refreshes the list and the open playlist.
+export async function updatePlaylistFromFile(ctx, playlistId) {
+  const { state, withProgress, command, emitStatus } = ctx;
+  if (!playlistId || state.updatingPlaylistId === playlistId) return;
+  const playlist = state.playlists.find((p) => p.id === playlistId);
+  if (!playlist?.canUpdateFromFile) return;
+
+  const confirmed = await ctx.openConfirmDialog({
+    title: t("ui-playlist-update-title"),
+    message: playlist.updateConfirmText,
+    confirmLabel: t("ui-playlist-update-confirm-label")
+  });
+  if (!confirmed) return;
+
+  state.updatingPlaylistId = playlistId;
+  try {
+    const data = await withProgress(
+      {
+        working: t("ui-playlist-update-progress"),
+        done: t("ui-playlist-update-progress-done"),
+        failed: t("ui-playlist-update-progress-failed")
+      },
+      async (progress) => {
+        progress(5, t("ui-playlist-update-starting"));
+        const result = await command("reload_playlist_from_file", { playlistId });
+        applyPlaylistsState(ctx, result);
+        if (state.currentPlaylistId === playlistId) {
+          progress(80, t("ui-playlist-update-progress-done"));
+          await refreshCurrentPlaylistTracks(ctx);
+        }
+        return result;
+      }
+    );
+    emitStatus(data.statusText, data.failed > 0 ? { level: "error" } : undefined);
+  } catch (err) {
+    console.error(err);
+    emitStatus(errorText(err), { level: "error" });
+  } finally {
+    state.updatingPlaylistId = null;
+  }
+}
+
 // The selected sidebar folder, while it still exists; else null.
 function selectedPlaylistFolderId(ctx) {
   const { state } = ctx;
@@ -378,6 +438,7 @@ export function updatePlaylistExportButtons(ctx) {
   el.analyzePlaylistMissingBtn.textContent = current?.analyzeMissingLabel || "";
   el.analyzePlaylistMissingBtn.dataset.tooltip = current?.analyzeMissingTooltip || "";
   el.exportPlaylistBtn.hidden = showAnalyzeMissing;
+  renderUpdatePlaylistButton(ctx, current);
 
   // The Export playlists page: offered while a USB is connected.
   el.exportPlaylistsItem.classList.toggle("hidden", !state.usbRoot || !state.usbRootValid);
@@ -877,6 +938,8 @@ export function createPlaylistTracksController(ctx) {
         p.unanalyzedCount = data.unanalyzedCount;
         p.analyzeMissingLabel = data.analyzeMissingLabel;
         p.analyzeMissingTooltip = data.analyzeMissingTooltip;
+        // The Update playlist button's tooltip: the file changed, matches, or is gone.
+        p.updateTooltip = data.updateTooltip;
         // Whole-playlist count from the backend, not just the loaded page(s).
         p.trackCount = data.total;
         p.listTrackCount = data.listTrackCount;
@@ -955,6 +1018,7 @@ function renderPlaylistPanelChrome(ctx) {
   }
   updatePlaylistPanelTitle(ctx, playlist);
   updatePlaylistExportButtons(ctx);
+  renderUpdatePlaylistButton(ctx, playlist);
 }
 
 // Re-render the open playlist's track table from the already-loaded

@@ -2156,12 +2156,39 @@ impl BackendService {
     }
 }
 
+/// Stores `item` the way a folder scan stores it: the track already at that
+/// path is updated from the file, the track whose recorded copy it is stands
+/// in, else a new track is added. Shared by [`index_listed_file_at`] and the
+/// M3U import, so an import stores exactly what a scan of the same file
+/// stores.
+pub(super) fn store_scanned_track(
+    conn: &rusqlite::Connection,
+    item: &ScannedTrack,
+    now: &str,
+) -> BackendResult<String> {
+    let existing_id = conn
+        .query_row(
+            "SELECT id FROM tracks WHERE file_path = ?1 LIMIT 1",
+            params![item.path],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    if let Some(id) = existing_id {
+        update_scanned_track(conn, &id, item, now)?;
+        return Ok(id);
+    }
+    if let Some(track_id) = track_copies::copy_track_id(conn, &item.path)? {
+        return Ok(track_id);
+    }
+    insert_scanned_track(conn, item, now)
+}
+
 /// The library track of the audio file at `path`, read from the file and
-/// stored as a folder scan stores it: the track already at that path (its
-/// row read again from the file), the track whose recorded copy it is, else
-/// a new track. For a file the library lists but holds no track for yet
-/// (`id == file_path`), when it's added to a playlist, analyzed or
-/// converted.
+/// stored as a folder scan stores it ([`store_scanned_track`]): the track
+/// already at that path (its row read again from the file), the track whose
+/// recorded copy it is, else a new track. For a file the library lists but
+/// holds no track for yet (`id == file_path`), when it's added to a playlist,
+/// analyzed or converted.
 pub(crate) fn index_listed_file_at(
     conn: &rusqlite::Connection,
     path: &str,
@@ -2174,21 +2201,7 @@ pub(crate) fn index_listed_file_at(
     }
     let item = crate::scanner::scan_audio_file(path)?;
     let now = now();
-    let existing_id = conn
-        .query_row(
-            "SELECT id FROM tracks WHERE file_path = ?1 LIMIT 1",
-            params![item.path],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?;
-    if let Some(id) = existing_id {
-        update_scanned_track(conn, &id, &item, &now)?;
-        return Ok(id);
-    }
-    if let Some(track_id) = track_copies::copy_track_id(conn, &item.path)? {
-        return Ok(track_id);
-    }
-    insert_scanned_track(conn, &item, &now)
+    store_scanned_track(conn, &item, &now)
 }
 
 /// The library rows of `ids` (unknown ids are left out), sorted by id, whole

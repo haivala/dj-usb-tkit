@@ -318,6 +318,7 @@
           ...listPage(all, r),
           unanalyzedCount: unanalyzed,
           analyzeMissingLabel: `Analyze Missing Tracks (${unanalyzed})`,
+          updateTooltip: store.playlists.find((p) => p.id === r.playlistId)?.updateTooltip || "",
           // The heading's totals cover the whole playlist, ignoring the search.
           listTrackCount: all.length,
           listSummaryText: tracksText(all.length),
@@ -853,6 +854,20 @@
             statusText: `Imported 1 playlist with 2 tracks: ${name}.`
           });
         }
+        // The playlist's Update playlist button: re-reads the M3U file the
+        // playlist was imported from. A playlist that wasn't imported from a
+        // file is refused, as the backend refuses it.
+        case "reload_playlist_from_file": {
+          const row = store.playlists.find((p) => p.id === request.playlistId);
+          if (!row) return { ok: false, error: { code: "NOT_FOUND", message: `Playlist not found: ${request.playlistId}` } };
+          if (!row.canUpdateFromFile) return { ok: false, error: { code: "VALIDATION", message: "Only playlists imported from a file can be updated from a file" } };
+          row.updateTooltip = "The playlist matches its file.";
+          return ok({
+            imported: 1, failed: 0, added: (store.playlistTracks.get(request.playlistId) || []).length,
+            skipped: 0, playlistIds: [request.playlistId], warnings: [],
+            statusText: `Updated playlist ${row.name}: ${(store.playlistTracks.get(request.playlistId) || []).length} tracks`
+          });
+        }
         // The picked folder is an initialized stick; no folder, no USB.
         case "select_usb": {
           const path = String(request.path || "");
@@ -978,7 +993,7 @@
     "create_playlist_folder", "rename_playlist_folder", "delete_playlist_folder",
     "set_playlist_folder_collapsed", "move_playlist_tree_item",
     "reorder_playlist_tracks", "add_track_candidates_to_playlists", "add_library_selection_to_playlists",
-    "import_external_playlists", "import_m3u_playlists", "export_to_usb", "export_playlists_to_usb", "set_usb_device_name", "select_usb",
+    "import_external_playlists", "import_m3u_playlists", "reload_playlist_from_file", "export_to_usb", "export_playlists_to_usb", "set_usb_device_name", "select_usb",
     "restore_usb_backup", "set_export_sync_mode",
     "fetch_usb_playlists", "run_usb_diagnostics", "repair_usb_diagnostics"
   ]);

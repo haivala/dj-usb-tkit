@@ -1387,6 +1387,7 @@ migration-stratum-v1-analysis = Merkitään vanhentuneen BPM-analyysin kappaleit
 migration-forget-removed-usb-drives = Poistetaan luettelosta poistettujen USB-laitteiden kappaletietoja
 migration-split-analysis-engine = Jaetaan analyysimoottorin asetus erikseen BPM:lle ja sävellajille
 migration-mp3-timeline = Kohdistetaan aaltomuodot, beat gridit ja cue-pisteet soittimien mukaan
+migration-m3u-import-source-mtime = Tallennetaan tuotujen soittolistojen tiedostojen muokkausaikoja
 
 # Event Log warnings when a data upgrade fails. $migration: the upgrade (migration-*). $error: the reason.
 migration-warning-failed = { $migration } epäonnistui ({ $error }); yritetään uudelleen seuraavalla käynnistyskerralla
@@ -2133,6 +2134,17 @@ playlist-folder-create-failed = Kansion luominen epäonnistui: { $error }
 playlist-rename-failed = Nimeäminen epäonnistui: { $error }
 playlist-order-failed = Soittolistojen järjestyksen tallennus epäonnistui: { $error }
 playlist-track-order-failed = Kappalejärjestyksen tallennus epäonnistui: { $error }
+# Why the update-from-file refuses a playlist that wasn't imported from one.
+playlist-update-not-from-file = Vain tiedostosta tuodut soittolistat voidaan päivittää tiedostosta
+playlist-update-failed = Soittolistan päivitys epäonnistui: { $error }
+playlist-update-file-failed = Soittolistaa ei voitu päivittää sen tiedostosta: { $error }
+# What updating a playlist from its file does, and the Update button's tooltip.
+playlist-update-confirm = Päivitetäänkö ”{ $name }”?
+
+    Kappaleet ja järjestys korvataan tiedoston mukaisiksi. Soittolista pitää nimensä ja paikkansa. Kappaleet, joiden tiedostoja ei löydy, poistuvat.
+playlist-update-tooltip-changed = Tiedosto on muuttunut tämän soittolistan tuonnin jälkeen.
+playlist-update-tooltip-matches = Soittolista vastaa tiedostoaan.
+playlist-update-tooltip-file-gone = Soittolistan tiedostoa ei löydy.
 # The status line when the playlist wasn't deleted after all. $name: the playlist's name.
 playlist-delete-failed = Poisto epäonnistui: { $name }
 
@@ -2744,6 +2756,16 @@ ui-playlist-create-progress-failed = Soittolistan luominen epäonnistui
 ui-playlist-create-saving = Tallennetaan soittolistaa...
 # Asked before deleting a playlist: the dialog's title and its button.
 ui-playlist-delete-title = Poista sovelluksen soittolista
+# The Update playlist button (playlist header): its label, its aria label, the
+# confirm dialog's title and button, and the progress bar's texts.
+ui-playlist-update-from-file = Päivitä soittolista
+ui-playlist-update-aria-label = Päivitä soittolista M3U-tiedostosta
+ui-playlist-update-title = Päivitä soittolista
+ui-playlist-update-confirm-label = Päivitä
+ui-playlist-update-progress = Päivitetään soittolistaa...
+ui-playlist-update-progress-done = Soittolista päivitetty
+ui-playlist-update-progress-failed = Soittolistan päivittäminen epäonnistui
+ui-playlist-update-starting = Luetaan soittolistatiedostoa...
 # Adding tracks to a playlist: the progress bar (done, failed; while running, ui-playlist-add-adding)
 # and its steps, and the status line when none of the tracks could be found or none is ticked.
 ui-playlist-add-progress-done = Kappaleet lisätty

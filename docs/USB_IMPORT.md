@@ -22,6 +22,10 @@ For large USB libraries, import is metadata-first. Playlist and history lists ca
 
 USB import is implemented as a merge pipeline across multiple database representations, not as a single-file parser. The backend reads from PDB and eDB, and can use the rekordbox DB (`master.db`) as an additional source when available. The merge stage resolves conflicts and missing fields into one API payload per playlist/history/track set.
 
+M3U playlist files are the one import that reads the audio files themselves: each entry is indexed the
+way a folder scan indexes the same file (the same fields, bit depth and bitrate included), see
+`docs/M3U_IMPORT.md`.
+
 For field-level structure details, see `docs/PDB.md` and `docs/eDB.md`.
 
 Known DB data surfaces used by import:

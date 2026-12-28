@@ -55,6 +55,8 @@
 - **Improvement:** With Quantize off, a cue added while the track plays now goes to the nearest beat. The playhead is slightly ahead of what you hear, so such a cue landed late. Pause to place one freely.
 - **Improvement:** Exporting a playlist again no longer re-encodes the cover art of tracks whose artwork is already on the stick, so re-exports are faster.
 - **Fix:** Repair USB treated playlists whose names differ only in punctuation or spaces, such as `[CD 2]` and `CD2`, as copies of one playlist and merged them. One of them could lose its tracks from the eDB, and Repair USB couldn't fix that afterwards. They are now two playlists, as in rekordbox. Only names that differ in case or extra spaces count as the same.
+- **New feature:** A playlist imported from an M3U file has an Update playlist button in its header. It re-imports the playlist from its file, replacing its tracks and order with the file's: the name and place stay, tracks whose files cannot be reached drop out (the confirmation says so), and the button's tooltip says whether the file changed since the import.
+- **Fix:** Tracks imported from an M3U file now store everything a folder scan stores for the same file — bit depth, bitrate, track and disc numbers, ISRC and the file's facts — instead of a subset; an imported 24-bit FLAC was listed as 16-bit on a USB. Importing a playlist again refreshes its tracks from their files, the way scanning their folder does.
 
 ## 0.9.2
 

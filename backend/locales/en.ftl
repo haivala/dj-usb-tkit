@@ -1567,6 +1567,7 @@ migration-stratum-v1-analysis = Marking tracks with an outdated BPM analysis for
 migration-forget-removed-usb-drives = Forgetting the tracks of USB devices removed from the list
 migration-split-analysis-engine = Splitting the analysis engine setting into BPM and key
 migration-mp3-timeline = Lining up waveforms, beat grids and cues with the players
+migration-m3u-import-source-mtime = Recording file modification times for imported playlists
 
 # Event Log warnings when a data upgrade fails. $migration: the upgrade (migration-*). $error: the reason.
 migration-warning-failed = { $migration } failed ({ $error }); it runs again next launch
@@ -2398,6 +2399,18 @@ playlist-folder-create-failed = Could not create the folder: { $error }
 playlist-rename-failed = Rename failed: { $error }
 playlist-order-failed = Save playlist order failed: { $error }
 playlist-track-order-failed = Save track order failed: { $error }
+# Why the update-from-file refuses a playlist that wasn't imported from one.
+playlist-update-not-from-file = Only playlists imported from a file can be updated from a file
+playlist-update-failed = Playlist update failed: { $error }
+# The status line when the source file is gone or nothing in it can be imported.
+playlist-update-file-failed = Could not update the playlist from its file: { $error }
+# What updating a playlist from its file does, and the Update button's tooltip.
+playlist-update-confirm = Update "{ $name }"?
+
+    Its tracks and order are replaced with the file's. It keeps its name and place. Tracks whose files cannot be reached drop out.
+playlist-update-tooltip-changed = The file changed since this playlist was imported.
+playlist-update-tooltip-matches = The playlist matches its file.
+playlist-update-tooltip-file-gone = The playlist's file was not found.
 # The status line when the playlist wasn't deleted after all. $name: the playlist's name.
 playlist-delete-failed = Delete failed: { $name }
 
@@ -3024,6 +3037,16 @@ ui-playlist-create-progress-failed = Creating playlist failed
 ui-playlist-create-saving = Saving playlist...
 # Asked before deleting a playlist: the dialog's title and its button.
 ui-playlist-delete-title = Delete App Playlist
+# The Update playlist button (playlist header): its label, its aria label, the
+# confirm dialog's title and button, and the progress bar's texts.
+ui-playlist-update-from-file = Update playlist
+ui-playlist-update-aria-label = Update playlist from its M3U file
+ui-playlist-update-title = Update Playlist
+ui-playlist-update-confirm-label = Update
+ui-playlist-update-progress = Updating playlist...
+ui-playlist-update-progress-done = Updating playlist done
+ui-playlist-update-progress-failed = Updating playlist failed
+ui-playlist-update-starting = Reading the playlist file...
 # Adding tracks to a playlist: the progress bar (done, failed; while running, ui-playlist-add-adding)
 # and its steps, and the status line when none of the tracks could be found or none is ticked.
 ui-playlist-add-progress-done = Adding tracks done

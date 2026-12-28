@@ -188,6 +188,7 @@ pub fn command_block(command: &str) -> Option<CommandBlock> {
         | "scan_mixxx_db"
         | "import_external_playlists"
         | "import_m3u_playlists"
+        | "reload_playlist_from_file"
         | "apply_external_track_data"
         | "add_source_folders"
         | "remove_source_folder"

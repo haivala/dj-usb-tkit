@@ -27,7 +27,10 @@ pub(crate) struct MatchedPlaylistCount {
     pub match_kind: &'static str,
 }
 
-fn parse_import_source<'a>(
+/// Splits an `import_source` of the form `<library>:<kind>:<id>`; `None`
+/// when the library doesn't match or the id is empty. The id may contain
+/// colons (Windows paths do), so it is the rest of the string.
+pub(crate) fn parse_import_source<'a>(
     source: &'a str,
     library: &str,
 ) -> Option<(ExternalPlaylistKind, &'a str)> {

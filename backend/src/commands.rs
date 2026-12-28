@@ -30,20 +30,20 @@ use crate::models::{
     ListUsbBackupsRequest, ListUsbDevicesData, MovePlaylistTreeItemData,
     MovePlaylistTreeItemRequest, PlayResolvedTrackData, PlayResolvedTrackRequest,
     PlaybackMetronomeData, PlaybackStatusData, PruneUsbDeviceData, PruneUsbDeviceRequest,
-    RelocateSourceRootData, RelocateSourceRootRequest, RemoveSourceFolderData,
-    RemoveSourceFolderRequest, RemoveTracksFromPlaylistData, RemoveTracksFromPlaylistRequest,
-    RemoveUsbPlaylistData, RemoveUsbPlaylistRequest, RenamePlaylistData, RenamePlaylistFolderData,
-    RenamePlaylistFolderRequest, RenamePlaylistRequest, ReorderPlaylistTracksData,
-    ReorderPlaylistTracksRequest, RepairUsbDiagnosticsData, RepairUsbDiagnosticsRequest,
-    ResolveTrackIdentityData, ResolveTrackIdentityRequest, RestoreUsbBackupData,
-    RestoreUsbBackupRequest, RunDataMigrationsData, RunUsbDiagnosticsData,
-    RunUsbDiagnosticsRequest, SaveTrackAnalysisEditsData, SaveTrackAnalysisEditsRequest,
-    SaveTrackMetadataEditsData, SaveTrackMetadataEditsRequest, SaveUsbTrackAnalysisEditsData,
-    SaveUsbTrackAnalysisEditsRequest, SaveUsbTrackMetadataEditsData,
-    SaveUsbTrackMetadataEditsRequest, ScanLibraryData, ScanLibraryRequest, ScanMixxxDbRequest,
-    ScanRekordboxDbRequest, SetAnalysisPausedData, SetExternalLibraryEnabledRequest,
-    SetFrontendSettingData, SetFrontendSettingRequest, SetPlaybackMetronomeRequest,
-    SetPlaylistFolderCollapsedData, SetPlaylistFolderCollapsedRequest,
+    ReloadPlaylistFromFileRequest, RelocateSourceRootData, RelocateSourceRootRequest,
+    RemoveSourceFolderData, RemoveSourceFolderRequest, RemoveTracksFromPlaylistData,
+    RemoveTracksFromPlaylistRequest, RemoveUsbPlaylistData, RemoveUsbPlaylistRequest,
+    RenamePlaylistData, RenamePlaylistFolderData, RenamePlaylistFolderRequest,
+    RenamePlaylistRequest, ReorderPlaylistTracksData, ReorderPlaylistTracksRequest,
+    RepairUsbDiagnosticsData, RepairUsbDiagnosticsRequest, ResolveTrackIdentityData,
+    ResolveTrackIdentityRequest, RestoreUsbBackupData, RestoreUsbBackupRequest,
+    RunDataMigrationsData, RunUsbDiagnosticsData, RunUsbDiagnosticsRequest,
+    SaveTrackAnalysisEditsData, SaveTrackAnalysisEditsRequest, SaveTrackMetadataEditsData,
+    SaveTrackMetadataEditsRequest, SaveUsbTrackAnalysisEditsData, SaveUsbTrackAnalysisEditsRequest,
+    SaveUsbTrackMetadataEditsData, SaveUsbTrackMetadataEditsRequest, ScanLibraryData,
+    ScanLibraryRequest, ScanMixxxDbRequest, ScanRekordboxDbRequest, SetAnalysisPausedData,
+    SetExternalLibraryEnabledRequest, SetFrontendSettingData, SetFrontendSettingRequest,
+    SetPlaybackMetronomeRequest, SetPlaylistFolderCollapsedData, SetPlaylistFolderCollapsedRequest,
     SetSourceFolderEnabledRequest, SetUsbBackgroundColorRequest, SetUsbDeviceNameData,
     SetUsbDeviceNameRequest, StopPlaybackData, TrackDetail, TracksMetadataSummary,
     UpdateUsbPlayerMenuConfigData, UpdateUsbPlayerMenuConfigRequest, UsbBackgroundColorData,
@@ -150,6 +150,16 @@ impl BackendCommands {
         wrap_failed(
             self.with_playlists(self.service.import_m3u_playlists(req)),
             tr::playlist_import_many_failed,
+        )
+    }
+
+    pub fn reload_playlist_from_file(
+        &self,
+        req: ReloadPlaylistFromFileRequest,
+    ) -> ApiResponse<WithPlaylists<ImportM3uPlaylistsData>> {
+        wrap_failed(
+            self.with_playlists(self.service.reload_playlist_from_file(req)),
+            tr::playlist_update_failed,
         )
     }
 

@@ -631,6 +631,14 @@ impl BackendService {
                 tr::playlist_delete_confirm(&name)
             }
             .render();
+            let update_confirm_text = tr::playlist_update_confirm(&name).render();
+            let import_source: Option<String> = row.get(8)?;
+            let can_update_from_file = import_source
+                .as_deref()
+                .and_then(|source| super::export_library_counts::parse_import_source(source, "m3u"))
+                .is_some_and(|(kind, _)| {
+                    matches!(kind, crate::models::ExternalPlaylistKind::Playlist)
+                });
             Ok(Playlist {
                 id: row.get(0)?,
                 name,
@@ -640,11 +648,12 @@ impl BackendService {
                 last_exported_track_count: row.get(5)?,
                 created_at: row.get(6)?,
                 updated_at: row.get(7)?,
-                imported_from: row
-                    .get::<_, Option<String>>(8)?
+                imported_from: import_source
                     .as_deref()
                     .and_then(imported_from_label)
                     .map(str::to_string),
+                can_update_from_file,
+                update_confirm_text,
                 last_exported_usb_name: row.get(9)?,
                 delete_confirm_text,
                 export_status_text: String::new(),
@@ -737,6 +746,12 @@ impl BackendService {
         ensure_playlist_exists(&self.db, &req.playlist_id)?;
 
         let conn = self.db.connect()?;
+        // Lazily baseline the source file's modified time for a playlist the
+        // startup migration left unset (issue 25): its file was missing or
+        // the share was offline then, and now it can be read, so the first
+        // read records the file's current time. Bookkeeping only; it never
+        // changes the tracks this read returns.
+        super::m3u_import::baseline_m3u_mtime_if_unset(&conn, &req.playlist_id)?;
         let mut items = self.load_playlist_tracks_ordered(&conn, &req.playlist_id)?;
         let (list_track_count, list_size_bytes) = list_totals(&items);
 
@@ -780,6 +795,7 @@ impl BackendService {
                 usb_root,
             ));
         }
+        let update_tooltip = super::m3u_import::update_source_tooltip(&conn, &req.playlist_id)?;
 
         Ok(GetPlaylistTracksData {
             playlist_id: req.playlist_id,
@@ -800,6 +816,7 @@ impl BackendService {
                 tr::playlist_analyze_missing_none_tooltip()
             }
             .render(),
+            update_tooltip,
             list_track_count,
             list_size_bytes,
             list_summary_text: crate::utils::track_list_summary(list_track_count, list_size_bytes),

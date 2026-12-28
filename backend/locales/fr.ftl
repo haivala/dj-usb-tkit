@@ -1076,6 +1076,7 @@ migration-stratum-v1-analysis = Marquage pour analyse des morceaux dont l’anal
 migration-forget-removed-usb-drives = Oubli des morceaux des clés USB retirées de la liste
 migration-split-analysis-engine = Séparation du réglage du moteur d’analyse en BPM et tonalité
 migration-mp3-timeline = Alignement des formes d’onde, des grilles et des cues sur les lecteurs
+migration-m3u-import-source-mtime = Enregistrement des dates de modification des fichiers des playlists importées
 
 migration-warning-failed = Échec de { $migration } ({ $error }) ; nouvelle tentative au prochain lancement
 migration-warning-startup-failed = Échec des mises à niveau de données au démarrage ({ $error }) ; nouvelle tentative au prochain lancement
@@ -1658,6 +1659,16 @@ playlist-folder-create-failed = Impossible de créer le dossier : { $error }
 playlist-rename-failed = Échec du renommage : { $error }
 playlist-order-failed = Échec de l'enregistrement de l'ordre des playlists : { $error }
 playlist-track-order-failed = Échec de l'enregistrement de l'ordre des morceaux : { $error }
+playlist-update-not-from-file = Seules les playlists importées depuis un fichier peuvent être mises à jour depuis un fichier
+playlist-update-failed = Échec de la mise à jour de la playlist : { $error }
+playlist-update-file-failed = Impossible de mettre à jour la playlist depuis son fichier : { $error }
+# What updating a playlist from its file does, and the Update button's tooltip.
+playlist-update-confirm = Mettre à jour « { $name } » ?
+
+    Ses morceaux et son ordre sont remplacés par ceux du fichier. La playlist garde son nom et sa place. Les morceaux dont les fichiers sont introuvables sont retirés.
+playlist-update-tooltip-changed = Le fichier a changé depuis l'importation de cette playlist.
+playlist-update-tooltip-matches = La playlist correspond à son fichier.
+playlist-update-tooltip-file-gone = Le fichier de la playlist est introuvable.
 playlist-delete-failed = Échec de la suppression : { $name }
 
 ## playlist-import
@@ -2137,6 +2148,16 @@ ui-playlist-create-progress-done = Création de la playlist terminée
 ui-playlist-create-progress-failed = Échec de la création de la playlist
 ui-playlist-create-saving = Enregistrement de la playlist...
 ui-playlist-delete-title = Supprimer la playlist de l'application
+# The Update playlist button (playlist header): its label, its aria label, the
+# confirm dialog's title and button, and the progress bar's texts.
+ui-playlist-update-from-file = Mettre à jour la playlist
+ui-playlist-update-aria-label = Mettre à jour la playlist depuis son fichier M3U
+ui-playlist-update-title = Mettre à jour la playlist
+ui-playlist-update-confirm-label = Mettre à jour
+ui-playlist-update-progress = Mise à jour de la playlist...
+ui-playlist-update-progress-done = Mise à jour de la playlist terminée
+ui-playlist-update-progress-failed = Échec de la mise à jour de la playlist
+ui-playlist-update-starting = Lecture du fichier de playlist...
 ui-playlist-add-progress-done = Ajout des morceaux terminé
 ui-playlist-add-progress-failed = Échec de l'ajout des morceaux
 ui-playlist-add-resolving = Recherche des morceaux...

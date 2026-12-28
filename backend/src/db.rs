@@ -406,6 +406,7 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("playlists", "last_exported_track_count", "INTEGER"),
     ("playlists", "last_exported_usb_name", "TEXT"),
     ("playlists", "import_source", "TEXT"),
+    ("playlists", "import_source_mtime", "INTEGER"),
     ("playlists", "sort_order", "INTEGER"),
     ("playlists", "folder_id", "TEXT"),
     (

@@ -2226,6 +2226,11 @@ button.primary-action[data-danger]:hover {
   color: var(--diag-warn);
 }
 
+/* The Update playlist button: only an M3U-imported playlist has it. */
+#panel-playlist .panel-header-actions {
+  margin-left: auto;
+}
+
 .playlist-footer .playlist-export-status {
   margin: 8px 2px 0;
   padding-bottom: 10px;

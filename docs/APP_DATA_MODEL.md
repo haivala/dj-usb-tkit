@@ -30,6 +30,13 @@ The same bytes at two paths are one track. `tracks.file_path` is where the track
 `Playlist` is the user-managed container. `PlaylistTrack` stores ordered membership and position within the playlist; the same track may appear more than once, and each membership row is a separate occurrence with its own id and position.
 
 A playlist imported from rekordbox or Mixxx stores its source in `playlists.import_source` (`<library>:<kind>:<id>`), so importing that list again updates it instead of creating a copy (see `docs/EXTERNAL_LIBRARIES.md`). `list_playlists` derives `importedFrom` ("Mixxx" / "rekordbox") from it for the playlist header.
+A playlist imported from an M3U file stores `m3u:playlist:<file path>` there, and the file's
+modified time in `playlists.import_source_mtime` (seconds, set on import and on every update
+from the file; a `0.9.3-m3u-import-source-mtime` data migration baselines playlists imported
+before the column existed, and a read baselines a playlist whose time is still NULL once its
+file can be read). `list_playlists` answers `canUpdateFromFile` (the source parses as an M3U
+playlist path) and `updateConfirmText`; `get_playlist_tracks` answers `updateTooltip` from one
+stat of that file: changed since import, matches, or not found.
 
 ### TrackCue and the beat-grid first beat
 

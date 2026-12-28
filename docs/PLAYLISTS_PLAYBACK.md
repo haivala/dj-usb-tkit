@@ -38,6 +38,14 @@ Playlists can also be imported from a rekordbox or Mixxx library with the
 Import button (↧) on the sidebar's Playlists heading: tick as many as you like. Each
 becomes an ordinary local playlist; see `docs/EXTERNAL_LIBRARIES.md`.
 
+A playlist imported from an M3U file has an **Update playlist** button at the right of its
+header (no other playlist has one). It asks first, then re-imports the playlist from the
+same file: the file's entries replace the playlist's tracks and order, the playlist keeps
+its name and place, and tracks whose files cannot be reached drop out. The button's
+tooltip says whether the file changed since the import, still matches it, or was not
+found. Nothing is checked or updated on its own — the button is the only trigger. The
+import itself is described in `docs/M3U_IMPORT.md`.
+
 ### Track list columns
 
 The button at the right end of a track list's header row opens the column editor. Untick a

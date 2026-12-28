@@ -909,6 +909,7 @@ fn main() {
             backend::tauri_commands::import::list_rekordbox_playlists,
             backend::tauri_commands::import::import_external_playlists,
             backend::tauri_commands::import::import_m3u_playlists,
+            backend::tauri_commands::import::reload_playlist_from_file,
             backend::tauri_commands::import::apply_external_track_data,
             backend::tauri_commands::library::browse_source_files,
             backend::tauri_commands::library::log_library_copies,

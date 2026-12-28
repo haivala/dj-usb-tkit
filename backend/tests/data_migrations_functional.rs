@@ -150,6 +150,7 @@ fn startup_migrations_are_recorded_when_the_service_opens() {
             "0.8.0-file-modified-at-integer",
             "0.8.0-key-usb-devices-by-name",
             "0.8.x-forget-export-owned-files",
+            "0.9.3-m3u-import-source-mtime",
         ]
     );
 }

@@ -25,6 +25,11 @@ playlists were imported, how many tracks were placed, and what was skipped.
 Running the import for the same file again updates the playlist it made
 before.
 
+That playlist also has an **Update playlist** button at the right of its
+header (see `docs/PLAYLISTS_PLAYBACK.md`): it re-imports the playlist from the
+same file without reopening the import dialog. Its tooltip says whether the
+file changed since the import, still matches it, or was not found.
+
 ## What is read
 
 The entry lines: one path each. `#EXTINF` and the other `#` lines are
@@ -41,7 +46,12 @@ family. URL entries (`http://`, `m3u8` streams) are skipped and counted.
 
 ## What happens to the entries
 
-Every entry takes the same path as a rekordbox or Mixxx playlist entry:
+Every entry is indexed the way a folder scan indexes the same file — the same
+storage, the same fields: bit depth, bitrate, track and disc numbers, ISRC,
+key and the file's own facts are all read from the file and stored, exactly
+as scanning the file's folder would store them. Importing a playlist again
+refreshes its tracks from their files, the way a rescan does. What the scan
+skips, the import skips the same way:
 
 - A file that is not there is skipped and listed in the warnings.
 - A file with an extension the app can't read is skipped and listed.
@@ -54,7 +64,10 @@ Every entry takes the same path as a rekordbox or Mixxx playlist entry:
 - One failing file does not stop the rest.
 
 The M3U itself carries no cues, beat grid, BPM or cover; tracks come in as
-they are and get the app's analysis like any other library track.
+they are and get the app's analysis like any other library track. An analysed
+track keeps its BPM, waveforms, duration and cues when its playlist is
+imported again; a file whose own tags carry a key replaces an analysed one,
+and a tagless file keeps the analysed key.
 
 ## Limits
 

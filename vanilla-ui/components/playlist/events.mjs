@@ -22,7 +22,6 @@ export function bindPlaylistEvents(ctx) {
     promptNewPlaylist,
     promptNewPlaylistFolder,
     importExternalPlaylist,
-    importM3uPlaylists,
     playlistImportDialog,
     command,
     getCurrentPlaylist,
@@ -233,6 +232,14 @@ export function bindPlaylistEvents(ctx) {
     // need to force-load every page here or resolve ids client-side.
     analyzeTrackIds([], { playlistIds: [playlist.id] })
       .catch(catchErr(emitStatus, (error) => t("ui-common-analyze-failed", { error })));
+  });
+
+  // The playlist header's Update playlist button: asks, then re-imports the
+  // open playlist from its M3U file.
+  el.updatePlaylistBtn.addEventListener("click", () => {
+    const playlist = getCurrentPlaylist();
+    if (!playlist) return;
+    ctx.updatePlaylistFromFile(playlist.id).catch(catchErr(emitStatus));
   });
 
   bindTrackDragReorder(el.playlistTracksBody, playlistTracksCtl, {

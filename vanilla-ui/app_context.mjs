@@ -96,7 +96,7 @@ export function createAppContext(env) {
     registerBackendJobEvents unregisterBackendJobEvents`);
   bindActions(playlist, `renderPlaylistList promptNewPlaylist promptNewPlaylistFolder startPlaylistRename
     startPlaylistFolderRename deletePlaylistFolder togglePlaylistFolder movePlaylistTreeItem loadPlaylists applyPlaylistsState
-    commitActivePlaylistSort updatePlaylistExportButtons createPlaylist deletePlaylist
+    commitActivePlaylistSort updatePlaylistExportButtons createPlaylist deletePlaylist updatePlaylistFromFile
     addTracksToCurrentPlaylist addLibrarySelectionToCurrentPlaylist populatePlaylistPanel
     getCurrentPlaylist isPlaylistSortActive clearPlaylistTrackSort renderCurrentPlaylistTracksFromState
     refreshCurrentPlaylistTracks importExternalPlaylist importM3uPlaylists

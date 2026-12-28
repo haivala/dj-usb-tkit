@@ -172,6 +172,14 @@ pub struct ImportM3uPlaylistsRequest {
     pub files: Vec<String>,
 }
 
+/// Update one playlist from the M3U file it was imported from: the file's
+/// entries replace the playlist's tracks and order (issue 25).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReloadPlaylistFromFileRequest {
+    pub playlist_id: String,
+}
+
 /// The M3U import's outcome: each file's playlist, or why it failed.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

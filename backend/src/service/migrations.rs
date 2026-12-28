@@ -175,6 +175,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         label: tr::migration_mp3_timeline,
         run: super::mp3_timeline::move_to_player_timeline,
     },
+    Migration {
+        id: "0.9.3-m3u-import-source-mtime",
+        phase: Phase::Startup,
+        label: tr::migration_m3u_import_source_mtime,
+        run: baseline_m3u_import_source_mtime,
+    },
 ];
 
 impl BackendService {
@@ -696,6 +702,63 @@ fn forget_removed_usb_drives(
     Ok(Outcome::Done)
 }
 
+/// `0.9.3-m3u-import-source-mtime`: the M3U import records the source file's
+/// modified time from 0.9.3 on, so a read can tell whether the file changed
+/// since the import (issue 25). Playlists an earlier version imported have no
+/// recorded time; here their file's current time is baselined, giving the
+/// "Update playlist" button something to compare against. A playlist whose
+/// file is gone keeps no time — the lazy baseline heals it when the file is
+/// back — and a file that can't be stat'd at all leaves the migration to run
+/// again. Only rows with no time are touched, so re-running is safe.
+fn baseline_m3u_import_source_mtime(
+    svc: &BackendService,
+    _: &mut dyn crate::progress::ProgressFn,
+) -> BackendResult<Outcome> {
+    let conn = svc.db.connect()?;
+    let rows: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT id, import_source FROM playlists
+             WHERE import_source LIKE 'm3u:playlist:%' AND import_source_mtime IS NULL",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut baselined = 0usize;
+    let mut missing = 0usize;
+    let mut retry = false;
+    for (id, import_source) in rows {
+        let Some((_, path)) =
+            super::export_library_counts::parse_import_source(&import_source, "m3u")
+        else {
+            continue;
+        };
+        match std::fs::metadata(Path::new(path)) {
+            Ok(metadata) => match metadata.modified() {
+                Ok(time) => {
+                    if let Some(mtime) = crate::scanner::file_time_secs(Ok(time)) {
+                        conn.execute(
+                            "UPDATE playlists SET import_source_mtime = ?1 WHERE id = ?2",
+                            params![mtime, id],
+                        )?;
+                        baselined += 1;
+                    }
+                }
+                Err(_) => retry = true,
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => missing += 1,
+            Err(_) => retry = true,
+        }
+    }
+    crate::logging::debug(
+        "migrations",
+        format!(
+            "baselined the modified time of {} imported playlists; {} of their files are gone",
+            counted(baselined, "playlist", "playlists"),
+            counted(missing, "playlist", "playlists")
+        ),
+    );
+    Ok(Outcome::retry_if(retry))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1199,6 +1262,15 @@ mod tests {
         .unwrap()
     }
 
+    fn playlist_mtime(conn: &rusqlite::Connection, id: &str) -> Option<i64> {
+        conn.query_row(
+            "SELECT import_source_mtime FROM playlists WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn the_bpm_range_migration_fills_rekordbox_tracks_once() {
         let (dir, svc) = service();
@@ -1246,5 +1318,84 @@ mod tests {
         assert!(!ran.ran.iter().any(|id| id == "0.8.0-bpm-ranges"));
         let conn = svc.db.connect().unwrap();
         assert_eq!(stored_range(&conn, "rb"), (None, None));
+    }
+
+    #[test]
+    fn the_m3u_import_source_mtime_migration_baselines_once() {
+        let (dir, svc) = service();
+        // An M3U playlist whose source file is present, one whose file is
+        // gone, and a local playlist the migration ignores. All carry a source
+        // but no recorded modified time, as installs from before the column
+        // existed do.
+        let present = dir.path().join("set.m3u");
+        std::fs::write(&present, "#EXTM3U\n").unwrap();
+        let gone = dir.path().join("gone.m3u");
+        let conn = svc.db.connect().unwrap();
+        conn.execute(
+            "INSERT INTO playlists (id, name, source, import_source, created_at, updated_at)
+             VALUES ('present', 'Present', 'local', ?1, 'now', 'now')",
+            [format!("m3u:playlist:{}", present.display())],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playlists (id, name, source, import_source, created_at, updated_at)
+             VALUES ('gone', 'Gone', 'local', ?1, 'now', 'now')",
+            [format!("m3u:playlist:{}", gone.display())],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playlists (id, name, source, created_at, updated_at)
+             VALUES ('local', 'Local', 'local', 'now', 'now')",
+            [],
+        )
+        .unwrap();
+        // As before the migration ran: the marker is gone.
+        conn.execute(
+            "DELETE FROM data_migrations WHERE id = '0.9.3-m3u-import-source-mtime'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let ran = run_registry(&svc, MIGRATIONS, Phase::Startup, &mut |_, _, _| {}).unwrap();
+        assert!(
+            ran.ran
+                .iter()
+                .any(|id| id == "0.9.3-m3u-import-source-mtime")
+        );
+        let conn = svc.db.connect().unwrap();
+        // The present file's playlist is baselined to the file's modified time.
+        let expected =
+            crate::scanner::file_time_secs(std::fs::metadata(&present).unwrap().modified())
+                .unwrap();
+        assert_eq!(playlist_mtime(&conn, "present"), Some(expected));
+        // The gone file's playlist stays NULL and the local playlist is
+        // untouched; neither fails the migration.
+        assert_eq!(playlist_mtime(&conn, "gone"), None);
+        assert_eq!(playlist_mtime(&conn, "local"), None);
+
+        // Re-running is safe: a row that already carries a modified time is
+        // left alone even though its file is still there. A sentinel stands in
+        // for the recorded time, so an unintended re-baseline would show.
+        conn.execute(
+            "UPDATE playlists SET import_source_mtime = 12345 WHERE id = 'present'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "DELETE FROM data_migrations WHERE id = '0.9.3-m3u-import-source-mtime'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let ran = run_registry(&svc, MIGRATIONS, Phase::Startup, &mut |_, _, _| {}).unwrap();
+        assert!(
+            ran.ran
+                .iter()
+                .any(|id| id == "0.9.3-m3u-import-source-mtime")
+        );
+        let conn = svc.db.connect().unwrap();
+        assert_eq!(playlist_mtime(&conn, "present"), Some(12345));
+        assert_eq!(playlist_mtime(&conn, "gone"), None);
     }
 }
