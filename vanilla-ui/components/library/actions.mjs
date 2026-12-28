@@ -7,7 +7,7 @@ import { t } from "../../ui_texts.mjs";
 import { drawWaveformCanvas, invalidateWaveformCache } from "../../waveform.mjs";
 import { appendUrlRevision, attachCoverFallbackHandlers, coverElement, coverUrl, normalizeTrack } from "../track-list/track_rows.mjs";
 
-const LIBRARY_SEARCH_DEBOUNCE_MS = 180;
+const LIBRARY_SEARCH_DEBOUNCE_MS = 120;
 
 // The library's sources are the backend's (`get_library_sources`): the
 // folders with their switch and missing / analyzed state, and the imported

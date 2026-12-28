@@ -22,8 +22,8 @@ cache), 2026-12-28:
 
 | Measurement | ms | Budget |
 |---|---:|---:|
-| `scan_cold` — `scan_library` over the 120-file folder | 9793 | 60 000 |
-| `scan_incremental` — same, `incremental: true` | 9751 | 60 000 |
+| `scan_cold` — `scan_library` over the 120-file folder | 239 | 60 000 |
+| `scan_incremental` — same, `incremental: true` | 216 | 60 000 |
 | `library_first_page_cold` — `browse_source_files` limit 150 | 7 | 250 |
 | `library_first_page_warm` | 2 | 250 |
 | `search_cold:Perf` — `browse_source_files` with a query | 2 | 250 |
@@ -32,12 +32,17 @@ cache), 2026-12-28:
 | `search_cold:zz-no-match` | 0 | 250 |
 | `playlist_list` — `list_playlists` | 0 | 250 |
 | `playlist_tracks` — `get_playlist_tracks` limit 150 | 2 | 250 |
-| `export_first` — `export_to_usb_with_progress`, 30 tracks, artwork | 59 | 5 000 |
-| `export_again` — the same export again | 62 | 5 000 |
+| `export_first` — `export_to_usb_with_progress`, 30 tracks, artwork | 60 | 5 000 |
+| `export_again` — the same export again | 67 | 5 000 |
 
-The scan is dominated by reading the fixture files' tags and building the
-listing; the incremental scan re-walks and re-reads them the same way because
-the listing cache is in memory and this process is new.
+The fixture's 120 WAV files are all the same size, so every file was a
+candidate for every other in the copy check: `identical_to` hashed both
+files of each pair on every comparison (~9.8 s). It now compares same-sized
+pairs byte by byte (stopping at the first differing chunk) and only hashes a
+pair that matches, keeping the hashes of recorded copies and matched files
+by their size and modification time; the scan is now dominated by reading
+tags and inserting rows. The incremental scan re-walks the files but reads
+no tags for unchanged ones.
 
 ## Frontend: startup to interactive, first library render, search
 
@@ -57,8 +62,8 @@ Measured on the development machine (Playwright Chromium, 2026-12-28):
 | Measurement | ms | Budget |
 |---|---:|---:|
 | `shell_ms` — navigation to the shell and sidebar drawn | 98 | 2 000 |
-| `library_rows_ms` — navigation to the first library rows drawn | 111 | 3 000 |
-| `search_ms` — a search input change to the matching rows drawn | 211 | 1 000 |
+| `library_rows_ms` — navigation to the first library rows drawn | 114 | 3 000 |
+| `search_ms` — a search input change to the matching rows drawn | 148 | 1 000 |
 
 The marks are `globalThis.__perfMark(...)` calls in the startup path
 (`startup_bootstrap.mjs`, `components/library/actions.mjs`) and in the track

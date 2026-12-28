@@ -21,7 +21,7 @@
 import { t } from "../../ui_texts.mjs";
 import { narrowTrackSelectionToLoaded } from "./track_selection.mjs";
 
-const DEFAULT_PAGE_SIZE = 150;
+const DEFAULT_PAGE_SIZE = 60;
 // Rows built beyond each edge of the viewport, so a short scroll shows rows
 // that are already there.
 const OVERSCAN_ROWS = 20;
@@ -31,7 +31,7 @@ const HIDDEN_WINDOW_ROWS = 60;
 // The pages under the viewport are fetched once scrolling has paused this
 // long, so dragging the scrollbar across a long list doesn't fetch every page
 // it passes.
-const FETCH_SETTLE_MS = 100;
+const FETCH_SETTLE_MS = 80;
 // A fetch that answers within this long never shows the loading indicator, so
 // fast views (local library, app playlists) don't flash it on every search
 // keystroke / sort click. Slow ones (USB pages hydrating from the stick) do.

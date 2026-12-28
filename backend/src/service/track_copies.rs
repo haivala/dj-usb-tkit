@@ -134,6 +134,9 @@ pub(super) struct KnownCopy {
     pub track_rowid: i64,
     size: i64,
     modified: Option<i64>,
+    /// The hash of the bytes compared: a scan that knows it need not read
+    /// the file again while its stamp is unchanged.
+    pub content_hash: String,
     pub origin: CopyOrigin,
 }
 
@@ -153,7 +156,8 @@ impl KnownCopies {
     pub(super) fn load(conn: &Connection) -> BackendResult<Self> {
         let mut stmt = conn.prepare(
             "SELECT c.file_path, t.file_path, t.rowid, c.file_size_bytes,
-                    c.file_modified_at, c.rekordbox_db_source, c.mixxx_db_source, c.m3u_source
+                    c.file_modified_at, c.content_hash,
+                    c.rekordbox_db_source, c.mixxx_db_source, c.m3u_source
              FROM track_file_copies c JOIN tracks t ON t.id = c.track_id",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -164,10 +168,11 @@ impl KnownCopies {
                     track_rowid: row.get(2)?,
                     size: row.get(3)?,
                     modified: row.get(4)?,
+                    content_hash: row.get(5)?,
                     origin: CopyOrigin {
-                        rekordbox: row.get(5)?,
-                        mixxx: row.get(6)?,
-                        m3u: row.get(7)?,
+                        rekordbox: row.get(6)?,
+                        mixxx: row.get(7)?,
+                        m3u: row.get(8)?,
                     },
                 },
             ))

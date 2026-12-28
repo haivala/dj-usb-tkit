@@ -46,6 +46,9 @@
 
 ## Unreleased
 
+- **Improvement:** Scanning a folder of same-sized files is much faster: identical-file detection compares files byte by byte (stopping at the first difference) and only hashes a pair that matches. A recorded copy whose size and modification time are unchanged is compared by its stored hash, without being read again.
+- **Improvement:** Browsing the library and playlists is faster: the backend reuses its prepared SQL statements on the hot read paths.
+- **Improvement:** Searching and scrolling the track list feel snappier: a search is sent after a shorter pause (120 ms instead of 180 ms), the first page is smaller (60 rows instead of 150) so it arrives sooner, and the next page is fetched after a shorter scroll pause.
 - **Improvement:** The app opens faster: on the second start the sidebar's playlists and the first page of the library are shown at once from the last start's picture, and the backend's answers replace it as they arrive.
 - **Chore:** Performance baselines on a fixed fixture library and on startup (`docs/PERF.md`), with budgets that catch an order-of-magnitude regression.
 - **Fix:** Deleting either file of an identical pair no longer makes the surviving track lose its analysis. The library records a copy as soon as it lists it, so the track moves to the surviving file with its waveform, BPM, cues and playlist places intact, and it stays analyzed (Reanalyze, not Analyze).

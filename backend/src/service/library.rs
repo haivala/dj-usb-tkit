@@ -42,19 +42,46 @@ pub(super) fn duplicate_file_warning(
 /// The library's files by size: the candidates a newly found file is compared
 /// against for a byte-identical copy, and the groups
 /// [`merge_identical_library_tracks`] looks through.
+///
+/// A file's content hash is kept with its stamp (path -> (size, modified,
+/// hash)): a file whose bytes are known -- a recorded copy, or a file that
+/// matched another -- is compared by its hash, not read again. A file whose
+/// bytes are not known yet is compared byte by byte, stopping at the first
+/// difference, so a candidate that only shares the size costs a few chunks,
+/// not a full read.
 #[derive(Default)]
-pub(super) struct LibraryFilesBySize(HashMap<i64, Vec<String>>);
+pub(super) struct LibraryFilesBySize {
+    by_size: HashMap<i64, Vec<String>>,
+    hashes: HashMap<String, (i64, Option<i64>, String)>,
+}
 
 impl LibraryFilesBySize {
     /// Scanned files already in the library, with the scan's sizes.
     fn from_scan<'a>(
         scanned: impl IntoIterator<Item = (&'a str, Option<i64>)>,
         existing: &ExistingTracksByPath,
+        known_copies: &track_copies::KnownCopies,
     ) -> Self {
         let mut files = Self::default();
         for (path, size) in scanned {
             if existing.contains_key(path) {
                 files.add(path, size);
+            }
+            // A file whose bytes are already known (a recorded copy whose
+            // stamp is unchanged) is compared without reading it again.
+            if let Some(copy) = known_copies.get(path)
+                && copy.unchanged(file_size(path), stamp_of(path))
+            {
+                files.remember_hash(path, &copy.content_hash);
+            }
+        }
+        // The other recorded copies: copies whose file is unchanged, which a
+        // later file of the same size compares against by hash without being
+        // read (a path that is a track's own is not in by_size, so it is
+        // only compared against, not merged as a second track).
+        for (path, copy) in known_copies.iter() {
+            if copy.unchanged(file_size(path), stamp_of(path)) {
+                files.remember_hash(path, &copy.content_hash);
             }
         }
         files
@@ -64,7 +91,7 @@ impl LibraryFilesBySize {
     /// file's own (imported tracks often have none stored). Files that are
     /// gone are left out.
     pub(super) fn from_tracks(conn: &rusqlite::Connection) -> BackendResult<Self> {
-        let mut stmt = conn.prepare("SELECT file_path, file_size_bytes FROM tracks")?;
+        let mut stmt = conn.prepare_cached("SELECT file_path, file_size_bytes FROM tracks")?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?))
@@ -80,28 +107,108 @@ impl LibraryFilesBySize {
 
     /// The library file `path` (of `size` bytes) is a byte-identical copy of,
     /// with the files' content hash.
-    pub(super) fn identical_to(&self, path: &str, size: Option<i64>) -> Option<(String, String)> {
-        self.0.get(&size?)?.iter().find_map(|other| {
-            (other.as_str() != path)
-                .then(|| {
-                    track_matching::same_file_bytes_hash(Path::new(path), Path::new(other.as_str()))
-                })
-                .flatten()
-                .map(|hash| (other.clone(), hash))
-        })
+    ///
+    /// Two files whose hashes are already known (recorded copies, or hashes
+    /// kept from an earlier comparison) compare by hash, without being read.
+    /// Otherwise the two are compared byte by byte, stopping at the first
+    /// difference: a candidate of the same size is usually not the same
+    /// bytes, and reading a large file in full to hash it just to find that
+    /// out is what made a scan of many same-sized files slow. A pair that is
+    /// the same bytes is hashed once and both hashes kept for the rest of the
+    /// scan.
+    pub(super) fn identical_to(
+        &mut self,
+        path: &str,
+        size: Option<i64>,
+    ) -> Option<(String, String)> {
+        let size = size?;
+        let new_hash = self.known_hash(path);
+        let candidates = self.by_size.get(&size)?.clone();
+        for other in candidates {
+            if other == path {
+                continue;
+            }
+            let same = match (&new_hash, &self.known_hash(&other)) {
+                (Some(a), Some(b)) => a == b,
+                _ => self.compare_pair(path, &other),
+            };
+            if same {
+                let hash = new_hash.or_else(|| self.known_hash(path))?;
+                return Some((other, hash));
+            }
+        }
+        None
+    }
+
+    /// Whether `a` and `b` hold the same bytes: by hash when both are known,
+    /// else compared byte by byte. A matching pair's hash is kept for the
+    /// rest of the scan.
+    fn compare_pair(&mut self, a: &str, b: &str) -> bool {
+        if let (Some(a_hash), Some(b_hash)) = (self.known_hash(a), self.known_hash(b)) {
+            return a_hash == b_hash;
+        }
+        // Only a matching pair is hashed: a non-match is cheap (the
+        // comparison stops at the first differing chunk), while hashing every
+        // same-sized file as it is compared made a library of many same-sized
+        // files slow to scan.
+        let same = track_matching::compare_file_bytes(Path::new(a), Path::new(b), |_| {});
+        if !same {
+            return false;
+        }
+        let Some(hash) = track_matching::file_content_hash(Path::new(a)) else {
+            return false;
+        };
+        self.remember_hash(a, &hash);
+        self.remember_hash(b, &hash);
+        true
+    }
+
+    /// Whether `a` and `b` hold the same bytes, with their content hash: by
+    /// hash when both are known, else compared byte by byte.
+    fn same_bytes(&mut self, a: &str, b: &str) -> Option<String> {
+        match (self.known_hash(a), self.known_hash(b)) {
+            (Some(a_hash), Some(b_hash)) => (a_hash == b_hash).then_some(a_hash),
+            _ => self
+                .compare_pair(a, b)
+                .then(|| self.known_hash(a))
+                .flatten(),
+        }
+    }
+
+    /// The file's hash when its stamp (size and modified time) is the one the
+    /// hash was taken at.
+    fn known_hash(&self, path: &str) -> Option<String> {
+        let (size, modified, hash) = self.hashes.get(path)?;
+        let stamp = track_copies::file_stamp(path)?;
+        (stamp.0 == *size && stamp.1 == *modified).then(|| hash.clone())
+    }
+
+    /// Remembers a file's hash for the rest of the scan: `file_stamp` is the
+    /// stamp it was taken at.
+    pub(super) fn remember_hash(&mut self, path: &str, hash: &str) {
+        if let Some((size, modified)) = track_copies::file_stamp(path) {
+            self.hashes
+                .insert(path.to_string(), (size, modified, hash.to_string()));
+        }
     }
 
     pub(super) fn add(&mut self, path: &str, size: Option<i64>) {
         if let Some(size) = size.filter(|&size| size > 0) {
-            self.0.entry(size).or_default().push(path.to_string());
+            self.by_size.entry(size).or_default().push(path.to_string());
         }
     }
 
     fn remove(&mut self, path: &str) {
-        for paths in self.0.values_mut() {
+        for paths in self.by_size.values_mut() {
             paths.retain(|other| other != path);
         }
+        self.hashes.remove(path);
     }
+}
+
+/// A file's modification time as the scan stores it.
+fn stamp_of(path: &str) -> Option<i64> {
+    track_copies::file_stamp(path).and_then(|stamp| stamp.1)
 }
 
 /// A file's size on disk, `None` when it can't be read.
@@ -239,7 +346,7 @@ pub(super) struct MergedDuplicateTrack {
 /// of those files (an import's). Returns the removed tracks.
 pub(super) fn merge_identical_library_tracks(
     tx: &rusqlite::Transaction<'_>,
-    files: &LibraryFilesBySize,
+    files: &mut LibraryFilesBySize,
     only: Option<&HashSet<String>>,
 ) -> BackendResult<Vec<MergedDuplicateTrack>> {
     struct Row {
@@ -260,12 +367,17 @@ pub(super) fn merge_identical_library_tracks(
     )?;
 
     let mut merged = Vec::new();
-    let groups = files.0.values().filter(|paths| {
-        paths.len() > 1 && only.is_none_or(|only| paths.iter().any(|path| only.contains(path)))
-    });
+    let groups: Vec<Vec<String>> = files
+        .by_size
+        .values()
+        .filter(|paths| {
+            paths.len() > 1 && only.is_none_or(|only| paths.iter().any(|path| only.contains(path)))
+        })
+        .cloned()
+        .collect();
     for paths in groups {
         let mut group = Vec::<Row>::new();
-        for path in paths {
+        for path in &paths {
             let row = stmt
                 .query_row(params![path], |row| {
                     Ok(Row {
@@ -299,10 +411,7 @@ pub(super) fn merge_identical_library_tracks(
             let mut copies = Vec::new();
             let mut rest = Vec::new();
             for row in group {
-                match track_matching::same_file_bytes_hash(
-                    Path::new(&kept.path),
-                    Path::new(&row.path),
-                ) {
+                match files.same_bytes(&kept.path, &row.path) {
                     Some(hash) => copies.push((row, hash)),
                     None => rest.push(row),
                 }
@@ -405,7 +514,7 @@ impl ImportedFileCopies {
                 if self.files.is_none() {
                     self.files = Some(LibraryFilesBySize::from_tracks(tx)?);
                 }
-                let files = self.files.as_ref().expect("just built");
+                let files = self.files.as_mut().expect("just built");
                 let Some((kept_path, hash)) = files.identical_to(path, file_size(path)) else {
                     return Ok(None);
                 };
@@ -458,8 +567,8 @@ impl ImportedFileCopies {
         if self.imported.is_empty() {
             return Ok(HashMap::new());
         }
-        let files = LibraryFilesBySize::from_tracks(tx)?;
-        let merged = merge_identical_library_tracks(tx, &files, Some(&self.imported))?;
+        let mut files = LibraryFilesBySize::from_tracks(tx)?;
+        let merged = merge_identical_library_tracks(tx, &mut files, Some(&self.imported))?;
         let mut kept_ids = HashMap::new();
         let mut removed = Vec::new();
         for duplicate in merged {
@@ -696,7 +805,7 @@ fn read_library_rows(
     let mut rows = HashMap::with_capacity(rowids.len());
     for chunk in rowids.chunks(10_000) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
-        let mut stmt = conn.prepare(&format!(
+        let mut stmt = conn.prepare_cached(&format!(
             "SELECT {TRACK_COLS}, rowid FROM tracks WHERE rowid IN ({placeholders})"
         ))?;
         let found = stmt.query_map(params_from_iter(chunk), |row| {
@@ -811,7 +920,7 @@ type ExistingTracksByPath = HashMap<String, ExistingTrack>;
 
 impl ExistingTrack {
     fn load_all(conn: &rusqlite::Connection) -> BackendResult<ExistingTracksByPath> {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT file_path, id, file_modified_at, file_created_at, title, artist, album,
                     track_number, tonality, format_ext, sample_rate_hz, bit_depth, bitrate_kbps,
                     disc_number, subtitle, comment, isrc, release_year, release_date,
@@ -1016,7 +1125,7 @@ pub(super) fn tracks_under_root(
         .replace('_', "\\_");
     let slash_like = format!("{escaped}/%");
     let backslash_like = format!("{escaped}\\\\%");
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id, file_path, waveform_peaks_path,
                 COALESCE(rekordbox_db_source, 0) OR COALESCE(mixxx_db_source, 0)
                     OR COALESCE(m3u_source, 0)
@@ -1080,7 +1189,7 @@ fn library_files_under(
     root: &str,
 ) -> BackendResult<Vec<ListedAudioFile>> {
     let root = Path::new(root);
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT file_path, file_size_bytes, file_modified_at FROM tracks
          UNION ALL
          SELECT file_path, file_size_bytes, file_modified_at FROM track_file_copies",
@@ -1259,24 +1368,25 @@ impl BackendService {
                 track_copies::forget_track_copies(&tx, &existing.id)?;
             }
         }
+        // Copies recorded earlier are known without comparing their bytes
+        // again, both when a file is met and when its bytes are compared.
+        let known_copies = track_copies::KnownCopies::load(&tx)?;
         let mut library_files = LibraryFilesBySize::from_scan(
             scanned
                 .iter()
                 .map(|item| (item.path.as_str(), item.file_size_bytes))
                 .chain(unchanged.iter().map(|file| (file.path.as_str(), file.size))),
             &existing_tracks,
+            &known_copies,
         );
         // Identical files the library already holds as separate tracks (added
         // before the scan skipped copies) are folded into one; the scan then
         // meets their files as new copies and warns.
-        let merged_duplicates = merge_identical_library_tracks(&tx, &library_files, None)?;
+        let merged_duplicates = merge_identical_library_tracks(&tx, &mut library_files, None)?;
         for duplicate in &merged_duplicates {
             library_files.remove(&duplicate.file_path);
             existing_tracks.remove(&duplicate.file_path);
         }
-        // Copies recorded earlier (and just now, by the merge) are known
-        // without comparing their bytes again.
-        let known_copies = track_copies::KnownCopies::load(&tx)?;
 
         for item in &scanned {
             if let Some(existing) = existing_tracks.get(&item.path) {
@@ -1294,6 +1404,9 @@ impl BackendService {
             }
             if let Some(copy) = known_copies.get(&item.path) {
                 if copy.unchanged(item.file_size_bytes, item.file_modified_at) {
+                    // Its bytes are the copy's, known already: compared
+                    // against, not read again.
+                    library_files.remember_hash(&item.path, &copy.content_hash);
                     warnings.push(duplicate_file_warning(
                         "library-scan",
                         &item.path,
@@ -1804,7 +1917,7 @@ impl BackendService {
             .collect::<HashSet<_>>();
         let mut shown = Vec::new();
         {
-            let mut stmt = conn.prepare("SELECT rowid, file_path FROM tracks")?;
+            let mut stmt = conn.prepare_cached("SELECT rowid, file_path FROM tracks")?;
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
                 if let Ok(path) = row.get_ref(1)?.as_str()
@@ -1823,7 +1936,7 @@ impl BackendService {
             }
         }
         if libraries.any() {
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare_cached(
                 "SELECT rowid, file_path FROM tracks \
                  WHERE (?1 AND COALESCE(rekordbox_db_source, 0) != 0) \
                     OR (?2 AND COALESCE(mixxx_db_source, 0) != 0)",
@@ -2088,7 +2201,7 @@ pub(crate) fn track_rows(conn: &rusqlite::Connection, ids: &[String]) -> Backend
     }
     let placeholders = vec!["?"; ids.len()].join(", ");
     let sql = format!("SELECT {TRACK_COLS} FROM tracks WHERE id IN ({placeholders})");
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(params_from_iter(ids.iter()), |row| row_to_track(row, true))?;
     let mut found = rows.collect::<Result<Vec<_>, _>>()?;
     found.sort_by(|a, b| a.id.cmp(&b.id));
@@ -2119,7 +2232,7 @@ pub(crate) fn find_confident_fingerprint_match(
     if fingerprint.trim().is_empty() {
         return Ok(None);
     }
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id, file_path, duration_ms, file_size_bytes FROM tracks WHERE match_fingerprint = ?1",
     )?;
     let rows: Vec<(String, String, Option<i64>, Option<i64>)> = stmt
@@ -2290,7 +2403,7 @@ pub(crate) fn load_waveform_previews(track: &mut Track) {
 impl BackendService {
     pub(super) fn backfill_track_fingerprints(&self) -> BackendResult<()> {
         let conn = self.db.connect()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT id, title, artist, album FROM tracks WHERE match_fingerprint IS NULL OR match_fingerprint = ''",
         )?;
         let rows = stmt.query_map([], |row| {

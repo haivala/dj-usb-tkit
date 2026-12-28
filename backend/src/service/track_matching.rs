@@ -185,14 +185,6 @@ pub(crate) fn same_file_bytes(a: &Path, b: &Path) -> bool {
     compare_file_bytes(a, b, |_| {})
 }
 
-/// [`same_file_bytes`], with the files' [`file_content_hash`] when they are
-/// identical, taken in the same read.
-pub(crate) fn same_file_bytes_hash(a: &Path, b: &Path) -> Option<String> {
-    let mut hasher = Sha256::new();
-    compare_file_bytes(a, b, |chunk| hasher.update(chunk))
-        .then(|| crate::utils::hex(&hasher.finalize()))
-}
-
 /// A hash of a file's whole content, `None` when it can't be read. Kept with
 /// a recorded copy of a track's file, so the copy is known to be unchanged
 /// before it takes the track's place (service::track_copies).
@@ -211,8 +203,8 @@ pub(crate) fn file_content_hash(path: &Path) -> Option<String> {
 }
 
 /// Whether `a` and `b` hold the same bytes; each of `a`'s chunks goes to
-/// `on_chunk` as it is compared.
-fn compare_file_bytes(a: &Path, b: &Path, mut on_chunk: impl FnMut(&[u8])) -> bool {
+/// `on_chunk` as it is compared. Stops at the first differing chunk.
+pub(crate) fn compare_file_bytes(a: &Path, b: &Path, mut on_chunk: impl FnMut(&[u8])) -> bool {
     let (Ok(a_file), Ok(b_file)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
         return false;
     };

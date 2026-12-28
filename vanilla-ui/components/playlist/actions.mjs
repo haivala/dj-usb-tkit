@@ -5,7 +5,7 @@ import { t, tCount } from "../../ui_texts.mjs";
 import { clearTrackSort } from "../track-list/track_sort.mjs";
 import { addTracksProgressTexts, applyAddResolutions, toAddTrackCandidatePayload } from "../shared/add_to_playlists.mjs";
 
-const PLAYLIST_LOAD_LIMIT_DEFAULT = 150;
+const PLAYLIST_LOAD_LIMIT_DEFAULT = 60;
 
 export function renderPlaylistList(ctx) {
   const { state, el, document } = ctx;

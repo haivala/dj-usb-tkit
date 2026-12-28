@@ -69,7 +69,7 @@ pub(super) fn add_candidate_is_usb_origin(
 pub(crate) fn tracks_never_on_usb(
     conn: &rusqlite::Connection,
 ) -> BackendResult<std::collections::HashMap<String, bool>> {
-    let mut stmt = conn.prepare("SELECT id, format_ext FROM tracks")?;
+    let mut stmt = conn.prepare_cached("SELECT id, format_ext FROM tracks")?;
     let rows = stmt.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
     })?;
@@ -125,7 +125,7 @@ fn append_playlist_tracks(
     first_position: i64,
     now: &str,
 ) -> BackendResult<()> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "INSERT INTO playlist_tracks (id, playlist_id, track_id, position, added_at) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for (position, track_id) in (first_position..).zip(track_ids) {
@@ -615,7 +615,7 @@ impl BackendService {
     /// folders and the rows the sidebar draws.
     pub fn list_playlists(&self) -> BackendResult<ListPlaylistsData> {
         let conn = self.db.connect()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             r#"
             SELECT id, name, source, last_exported_at, last_exported_usb_root, last_exported_track_count, created_at, updated_at, import_source, last_exported_usb_name
             FROM playlists
@@ -676,7 +676,7 @@ impl BackendService {
         conn: &rusqlite::Connection,
         playlist_id: &str,
     ) -> BackendResult<Vec<Track>> {
-        let mut stmt = conn.prepare(&format!(
+        let mut stmt = conn.prepare_cached(&format!(
             "SELECT {TRACK_COLS}, pt.entry_id AS playlist_entry_id FROM tracks
              JOIN (SELECT id AS entry_id, track_id, position AS playlist_position
                    FROM playlist_tracks WHERE playlist_id = ?1) pt ON pt.track_id = tracks.id
@@ -1097,7 +1097,8 @@ impl BackendService {
         let mut held: HashMap<String, HashMap<String, usize>> = HashMap::new();
         if !requested_counts.is_empty() {
             let conn = self.db.connect()?;
-            let mut stmt = conn.prepare("SELECT playlist_id, track_id FROM playlist_tracks")?;
+            let mut stmt =
+                conn.prepare_cached("SELECT playlist_id, track_id FROM playlist_tracks")?;
             let rows = stmt.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;

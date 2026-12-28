@@ -10,7 +10,7 @@ import { test, expect, openUsb } from "./coverage-fixture.mjs";
 // end-to-end.
 
 const PLAYLIST_SIZE = 350; // larger than one page
-const PAGE_SIZE = 150; // DEFAULT_PAGE_SIZE in track_list_controller.mjs
+const PAGE_SIZE = 60; // DEFAULT_PAGE_SIZE in track_list_controller.mjs
 
 // Track 300 (0-indexed) sorts first by title once artists tie -- lets the sort
 // test assert a previously-never-rendered track landing in the first page.
@@ -164,11 +164,11 @@ test("large USB playlist paging", async ({ page }) => {
 });
 
 test("a small playlist loads in one page with no further fetch", async ({ page }) => {
-  await installTauriMock(page, { trackCount: 80 });
+  await installTauriMock(page, { trackCount: PAGE_SIZE - 1 });
   await selectBigPlaylist(page);
 
   await scrollToEnd(page);
-  await expect(rowByTitle(page, "Track 0079").locator(".bpm-pill")).toBeVisible();
+  await expect(rowByTitle(page, `Track ${String(PAGE_SIZE - 2).padStart(4, "0")}`).locator(".bpm-pill")).toBeVisible();
   expect(await fetchOffsets(page)).toEqual([0]);
 });
 

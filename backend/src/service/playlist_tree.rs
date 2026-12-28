@@ -41,7 +41,7 @@ fn load_nodes(conn: &rusqlite::Connection) -> BackendResult<Vec<Node>> {
             "SELECT id, folder_id, sort_order, created_at, NULL FROM playlists",
         ),
     ] {
-        let mut stmt = conn.prepare(sql)?;
+        let mut stmt = conn.prepare_cached(sql)?;
         let rows = stmt.query_map([], |row| {
             Ok(Node {
                 item: PlaylistTreeItem {
@@ -403,7 +403,7 @@ pub(crate) fn arrange_playlists(
     playlists: Vec<Playlist>,
 ) -> BackendResult<(Vec<Playlist>, Vec<PlaylistFolder>, Vec<PlaylistSidebarRow>)> {
     let tree = Tree::load(conn)?;
-    let mut stmt = conn.prepare("SELECT id, collapsed FROM playlist_folders")?;
+    let mut stmt = conn.prepare_cached("SELECT id, collapsed FROM playlist_folders")?;
     let folder_rows = stmt
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
