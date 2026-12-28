@@ -1320,14 +1320,22 @@ impl TrackPlanner<'_> {
             && let Some(asset_path) =
                 plan_artwork_for_player(path, self.usb_root, &track.id, warnings)
         {
+            // The player's artwork files this track's id names: an earlier
+            // export already wrote them and they're still there, so don't
+            // re-encode the image on every export. `write_artwork_for_player`
+            // would write the same bytes anyway.
+            let existing = existing_usb_relative_if_file(self.usb_root, Some(&asset_path));
+            let write = existing.is_none().then(|| StickWrite::Artwork {
+                source: path.to_string(),
+            });
+            let relative = existing
+                .or_else(|| to_usb_relative_path(self.usb_root, &asset_path).or(Some(asset_path)));
             return AssetPlan {
-                relative: to_usb_relative_path(self.usb_root, &asset_path).or(Some(asset_path)),
+                relative,
                 retain: true,
                 generated: true,
                 files: 0,
-                write: Some(StickWrite::Artwork {
-                    source: path.to_string(),
-                }),
+                write,
             };
         }
         AssetPlan::default()
@@ -7218,5 +7226,112 @@ mod tests {
         );
         assert_eq!(usb_root_last_segment("/"), None);
         assert_eq!(usb_root_last_segment("   "), None);
+    }
+}
+
+#[cfg(test)]
+mod artwork_reuse_tests {
+    use crate::models::{
+        AddTracksToPlaylistRequest, CreatePlaylistRequest, ExportToUsbOptions, ExportToUsbRequest,
+    };
+    use crate::service::BackendService;
+    use crate::service::export_helpers::canonical_artwork_target_paths;
+    use tempfile::tempdir;
+
+    /// An exported playlist whose artwork already sits on the stick is not
+    /// re-encoded: the second export writes no artwork bytes.
+    #[test]
+    fn second_export_reuses_artwork_already_on_the_stick() {
+        let cache = tempdir().expect("cache dir");
+        let _guard =
+            crate::service::usb::staging::set_cache_root_for_test(Some(cache.path().to_path_buf()));
+        let data = tempdir().expect("data dir");
+        let service = BackendService::new(data.path()).expect("service");
+        let usb = tempdir().expect("usb dir");
+        crate::service::initialize_usb(usb.path()).unwrap();
+        let audio = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/audio/noart/track_no_art.mp3"),
+        )
+        .unwrap();
+        let source = data.path().join("source.mp3");
+        std::fs::write(&source, &audio).unwrap();
+        let bundle = crate::anlz::AnlzBundlePaths {
+            dat_path: data.path().join("bundle.DAT"),
+            ext_path: data.path().join("bundle.EXT"),
+            twoex_path: data.path().join("bundle.2EX"),
+        };
+        crate::service::analysis::write_waveform_bundle_for_audio(&source, &bundle).unwrap();
+        let art = data.path().join("art.png");
+        image::RgbImage::from_fn(300, 300, |x, y| image::Rgb([x as u8, y as u8, 90]))
+            .save(&art)
+            .unwrap();
+        let file = data.path().join("Artist - T0.mp3");
+        std::fs::write(&file, &audio).unwrap();
+        {
+            let conn = service.db.connect().unwrap();
+            conn.execute(
+                "INSERT INTO tracks (id, title, artist, album, file_path, format_ext, file_size_bytes, bpm,
+                     duration_ms, waveform_peaks_path, artwork_path, created_at, updated_at)
+                 VALUES ('T0', 'T0', 'Artist', 'Album', ?1, 'mp3', ?2, 128, 12000, ?3, ?4, datetime('now'), datetime('now'))",
+                rusqlite::params![
+                    file.to_string_lossy(),
+                    audio.len() as i64,
+                    bundle.dat_path.to_string_lossy(),
+                    art.to_string_lossy(),
+                ],
+            )
+            .unwrap();
+        }
+        let id = service
+            .create_playlist(CreatePlaylistRequest {
+                name: "Art".into(),
+                folder_id: None,
+            })
+            .unwrap()
+            .playlist_id;
+        service
+            .add_tracks_to_playlist(AddTracksToPlaylistRequest {
+                playlist_id: id.clone(),
+                track_ids: vec!["T0".into()],
+            })
+            .unwrap();
+        let export = || {
+            service
+                .export_to_usb_with_progress(
+                    ExportToUsbRequest {
+                        usb_root: Some(usb.path().to_string_lossy().into_owned()),
+                        playlist_id: id.clone(),
+                        options: Some(ExportToUsbOptions {
+                            include_artwork: true,
+                            include_analysis: true,
+                            prune_stale: false,
+                            ..Default::default()
+                        }),
+                        sort: None,
+                    },
+                    |_, _, _| {},
+                )
+                .unwrap()
+        };
+        export();
+        let (small, medium) = canonical_artwork_target_paths(usb.path(), "T0");
+        assert!(small.is_file(), "first export writes the artwork");
+        assert!(medium.is_file());
+        let small_bytes = std::fs::read(&small).unwrap();
+
+        // Remove the source image: a second export can only keep the artwork
+        // if it plans no write for it.
+        std::fs::remove_file(&art).unwrap();
+        let result = export();
+        assert!(
+            result
+                .warnings
+                .iter()
+                .all(|w| !w.message.contains("artwork")),
+            "no artwork warning when the stick's copy is reused: {:?}",
+            result.warnings
+        );
+        assert_eq!(std::fs::read(&small).unwrap(), small_bytes);
     }
 }
