@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+- **Improvement:** The app opens faster: on the second start the sidebar's playlists and the first page of the library are shown at once from the last start's picture, and the backend's answers replace it as they arrive.
+- **Chore:** Performance baselines on a fixed fixture library and on startup (`docs/PERF.md`), with budgets that catch an order-of-magnitude regression.
 - **Fix:** Deleting either file of an identical pair no longer makes the surviving track lose its analysis. The library records a copy as soon as it lists it, so the track moves to the surviving file with its waveform, BPM, cues and playlist places intact, and it stays analyzed (Reanalyze, not Analyze).
 - **Improvement:** With Quantize off, a cue added while the track plays now goes to the nearest beat. The playhead is slightly ahead of what you hear, so such a cue landed late. Pause to place one freely.
 - **Improvement:** Exporting a playlist again no longer re-encodes the cover art of tracks whose artwork is already on the stick, so re-exports are faster.

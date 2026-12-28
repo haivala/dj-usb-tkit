@@ -303,7 +303,9 @@ export function renderOpenPlaylistExportStatus(ctx) {
 // what a playlist's track list loaded onto it (its tracks, totals) is kept, so
 // a re-read after a change doesn't empty the open playlist.
 export async function loadPlaylists(ctx) {
-  applyPlaylistsState(ctx, await ctx.command("list_playlists"));
+  const data = await ctx.command("list_playlists");
+  applyPlaylistsState(ctx, data);
+  ctx.startupSnapshotRecorder?.recordPlaylists(data);
 }
 
 // The playlists as the backend has them, with their export status against the

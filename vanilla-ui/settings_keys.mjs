@@ -23,6 +23,9 @@ export const STORAGE_KEY_CUE_METRONOME_MIX = "djusbtkit.cueMetronomeMix";
 export const STORAGE_KEY_CUE_FOLLOW_GRID = "djusbtkit.cueFollowGrid";
 export const STORAGE_KEY_KEY_NOTATION = "djusbtkit.keyNotation";
 export const STORAGE_KEY_UPDATE_DISMISSED = "djusbtkit.updateDismissedVersion";
+// The last start's playlists, library sources and first library page
+// (`startup_cache.mjs`). Not a user setting: never sent to the backend.
+export const STORAGE_KEY_STARTUP_SNAPSHOT = "djusbtkit.startupSnapshot";
 
 export const FRONTEND_DB_KEY_THEME = "ui_theme_v1";
 export const FRONTEND_DB_KEY_ACCENT_HUE = "ui_accent_hue_v1";

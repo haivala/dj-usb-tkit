@@ -409,6 +409,10 @@ export function createTrackListController(config = {}) {
       if (seq !== ctl.seq) return;
       renderSummary(data);
       onPage(tracks, { first: true, keepPosition });
+      // The rows of a first page are on screen: the baseline
+      // (`tests/e2e/perf.spec.mjs`) reads this mark for the library and
+      // search measurements.
+      globalThis.__perfMark?.(`rows:${ctl.query ? "search" : "first"}`);
       fetchWindowPages();
     } finally {
       if (seq === ctl.seq) {
@@ -466,6 +470,43 @@ export function createTrackListController(config = {}) {
   // place (a row-click re-hydrate, a cross-view analysis patch) and the
   // in-place row patch couldn't find its DOM node.
   ctl.rerender = () => renderWindow({ rebuild: true });
+
+  // Show a list from a stored page (`{ total, items, ... }`) at once, before
+  // the backend's answer arrives: a warm start (startup_cache.mjs). The
+  // controller behaves as if the answer had just come; the next `load()`
+  // replaces it with the fresh list. Only the first page is shown -- pages
+  // past it are fetched as they scroll into view.
+  ctl.restoreFirstPage = (data, query = "") => {
+    ctl.seq += 1;
+    inFlight.clear();
+    sortedAs.clear();
+    clearTimeout(fetchTimer);
+    fetchTimer = null;
+    ctl.query = query;
+    ctl.sortBy = null;
+    ctl.sortDir = null;
+    ctl.loading = false;
+    freshLoadMode = null;
+    updateLoadingIndicator();
+    onResponse(data);
+    ctl.total = data.total;
+    writeItems(new Array(ctl.total));
+    const tracks = storePage(0, data.items);
+    resetRows();
+    const { wrap } = getElements();
+    if (wrap) wrap.scrollTop = 0;
+    const drawn = renderWindow();
+    renderSummary(data);
+    onPage(tracks, { first: true, keepPosition: true });
+    // The rows are drawn when `renderWindow` finishes building them and
+    // `finishRows` has attached the waveform canvases (the same promise the
+    // `load()` path awaits); the baseline reads this mark.
+    void drawn.then(() => {
+      globalThis.__perfMark?.("rows:first");
+      fetchWindowPages();
+    });
+    return tracks;
+  };
 
   // Drop the current list without fetching (view deselected / USB disconnected).
   // Bumps `seq` so any in-flight response is ignored, and renders an empty table.

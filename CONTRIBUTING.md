@@ -55,6 +55,7 @@ Relevant project docs include:
 - `docs/APP_DATA_MODEL.md`
 - `docs/PDB.md`
 - `docs/eDB.md`
+- `docs/PERF.md`
 
 ## Development Notes
 

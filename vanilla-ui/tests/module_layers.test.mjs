@@ -6,7 +6,7 @@
 //   shared      components/shared/: dialogs and helpers more than one feature uses
 //   track-list  components/track-list/: the track tables, their rows, sort, selection
 //   feature     every other components/<name>/
-//   wiring      app_context, ui_controller, startup_bootstrap, main.js: build ctx
+//   wiring      app_context, ui_controller, startup_bootstrap, startup_cache, main.js: build ctx
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import { dirname, join, normalize, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const WIRING = new Set(["app_context.mjs", "ui_controller.mjs", "startup_bootstrap.mjs", "main.js"]);
+const WIRING = new Set(["app_context.mjs", "ui_controller.mjs", "startup_bootstrap.mjs", "startup_cache.mjs", "main.js"]);
 const LAYER_RANK = { base: 0, shared: 1, "track-list": 2, feature: 3, wiring: 4 };
 
 function layerOf(file) {

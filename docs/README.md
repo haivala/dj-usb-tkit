@@ -33,6 +33,7 @@ This is the documentation set for DJ USB Tkit.
 - `docs/USB_BACKUPS.md` - database backups before every USB write, retention, and the Backups panel
 - `docs/DIAGNOSTICS_REPAIRS.md` - the USB check, Check files, and Repair USB
 - `docs/RELEASE_BUILD_INSTALL.md` - install/build/release workflow overview
+- `docs/PERF.md` - performance baselines and budgets (backend fixture library, startup, first render, search)
 
 ## Reference Docs
 

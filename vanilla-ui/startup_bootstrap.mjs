@@ -8,6 +8,7 @@ import { applySidebarWidth, clampSidebarWidth } from "./components/shell/actions
 import { DEFAULT_ANALYSIS_BPM_RANGE, normalizeAnalysisBpmRange, STORAGE_KEY_ANALYSIS_BPM_RANGE, STORAGE_KEY_BACKUP_RETENTION_COUNT, STORAGE_KEY_BPM_ENGINE, STORAGE_KEY_CUE_BEATGRID_LEVEL, STORAGE_KEY_CUE_FOLLOW_GRID, STORAGE_KEY_CUE_METRONOME_MIX, STORAGE_KEY_CUE_QUANTIZE, STORAGE_KEY_CUE_START_ON_FIRST_BEAT, STORAGE_KEY_EXPORT_BACKUP, STORAGE_KEY_EXPORT_PRUNE_STALE, STORAGE_KEY_HELP_SEEN, STORAGE_KEY_KEY_ENGINE, STORAGE_KEY_KEY_NOTATION, STORAGE_KEY_SIDEBAR_COLLAPSED, STORAGE_KEY_SIDEBAR_WIDTH } from "./settings_keys.mjs";
 import { errorText, setChoiceValue } from "./ui_utils.mjs";
 import { reloadChangedListing } from "./components/playback/actions.mjs";
+import { readStartupSnapshot, applyStartupSnapshot, createStartupSnapshotRecorder } from "./startup_cache.mjs";
 
 async function hydrateAppVersionLabel(ctx) {
   const { el, tauriIsTauri, tauriGetVersion } = ctx;
@@ -209,11 +210,18 @@ function runDeferredInitialLoad(ctx) {
       failed: t("ui-startup-progress-failed")
     };
     ctx.withProgress(texts, async (progress) => {
-      // The app's playlists first: they're quick, and the sidebar shouldn't
-      // wait for the source folders.
-      ctx.libraryTracksCtl.showLoading();
+      // The last start's picture first: the sidebar and the library rows are
+      // on screen at once. The reads below replace it with the backend's
+      // answers; `state.startupPhase` holds a listing change until they're in.
+      const snapshot = readStartupSnapshot(ctx);
+      const warmed = snapshot && applyStartupSnapshot(ctx, snapshot);
+      if (!warmed) ctx.libraryTracksCtl.showLoading();
       progress(10, t("ui-common-loading-playlists"));
       await ctx.loadPlaylists();
+      // The playlists are in and the library's reads follow: the shell is
+      // interactive here. The startup baseline (`tests/e2e/perf.spec.mjs`)
+      // reads this mark.
+      globalThis.__perfMark?.("shell");
       // The library's folders and their switches: they draw the chips and let
       // the folders into the asset scope. The folders start from the tracks
       // the library holds and are walked in the background (a `listing`
@@ -223,6 +231,7 @@ function runDeferredInitialLoad(ctx) {
       await ctx.refreshLibrarySources();
       progress(70, t("ui-common-loading-tracks"));
       await ctx.resetAndLoadLibraryTracks("");
+      ctx.startupSnapshotRecorder?.flushNow();
 
       if (state.playlists.length > 0) {
         const hasCurrent = state.playlists.some((playlist) => playlist.id === state.currentPlaylistId);
@@ -314,6 +323,7 @@ export async function initApp(ctx) {
     });
   }
 
+  ctx.startupSnapshotRecorder = createStartupSnapshotRecorder(ctx);
   runDeferredInitialLoad(ctx);
 }
 

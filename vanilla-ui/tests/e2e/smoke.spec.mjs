@@ -1212,3 +1212,54 @@ test("analysis engine", async ({ page }) => {
   expect(await page.evaluate(() => window.__calls.some((c) => c.command === "remove_essentia"))).toBe(true);
   expect(await savedEngines()).toEqual(["ui_bpm_engine_v1=stratum", "ui_key_engine_v1=stratum"]);
 });
+
+// The warm start: the second visit shows the last run's playlists and library
+// rows at once, before the backend answers those reads again, and the fresh
+// answers replace them.
+test("the second start shows the last run's library before the backend answers", async ({ page }) => {
+  await page.addInitScript(() => {
+    const backend = window.__e2eBackend;
+    window.__e2eSourceFolders = ["/music"];
+    const track = (id) => ({ id, title: `Track ${id}`, artist: "Made-up Artist", filePath: `/music/${id}.wav` });
+    backend.seed({
+      tracks: [track("warm1"), track("warm2")],
+      playlists: [{ id: "pl-warm", name: "Warm Set" }],
+    });
+    // After the reload, the answers wait for the spec: the window has only
+    // the snapshot to show until it lets them in.
+    if (sessionStorage.getItem("warmReload")) {
+      window.__answersHeld = new Promise((resolve) => { window.__releaseAnswers = resolve; });
+    }
+    backend.install(async (command) => {
+      if (window.__answersHeld && (command === "list_playlists" || command === "browse_source_files" || command === "get_library_sources")) {
+        await window.__answersHeld;
+      }
+      if (command === "browse_source_files" && sessionStorage.getItem("warmReload")) {
+        // The fresh answer differs from the snapshot: one row, not two.
+        return backend.ok({
+          items: [track("fresh1")], total: 1, durationText: "Total time: 0:00 (1 without length)",
+          listSummaryText: "1 track", listCopiesText: "",
+        });
+      }
+    });
+  });
+  await page.goto("/");
+  const rows = page.locator("#libraryTableBody .track-grid-row");
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator("#navPlaylistList")).toContainText("Warm Set");
+  await expect(page.locator("#libraryTableBody")).not.toHaveAttribute("data-loading", "page");
+  // The first run recorded the snapshot.
+  await expect.poll(() => page.evaluate(() => !!window.localStorage.getItem("djusbtkit.startupSnapshot"))).toBe(true);
+
+  await page.evaluate(() => sessionStorage.setItem("warmReload", "1"));
+  await page.reload();
+  // The snapshot's rows are on screen while the backend's reads are still held.
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator("#navPlaylistList")).toContainText("Warm Set");
+  // None of the start's reads has answered yet.
+  expect(await page.evaluate(() => window.__calls.some((c) => c.command === "browse_source_files"))).toBe(false);
+  await page.evaluate(() => window.__releaseAnswers());
+  // The fresh answer replaces the snapshot.
+  await expect(rows).toHaveCount(1);
+  await expect(page.locator("#libraryTableBody")).toContainText("Track fresh1");
+});

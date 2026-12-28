@@ -21,7 +21,9 @@ export function applyLibrarySources(ctx, sources) {
 
 export async function refreshLibrarySources(ctx) {
   try {
-    applyLibrarySources(ctx, await ctx.command("get_library_sources"));
+    const sources = await ctx.command("get_library_sources");
+    applyLibrarySources(ctx, sources);
+    ctx.startupSnapshotRecorder?.recordLibrarySources(sources);
   } catch (err) {
     console.warn("Failed to load library sources:", err);
   }
@@ -369,6 +371,11 @@ export function createLibraryTracksController(ctx) {
       if (ctx.el.libraryCopiesLink) {
         ctx.el.libraryCopiesLink.textContent = data.listCopiesText ?? "";
         ctx.el.libraryCopiesLink.hidden = !data.listCopiesText;
+      }
+      // The start's first page is kept for the next warm start; a search or
+      // a scroll page isn't the picture the start shows.
+      if (ctx.state.startupPhase && !ctx.state.libraryQuery && ctx.libraryTracksCtl) {
+        ctx.startupSnapshotRecorder?.recordLibraryPage(data, "");
       }
     },
     onPage: () => renderLibraryChrome(ctx),
