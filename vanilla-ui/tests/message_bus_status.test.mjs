@@ -58,11 +58,11 @@ test("event log messages keep their line breaks", () => {
     level: "warn",
     source: "library",
     code: "library.warning-duplicate-file",
-    message: "Same file in two places:\n\n  The library uses: /a\n  Identical copy: /b\n\n  Either copy can be safely deleted."
+    message: "Same file in multiple places:\n\n  1. /a\n  2. /b\n\n  The library uses the first file. Either copy can be safely deleted."
   });
 
   assert.equal(
     store.list()[0].message,
-    "Same file in two places:\n\nThe library uses: /a\nIdentical copy: /b\n\nEither copy can be safely deleted."
+    "Same file in multiple places:\n\n1. /a\n2. /b\n\nThe library uses the first file. Either copy can be safely deleted."
   );
 });

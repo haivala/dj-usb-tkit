@@ -687,9 +687,10 @@ fn scan_keeps_one_track_for_identical_files_and_warns_every_scan() {
         let warnings = duplicate_warnings(&data);
         assert_eq!(warnings.len(), 1, "{pass}: {warnings:?}");
         assert!(
-            warnings[0].contains(&*copy.to_string_lossy())
-                && warnings[0].contains(&*first.to_string_lossy()),
-            "{pass}: warning names both files: {}",
+            warnings[0].contains(&format!("1. {}", first.to_string_lossy()))
+                && warnings[0].contains(&format!("2. {}", copy.to_string_lossy()))
+                && warnings[0].contains("The library uses the first file."),
+            "{pass}: warning lists the kept file first and its copy second: {}",
             warnings[0]
         );
     }

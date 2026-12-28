@@ -1974,12 +1974,12 @@ library-error-rekordbox-row = master.db-rivivirhe: { $error }
 library-error-rekordbox-playlist-not-found = rekordbox-soittolistaa ei löydy: { $id }
 
 # Event Log warnings from a scan. $duplicate: the file left out. $kept: the identical file the library keeps.
-library-warning-duplicate-file = Sama tiedosto kahdessa paikassa:
+library-warning-duplicate-file = Sama tiedosto useassa paikassa:
 
-    Kirjasto käyttää: { $kept }
-    Identtinen kopio: { $duplicate }
+    1. { $kept }
+    2. { $duplicate }
 
-    Minkä tahansa kopion voi poistaa turvallisesti.
+    Kirjasto käyttää ensimmäistä tiedostoa. Minkä tahansa kopion voi poistaa turvallisesti.
 # $folders: the folders, comma-separated.
 library-warning-source-folders-missing = { $count ->
     [one] { $count } lähdekansio

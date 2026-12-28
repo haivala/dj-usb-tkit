@@ -3,6 +3,7 @@
 //! their folder is shown, and take the track's place when its own file goes.
 //! Driven through the commands the library UI calls.
 
+mod common;
 mod library_sources;
 
 use std::fs;
@@ -11,8 +12,8 @@ use std::time::{Duration, SystemTime};
 
 use backend::models::{
     AddLibrarySelectionToPlaylistsRequest, BrowseSourceFilesRequest, CreatePlaylistRequest,
-    RelocateSourceRootRequest, RemoveSourceFolderRequest, ResolvePlaybackSourceRequest,
-    SaveTrackAnalysisEditsRequest, ScanLibraryRequest,
+    GetPlaylistTracksRequest, RelocateSourceRootRequest, RemoveSourceFolderRequest,
+    ResolvePlaybackSourceRequest, SaveTrackAnalysisEditsRequest, ScanLibraryRequest,
 };
 use backend::service::BackendService;
 use lofty::config::WriteOptions;
@@ -120,6 +121,15 @@ impl Library {
             .expect("scan");
     }
 
+    fn incremental_scan(&self) {
+        self.svc
+            .scan_library(ScanLibraryRequest {
+                source_roots: Vec::new(),
+                incremental: true,
+            })
+            .expect("incremental scan");
+    }
+
     /// (id, file path) of every row the library shows with only `folders`.
     fn shown(&self, folders: &[&str]) -> Vec<(String, String)> {
         library_sources::show_only(&self.svc, self.folders(folders), false, false);
@@ -213,6 +223,53 @@ impl Library {
         .expect("track row")
     }
 
+    /// Gives the track a real analysis bundle and the fields that make it
+    /// `analysis_ready`.
+    fn give_it_analysis_bundle(&self, track_id: &str) -> PathBuf {
+        let data_dir = self.root.path().join("data");
+        let bundle = common::seed_test_analysis_bundle(&data_dir, track_id);
+        let conn = self.svc.db.connect().expect("connect");
+        conn.execute(
+            "UPDATE tracks SET waveform_peaks_path = ?1, duration_ms = 180000 WHERE id = ?2",
+            rusqlite::params![bundle.to_string_lossy().to_string(), track_id],
+        )
+        .expect("seed analysis bundle");
+        bundle
+    }
+
+    fn waveform_peaks_path(&self, track_id: &str) -> Option<String> {
+        let conn = self.svc.db.connect().expect("connect");
+        conn.query_row(
+            "SELECT waveform_peaks_path FROM tracks WHERE id = ?1",
+            [track_id],
+            |row| row.get(0),
+        )
+        .expect("track row")
+    }
+
+    fn browse_track(&self, track_id: &str) -> backend::models::Track {
+        self.svc
+            .browse_source_files(BrowseSourceFilesRequest {
+                query: String::new(),
+                limit: 50,
+                ..Default::default()
+            })
+            .expect("browse")
+            .items
+            .into_iter()
+            .find(|track| track.id == track_id)
+            .expect("track in browse")
+    }
+
+    fn playlist(&self, playlist_id: &str) -> backend::models::GetPlaylistTracksData {
+        self.svc
+            .get_playlist_tracks(GetPlaylistTracksRequest {
+                playlist_id: playlist_id.to_string(),
+                ..Default::default()
+            })
+            .expect("playlist tracks")
+    }
+
     fn remove_folder(&self, name: &str) -> usize {
         self.svc
             .remove_source_folder(RemoveSourceFolderRequest {
@@ -220,6 +277,20 @@ impl Library {
             })
             .expect("remove folder")
             .removed
+    }
+}
+
+fn assert_bundle_intact(dat: &Path) {
+    for path in [
+        dat.to_path_buf(),
+        dat.with_extension("EXT"),
+        dat.with_extension("2EX"),
+    ] {
+        assert!(
+            path.is_file(),
+            "analysis bundle file missing: {}",
+            path.display()
+        );
     }
 }
 
@@ -333,6 +404,78 @@ fn removing_the_tracks_folder_moves_the_track_to_its_copy() {
 }
 
 #[test]
+fn a_copy_found_by_the_listing_takes_the_tracks_place_when_its_file_goes() {
+    let lib = Library::new();
+    // First scan sees only A, so B is not recorded as a copy yet.
+    fs::remove_file(lib.file("B")).expect("hide the copy from the first scan");
+    lib.scan();
+    let id = lib.only_track();
+    let playlist = lib.give_it_data(&id);
+    let bundle = lib.give_it_analysis_bundle(&id);
+    assert!(lib.copies().is_empty(), "B has not been seen yet");
+
+    // The listing is the first to see the copy made after the scan.
+    fs::copy(lib.file("A"), lib.file("B")).expect("write the copy");
+    library_sources::refresh_after_outside_change(&lib.svc);
+    lib.shown(&["A", "B"]);
+    assert_eq!(lib.copies(), vec![(lib.path("B"), id.clone())]);
+
+    // Deleting A's file and returning to the app: the focus check lists the
+    // track at B, and Analyze Library's incremental scan keeps it there.
+    fs::remove_file(lib.file("A")).expect("delete the track's file");
+    library_sources::refresh_after_outside_change(&lib.svc);
+    assert_eq!(lib.shown(&["A", "B"]), vec![(id.clone(), lib.path("B"))]);
+    lib.incremental_scan();
+    assert_eq!(lib.tracks(), vec![(id.clone(), lib.path("B"))]);
+    assert_eq!(lib.bpm_and_playlist(&id, &playlist), (Some(128.0), true));
+    assert_eq!(
+        lib.waveform_peaks_path(&id),
+        Some(bundle.to_string_lossy().to_string())
+    );
+    assert_bundle_intact(&bundle);
+    let track = lib.browse_track(&id);
+    assert_eq!(track.file_path, lib.path("B"));
+    assert!(track.analysis_ready);
+    let playlist_data = lib.playlist(&playlist);
+    assert_eq!(playlist_data.unanalyzed_count, 0);
+    assert_eq!(playlist_data.total, 1);
+    assert_eq!(playlist_data.items[0].id, id);
+    assert!(playlist_data.items[0].analysis_ready);
+}
+
+#[test]
+fn deleting_a_copy_found_by_the_listing_keeps_the_track_at_its_own_file() {
+    let lib = Library::new();
+    fs::remove_file(lib.file("B")).expect("hide the copy from the first scan");
+    lib.scan();
+    let id = lib.only_track();
+    let playlist = lib.give_it_data(&id);
+    let bundle = lib.give_it_analysis_bundle(&id);
+
+    fs::copy(lib.file("A"), lib.file("B")).expect("write the copy");
+    library_sources::refresh_after_outside_change(&lib.svc);
+    lib.shown(&["A", "B"]);
+    assert_eq!(lib.copies(), vec![(lib.path("B"), id.clone())]);
+
+    fs::remove_file(lib.file("B")).expect("delete the copy");
+    library_sources::refresh_after_outside_change(&lib.svc);
+    lib.incremental_scan();
+    assert_eq!(lib.tracks(), vec![(id.clone(), lib.path("A"))]);
+    assert!(lib.copies().is_empty());
+    assert_eq!(lib.bpm_and_playlist(&id, &playlist), (Some(128.0), true));
+    assert_eq!(
+        lib.waveform_peaks_path(&id),
+        Some(bundle.to_string_lossy().to_string())
+    );
+    assert_bundle_intact(&bundle);
+    assert!(lib.browse_track(&id).analysis_ready);
+    let playlist_data = lib.playlist(&playlist);
+    assert_eq!(playlist_data.unanalyzed_count, 0);
+    assert_eq!(playlist_data.total, 1);
+    assert!(playlist_data.items[0].analysis_ready);
+}
+
+#[test]
 fn a_deleted_track_file_moves_the_track_to_its_copy_on_the_next_scan() {
     let lib = Library::new();
     let id = lib.only_track();
@@ -396,30 +539,95 @@ fn relocating_a_copys_folder_moves_the_copy() {
 }
 
 #[test]
-fn merged_identical_tracks_leave_the_merged_file_as_a_copy() {
+fn merged_identical_tracks_keep_analysis_and_a_later_promotion_keeps_it_too() {
     let root = tempdir().expect("temp root");
+    let data_dir = root.path().join("data");
     let (a, b) = (root.path().join("A/x.mp3"), root.path().join("B/x.mp3"));
     for (path, bytes) in [(&a, b"audio bytes one"), (&b, b"audio bytes two")] {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
     }
-    let svc = BackendService::new(root.path().join("data")).expect("create service");
+    let svc = BackendService::new(&data_dir).expect("create service");
     let folders = ["A", "B"].map(|name| root.path().join(name).to_string_lossy().to_string());
     library_sources::show_only(&svc, folders.to_vec(), false, false);
-
-    // Made identical after both became tracks: the next scan merges them.
-    fs::write(&a, b"audio bytes two").unwrap();
     svc.scan_library(ScanLibraryRequest {
         source_roots: Vec::new(),
         incremental: false,
     })
-    .expect("scan");
+    .expect("first scan");
+
     let conn = svc.db.connect().unwrap();
-    let kept: (String, String) = conn
-        .query_row("SELECT id, file_path FROM tracks", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+    let rows: Vec<(String, String)> = conn
+        .prepare("SELECT id, file_path FROM tracks ORDER BY file_path")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 2, "different files first: {rows:?}");
+    let a_id = rows
+        .iter()
+        .find(|(_, path)| path == &a.to_string_lossy())
+        .unwrap()
+        .0
+        .clone();
+    let b_id = rows
+        .iter()
+        .find(|(_, path)| path == &b.to_string_lossy())
+        .unwrap()
+        .0
+        .clone();
+
+    // Both tracks are analyzed with their own valid bundle and in a playlist.
+    let bundle_a = common::seed_test_analysis_bundle(&data_dir, &a_id);
+    let bundle_b = common::seed_test_analysis_bundle(&data_dir, &b_id);
+    for (id, bundle, bpm) in [(&a_id, &bundle_a, 120.0), (&b_id, &bundle_b, 128.0)] {
+        conn.execute(
+            "UPDATE tracks SET waveform_peaks_path = ?1, duration_ms = 180000, bpm = ?2 WHERE id = ?3",
+            rusqlite::params![bundle.to_string_lossy().to_string(), bpm, id],
+        )
+        .unwrap();
+    }
+    let playlist_id = svc
+        .create_playlist(CreatePlaylistRequest {
+            name: "Merge".to_string(),
+            folder_id: None,
         })
-        .expect("one track");
+        .expect("create playlist")
+        .playlist_id;
+    svc.add_library_selection_to_playlists(AddLibrarySelectionToPlaylistsRequest {
+        playlist_ids: vec![playlist_id.clone()],
+        track_ids: vec![a_id.clone(), b_id.clone()],
+        ..Default::default()
+    })
+    .expect("add to playlist");
+
+    // Made identical after both became tracks: the next scan merges them.
+    fs::write(&a, b"audio bytes two").unwrap();
+    let edited = fs::metadata(&a).unwrap().modified().unwrap() + Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(&a)
+        .unwrap()
+        .set_modified(edited)
+        .unwrap();
+    svc.scan_library(ScanLibraryRequest {
+        source_roots: Vec::new(),
+        incremental: false,
+    })
+    .expect("merge scan");
+
+    let tracks: Vec<(String, String, Option<String>)> = conn
+        .prepare("SELECT id, file_path, waveform_peaks_path FROM tracks")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(tracks.len(), 1, "identical tracks merged: {tracks:?}");
+    let (kept_id, kept_path, kept_waveform) = tracks[0].clone();
+    let kept_bundle = PathBuf::from(kept_waveform.expect("kept bundle"));
+    assert_bundle_intact(&kept_bundle);
     let copy: (String, String) = conn
         .query_row(
             "SELECT file_path, track_id FROM track_file_copies",
@@ -427,12 +635,66 @@ fn merged_identical_tracks_leave_the_merged_file_as_a_copy() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("one copy");
-    let other = if kept.1 == a.to_string_lossy() {
-        &b
+    let other_path = if kept_path == a.to_string_lossy() {
+        b.to_string_lossy().to_string()
     } else {
-        &a
+        a.to_string_lossy().to_string()
     };
-    assert_eq!(copy, (other.to_string_lossy().to_string(), kept.0));
+    assert_eq!(copy, (other_path.clone(), kept_id.clone()));
+    let playlist_data = svc
+        .get_playlist_tracks(GetPlaylistTracksRequest {
+            playlist_id: playlist_id.clone(),
+            ..Default::default()
+        })
+        .expect("playlist tracks");
+    assert_eq!(playlist_data.unanalyzed_count, 0);
+    assert_eq!(playlist_data.total, 2);
+    assert!(
+        playlist_data
+            .items
+            .iter()
+            .all(|track| track.id == kept_id && track.analysis_ready)
+    );
+
+    // Deleting the surviving file promotes the track to the recorded copy,
+    // with the same bundle and analysis.
+    fs::remove_file(&kept_path).expect("delete the surviving file");
+    library_sources::refresh_after_outside_change(&svc);
+    svc.scan_library(ScanLibraryRequest {
+        source_roots: Vec::new(),
+        incremental: true,
+    })
+    .expect("promotion scan");
+    let tracks: Vec<(String, String, Option<String>)> = conn
+        .prepare("SELECT id, file_path, waveform_peaks_path FROM tracks")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        tracks,
+        vec![(
+            kept_id.clone(),
+            other_path,
+            Some(kept_bundle.to_string_lossy().to_string())
+        )]
+    );
+    assert_bundle_intact(&kept_bundle);
+    let playlist_data = svc
+        .get_playlist_tracks(GetPlaylistTracksRequest {
+            playlist_id,
+            ..Default::default()
+        })
+        .expect("playlist tracks after promotion");
+    assert_eq!(playlist_data.unanalyzed_count, 0);
+    assert_eq!(playlist_data.total, 2);
+    assert!(
+        playlist_data
+            .items
+            .iter()
+            .all(|track| track.id == kept_id && track.analysis_ready)
+    );
 }
 
 /// The file the tags were written for wins: the stick file gets that name and

@@ -24,7 +24,7 @@ pub(super) fn stored_file_path(path: &str) -> &Path {
     Path::new(path.trim())
 }
 
-/// "Same file in two places": `duplicate` is a byte-identical copy of the
+/// "Same file in multiple places": `duplicate` is a byte-identical copy of the
 /// library's `kept`. `source` is the log source (the scan or an import).
 pub(super) fn duplicate_file_warning(
     source: &str,
@@ -35,7 +35,7 @@ pub(super) fn duplicate_file_warning(
         Level::Warn,
         source,
         "scan.duplicate-file",
-        &tr::library_warning_duplicate_file(duplicate_path, kept_path),
+        &tr::library_warning_duplicate_file(kept_path, duplicate_path),
     )
 }
 
@@ -1550,6 +1550,10 @@ impl BackendService {
             .iter()
             .map(|(rowid, track)| (browse_path_key(&track.file_path), *rowid))
             .collect::<HashMap<_, _>>();
+        let track_id_by_path = library_rows
+            .values()
+            .map(|track| (browse_path_key(&track.file_path), track.id.clone()))
+            .collect::<HashMap<_, _>>();
         // A listed file that is a recorded copy of a track's file shows that
         // track: a folder filter finds a track through any of its files.
         let copies_by_key = copies
@@ -1711,6 +1715,24 @@ impl BackendService {
                 .map(|(_, copy)| copy),
         );
         copies_left_out.sort_by(|a, b| a.path.cmp(&b.path));
+        // The listing can be the first to see a copy (a file copied while the
+        // app was closed, or between scans). Record it like the scan does, so
+        // the track can still move to it when its own file goes.
+        for copy in &copies_left_out {
+            if copies.get(&copy.path).is_some() {
+                continue;
+            }
+            let Some(track_id) = track_id_by_path.get(&browse_path_key(&copy.kept_path)) else {
+                continue;
+            };
+            track_copies::record_copy(
+                conn,
+                &copy.path,
+                track_id,
+                None,
+                track_copies::CopyOrigin::default(),
+            )?;
+        }
 
         // The enabled libraries' tracks outside the listed folders. A track
         // whose own file is a source folder's (one not shown) shows at the
@@ -1919,7 +1941,7 @@ impl BackendService {
     }
 
     /// Writes each identical copy the library list leaves out to the Event
-    /// Log, with the file the library uses ("Same file in two places"), from
+    /// Log, with the file the library uses ("Same file in multiple places"), from
     /// the list as built: no file is read. Returns how many there were.
     pub fn log_library_copies(&self) -> BackendResult<usize> {
         let conn = self.db.connect()?;
