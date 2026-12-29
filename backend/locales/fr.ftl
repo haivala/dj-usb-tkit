@@ -1785,6 +1785,8 @@ track-table-source-analyzer = Analysé avec : { $analyzer }
 
 track-table-format-unknown = Inconnu
 track-table-format-sample-rate = { NUMBER($khz) } kHz
+# The Sample Rate cell, with the kHz unit in its column header.
+track-table-format-sample-rate-value = { NUMBER($khz) }
 track-table-format-bit-depth = { $bits } bits
 track-table-format-bitrate = { $kbps } kbps
 track-table-format-loudness = { NUMBER($lufs) } LUFS
@@ -2492,6 +2494,7 @@ ui-track-row-waveform-preview-aria-label = aperçu de la forme d'onde
 ## ui-track-table
 
 ui-track-table-album = Album
+ui-track-table-bit-depth = Bits
 ui-track-table-bpm = BPM
 ui-track-table-color = Couleur
 ui-track-table-fmt = Fmt
@@ -2501,6 +2504,7 @@ ui-track-table-length = Durée
 ui-track-table-library-tracks-aria-label = Morceaux de la bibliothèque
 ui-track-table-playlist-tracks-aria-label = Morceaux de la playlist
 ui-track-table-rating = Note
+ui-track-table-sample-rate = kHz
 ui-track-table-select-all-aria-label = Tout sélectionner
 ui-track-table-sort-hint = trié par →
 ui-track-table-sort-artist = Artiste

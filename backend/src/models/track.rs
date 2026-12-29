@@ -68,6 +68,14 @@ pub struct Track {
     pub sample_rate_hz: Option<u32>,
     pub bit_depth: Option<u8>,
     pub bitrate_kbps: Option<u32>,
+    /// The Sample Rate cell: "44.1 kHz", or "-" without one. Display only;
+    /// set by `service::apply_frontend_track_fields`.
+    #[serde(default)]
+    pub sample_rate_text: Option<String>,
+    /// The Bit Depth cell: "16-bit", or "-" without one. Display only; set
+    /// by `service::apply_frontend_track_fields`.
+    #[serde(default)]
+    pub bit_depth_text: Option<String>,
     pub wav_extensible_kind: Option<String>,
     pub duration_ms: Option<u64>,
     /// The Length cell: `duration_ms` as "3:45", "-" without one. Display
@@ -124,6 +132,11 @@ pub struct Track {
     /// available, for the row's icon (see `service::playlists::track_file_source`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_source: Option<TrackFileSource>,
+    /// Measured loudness and peak for the FMT tooltip. Backend only.
+    #[serde(skip)]
+    pub loudness_lufs: Option<f64>,
+    #[serde(skip)]
+    pub peak_dbfs: Option<f64>,
     /// The track's cues in the library, whoever made them. Backend only: the
     /// frontend gets `edit_mark`.
     #[serde(skip)]

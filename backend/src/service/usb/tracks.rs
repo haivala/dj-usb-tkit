@@ -84,6 +84,11 @@ fn usb_track_from_pdb_row(
                 .as_deref()
                 .and_then(crate::audio::format_ext_from_path)
         }),
+        sample_rate_hz: t.sample_rate_hz,
+        bit_depth: t.bit_depth.and_then(|depth| u8::try_from(depth).ok()),
+        bitrate_kbps: t.bitrate_kbps,
+        sample_rate_text: None,
+        bit_depth_text: None,
         usb_media_path: Some(t.track_file_path.clone()),
         artwork_data_url: None,
         artwork_path: parsed
@@ -129,16 +134,29 @@ pub(super) fn hydrate_usb_track_in_place(
     track: &mut UsbTrack,
     notation: KeyNotation,
     formats: &UsbAudioFormats,
+    visibility: crate::service::track_columns::FormatColumnVisibility,
     files: Option<&UsbDisplaySource>,
 ) -> DisplayReadCounts {
     let counts = files.map(|files| files.fill(track)).unwrap_or_default();
-    // USB rows only carry `format_ext`, so this flags an extension players
-    // don't read, or a format the stick's USB audio formats leave unticked.
+    // USB rows carry `format_ext` and the file's technical fields, so this
+    // flags an extension players don't read, or a format the stick's USB
+    // audio formats leave unticked.
     track.format_compat = crate::service::format_compat::compute_usb_format_compat(
         track.format_ext.as_deref(),
         Path::new(&track.file_path),
         formats,
+        track.sample_rate_hz,
+        track.bit_depth,
+        track.bitrate_kbps,
+        visibility,
     );
+    track.sample_rate_text = Some(crate::service::format_compat::sample_rate_text(
+        track.sample_rate_hz,
+    ));
+    track.bit_depth_text = Some(crate::service::format_compat::bit_depth_text(
+        track.bit_depth,
+        track.bitrate_kbps,
+    ));
 
     // Whether a row is still missing display data the `inspect_usb_track`
     // deep-resolve could fill in (waveform bytes, artwork, BPM, key). Computed
@@ -226,6 +244,7 @@ pub(super) fn hydrate_usb_page(
     command: &str,
     page: &mut [UsbTrack],
     notation: KeyNotation,
+    visibility: crate::service::track_columns::FormatColumnVisibility,
     files: &UsbDisplaySource,
     is_superseded: impl Fn() -> bool,
 ) {
@@ -240,6 +259,7 @@ pub(super) fn hydrate_usb_page(
             track,
             notation,
             files.formats(),
+            visibility,
             (!superseded).then_some(files),
         ));
         if !superseded {
@@ -582,6 +602,11 @@ impl BackendService {
             key_color: None,
             file_path,
             format_ext: candidate.format_ext.clone(),
+            sample_rate_hz: None,
+            bit_depth: None,
+            bitrate_kbps: None,
+            sample_rate_text: None,
+            bit_depth_text: None,
             usb_media_path: None,
             artwork_path: usb_row.and_then(|row| row.artwork_path.clone()),
             artwork_data_url: None,
@@ -908,6 +933,7 @@ impl BackendService {
                     &mut track,
                     self.key_notation()?,
                     files.formats(),
+                    self.format_column_visibility()?,
                     Some(&files),
                 );
                 // Inspected: whatever is still missing, this is all there is.
@@ -957,6 +983,7 @@ impl BackendService {
             "usb_track_rows",
             &mut found,
             self.key_notation()?,
+            self.format_column_visibility()?,
             &files,
             || false,
         );

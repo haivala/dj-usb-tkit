@@ -360,8 +360,27 @@ pub(crate) fn apply_frontend_track_fields(
 ) -> BackendResult<()> {
     let usb_paths = UsbPathCheck::load(conn)?;
     let notation = key_notation::key_notation_setting(conn)?;
+    let layout = super::track_columns::track_columns_setting(conn)?;
+    let visibility = super::track_columns::format_column_visibility(&layout);
     for track in tracks.iter_mut() {
         track.is_usb_path = usb_paths.is_usb_path(&track.file_path);
+        track.sample_rate_text = Some(crate::service::format_compat::sample_rate_text(
+            track.sample_rate_hz,
+        ));
+        track.bit_depth_text = Some(crate::service::format_compat::bit_depth_text(
+            track.bit_depth,
+            track.bitrate_kbps,
+        ));
+        crate::service::format_compat::refine_track_format_compat(
+            &mut track.format_compat,
+            track.format_ext.as_deref(),
+            track.sample_rate_hz,
+            track.bit_depth,
+            track.bitrate_kbps,
+            track.loudness_lufs,
+            track.peak_dbfs,
+            visibility,
+        );
         track.bpm_source_text = value_source_text(track.bpm_analyzer.as_deref());
         track.key_source_text = value_source_text(track.key_source.as_deref());
         track.duration_text = Some(crate::utils::track_length_text(track.duration_ms));

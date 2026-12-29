@@ -21,6 +21,7 @@ use crate::audio::WavFormatIssue;
 use crate::audio::{AudioFormat, is_alac_file};
 use crate::i18n::{Num, Text, tr};
 use crate::models::{FormatCompat, FormatCompatSeverity};
+use crate::service::track_columns::FormatColumnVisibility;
 use crate::service::usb::identity::UsbAudioFormats;
 use crate::track_formats::{
     UsbAudioFormat, UsbAudioFormatOfExtension, is_player_extension, never_goes_on_usb,
@@ -90,17 +91,82 @@ pub(crate) fn format_details(
     bitrate_kbps: Option<u32>,
 ) -> Vec<String> {
     let mut parts = Vec::new();
-    if let Some(rate) = sample_rate_hz.filter(|&rate| rate > 0) {
-        let khz = f64::from(rate) / 1000.0;
-        let khz = Num::fixed(khz, if khz.fract() == 0.0 { 0 } else { 1 });
-        parts.push(tr::track_table_format_sample_rate(khz).render());
-    }
-    if let Some(depth) = bit_depth.filter(|&depth| depth > 0) {
-        parts.push(tr::track_table_format_bit_depth(depth).render());
-    } else if let Some(bitrate) = bitrate_kbps.filter(|&rate| rate > 0) {
-        parts.push(tr::track_table_format_bitrate(bitrate).render());
+    parts.extend(sample_rate_detail(sample_rate_hz));
+    if let Some(depth) = bit_depth_detail(bit_depth) {
+        parts.push(depth);
+    } else if let Some(bitrate) = bitrate_detail(bitrate_kbps) {
+        parts.push(bitrate);
     }
     parts
+}
+
+fn sample_rate_detail(sample_rate_hz: Option<u32>) -> Option<String> {
+    let rate = sample_rate_hz.filter(|&rate| rate > 0)?;
+    let khz = f64::from(rate) / 1000.0;
+    let khz = Num::fixed(khz, if khz.fract() == 0.0 { 0 } else { 1 });
+    Some(tr::track_table_format_sample_rate(khz).render())
+}
+
+fn bit_depth_detail(bit_depth: Option<u8>) -> Option<String> {
+    let depth = bit_depth.filter(|&depth| depth > 0)?;
+    Some(tr::track_table_format_bit_depth(depth).render())
+}
+
+fn bitrate_detail(bitrate_kbps: Option<u32>) -> Option<String> {
+    let bitrate = bitrate_kbps.filter(|&rate| rate > 0)?;
+    Some(tr::track_table_format_bitrate(bitrate).render())
+}
+
+/// The Sample Rate cell: the kHz number alone ("44.1"), since the column
+/// header is "kHz"; "-" without a rate.
+pub(crate) fn sample_rate_text(sample_rate_hz: Option<u32>) -> String {
+    let Some(rate) = sample_rate_hz.filter(|&rate| rate > 0) else {
+        return "-".to_string();
+    };
+    let khz = f64::from(rate) / 1000.0;
+    let khz = Num::fixed(khz, if khz.fract() == 0.0 { 0 } else { 1 });
+    tr::track_table_format_sample_rate_value(khz).render()
+}
+
+/// The Bit Depth cell: "16-bit", the bitrate fallback ("320 kbps") for a
+/// lossy file without a bit depth, or "-" without either.
+pub(crate) fn bit_depth_text(bit_depth: Option<u8>, bitrate_kbps: Option<u32>) -> String {
+    bit_depth_detail(bit_depth)
+        .or_else(|| bitrate_detail(bitrate_kbps))
+        .unwrap_or_else(|| "-".to_string())
+}
+
+/// Rebuilds a track's FMT badge and tooltip with the sample rate and/or bit
+/// depth left out when the track table shows them as their own column.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn refine_track_format_compat(
+    compat: &mut FormatCompat,
+    format_ext: Option<&str>,
+    sample_rate_hz: Option<u32>,
+    bit_depth: Option<u8>,
+    bitrate_kbps: Option<u32>,
+    loudness_lufs: Option<f64>,
+    peak_dbfs: Option<f64>,
+    visibility: FormatColumnVisibility,
+) {
+    let mut details = Vec::new();
+    if !visibility.sample_rate {
+        details.extend(sample_rate_detail(sample_rate_hz));
+    }
+    let depth = bit_depth_detail(bit_depth);
+    if !visibility.bit_depth
+        && let Some(depth) = depth.clone()
+    {
+        details.push(depth);
+    }
+    if !visibility.bit_depth
+        && depth.is_none()
+        && let Some(bitrate) = bitrate_detail(bitrate_kbps)
+    {
+        details.push(bitrate);
+    }
+    details.extend(loudness_details(loudness_lufs, peak_dbfs));
+    *compat = compat.clone().with_badge(format_ext, &details);
 }
 
 /// Verdict for a track's format. `wav_extensible_kind` is the stored
@@ -195,12 +261,29 @@ fn format_compat_verdict(
 /// the stick's USB audio formats. `file_path` is the file on the stick; it is
 /// only read for an `.m4a` when the stick allows one of ALAC and AAC but not
 /// the other.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_usb_format_compat(
     format_ext: Option<&str>,
     file_path: &Path,
     formats: &UsbAudioFormats,
+    sample_rate_hz: Option<u32>,
+    bit_depth: Option<u8>,
+    bitrate_kbps: Option<u32>,
+    visibility: FormatColumnVisibility,
 ) -> FormatCompat {
-    usb_format_compat_verdict(format_ext, file_path, formats).with_badge(format_ext, &[])
+    let mut compat =
+        usb_format_compat_verdict(format_ext, file_path, formats).with_badge(format_ext, &[]);
+    refine_track_format_compat(
+        &mut compat,
+        format_ext,
+        sample_rate_hz,
+        bit_depth,
+        bitrate_kbps,
+        None,
+        None,
+        visibility,
+    );
+    compat
 }
 
 fn usb_format_compat_verdict(
@@ -379,9 +462,108 @@ mod tests {
         assert_eq!(unknown.badge, "Unknown");
         assert_eq!(unknown.tooltip.as_deref(), Some("Unlisted format"));
 
-        let usb =
-            compute_usb_format_compat(Some("mp3"), Path::new("a.mp3"), &UsbAudioFormats::default());
+        let usb = compute_usb_format_compat(
+            Some("mp3"),
+            Path::new("a.mp3"),
+            &UsbAudioFormats::default(),
+            None,
+            None,
+            None,
+            Default::default(),
+        );
         assert_eq!((usb.badge.as_str(), usb.tooltip), ("MP3", None));
+    }
+
+    #[test]
+    fn a_shown_column_keeps_its_detail_out_of_the_tooltip() {
+        let base = || {
+            compute_track_format_compat(
+                Some("flac"),
+                Some(44_100),
+                Some(16),
+                None,
+                None,
+                Some(-8.4),
+                Some(-0.3),
+            )
+        };
+        let mut both = base();
+        refine_track_format_compat(
+            &mut both,
+            Some("flac"),
+            Some(44_100),
+            Some(16),
+            None,
+            Some(-8.4),
+            Some(-0.3),
+            FormatColumnVisibility {
+                sample_rate: true,
+                bit_depth: true,
+            },
+        );
+        assert_eq!(both.tooltip.as_deref(), Some("-8.4 LUFS · peak -0.3 dBFS"));
+
+        let mut rate_only = base();
+        refine_track_format_compat(
+            &mut rate_only,
+            Some("flac"),
+            Some(44_100),
+            Some(16),
+            None,
+            Some(-8.4),
+            Some(-0.3),
+            FormatColumnVisibility {
+                sample_rate: true,
+                bit_depth: false,
+            },
+        );
+        assert_eq!(
+            rate_only.tooltip.as_deref(),
+            Some("16-bit · -8.4 LUFS · peak -0.3 dBFS")
+        );
+
+        let mut depth_only = base();
+        refine_track_format_compat(
+            &mut depth_only,
+            Some("flac"),
+            Some(44_100),
+            Some(16),
+            None,
+            Some(-8.4),
+            Some(-0.3),
+            FormatColumnVisibility {
+                sample_rate: false,
+                bit_depth: true,
+            },
+        );
+        assert_eq!(
+            depth_only.tooltip.as_deref(),
+            Some("44.1 kHz · -8.4 LUFS · peak -0.3 dBFS")
+        );
+
+        let mp3 = compute_format_compat(Some("mp3"), Some(48_000), None, Some(320), None);
+        let mut mp3_hidden = mp3.clone();
+        refine_track_format_compat(
+            &mut mp3_hidden,
+            Some("mp3"),
+            Some(48_000),
+            None,
+            Some(320),
+            None,
+            None,
+            FormatColumnVisibility {
+                sample_rate: true,
+                bit_depth: true,
+            },
+        );
+        assert_eq!(mp3_hidden.tooltip, None);
+
+        assert_eq!(sample_rate_text(Some(44_100)), "44.1");
+        assert_eq!(sample_rate_text(Some(48_000)), "48");
+        assert_eq!(sample_rate_text(None), "-");
+        assert_eq!(bit_depth_text(Some(24), None), "24-bit");
+        assert_eq!(bit_depth_text(None, Some(320)), "320 kbps");
+        assert_eq!(bit_depth_text(None, None), "-");
     }
 
     #[test]
@@ -439,15 +621,32 @@ mod tests {
             "mp3", "M4A", "aac", "mp4", "wav", "aif", "aiff", "flac", "fla",
         ] {
             assert_eq!(
-                compute_usb_format_compat(Some(ext), Path::new(""), &UsbAudioFormats::default())
-                    .severity,
+                compute_usb_format_compat(
+                    Some(ext),
+                    Path::new(""),
+                    &UsbAudioFormats::default(),
+                    None,
+                    None,
+                    None,
+                    Default::default()
+                )
+                .severity,
                 FormatCompatSeverity::Ok,
                 "{ext}"
             );
         }
         for ext in [Some("wave"), Some("ogg"), Some("opus"), Some("m4p"), None] {
             assert_eq!(
-                compute_usb_format_compat(ext, Path::new(""), &UsbAudioFormats::default()).severity,
+                compute_usb_format_compat(
+                    ext,
+                    Path::new(""),
+                    &UsbAudioFormats::default(),
+                    None,
+                    None,
+                    None,
+                    Default::default()
+                )
+                .severity,
                 FormatCompatSeverity::Warn,
                 "{ext:?}"
             );
@@ -465,14 +664,31 @@ mod tests {
     #[test]
     fn usb_rows_warn_for_formats_the_stick_does_not_allow() {
         let no_flac = formats_without(&["flac"]);
-        let flac = compute_usb_format_compat(Some("fla"), Path::new("a.fla"), &no_flac);
+        let flac = compute_usb_format_compat(
+            Some("fla"),
+            Path::new("a.fla"),
+            &no_flac,
+            None,
+            None,
+            None,
+            Default::default(),
+        );
         assert_eq!(flac.severity, FormatCompatSeverity::Warn);
         assert_eq!(
             flac.warning.as_deref(),
             Some("FLAC is not allowed on this USB (USB audio formats)")
         );
         assert_eq!(
-            compute_usb_format_compat(Some("mp3"), Path::new("a.mp3"), &no_flac).severity,
+            compute_usb_format_compat(
+                Some("mp3"),
+                Path::new("a.mp3"),
+                &no_flac,
+                None,
+                None,
+                None,
+                Default::default()
+            )
+            .severity,
             FormatCompatSeverity::Ok
         );
     }
@@ -482,7 +698,16 @@ mod tests {
         let alac = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/audio/formats/track_format_alac.m4a");
         let verdict = |path: &Path, unticked: &[&str]| {
-            compute_usb_format_compat(Some("m4a"), path, &formats_without(unticked)).severity
+            compute_usb_format_compat(
+                Some("m4a"),
+                path,
+                &formats_without(unticked),
+                None,
+                None,
+                None,
+                Default::default(),
+            )
+            .severity
         };
         assert_eq!(verdict(&alac, &["alac"]), FormatCompatSeverity::Warn);
         assert_eq!(verdict(&alac, &["aac"]), FormatCompatSeverity::Ok);

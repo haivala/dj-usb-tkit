@@ -944,6 +944,8 @@ fn listed_file_track(scanned: ScannedTrack) -> Track {
         sample_rate_hz: scanned.sample_rate_hz,
         bit_depth: scanned.bit_depth,
         bitrate_kbps: scanned.bitrate_kbps,
+        sample_rate_text: None,
+        bit_depth_text: None,
         wav_extensible_kind,
         duration_ms: None,
         duration_text: None,
@@ -963,6 +965,8 @@ fn listed_file_track(scanned: ScannedTrack) -> Track {
         transcodes: Vec::new(),
         export_file: None,
         file_source: None,
+        loudness_lufs: None,
+        peak_dbfs: None,
         cue_count: 0,
         grid_edited: false,
         edit_mark: None,
@@ -2452,14 +2456,16 @@ pub(crate) fn row_to_track(
     let bit_depth: Option<u8> = row.get(11)?;
     let bitrate_kbps: Option<u32> = row.get(12)?;
     let wav_extensible_kind: Option<String> = row.get("wav_extensible_kind").unwrap_or(None);
+    let loudness_lufs: Option<f64> = row.get("loudness_lufs").unwrap_or(None);
+    let peak_dbfs: Option<f64> = row.get("peak_dbfs").unwrap_or(None);
     let format_compat = format_compat::compute_track_format_compat(
         format_ext.as_deref(),
         sample_rate_hz,
         bit_depth,
         bitrate_kbps,
         wav_extensible_kind.as_deref(),
-        row.get("loudness_lufs").unwrap_or(None),
-        row.get("peak_dbfs").unwrap_or(None),
+        loudness_lufs,
+        peak_dbfs,
     );
 
     let mut track = Track {
@@ -2497,6 +2503,8 @@ pub(crate) fn row_to_track(
         sample_rate_hz,
         bit_depth,
         bitrate_kbps,
+        sample_rate_text: None,
+        bit_depth_text: None,
         wav_extensible_kind,
         duration_ms,
         duration_text: None,
@@ -2519,6 +2527,8 @@ pub(crate) fn row_to_track(
         transcodes: Vec::new(),
         export_file: None,
         file_source: None,
+        loudness_lufs,
+        peak_dbfs,
         cue_count: row.get("cue_count").unwrap_or(0),
         grid_edited: row.get("grid_edited").unwrap_or(false),
         edit_mark: None,

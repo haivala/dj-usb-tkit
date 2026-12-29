@@ -2308,6 +2308,8 @@ track-table-format-unknown = Tuntematon
 # Parts of the FMT badge's tooltip ("44.1 kHz · 16-bit").
 # $khz: the sample rate in kHz. $bits: the bit depth. $kbps: the bitrate.
 track-table-format-sample-rate = { NUMBER($khz) } kHz
+# The Sample Rate cell, with the kHz unit in its column header.
+track-table-format-sample-rate-value = { NUMBER($khz) }
 track-table-format-bit-depth = { $bits }-bittinen
 track-table-format-bitrate = { $kbps } kbps
 # $lufs: the track's integrated loudness. $db: its sample peak, dBFS.
@@ -3155,6 +3157,7 @@ ui-track-row-waveform-preview-aria-label = aaltomuodon esikatselu
 ## ui-track-table
 
 ui-track-table-album = Albumi
+ui-track-table-bit-depth = Bittit
 ui-track-table-bpm = BPM
 ui-track-table-color = Väri
 ui-track-table-fmt = Muoto
@@ -3164,6 +3167,7 @@ ui-track-table-length = Kesto
 ui-track-table-library-tracks-aria-label = Kirjaston kappaleet
 ui-track-table-playlist-tracks-aria-label = Soittolistan kappaleet
 ui-track-table-rating = Arvio
+ui-track-table-sample-rate = kHz
 ui-track-table-select-all-aria-label = Valitse kaikki
 ui-track-table-sort-hint = järjestetty →
 # The Track column's label while the list is sorted by artist, then by title.

@@ -2583,6 +2583,8 @@ track-table-format-unknown = Unknown
 # Parts of the FMT badge's tooltip ("44.1 kHz · 16-bit").
 # $khz: the sample rate in kHz. $bits: the bit depth. $kbps: the bitrate.
 track-table-format-sample-rate = { NUMBER($khz) } kHz
+# The Sample Rate cell, with the kHz unit in its column header.
+track-table-format-sample-rate-value = { NUMBER($khz) }
 track-table-format-bit-depth = { $bits }-bit
 track-table-format-bitrate = { $kbps } kbps
 # $lufs: the track's integrated loudness. $db: its sample peak, dBFS.
@@ -3451,6 +3453,7 @@ ui-track-row-waveform-preview-aria-label = waveform preview
 ## ui-track-table
 
 ui-track-table-album = Album
+ui-track-table-bit-depth = Bits
 ui-track-table-bpm = BPM
 ui-track-table-color = Colour
 ui-track-table-fmt = Fmt
@@ -3460,6 +3463,7 @@ ui-track-table-length = Length
 ui-track-table-library-tracks-aria-label = Library tracks
 ui-track-table-playlist-tracks-aria-label = Playlist tracks
 ui-track-table-rating = Rating
+ui-track-table-sample-rate = kHz
 ui-track-table-select-all-aria-label = Select all
 ui-track-table-sort-hint = sorted by →
 # The Track column's label while the list is sorted by artist, then by title.

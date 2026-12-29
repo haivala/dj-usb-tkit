@@ -26,12 +26,14 @@ pub(crate) enum TrackColumn {
     Color,
     Length,
     Format,
+    SampleRate,
+    BitDepth,
     Action,
 }
 
 impl TrackColumn {
     /// Every column, in the default order.
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 17] = [
         Self::Drag,
         Self::Select,
         Self::Cover,
@@ -46,6 +48,8 @@ impl TrackColumn {
         Self::Color,
         Self::Length,
         Self::Format,
+        Self::SampleRate,
+        Self::BitDepth,
         Self::Action,
     ];
 
@@ -65,6 +69,8 @@ impl TrackColumn {
             Self::Color => "color",
             Self::Length => "length",
             Self::Format => "format",
+            Self::SampleRate => "sampleRate",
+            Self::BitDepth => "bitDepth",
             Self::Action => "action",
         }
     }
@@ -82,6 +88,8 @@ impl TrackColumn {
             Self::Color => Some("color"),
             Self::Length => Some("durationMs"),
             Self::Format => Some("format"),
+            Self::SampleRate => Some("sampleRate"),
+            Self::BitDepth => Some("bitDepth"),
             Self::Drag | Self::Select | Self::Cover | Self::Waveform | Self::Action => None,
         }
     }
@@ -98,6 +106,8 @@ impl TrackColumn {
             Self::Color => Some("ui-track-table-color"),
             Self::Length => Some("ui-track-table-length"),
             Self::Format => Some("ui-track-table-fmt"),
+            Self::SampleRate => Some("ui-track-table-sample-rate"),
+            Self::BitDepth => Some("ui-track-table-bit-depth"),
             Self::Drag | Self::Select | Self::Cover | Self::Waveform | Self::Action => None,
         }
     }
@@ -114,7 +124,30 @@ impl TrackColumn {
 
     /// Hidden until the user shows it: what a column added later starts as.
     fn hidden_by_default(self) -> bool {
-        matches!(self, Self::Genre | Self::Rating | Self::Color)
+        matches!(
+            self,
+            Self::Genre | Self::Rating | Self::Color | Self::SampleRate | Self::BitDepth
+        )
+    }
+}
+
+/// Which technical format columns the track table shows. The FMT tooltip
+/// leaves out what a column already shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FormatColumnVisibility {
+    pub sample_rate: bool,
+    pub bit_depth: bool,
+}
+
+/// The technical columns `layout` shows: in its order and not hidden.
+pub(crate) fn format_column_visibility(layout: &TrackColumnLayout) -> FormatColumnVisibility {
+    let shows = |column: TrackColumn| {
+        layout.order.iter().any(|id| id == column.id())
+            && !layout.hidden.iter().any(|id| id == column.id())
+    };
+    FormatColumnVisibility {
+        sample_rate: shows(TrackColumn::SampleRate),
+        bit_depth: shows(TrackColumn::BitDepth),
     }
 }
 
@@ -158,6 +191,12 @@ pub(crate) fn track_columns_setting(
 }
 
 impl BackendService {
+    /// Which technical format columns the saved track-table layout shows.
+    pub(crate) fn format_column_visibility(&self) -> BackendResult<FormatColumnVisibility> {
+        let conn = self.db.connect()?;
+        Ok(format_column_visibility(&track_columns_setting(&conn)?))
+    }
+
     pub fn get_track_columns(&self) -> BackendResult<GetTrackColumnsData> {
         let layout = track_columns_setting(&*self.db.connect()?)?;
         let columns = column_layout::catalog(&specs());
@@ -211,9 +250,26 @@ mod tests {
             cleaned,
             layout(
                 &[
-                    "album", "genre", "bpm", "key", "rating", "color", "length", "format", "year"
+                    "album",
+                    "genre",
+                    "bpm",
+                    "key",
+                    "rating",
+                    "color",
+                    "length",
+                    "format",
+                    "sampleRate",
+                    "bitDepth",
+                    "year"
                 ],
-                &["album", "genre", "rating", "color"],
+                &[
+                    "album",
+                    "genre",
+                    "rating",
+                    "color",
+                    "sampleRate",
+                    "bitDepth"
+                ],
             )
         );
     }
@@ -224,10 +280,23 @@ mod tests {
         assert_eq!(
             cleaned.order,
             [
-                "format", "key", "rating", "color", "length", "album", "genre", "year", "bpm"
+                "format",
+                "sampleRate",
+                "bitDepth",
+                "key",
+                "rating",
+                "color",
+                "length",
+                "album",
+                "genre",
+                "year",
+                "bpm"
             ]
         );
-        assert_eq!(cleaned.hidden, ["rating", "color", "genre"]);
+        assert_eq!(
+            cleaned.hidden,
+            ["sampleRate", "bitDepth", "rating", "color", "genre"]
+        );
         assert_eq!(normalize(&TrackColumnLayout::default()), default_layout());
     }
 
@@ -239,13 +308,24 @@ mod tests {
         ));
         assert_eq!(
             cleaned.hidden,
-            ["format", "album", "genre", "rating", "color"]
+            [
+                "format",
+                "sampleRate",
+                "bitDepth",
+                "album",
+                "genre",
+                "rating",
+                "color"
+            ]
         );
     }
 
     #[test]
     fn genre_rating_and_colour_start_hidden_and_stay_shown_once_shown() {
-        assert_eq!(default_layout().hidden, ["genre", "rating", "color"]);
+        assert_eq!(
+            default_layout().hidden,
+            ["genre", "rating", "color", "sampleRate", "bitDepth"]
+        );
         // A layout saved before Genre, Rating and Colour existed: they come in hidden, in
         // their default places.
         let older = normalize(&layout(
@@ -255,7 +335,17 @@ mod tests {
         assert_eq!(older, default_layout());
         let shown = layout(
             &[
-                "genre", "album", "year", "bpm", "key", "rating", "color", "length", "format",
+                "genre",
+                "album",
+                "year",
+                "bpm",
+                "key",
+                "rating",
+                "color",
+                "length",
+                "format",
+                "sampleRate",
+                "bitDepth",
             ],
             &[],
         );

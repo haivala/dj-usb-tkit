@@ -407,6 +407,21 @@ pub struct UsbTrack {
     /// frontend never has to infer the format badge (mirrors `Track.format_ext`).
     #[serde(default)]
     pub format_ext: Option<String>,
+    /// Same as `Track::sample_rate_hz`.
+    #[serde(default)]
+    pub sample_rate_hz: Option<u32>,
+    /// Same as `Track::bit_depth`.
+    #[serde(default)]
+    pub bit_depth: Option<u8>,
+    /// Same as `Track::bitrate_kbps`.
+    #[serde(default)]
+    pub bitrate_kbps: Option<u32>,
+    /// Same as `Track::sample_rate_text`; set when the row is hydrated.
+    #[serde(default)]
+    pub sample_rate_text: Option<String>,
+    /// Same as `Track::bit_depth_text`; set when the row is hydrated.
+    #[serde(default)]
+    pub bit_depth_text: Option<String>,
     #[serde(default)]
     pub usb_media_path: Option<String>,
     pub artwork_path: Option<String>,

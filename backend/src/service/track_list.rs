@@ -29,6 +29,8 @@ pub(crate) trait ListTrack {
     fn rating(&self) -> u8;
     fn color_id(&self) -> u8;
     fn format_ext(&self) -> Option<&str>;
+    fn sample_rate_hz(&self) -> Option<u32>;
+    fn bit_depth(&self) -> Option<u8>;
     fn bpm(&self) -> Option<f64>;
     fn duration_ms(&self) -> Option<u64>;
     fn key(&self) -> Option<&str>;
@@ -68,6 +70,12 @@ macro_rules! impl_list_track {
             }
             fn format_ext(&self) -> Option<&str> {
                 self.format_ext.as_deref()
+            }
+            fn sample_rate_hz(&self) -> Option<u32> {
+                self.sample_rate_hz
+            }
+            fn bit_depth(&self) -> Option<u8> {
+                self.bit_depth
             }
             fn bpm(&self) -> Option<f64> {
                 self.bpm
@@ -119,6 +127,12 @@ impl<T: ListTrack> ListTrack for &T {
     }
     fn format_ext(&self) -> Option<&str> {
         (*self).format_ext()
+    }
+    fn sample_rate_hz(&self) -> Option<u32> {
+        (*self).sample_rate_hz()
+    }
+    fn bit_depth(&self) -> Option<u8> {
+        (*self).bit_depth()
     }
     fn bpm(&self) -> Option<f64> {
         (*self).bpm()
@@ -174,6 +188,12 @@ impl<T: ListTrack> ListTrack for Placed<'_, T> {
     }
     fn format_ext(&self) -> Option<&str> {
         self.track.format_ext()
+    }
+    fn sample_rate_hz(&self) -> Option<u32> {
+        self.track.sample_rate_hz()
+    }
+    fn bit_depth(&self) -> Option<u8> {
+        self.track.bit_depth()
     }
     fn bpm(&self) -> Option<f64> {
         self.was.map_or_else(|| self.track.bpm(), |was| was.bpm)
@@ -335,6 +355,8 @@ enum SortColumn {
     Genre,
     Year,
     Format,
+    SampleRate,
+    BitDepth,
     Bpm,
     DurationMs,
     Key,
@@ -351,6 +373,8 @@ impl SortColumn {
             "genre" => Self::Genre,
             "year" => Self::Year,
             "format" => Self::Format,
+            "sampleRate" => Self::SampleRate,
+            "bitDepth" => Self::BitDepth,
             "bpm" => Self::Bpm,
             "durationMs" => Self::DurationMs,
             "key" => Self::Key,
@@ -369,6 +393,11 @@ impl SortColumn {
                 self.text_key(a).cmp(&self.text_key(b))
             }
             Self::Year => a.year().unwrap_or(0).cmp(&b.year().unwrap_or(0)),
+            Self::SampleRate => a
+                .sample_rate_hz()
+                .unwrap_or(0)
+                .cmp(&b.sample_rate_hz().unwrap_or(0)),
+            Self::BitDepth => a.bit_depth().unwrap_or(0).cmp(&b.bit_depth().unwrap_or(0)),
             Self::Bpm => a
                 .bpm()
                 .unwrap_or(0.0)
@@ -403,7 +432,14 @@ impl SortColumn {
             Self::Album => (ci(track.album()), String::new()),
             Self::Genre => (ci(track.genre()), String::new()),
             Self::Format => (ci(track.format_ext()), String::new()),
-            Self::Year | Self::Bpm | Self::DurationMs | Self::Key | Self::Rating | Self::Color => {
+            Self::Year
+            | Self::SampleRate
+            | Self::BitDepth
+            | Self::Bpm
+            | Self::DurationMs
+            | Self::Key
+            | Self::Rating
+            | Self::Color => {
                 return None;
             }
         })
@@ -655,6 +691,28 @@ mod tests {
         ];
         TrackSort::new(Some("year"), None).apply(&mut items);
         assert_eq!(titles(&items), ["unknown", "older", "newer"]);
+    }
+
+    #[test]
+    fn sample_rate_and_bit_depth_sort_numerically() {
+        let with = |title: &str, sample_rate_hz: Option<u32>, bit_depth: Option<u8>| UsbTrack {
+            sample_rate_hz,
+            bit_depth,
+            ..track(title, "", None, None)
+        };
+        let items = || {
+            vec![
+                with("cd", Some(44_100), Some(16)),
+                with("hires", Some(96_000), Some(24)),
+                with("unknown", None, None),
+            ]
+        };
+        let mut sorted = items();
+        TrackSort::new(Some("sampleRate"), None).apply(&mut sorted);
+        assert_eq!(titles(&sorted), ["unknown", "cd", "hires"]);
+        let mut sorted = items();
+        TrackSort::new(Some("bitDepth"), Some("desc")).apply(&mut sorted);
+        assert_eq!(titles(&sorted), ["hires", "cd", "unknown"]);
     }
 
     #[test]

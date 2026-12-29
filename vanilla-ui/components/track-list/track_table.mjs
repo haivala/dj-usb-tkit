@@ -275,6 +275,8 @@ export function createTrackRow(ctx, track, options) {
   fillColorCell(cell("color"), track);
 
   fillFormatCell(row.querySelector(".td-format"), track);
+  cell("sampleRate").textContent = track.sampleRateText ?? "";
+  cell("bitDepth").textContent = track.bitDepthText ?? "";
   cell("length").textContent = track.durationText ?? "";
   fillBpmCell(cell("bpm"), track);
   fillKeyCell(cell("key"), track);

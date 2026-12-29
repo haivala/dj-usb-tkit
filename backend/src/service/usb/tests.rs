@@ -46,6 +46,7 @@ fn hydrate_usb_page_stops_reading_files_once_superseded() {
         "fetch_usb_playlist_tracks",
         &mut page.items,
         crate::service::key_notation::KeyNotation::Classic,
+        Default::default(),
         &files,
         || {
             checks.set(checks.get() + 1);
@@ -61,6 +62,7 @@ fn hydrate_usb_page_stops_reading_files_once_superseded() {
         "fetch_usb_playlist_tracks",
         &mut page.items,
         crate::service::key_notation::KeyNotation::Classic,
+        Default::default(),
         &files,
         || false,
     );
@@ -88,6 +90,7 @@ fn hydrated_usb_rows_follow_the_sticks_usb_audio_formats() {
         "fetch_usb_playlist_tracks",
         &mut page,
         crate::service::key_notation::KeyNotation::Classic,
+        Default::default(),
         &files,
         || false,
     );
@@ -117,6 +120,11 @@ fn make_track(id: &str, file_path: &str) -> UsbTrack {
         key_color: None,
         file_path: file_path.to_string(),
         format_ext: crate::audio::format_ext_from_path(file_path),
+        sample_rate_hz: None,
+        bit_depth: None,
+        bitrate_kbps: None,
+        sample_rate_text: None,
+        bit_depth_text: None,
         needs_hydration: false,
         edit_mark: None,
         format_compat: Default::default(),
@@ -203,6 +211,7 @@ fn hydrate_usb_track_in_place_sets_needs_hydration_from_missing_display_data() {
         &mut complete,
         crate::service::key_notation::KeyNotation::Classic,
         &UsbAudioFormats::default(),
+        Default::default(),
         None,
     );
     assert!(!complete.needs_hydration);
@@ -227,6 +236,7 @@ fn hydrate_usb_track_in_place_sets_needs_hydration_from_missing_display_data() {
             &mut track,
             crate::service::key_notation::KeyNotation::Classic,
             &UsbAudioFormats::default(),
+            Default::default(),
             None,
         );
         assert!(
@@ -1024,6 +1034,7 @@ fn build_usb_track_index_falls_back_when_title_artist_missing() {
         &mut shown,
         crate::service::key_notation::KeyNotation::default(),
         &UsbAudioFormats::default(),
+        Default::default(),
         None,
     );
     assert_eq!(

@@ -46,6 +46,7 @@
 
 ## Unreleased
 
+- **New feature:** The track table's column editor can show kHz (sample rate) and Bits (bit depth, or the bitrate for lossy files) columns. While a column is shown, the Fmt tooltip leaves that detail out.
 - **Fix:** A file whose path differs from the library's only in letter case (or through a symlink) is no longer reported as a second copy that can be deleted. The library keeps the spelling on disk, and existing false copy records are removed on start.
 - **Improvement:** Scanning a folder of same-sized files is much faster: identical-file detection compares files byte by byte (stopping at the first difference) and only hashes a pair that matches. A recorded copy whose size and modification time are unchanged is compared by its stored hash, without being read again.
 - **Improvement:** Browsing the library and playlists is faster: the backend reuses its prepared SQL statements on the hot read paths.

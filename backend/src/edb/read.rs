@@ -15,7 +15,7 @@ pub fn edb_as_parsed_pdb(conn: &rusqlite::Connection) -> EdbResult<crate::pdb::r
         let col = |name: &str| columns.or_null(name);
         let sql = format!(
             "SELECT c.content_id, c.path, {}, {}, {}, {}, {}, {}, {}, {image_fk}, \
-             {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} \
+             {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} \
              FROM content c ORDER BY c.content_id",
             col("analysisDataFilePath"),
             col("bpmx100"),
@@ -37,6 +37,7 @@ pub fn edb_as_parsed_pdb(conn: &rusqlite::Connection) -> EdbResult<crate::pdb::r
             col("djComment"),
             col("bitrate"),
             col("samplingRate"),
+            col("bitDepth"),
         );
         let mut stmt = conn.prepare(&sql)?;
         let opt_u32 = |v: Option<i64>| v.and_then(|v| u32::try_from(v).ok());
@@ -72,6 +73,9 @@ pub fn edb_as_parsed_pdb(conn: &rusqlite::Connection) -> EdbResult<crate::pdb::r
                     dj_comment: text(row.get(20)?),
                     bitrate_kbps: opt_u32(row.get(21)?),
                     sample_rate_hz: opt_u32(row.get(22)?),
+                    bit_depth: row
+                        .get::<_, Option<i64>>(23)?
+                        .and_then(|v| u16::try_from(v).ok()),
                     ..PdbTrackRow::default()
                 })
             })?
@@ -282,6 +286,10 @@ pub struct EdbContentRow {
     pub color_id: Option<i64>,
     /// Trimmed; `None` when blank.
     pub date_created: Option<String>,
+    /// `content.samplingRate`, in Hz.
+    pub sample_rate_hz: Option<u32>,
+    /// `content.bitDepth`, in bits.
+    pub bit_depth: Option<u8>,
 }
 
 /// Every `content` row with an id above 0, as an [`EdbContentRow`].
@@ -294,6 +302,8 @@ pub fn read_edb_content_rows(conn: &rusqlite::Connection) -> EdbResult<Vec<EdbCo
     let date_created_expr = columns.or_null("dateCreated");
     let rating_expr = columns.or_null("rating");
     let color_expr = columns.or_null("color_id");
+    let sampling_rate_expr = columns.or_null("samplingRate");
+    let bit_depth_expr = columns.or_null("bitDepth");
     let (image_select, image_join) = content_image_select(conn);
     let sql = format!(
         r#"
@@ -313,7 +323,9 @@ pub fn read_edb_content_rows(conn: &rusqlite::Connection) -> EdbResult<Vec<EdbCo
           CAST({file_size_expr} AS INTEGER) AS file_size,
           {date_created_expr} AS date_created,
           CAST({rating_expr} AS INTEGER) AS rating,
-          CAST({color_expr} AS INTEGER) AS color_id
+          CAST({color_expr} AS INTEGER) AS color_id,
+          CAST({sampling_rate_expr} AS INTEGER) AS sampling_rate,
+          CAST({bit_depth_expr} AS INTEGER) AS bit_depth
         FROM content c
         LEFT JOIN artist ar ON ar.artist_id = c.artist_id_artist
         LEFT JOIN album al ON al.album_id = c.album_id
@@ -345,6 +357,14 @@ pub fn read_edb_content_rows(conn: &rusqlite::Connection) -> EdbResult<Vec<EdbCo
                 .filter(|date| !date.is_empty()),
             rating: row.get(14)?,
             color_id: row.get(15)?,
+            sample_rate_hz: row
+                .get::<_, Option<i64>>(16)?
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value > 0),
+            bit_depth: row
+                .get::<_, Option<i64>>(17)?
+                .and_then(|value| u8::try_from(value).ok())
+                .filter(|value| *value > 0),
         })
     })?;
     // A row that doesn't map (a text where a number belongs) is left out.
