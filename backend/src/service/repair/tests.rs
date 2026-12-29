@@ -2163,6 +2163,90 @@ fn unindexed_playlist_name_is_the_typed_name_or_the_default() {
     assert_eq!(name(Some("  My Strays ")), "My Strays");
 }
 
+/// A PDB with two active rows for one file: the older one has the trailing
+/// space before the extension rekordbox leaves on a duplicate import (and a
+/// ` - Kopya` title); both rows are listed in the same playlist.
+fn write_duplicate_path_pdb(usb_root: &Path) {
+    use crate::pdb::writer::{PdbArtistRow, PdbData, PdbPlaylistEntryRow, PdbPlaylistTreeRow};
+    let mut data = PdbData::empty();
+    data.colors = crate::pdb::writer::standard_colors();
+    data.columns_raw_rows = crate::pdb::writer::standard_columns_raw();
+    data.artists.push(PdbArtistRow {
+        id: 1,
+        name: "Fixture Artist".into(),
+    });
+    for (id, path, title) in [
+        (
+            1,
+            "/Contents/Fixture Artist/Track 1 .mp3",
+            "Track 1 - Kopya",
+        ),
+        (2, "/Contents/Fixture Artist/Track 1.mp3", "Track 1"),
+    ] {
+        data.tracks.push(PdbTrackRowData {
+            composer_id: 0,
+            label_id: 0,
+            remixer_id: 0,
+            header_flags_u32: None,
+            id,
+            artist_id: 1,
+            album_id: 0,
+            artwork_id: 0,
+            key_id: 0,
+            genre_id: 0,
+            title: title.into(),
+            anlz_path: format!("/PIONEER/USBANLZ/P00{id}/0000000{id}/ANLZ0000.DAT"),
+            file_path: path.into(),
+            content_link: None,
+            sample_rate_hz: None,
+            file_size_bytes: None,
+            master_content_id: None,
+            master_db_id: None,
+            bitrate_kbps: None,
+            track_number: None,
+            bpm: None,
+            release_year: None,
+            bit_depth: None,
+            duration_seconds: Some(180),
+            file_type: None,
+            isrc: None,
+            date_added: None,
+            analyze_date: None,
+            release_date: None,
+            dj_comment: None,
+            file_name: path.rsplit('/').next().map(str::to_string),
+            publish_track_info_on: None,
+            autoload_hotcues_on: None,
+            color_id: None,
+            rating: None,
+        });
+    }
+    data.playlist_tree = vec![PdbPlaylistTreeRow {
+        id: 1,
+        parent_id: 0,
+        sort_order: 0,
+        is_folder: false,
+        name: "Top".into(),
+    }];
+    data.playlist_entries = vec![
+        PdbPlaylistEntryRow {
+            entry_index: 1,
+            track_id: 1,
+            playlist_id: 1,
+        },
+        PdbPlaylistEntryRow {
+            entry_index: 2,
+            track_id: 2,
+            playlist_id: 1,
+        },
+    ];
+    std::fs::write(
+        vendor_pdb_path(usb_root),
+        crate::pdb::writer::write_pdb(&data).expect("write PDB"),
+    )
+    .expect("store PDB");
+}
+
 /// A PDB with folders in rekordbox's shape: two style folders, each with an
 /// "Opening" folder holding a "Warmup" playlist of its own track (same
 /// names, different tracks), an empty folder and a top-level playlist.
@@ -2374,6 +2458,38 @@ fn rebuilt_edb_has_the_pdb_folders_and_same_named_playlists() {
             (1, "Style B".to_string()),
             (2, "Empty".to_string()),
             (3, "Top".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn strict_parity_merges_same_file_pdb_rows_into_the_canonical_row() {
+    let (_td, usb_root) = test_usb_root();
+    write_duplicate_path_pdb(&usb_root);
+    let data_dir = tempdir().expect("service data dir");
+    let service = BackendService::new(data_dir.path()).expect("backend service");
+
+    apply_strict_parity(&service, &usb_root);
+
+    let parsed = crate::pdb::reader::parse_pdb(&vendor_pdb_path(&usb_root)).expect("parse PDB");
+    let entries: Vec<u32> = parsed
+        .playlist_entries
+        .iter()
+        .filter(|e| e.playlist_id == 1)
+        .map(|e| e.track_id)
+        .collect();
+    assert_eq!(entries, vec![2, 2]);
+    let track = parsed
+        .tracks
+        .iter()
+        .find(|t| t.id == 2)
+        .expect("canonical track row");
+    assert_eq!(track.title, "Track 1");
+    assert_eq!(
+        edb_playlist_tracks(&usb_root, "Top"),
+        [
+            "/Contents/Fixture Artist/Track 1.mp3",
+            "/Contents/Fixture Artist/Track 1.mp3"
         ]
     );
 }

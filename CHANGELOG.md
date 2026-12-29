@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+- **Fix:** Repair USB could not finish when the PDB had two active rows for one file, such as a row with a trailing space before the extension and a ` - Kopya` title. Strict parity paired playlist entries with one row in the PDB and the other in the eDB, so the mismatch returned after every repair. Both now resolve to the canonical row, while repeated playlist entries are kept.
+
 ## 0.9.3
 
 - **New feature:** The track table's column editor can show kHz (sample rate) and Bits (bit depth, or the bitrate for lossy files) columns. While a column is shown, the Fmt tooltip leaves that detail out.

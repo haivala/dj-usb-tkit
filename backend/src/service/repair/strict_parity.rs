@@ -670,8 +670,47 @@ pub(super) fn merge_strict_parity_playlists(
             .unwrap_or("")
     };
     let pdb_identity = |t: &crate::pdb::reader::PdbTrackRow| pdb_track_identity_key(parsed, t);
-    let pdb_track_by_key: HashMap<String, &crate::pdb::reader::PdbTrackRow> =
-        parsed.tracks.iter().map(|t| (pdb_identity(t), t)).collect();
+    // One file can have several active PDB rows (rekordbox writes a second
+    // row when a file is imported again, e.g. with a trailing space before
+    // the extension, or a ` - Kopya` duplicate).  Playlist entries must all
+    // resolve to the same canonical row: the spelling without the trailing
+    // space alias wins, else the newest row.
+    let pdb_row_preference = |t: &crate::pdb::reader::PdbTrackRow| {
+        let raw = crate::service::diagnostics::normalize_contents_path(&t.track_file_path);
+        let canonical = crate::service::diagnostics::normalize_path_for_strict_presence_match(
+            &t.track_file_path,
+        );
+        (raw == canonical, t.id)
+    };
+    let mut pdb_track_by_key: HashMap<String, &crate::pdb::reader::PdbTrackRow> = HashMap::new();
+    for t in &parsed.tracks {
+        let key = pdb_identity(t);
+        match pdb_track_by_key.get(&key).copied() {
+            Some(best) if pdb_row_preference(best) >= pdb_row_preference(t) => {}
+            _ => {
+                pdb_track_by_key.insert(key, t);
+            }
+        }
+    }
+    fn canonical_pdb_row<'p>(
+        map: &HashMap<String, &'p crate::pdb::reader::PdbTrackRow>,
+        key: &str,
+        fallback: &'p crate::pdb::reader::PdbTrackRow,
+    ) -> &'p crate::pdb::reader::PdbTrackRow {
+        // Rows with the same exact path are kept apart: a stick exported
+        // from several rekordbox libraries has one row per library, each
+        // with its own analysis file.  Only the trailing-space filename
+        // alias is folded into the spelling without it.
+        let raw = crate::service::diagnostics::normalize_contents_path(&fallback.track_file_path);
+        let canonical = crate::service::diagnostics::normalize_path_for_strict_presence_match(
+            &fallback.track_file_path,
+        );
+        if raw == canonical {
+            fallback
+        } else {
+            map.get(key).copied().unwrap_or(fallback)
+        }
+    }
     let pdb_track_by_analysis: HashMap<String, &crate::pdb::reader::PdbTrackRow> = parsed
         .tracks
         .iter()
@@ -850,7 +889,8 @@ pub(super) fn merge_strict_parity_playlists(
                     pdb_track_by_meta
                         .get(&build_meta_key(&edb_track.title, &edb_track.artist))
                         .copied()
-                });
+                })
+                .map(|t| canonical_pdb_row(&pdb_track_by_key, &pdb_identity(t), t));
             if let Some(pt) = pdb_track {
                 *paired.entry(pdb_identity(pt)).or_default() += 1;
             }
@@ -878,6 +918,8 @@ pub(super) fn merge_strict_parity_playlists(
             let Some(pdb_track) = pdb_track_by_id.get(&entry.track_id).copied() else {
                 continue;
             };
+            let pdb_track =
+                canonical_pdb_row(&pdb_track_by_key, &pdb_identity(pdb_track), pdb_track);
             // The eDB lists the track: its occurrences are the intent, and
             // extra PDB rows for it are the stale duplicates the repair drops.
             let ident = pdb_identity(pdb_track);
