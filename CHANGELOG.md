@@ -46,19 +46,21 @@
 
 ## Unreleased
 
+## 0.9.3
+
 - **New feature:** The track table's column editor can show kHz (sample rate) and Bits (bit depth, or the bitrate for lossy files) columns. While a column is shown, the Fmt tooltip leaves that detail out.
-- **Fix:** A file whose path differs from the library's only in letter case (or through a symlink) is no longer reported as a second copy that can be deleted. The library keeps the spelling on disk, and existing false copy records are removed on start.
+- **New feature:** A playlist imported from an M3U file has an Update playlist button in its header. It re-imports the playlist from its file, replacing its tracks and order with the file's: the name and place stay, tracks whose files cannot be reached drop out (the confirmation says so), and the button's tooltip says whether the file changed since the import.
 - **Improvement:** Scanning a folder of same-sized files is much faster: identical-file detection compares files byte by byte (stopping at the first difference) and only hashes a pair that matches. A recorded copy whose size and modification time are unchanged is compared by its stored hash, without being read again.
 - **Improvement:** Browsing the library and playlists is faster: the backend reuses its prepared SQL statements on the hot read paths.
 - **Improvement:** Searching and scrolling the track list feel snappier: a search is sent after a shorter pause (120 ms instead of 180 ms), the first page is smaller (60 rows instead of 150) so it arrives sooner, and the next page is fetched after a shorter scroll pause.
 - **Improvement:** The app opens faster: on the second start the sidebar's playlists and the first page of the library are shown at once from the last start's picture, and the backend's answers replace it as they arrive.
-- **Chore:** Performance baselines on a fixed fixture library and on startup (`docs/PERF.md`), with budgets that catch an order-of-magnitude regression.
-- **Fix:** Deleting either file of an identical pair no longer makes the surviving track lose its analysis. The library records a copy as soon as it lists it, so the track moves to the surviving file with its waveform, BPM, cues and playlist places intact, and it stays analyzed (Reanalyze, not Analyze).
 - **Improvement:** With Quantize off, a cue added while the track plays now goes to the nearest beat. The playhead is slightly ahead of what you hear, so such a cue landed late. Pause to place one freely.
 - **Improvement:** Exporting a playlist again no longer re-encodes the cover art of tracks whose artwork is already on the stick, so re-exports are faster.
-- **Fix:** Repair USB treated playlists whose names differ only in punctuation or spaces, such as `[CD 2]` and `CD2`, as copies of one playlist and merged them. One of them could lose its tracks from the eDB, and Repair USB couldn't fix that afterwards. They are now two playlists, as in rekordbox. Only names that differ in case or extra spaces count as the same.
-- **New feature:** A playlist imported from an M3U file has an Update playlist button in its header. It re-imports the playlist from its file, replacing its tracks and order with the file's: the name and place stay, tracks whose files cannot be reached drop out (the confirmation says so), and the button's tooltip says whether the file changed since the import.
+- **Fix (CRITICAL: usb-database):** Repair USB treated playlists whose names differ only in punctuation or spaces, such as `[CD 2]` and `CD2`, as copies of one playlist and merged them. One of them could lose its tracks from the eDB, and Repair USB couldn't fix that afterwards. They are now two playlists, as in rekordbox. Only names that differ in case or extra spaces count as the same.
+- **Fix:** A file whose path differs from the library's only in letter case (or through a symlink) is no longer reported as a second copy that can be deleted. The library keeps the spelling on disk, and existing false copy records are removed on start.
+- **Fix:** Deleting either file of an identical pair no longer makes the surviving track lose its analysis. The library records a copy as soon as it lists it, so the track moves to the surviving file with its waveform, BPM, cues and playlist places intact, and it stays analyzed (Reanalyze, not Analyze).
 - **Fix:** Tracks imported from an M3U file now store everything a folder scan stores for the same file — bit depth, bitrate, track and disc numbers, ISRC and the file's facts — instead of a subset; an imported 24-bit FLAC was listed as 16-bit on a USB. Importing a playlist again refreshes its tracks from their files, the way scanning their folder does.
+- **Chore:** Performance baselines on a fixed fixture library and on startup (`docs/PERF.md`), with budgets that catch an order-of-magnitude regression.
 
 ## 0.9.2
 
