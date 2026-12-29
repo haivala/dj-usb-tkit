@@ -1388,6 +1388,7 @@ migration-forget-removed-usb-drives = Poistetaan luettelosta poistettujen USB-la
 migration-split-analysis-engine = Jaetaan analyysimoottorin asetus erikseen BPM:lle ja sävellajille
 migration-mp3-timeline = Kohdistetaan aaltomuodot, beat gridit ja cue-pisteet soittimien mukaan
 migration-m3u-import-source-mtime = Tallennetaan tuotujen soittolistojen tiedostojen muokkausaikoja
+migration-same-file-copies = Poistetaan saman tiedoston päällekkäisiä merkintöjä
 
 # Event Log warnings when a data upgrade fails. $migration: the upgrade (migration-*). $error: the reason.
 migration-warning-failed = { $migration } epäonnistui ({ $error }); yritetään uudelleen seuraavalla käynnistyskerralla

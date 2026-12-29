@@ -521,7 +521,7 @@ fn removing_the_source_folder_keeps_the_imported_playlists_tracks() {
     assert_eq!(removed.removed, 1);
 }
 
-// --- the storage a folder scan uses (plans/USB_ISSUE_25_26_PLAN.md, piece 1)
+// --- the storage a folder scan uses (plans/USB_ISSUE_25_26_PLAN_COMPLETED.md, piece 1)
 
 /// The track row at `file_path` as both a folder scan and an M3U import
 /// must store it: every column except the row id (random per store), the
@@ -782,7 +782,7 @@ fn a_files_tag_key_replaces_an_analysed_key_on_reload() {
     assert_eq!(detail.track.id, track_id);
 }
 
-// --- updating from the file (plans/USB_ISSUE_25_26_PLAN.md, piece 3) ----
+// --- updating from the file (plans/USB_ISSUE_25_26_PLAN_COMPLETED.md, piece 3) ----
 
 #[test]
 fn a_reload_replaces_the_playlist_with_the_edited_file_and_keeps_name_and_folder() {
@@ -1028,4 +1028,57 @@ fn the_update_tooltip_says_whether_the_file_changed_since_import() {
     let gone = tooltip(&backend);
     assert!(!gone.is_empty());
     assert_ne!(gone, changed);
+}
+
+/// An M3U that lists a file through a symlink alias of a scanned track adds
+/// no second track, no copy row and no duplicate-file warning.
+#[cfg(unix)]
+#[test]
+fn a_symlink_alias_in_an_m3u_is_the_same_file_not_a_copy() {
+    let (_app, data_dir, backend) = app();
+    let media_dir = tempdir().expect("media dir");
+    let real_dir = media_dir.path().join("real");
+    let alias_dir = media_dir.path().join("alias");
+    fs::create_dir_all(&real_dir).unwrap();
+    fs::create_dir_all(&alias_dir).unwrap();
+    let real = real_dir.join("track.mp3");
+    fs::copy(common::fixture_audio_path("noart/track_no_art.mp3"), &real).expect("copy fixture");
+    let alias = alias_dir.join("track alias.mp3");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+    let scan = backend.add_source_folders(AddSourceFoldersRequest {
+        paths: vec![real_dir.to_string_lossy().into_owned()],
+    });
+    assert!(scan.ok, "scan: {scan:?}");
+    let before: Vec<String> = rusqlite::Connection::open(data_dir.join("backend.db"))
+        .unwrap()
+        .prepare("SELECT file_path FROM tracks")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(before, vec![real.to_string_lossy().into_owned()]);
+    let file = m3u(media_dir.path(), "Set.m3u", &[&alias]);
+    let data = import(&backend, &[&file]);
+
+    assert_eq!(data.added, 1);
+    assert_eq!(playlist_paths(&backend, &data.playlist_ids[0]).len(), 1);
+    let conn = rusqlite::Connection::open(data_dir.join("backend.db")).expect("open backend db");
+    let tracks: i64 = conn
+        .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+        .unwrap();
+    let copies: i64 = conn
+        .query_row("SELECT COUNT(*) FROM track_file_copies", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tracks, 1);
+    assert_eq!(copies, 0);
+    assert!(
+        !data
+            .warnings
+            .iter()
+            .any(|w| w.code == "scan.duplicate-file"),
+        "{:?}",
+        data.warnings
+    );
 }

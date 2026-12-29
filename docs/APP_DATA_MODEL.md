@@ -17,7 +17,7 @@ Represents a local library track. Core fields include identity, display metadata
 
 #### A track is its audio, not one path
 
-The same bytes at two paths are one track. `tracks.file_path` is where the track's own file is; every other place the folder scan, the library listing or a library import found the same bytes is a row of `track_file_copies` (`service::track_copies`): the copy's path, the track it belongs to, the size, modification time and content hash it was compared at, and which imported libraries list that path (`rekordbox_db_source` / `mixxx_db_source`, per path, beside the track-level flags above). A copy's path is never also a track's `file_path`. The track's id, analysis, cues, edits, playlist places, USB links and library flags are shared by all its places.
+The same bytes at two paths are one track. `tracks.file_path` is where the track's own file is; every other place the folder scan, the library listing or a library import found the same bytes is a row of `track_file_copies` (`service::track_copies`): the copy's path, the track it belongs to, the size, modification time and content hash it was compared at, and which imported libraries list that path (`rekordbox_db_source` / `mixxx_db_source`, per path, beside the track-level flags above). A copy's path is never also a track's `file_path`, including another spelling of the same path on disk (a case-only difference or a symlink alias): two paths that resolve to one file are one track, with no copy row and no duplicate-file warning, and the track keeps the on-disk spelling. The track's id, analysis, cues, edits, playlist places, USB links and library flags are shared by all its places.
 
 - **Which path a row carries.** A library row names the file in what is shown: the track's own path when its folder is shown, else a shown folder's copy (the first by path), else, for a track whose own file is a source folder's and that shows only through an imported library, the copy that library lists. Playlist, history and other rows carry the track's own path. Show in folder and playback (`resolve_playback_source`, which plays a row's copy when the request's `filePath` is one) use the row's path.
 - **When the track's own file goes.** Removing its source folder, or a scan no longer finding the file, first tries the copies (`promote_copy`), including a copy the listing recorded before any scan: a copy in a source folder first, then one an imported library lists, then by path. A copy not on disk is passed over; one whose content hash no longer matches is forgotten. The first good copy becomes the track's `file_path`, and the track keeps everything. With no copy, a track that rekordbox or Mixxx holds stays, whether its folder was removed or a scan no longer finds its file, as an import keeps one whose file it can't find; any other is deleted, as before.
@@ -216,6 +216,10 @@ stay in `db.rs` `migrate()` and are versioned by `schema_version`.
   and making one row of a drive that was seen at several paths. Those three
   used to be calls inside `Db::migrate`; they are recorded ids now, so each
   runs once and no-ops after.
+  `0.9.3-same-file-case-copies` removes `track_file_copies` rows recorded for
+  another spelling of the track's own file (case-only or a symlink alias) and
+  respells the track to the directory entry; a file on an offline share is
+  left for the next scan or import to heal.
   `0.6.7-split-analysis-engine`: up to 0.6.6 one setting (`ui_analysis_engine_v1`) chose
   the engine for both BPM and key; its value becomes `ui_bpm_engine_v1` and
   `ui_key_engine_v1`, unless one is already set, and the old key goes. A key with an empty

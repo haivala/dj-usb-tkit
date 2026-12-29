@@ -1568,6 +1568,7 @@ migration-forget-removed-usb-drives = Forgetting the tracks of USB devices remov
 migration-split-analysis-engine = Splitting the analysis engine setting into BPM and key
 migration-mp3-timeline = Lining up waveforms, beat grids and cues with the players
 migration-m3u-import-source-mtime = Recording file modification times for imported playlists
+migration-same-file-copies = Removing duplicate entries for the same file
 
 # Event Log warnings when a data upgrade fails. $migration: the upgrade (migration-*). $error: the reason.
 migration-warning-failed = { $migration } failed ({ $error }); it runs again next launch

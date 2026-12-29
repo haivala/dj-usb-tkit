@@ -13,7 +13,7 @@
 use crate::utils::counted;
 use std::sync::atomic::Ordering;
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::error::{BackendError, BackendResult};
 use crate::i18n::{Text, tr};
@@ -180,6 +180,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         phase: Phase::Startup,
         label: tr::migration_m3u_import_source_mtime,
         run: baseline_m3u_import_source_mtime,
+    },
+    Migration {
+        id: "0.9.3-same-file-case-copies",
+        phase: Phase::Startup,
+        label: tr::migration_same_file_copies,
+        run: remove_same_file_case_copies,
     },
 ];
 
@@ -755,6 +761,60 @@ fn baseline_m3u_import_source_mtime(
             counted(baselined, "playlist", "playlists"),
             counted(missing, "playlist", "playlists")
         ),
+    );
+    Ok(Outcome::retry_if(retry))
+}
+
+/// `0.9.3-same-file-case-copies`: an older scan or import could record a
+/// copy row for the same file under another spelling (Windows, macOS, a
+/// symlink) and log it as a copy. Delete those rows and respell the track to
+/// the on-disk spelling; a missing file is left for the next scan to heal.
+fn remove_same_file_case_copies(
+    svc: &BackendService,
+    _: &mut dyn crate::progress::ProgressFn,
+) -> BackendResult<Outcome> {
+    let conn = svc.db.connect()?;
+    let rows: Vec<(String, String)> = conn
+        .prepare("SELECT file_path, track_id FROM track_file_copies")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut removed = 0usize;
+    let mut retry = false;
+    for (copy_path, track_id) in rows {
+        let track_path: Option<String> = conn
+            .query_row(
+                "SELECT file_path FROM tracks WHERE id = ?1",
+                params![track_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(track_path) = track_path else {
+            continue;
+        };
+        match (
+            std::fs::canonicalize(&copy_path),
+            std::fs::canonicalize(&track_path),
+        ) {
+            (Ok(copy), Ok(track)) if copy == track => {
+                conn.execute(
+                    "DELETE FROM track_file_copies WHERE file_path = ?1",
+                    params![copy_path],
+                )?;
+                removed += 1;
+                let spelling = super::track_copies::on_disk_spelling(&track_path);
+                if spelling != track_path {
+                    super::track_copies::update_track_path(&conn, &track_id, &spelling)?;
+                }
+            }
+            (Err(err), _) | (_, Err(err)) if err.kind() != std::io::ErrorKind::NotFound => {
+                retry = true;
+            }
+            _ => {}
+        }
+    }
+    crate::logging::debug(
+        "migrations",
+        format!("removed same-file copy {}", counted(removed, "row", "rows")),
     );
     Ok(Outcome::retry_if(retry))
 }

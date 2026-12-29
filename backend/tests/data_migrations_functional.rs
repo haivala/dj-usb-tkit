@@ -151,6 +151,7 @@ fn startup_migrations_are_recorded_when_the_service_opens() {
             "0.8.0-key-usb-devices-by-name",
             "0.8.x-forget-export-owned-files",
             "0.9.3-m3u-import-source-mtime",
+            "0.9.3-same-file-case-copies",
         ]
     );
 }
@@ -275,4 +276,76 @@ fn cached_flac_bundles_get_their_seek_index_once() {
     // A missing source file: the bundle stays as it is, still usable.
     assert_eq!(read_bundle(&without_audio), fresh);
     assert!(commands.pending_data_migrations().data.unwrap().is_empty());
+}
+
+/// A copy row that names the track's own file under another spelling is
+/// removed on startup; a row whose file is missing is left for the next scan.
+#[cfg(unix)]
+#[test]
+fn the_same_file_case_copies_migration_removes_same_file_rows() {
+    let root = tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    drop(BackendCommands::new(&data_dir).unwrap());
+    let real = root.path().join("real.mp3");
+    fs::write(&real, b"audio").unwrap();
+    let alias_dir = root.path().join("alias");
+    fs::create_dir_all(&alias_dir).unwrap();
+    let alias = alias_dir.join("alias.mp3");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let real_path = real.to_string_lossy().into_owned();
+    let alias_path = alias.to_string_lossy().into_owned();
+    let missing = root
+        .path()
+        .join("missing.mp3")
+        .to_string_lossy()
+        .into_owned();
+
+    let conn = rusqlite::Connection::open(data_dir.join("backend.db")).unwrap();
+    conn.execute(
+        "INSERT INTO tracks (id, title, artist, file_path, created_at, updated_at)
+         VALUES ('real-track', 'Song', 'Artist', ?1, 'now', 'now')",
+        [&real_path],
+    )
+    .unwrap();
+    for path in [&alias_path, &missing] {
+        conn.execute(
+            "INSERT INTO track_file_copies (file_path, track_id, file_size_bytes,
+               content_hash, found_at) VALUES (?1, 'real-track', 5, 'h', 'now')",
+            [path],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "DELETE FROM data_migrations WHERE id = '0.9.3-same-file-case-copies'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let _commands = BackendCommands::new(&data_dir).unwrap();
+    let conn = rusqlite::Connection::open(data_dir.join("backend.db")).unwrap();
+    let copies: Vec<String> = conn
+        .prepare("SELECT file_path FROM track_file_copies")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(copies, vec![missing]);
+    let track_path: String = conn
+        .query_row(
+            "SELECT file_path FROM tracks WHERE id = 'real-track'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(track_path, real_path);
+    let recorded: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM data_migrations WHERE id = '0.9.3-same-file-case-copies'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(recorded, 1);
 }

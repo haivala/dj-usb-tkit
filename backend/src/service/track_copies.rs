@@ -54,6 +54,98 @@ pub(super) fn file_stamp(path: &str) -> Option<(i64, Option<i64>)> {
     ))
 }
 
+/// Whether `a` and `b` name the same file on disk, whatever their spelling.
+///
+/// On a case-insensitive filesystem (Windows, macOS) or through a symlink,
+/// two paths can name one file while comparing unequal as strings. A missing
+/// or unreadable path is not the same file.
+pub(super) fn same_file_on_disk(a: &str, b: &str) -> bool {
+    let (Ok(a), Ok(b)) = (std::fs::canonicalize(a), std::fs::canonicalize(b)) else {
+        return false;
+    };
+    a == b
+}
+
+/// `path` with its file name spelled as the directory entry is, keeping the
+/// parent path as given. On a case-insensitive filesystem this turns a path
+/// from an M3U or library into the spelling the folder holds. A path whose
+/// parent cannot be listed, or whose name has no case-insensitive entry, is
+/// returned unchanged.
+pub(super) fn on_disk_spelling(path: &str) -> String {
+    let target = Path::new(path);
+    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+        return path.to_string();
+    };
+    if parent.as_os_str().is_empty() {
+        return path.to_string();
+    }
+    let Ok(target_canon) = std::fs::canonicalize(target) else {
+        return path.to_string();
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return path.to_string();
+    };
+    let name = name.to_string_lossy();
+    let wanted = name.to_lowercase();
+    for entry in entries.flatten() {
+        let entry_name = entry.file_name();
+        let entry_str = entry_name.to_string_lossy();
+        if entry_str == name {
+            return path.to_string();
+        }
+        if entry_str.to_lowercase() != wanted {
+            continue;
+        }
+        if std::fs::canonicalize(entry.path()).is_ok_and(|canon| canon == target_canon) {
+            return parent.join(entry_name).to_string_lossy().into_owned();
+        }
+    }
+    path.to_string()
+}
+
+/// Whether another track already owns `path` as its own file.
+pub(super) fn path_owned_by_other_track(
+    conn: &Connection,
+    path: &str,
+    track_id: &str,
+) -> BackendResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tracks WHERE file_path = ?1 AND id <> ?2)",
+        params![path, track_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Moves a track's own path to `new_path` (its file stamp with it), unless
+/// another track already owns that spelling. Returns whether it moved.
+pub(super) fn update_track_path(
+    conn: &Connection,
+    track_id: &str,
+    new_path: &str,
+) -> BackendResult<bool> {
+    let current: Option<String> = conn
+        .query_row(
+            "SELECT file_path FROM tracks WHERE id = ?1",
+            params![track_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(current) = current else {
+        return Ok(false);
+    };
+    if current == new_path || path_owned_by_other_track(conn, new_path, track_id)? {
+        return Ok(false);
+    }
+    let (size, modified) = file_stamp(new_path).unzip();
+    conn.execute(
+        "UPDATE tracks SET file_path = ?2, file_size_bytes = ?3,
+                file_modified_at = ?4, updated_at = ?5
+         WHERE id = ?1",
+        params![track_id, new_path, size, modified, super::now()],
+    )?;
+    Ok(true)
+}
+
 /// Records `path` as a copy of `track_id`'s file. `hash` is the content hash
 /// taken while comparing (read now when `None`). A path a library lists keeps
 /// that library's flag. Returns false, recording nothing, when the file
@@ -68,9 +160,6 @@ pub(super) fn record_copy(
     let Some((size, modified)) = file_stamp(path) else {
         return Ok(false);
     };
-    let Some(hash) = hash.or_else(|| file_content_hash(Path::new(path))) else {
-        return Ok(false);
-    };
     let is_track_path: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM tracks WHERE file_path = ?1)",
         params![path],
@@ -79,6 +168,19 @@ pub(super) fn record_copy(
     if is_track_path {
         return Ok(false);
     }
+    let track_path: Option<String> = conn
+        .query_row(
+            "SELECT file_path FROM tracks WHERE id = ?1",
+            params![track_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if track_path.is_some_and(|track_path| same_file_on_disk(path, &track_path)) {
+        return Ok(false);
+    }
+    let Some(hash) = hash.or_else(|| file_content_hash(Path::new(path))) else {
+        return Ok(false);
+    };
     conn.execute(
         "INSERT INTO track_file_copies (
            file_path, track_id, file_size_bytes, file_modified_at, content_hash,
@@ -211,6 +313,23 @@ pub(super) fn copy_track_id(conn: &Connection, path: &str) -> BackendResult<Opti
         return Ok(None);
     };
     if file_stamp(path) == Some((size, modified)) {
+        let track_path: Option<String> = conn
+            .query_row(
+                "SELECT file_path FROM tracks WHERE id = ?1",
+                params![track_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(track_path) = track_path
+            && same_file_on_disk(path, &track_path)
+        {
+            forget_copy(conn, path)?;
+            let spelling = on_disk_spelling(&track_path);
+            if spelling != track_path {
+                update_track_path(conn, &track_id, &spelling)?;
+            }
+            return Ok(Some(track_id));
+        }
         return Ok(Some(track_id));
     }
     forget_copy(conn, path)?;
@@ -394,4 +513,47 @@ pub(super) fn promote_copy(
         return Ok(Some(path));
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn same_file_on_disk_sees_aliases_but_not_two_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.mp3");
+        let copy = dir.path().join("copy.mp3");
+        let alias_dir = dir.path().join("alias");
+        std::fs::create_dir_all(&alias_dir).unwrap();
+        std::fs::write(&real, b"audio").unwrap();
+        std::fs::write(&copy, b"audio").unwrap();
+        let alias = alias_dir.join("alias.mp3");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let real = real.to_string_lossy().into_owned();
+        let copy = copy.to_string_lossy().into_owned();
+        let alias = alias.to_string_lossy().into_owned();
+        let dotted = format!("{}/./real.mp3", dir.path().display());
+
+        assert!(same_file_on_disk(&real, &alias));
+        assert!(same_file_on_disk(&real, &dotted));
+        assert!(!same_file_on_disk(&real, &copy));
+        assert!(!same_file_on_disk(&real, &format!("{real}.missing")));
+    }
+
+    #[test]
+    fn on_disk_spelling_keeps_the_parent_spelling_and_falls_back_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.mp3");
+        std::fs::write(&real, b"audio").unwrap();
+        let dotted = format!("{}/./real.mp3", dir.path().display());
+        assert_eq!(on_disk_spelling(&dotted), dotted);
+        let missing = dir
+            .path()
+            .join("missing.mp3")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(on_disk_spelling(&missing), missing);
+    }
 }

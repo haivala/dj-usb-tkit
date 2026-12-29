@@ -776,3 +776,86 @@ fn the_name_with_the_most_tags_wins() {
     assert_eq!(lib.copies().len(), 2);
     assert!(lib.copies().iter().all(|(_, copy_id)| *copy_id == id));
 }
+
+/// On a case-insensitive filesystem or through a symlink, two paths can name
+/// one file. It is not a copy: one track, no copy row, no duplicate warning.
+#[cfg(unix)]
+#[test]
+fn a_symlink_alias_is_the_same_file_not_a_copy() {
+    let lib = Library::tagged(&["A/Artist - Song.mp3"]);
+    let real = lib.root.path().join("A/Artist - Song.mp3");
+    let alias_dir = lib.root.path().join("B");
+    fs::create_dir_all(&alias_dir).unwrap();
+    let alias = alias_dir.join("Artist - Song alias.mp3");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    library_sources::show_only(&lib.svc, lib.folders(&["A", "B"]), false, false);
+
+    let scanned = lib
+        .svc
+        .scan_library(ScanLibraryRequest {
+            source_roots: Vec::new(),
+            incremental: false,
+        })
+        .expect("scan");
+    let id = lib.only_track();
+    assert_eq!(lib.tracks(), vec![(id.clone(), lib.path("A"))]);
+    assert!(lib.copies().is_empty());
+    assert!(
+        !scanned
+            .warnings
+            .iter()
+            .any(|w| w.code == "scan.duplicate-file"),
+        "{:?}",
+        scanned.warnings
+    );
+
+    // A second scan with both paths listed stays stable: no flip-flop.
+    lib.scan();
+    assert_eq!(lib.only_track(), id);
+    assert_eq!(lib.tracks(), vec![(id.clone(), lib.path("A"))]);
+    assert!(lib.copies().is_empty());
+}
+
+/// Two tracks whose paths name one file are folded into one track, without a
+/// copy row or a duplicate warning.
+#[cfg(unix)]
+#[test]
+fn same_file_tracks_merge_without_a_copy_row() {
+    let lib = Library::tagged(&["A/Artist - Song.mp3"]);
+    lib.scan();
+    let real = lib.root.path().join("A/Artist - Song.mp3");
+    let alias_dir = lib.root.path().join("B");
+    fs::create_dir_all(&alias_dir).unwrap();
+    let alias = alias_dir.join("Artist - Song alias.mp3");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let alias_path = alias.to_string_lossy().into_owned();
+    let conn = lib.svc.db.connect().unwrap();
+    let size = fs::metadata(&real).unwrap().len() as i64;
+    conn.execute(
+        "INSERT INTO tracks (id, title, artist, file_path, file_size_bytes, created_at, updated_at)
+         VALUES ('alias-track', 'Test Track 1', 'Test Artist', ?1, ?2, 'x', 'x')",
+        rusqlite::params![alias_path, size],
+    )
+    .unwrap();
+    drop(conn);
+    library_sources::show_only(&lib.svc, lib.folders(&["A", "B"]), false, false);
+
+    let scanned = lib
+        .svc
+        .scan_library(ScanLibraryRequest {
+            source_roots: Vec::new(),
+            incremental: false,
+        })
+        .expect("merge scan");
+    let id = lib.only_track();
+    assert_eq!(lib.tracks(), vec![(id, lib.path("A"))]);
+    assert!(lib.copies().is_empty());
+    assert!(
+        !scanned
+            .warnings
+            .iter()
+            .any(|w| w.code == "scan.duplicate-file"),
+        "{:?}",
+        scanned.warnings
+    );
+}

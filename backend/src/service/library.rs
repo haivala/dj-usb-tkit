@@ -49,6 +49,14 @@ pub(super) fn duplicate_file_warning(
 /// bytes are not known yet is compared byte by byte, stopping at the first
 /// difference, so a candidate that only shares the size costs a few chunks,
 /// not a full read.
+/// How a file matched another: the same bytes, with their content hash, or
+/// two spellings of one file on disk (no bytes need be read or hashed).
+pub(super) struct FileMatch {
+    pub path: String,
+    pub hash: Option<String>,
+    pub same_file: bool,
+}
+
 #[derive(Default)]
 pub(super) struct LibraryFilesBySize {
     by_size: HashMap<i64, Vec<String>>,
@@ -116,11 +124,7 @@ impl LibraryFilesBySize {
     /// out is what made a scan of many same-sized files slow. A pair that is
     /// the same bytes is hashed once and both hashes kept for the rest of the
     /// scan.
-    pub(super) fn identical_to(
-        &mut self,
-        path: &str,
-        size: Option<i64>,
-    ) -> Option<(String, String)> {
+    pub(super) fn identical_to(&mut self, path: &str, size: Option<i64>) -> Option<FileMatch> {
         let size = size?;
         let new_hash = self.known_hash(path);
         let candidates = self.by_size.get(&size)?.clone();
@@ -128,13 +132,24 @@ impl LibraryFilesBySize {
             if other == path {
                 continue;
             }
+            if track_copies::same_file_on_disk(path, &other) {
+                return Some(FileMatch {
+                    path: other,
+                    hash: None,
+                    same_file: true,
+                });
+            }
             let same = match (&new_hash, &self.known_hash(&other)) {
                 (Some(a), Some(b)) => a == b,
                 _ => self.compare_pair(path, &other),
             };
             if same {
                 let hash = new_hash.or_else(|| self.known_hash(path))?;
-                return Some((other, hash));
+                return Some(FileMatch {
+                    path: other,
+                    hash: Some(hash),
+                    same_file: false,
+                });
             }
         }
         None
@@ -165,14 +180,26 @@ impl LibraryFilesBySize {
 
     /// Whether `a` and `b` hold the same bytes, with their content hash: by
     /// hash when both are known, else compared byte by byte.
-    fn same_bytes(&mut self, a: &str, b: &str) -> Option<String> {
-        match (self.known_hash(a), self.known_hash(b)) {
+    fn same_bytes(&mut self, a: &str, b: &str) -> Option<FileMatch> {
+        if track_copies::same_file_on_disk(a, b) {
+            return Some(FileMatch {
+                path: b.to_string(),
+                hash: None,
+                same_file: true,
+            });
+        }
+        let hash = match (self.known_hash(a), self.known_hash(b)) {
             (Some(a_hash), Some(b_hash)) => (a_hash == b_hash).then_some(a_hash),
             _ => self
                 .compare_pair(a, b)
                 .then(|| self.known_hash(a))
                 .flatten(),
-        }
+        }?;
+        Some(FileMatch {
+            path: b.to_string(),
+            hash: Some(hash),
+            same_file: false,
+        })
     }
 
     /// The file's hash when its stamp (size and modified time) is the one the
@@ -336,6 +363,11 @@ pub(super) struct MergedDuplicateTrack {
     pub waveform_peaks_path: Option<String>,
     pub kept_id: String,
     pub kept_path: String,
+    /// The kept track's path before it was respelled to the on-disk one.
+    pub kept_previous_path: Option<String>,
+    /// The folded track was another spelling of the kept track's file, not
+    /// a byte-identical copy; no copy row or duplicate warning is made.
+    pub same_file: bool,
 }
 
 /// Folds library tracks whose files (same-size groups of `files`) are
@@ -407,16 +439,16 @@ pub(super) fn merge_identical_library_tracks(
         // Each pass keeps the best remaining track and folds in its copies;
         // what's left are files that differ from it.
         while !group.is_empty() {
-            let kept = group.remove(0);
+            let mut kept = group.remove(0);
             let mut copies = Vec::new();
             let mut rest = Vec::new();
             for row in group {
                 match files.same_bytes(&kept.path, &row.path) {
-                    Some(hash) => copies.push((row, hash)),
+                    Some(found) => copies.push((row, found)),
                     None => rest.push(row),
                 }
             }
-            for (copy, hash) in copies {
+            for (copy, found) in copies {
                 merge_track_into(tx, &copy.id, &kept.id)?;
                 // The kept track is in the folded one's libraries too.
                 tx.execute(
@@ -431,13 +463,28 @@ pub(super) fn merge_identical_library_tracks(
                         copy.origin.m3u
                     ],
                 )?;
-                track_copies::record_copy(tx, &copy.path, &kept.id, Some(hash), copy.origin)?;
+                let mut kept_previous_path = None;
+                if found.same_file {
+                    let spelling = track_copies::on_disk_spelling(&kept.path);
+                    if spelling != kept.path
+                        && track_copies::update_track_path(tx, &kept.id, &spelling)?
+                    {
+                        let previous = std::mem::replace(&mut kept.path, spelling.clone());
+                        files.remove(&previous);
+                        files.add(&spelling, file_size(&spelling));
+                        kept_previous_path = Some(previous);
+                    }
+                } else if let Some(hash) = found.hash {
+                    track_copies::record_copy(tx, &copy.path, &kept.id, Some(hash), copy.origin)?;
+                }
                 merged.push(MergedDuplicateTrack {
                     id: copy.id,
                     file_path: copy.path,
                     waveform_peaks_path: copy.waveform_peaks_path,
                     kept_id: kept.id.clone(),
                     kept_path: kept.path.clone(),
+                    kept_previous_path,
+                    same_file: found.same_file,
                 });
             }
             group = rest;
@@ -500,24 +547,33 @@ impl ImportedFileCopies {
         path: &str,
     ) -> BackendResult<Option<String>> {
         let origin = track_copies::CopyOrigin::of_library(self.source_flag_column);
+        let mut same_file = false;
         let (kept_id, kept_path) = match track_copies::copy_track_id(tx, path)? {
             Some(kept_id) => {
-                track_copies::mark_copy_origin(tx, path, origin)?;
-                let kept_path = tx.query_row(
+                let kept_path: String = tx.query_row(
                     "SELECT file_path FROM tracks WHERE id = ?1",
                     params![kept_id],
                     |row| row.get::<_, String>(0),
                 )?;
+                if track_copies::same_file_on_disk(path, &kept_path) {
+                    same_file = true;
+                } else {
+                    track_copies::mark_copy_origin(tx, path, origin)?;
+                }
                 (kept_id, kept_path)
             }
             None => {
                 if self.files.is_none() {
                     self.files = Some(LibraryFilesBySize::from_tracks(tx)?);
                 }
-                let files = self.files.as_mut().expect("just built");
-                let Some((kept_path, hash)) = files.identical_to(path, file_size(path)) else {
+                let found = {
+                    let files = self.files.as_mut().expect("just built");
+                    files.identical_to(path, file_size(path))
+                };
+                let Some(found) = found else {
                     return Ok(None);
                 };
+                let kept_path = found.path;
                 let Some(kept_id) = tx
                     .query_row(
                         "SELECT id FROM tracks WHERE file_path = ?1",
@@ -528,8 +584,27 @@ impl ImportedFileCopies {
                 else {
                     return Ok(None);
                 };
-                track_copies::record_copy(tx, path, &kept_id, Some(hash), origin)?;
-                (kept_id, kept_path)
+                if found.same_file {
+                    same_file = true;
+                    let spelling = track_copies::on_disk_spelling(&kept_path);
+                    if spelling != kept_path
+                        && track_copies::update_track_path(tx, &kept_id, &spelling)?
+                    {
+                        if let Some(files) = &mut self.files {
+                            files.remove(&kept_path);
+                            files.add(&spelling, file_size(&spelling));
+                        }
+                        if self.imported.remove(&kept_path) {
+                            self.imported.insert(spelling.clone());
+                        }
+                        (kept_id, spelling)
+                    } else {
+                        (kept_id, kept_path)
+                    }
+                } else {
+                    track_copies::record_copy(tx, path, &kept_id, found.hash, origin)?;
+                    (kept_id, kept_path)
+                }
             }
         };
         tx.execute(
@@ -539,11 +614,13 @@ impl ImportedFileCopies {
             ),
             params![kept_id],
         )?;
-        if self.warned_copies.insert(path.to_string()) {
-            self.warnings
-                .push(duplicate_file_warning(self.source, path, &kept_path));
+        if !same_file {
+            if self.warned_copies.insert(path.to_string()) {
+                self.warnings
+                    .push(duplicate_file_warning(self.source, path, &kept_path));
+            }
+            self.found += 1;
         }
-        self.found += 1;
         self.imported.insert(kept_path);
         Ok(Some(kept_id))
     }
@@ -572,12 +649,19 @@ impl ImportedFileCopies {
         let mut kept_ids = HashMap::new();
         let mut removed = Vec::new();
         for duplicate in merged {
-            self.warnings.push(duplicate_file_warning(
-                self.source,
-                &duplicate.file_path,
-                &duplicate.kept_path,
-            ));
-            self.found += 1;
+            if let Some(previous) = &duplicate.kept_previous_path
+                && self.imported.remove(previous)
+            {
+                self.imported.insert(duplicate.kept_path.clone());
+            }
+            if !duplicate.same_file {
+                self.warnings.push(duplicate_file_warning(
+                    self.source,
+                    &duplicate.file_path,
+                    &duplicate.kept_path,
+                ));
+                self.found += 1;
+            }
             kept_ids.insert(duplicate.id.clone(), duplicate.kept_id);
             removed.push((duplicate.id, duplicate.waveform_peaks_path));
         }
@@ -1386,6 +1470,13 @@ impl BackendService {
         for duplicate in &merged_duplicates {
             library_files.remove(&duplicate.file_path);
             existing_tracks.remove(&duplicate.file_path);
+            if let Some(previous) = &duplicate.kept_previous_path {
+                library_files.remove(previous);
+                library_files.add(&duplicate.kept_path, file_size(&duplicate.kept_path));
+                if let Some(track) = existing_tracks.remove(previous) {
+                    existing_tracks.insert(duplicate.kept_path.clone(), track);
+                }
+            }
         }
 
         for item in &scanned {
@@ -1416,14 +1507,41 @@ impl BackendService {
                 }
                 track_copies::forget_copy(&tx, &item.path)?;
             }
-            if let Some((mut kept, hash)) =
-                library_files.identical_to(&item.path, item.file_size_bytes)
-            {
+            if let Some(found) = library_files.identical_to(&item.path, item.file_size_bytes) {
+                let mut kept = found.path;
                 let kept_id = tx.query_row(
                     "SELECT id FROM tracks WHERE file_path = ?1",
                     params![kept],
                     |row| row.get::<_, String>(0),
                 )?;
+                if found.same_file {
+                    // One file under two spellings: keep the track at the
+                    // spelling the folder has, with no copy row or warning.
+                    let spelling = track_copies::on_disk_spelling(&kept);
+                    if spelling != kept
+                        && !track_copies::path_owned_by_other_track(&tx, &spelling, &kept_id)?
+                    {
+                        let demoted = std::mem::replace(&mut kept, spelling);
+                        tx.execute(
+                            "UPDATE tracks SET file_path = ?2, file_size_bytes = ?3,
+                                    file_modified_at = ?4, file_created_at = ?5, updated_at = ?6
+                             WHERE id = ?1",
+                            params![
+                                kept_id,
+                                kept,
+                                item.file_size_bytes,
+                                item.file_modified_at,
+                                item.file_created_at,
+                                &now
+                            ],
+                        )?;
+                        library_files.remove(&demoted);
+                        library_files.add(&kept, item.file_size_bytes);
+                        existing_tracks.remove(&demoted);
+                    }
+                    continue;
+                }
+                let hash = found.hash.unwrap_or_default();
                 // Two names for one file. The track keeps the name that
                 // reproduces more of its tags: that name is what the export
                 // writes on the stick, and the other path stays as a copy.
@@ -2178,6 +2296,14 @@ pub(super) fn store_scanned_track(
         return Ok(id);
     }
     if let Some(track_id) = track_copies::copy_track_id(conn, &item.path)? {
+        let track_path: String = conn.query_row(
+            "SELECT file_path FROM tracks WHERE id = ?1",
+            params![track_id],
+            |row| row.get(0),
+        )?;
+        if track_copies::same_file_on_disk(&item.path, &track_path) {
+            update_scanned_track(conn, &track_id, item, now)?;
+        }
         return Ok(track_id);
     }
     insert_scanned_track(conn, item, now)
@@ -2450,6 +2576,54 @@ mod tests {
             album: album.to_string(),
             track_number,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn store_scanned_track_heals_a_same_file_copy_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real");
+        let alias_dir = dir.path().join("alias");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::create_dir_all(&alias_dir).unwrap();
+        let real = real_dir.join("track.mp3");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/audio/noart/track_no_art.mp3"),
+            &real,
+        )
+        .unwrap();
+        let alias = alias_dir.join("alias.mp3");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let svc = crate::service::BackendService::new(dir.path().join("data")).unwrap();
+        let conn = svc.db.connect().unwrap();
+        let real_item = crate::scanner::scan_audio_file(&real).unwrap();
+        let id = store_scanned_track(&conn, &real_item, "now").unwrap();
+        let alias_item = crate::scanner::scan_audio_file(&alias).unwrap();
+        let (size, modified) = track_copies::file_stamp(&alias_item.path).unwrap();
+        conn.execute(
+            "INSERT INTO track_file_copies (file_path, track_id, file_size_bytes,
+               file_modified_at, content_hash, found_at)
+             VALUES (?1, ?2, ?3, ?4, 'h', 'now')",
+            rusqlite::params![alias_item.path, id, size, modified],
+        )
+        .unwrap();
+
+        let healed = store_scanned_track(&conn, &alias_item, "now").unwrap();
+
+        assert_eq!(healed, id);
+        let copies: i64 = conn
+            .query_row("SELECT COUNT(*) FROM track_file_copies", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(copies, 0);
+        let track_path: String = conn
+            .query_row(
+                "SELECT file_path FROM tracks WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(track_path, real_item.path);
     }
 
     #[test]

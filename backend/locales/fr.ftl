@@ -1077,6 +1077,7 @@ migration-forget-removed-usb-drives = Oubli des morceaux des clés USB retirées
 migration-split-analysis-engine = Séparation du réglage du moteur d’analyse en BPM et tonalité
 migration-mp3-timeline = Alignement des formes d’onde, des grilles et des cues sur les lecteurs
 migration-m3u-import-source-mtime = Enregistrement des dates de modification des fichiers des playlists importées
+migration-same-file-copies = Suppression des entrées en double pour un même fichier
 
 migration-warning-failed = Échec de { $migration } ({ $error }) ; nouvelle tentative au prochain lancement
 migration-warning-startup-failed = Échec des mises à niveau de données au démarrage ({ $error }) ; nouvelle tentative au prochain lancement
