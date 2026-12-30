@@ -10,6 +10,7 @@ pub mod cues;
 mod diagnostics;
 mod dropbox_paths;
 mod engine_export;
+mod engine_local_sources;
 mod export;
 pub mod export_helpers;
 mod export_log;

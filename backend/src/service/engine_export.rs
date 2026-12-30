@@ -3,10 +3,13 @@
 //! beat grid, cues and waveform from each
 //! track's ANLZ bundle, artwork from `PIONEER/Artwork`. Rebuilds `m.db`
 //! every time; keeps the player's history (`hm.db`) and the track ids it
-//! refers to. Format layer: [`enginedb`].
+//! refers to. When the app's media library knows the track, its local
+//! analysis bundle and artwork are preferred over the stick's copies.
+//! Format layer: [`enginedb`].
 
 use super::BackendService;
 use super::cues::{DEFAULT_HOTCUE_COLOR_ID, collapse_anlz_cues, palette_entry};
+use super::engine_local_sources::{EngineLocalSources, LocalEngineSource};
 use super::key_notation::camelot_position;
 use super::usb::identity::{read_usb_engine_firmware, read_usb_engine_library};
 use super::usb::staging;
@@ -58,7 +61,23 @@ impl BackendService {
         if !read_usb_engine_library(usb_root) {
             return Vec::new();
         }
-        write_engine_library_logged(usb_root)
+        let local = self.local_engine_sources();
+        write_engine_library_logged_with_local(usb_root, local.as_ref())
+    }
+
+    fn local_engine_sources(&self) -> Option<EngineLocalSources> {
+        let conn = self.db.connect().ok()?;
+        EngineLocalSources::load(&conn, &self.db.data_dir()).ok()
+    }
+
+    /// Rebuild the stick's Engine library, preferring the app's local
+    /// analysis bundles and artwork for tracks in the media library.
+    pub(crate) fn rebuild_engine_library_with_local_sources(
+        &self,
+        usb_root: &Path,
+    ) -> BackendResult<EngineLibrarySummary> {
+        let local = self.local_engine_sources();
+        rebuild_engine_library_with_local(usb_root, local.as_ref())
     }
 
     /// Health & Diagnostics section, by the stick's setting: off, a passing
@@ -124,9 +143,14 @@ impl BackendService {
     }
 }
 
-/// [`rebuild_engine_library`], its outcome in the Event Log and returned.
-pub(crate) fn write_engine_library_logged(usb_root: &Path) -> Vec<WarningEntry> {
-    match rebuild_engine_library(usb_root) {
+/// [`rebuild_engine_library`], its outcome in the Event Log and returned,
+/// with the app's media library available as a local source for analysis
+/// bundles and artwork.
+pub(crate) fn write_engine_library_logged_with_local(
+    usb_root: &Path,
+    local: Option<&EngineLocalSources>,
+) -> Vec<WarningEntry> {
+    match rebuild_engine_library_with_local(usb_root, local) {
         Ok(summary) => {
             let mut warnings = summary.warnings;
             warnings.push(logging::log_text(
@@ -251,6 +275,15 @@ pub(crate) fn engine_firmware_hint(usb_root: &Path) -> Text {
 /// databases) from the USB's rekordbox export: the PDB and the eDB merged,
 /// or the one the stick has. Creates neither database.
 pub fn rebuild_engine_library(usb_root: &Path) -> BackendResult<EngineLibrarySummary> {
+    rebuild_engine_library_with_local(usb_root, None)
+}
+
+/// [`rebuild_engine_library`] with local library sources; rows it cannot
+/// match read their bundle and artwork from the USB as before.
+pub(crate) fn rebuild_engine_library_with_local(
+    usb_root: &Path,
+    local: Option<&EngineLocalSources>,
+) -> BackendResult<EngineLibrarySummary> {
     let mut warnings = Vec::<WarningEntry>::new();
     let (pdb, pdb_sequence) = engine_source(usb_root, &mut warnings)?;
 
@@ -283,8 +316,17 @@ pub fn rebuild_engine_library(usb_root: &Path) -> BackendResult<EngineLibrarySum
             }
         };
         engine_ids.insert(row.id, id);
-        let mut track = engine_track(usb_root, &pdb, row, id, path);
-        track.album_art_id = Some(art.id_for(&pdb, row.artwork_id));
+        let local_source = local.and_then(|sources| sources.find(&pdb, row));
+        let mut track = engine_track(usb_root, &pdb, row, id, path, local_source.as_ref());
+        track.album_art_id = Some(
+            art.id_for(
+                &pdb,
+                row.artwork_id,
+                local_source
+                    .as_ref()
+                    .and_then(|source| source.artwork.as_deref()),
+            ),
+        );
         track.played = previous.played_by_path.get(&track.path).cloned();
         tracks.push(track);
     }
@@ -537,6 +579,7 @@ fn engine_track(
     row: &PdbTrackRow,
     id: i64,
     path: String,
+    local: Option<&LocalEngineSource>,
 ) -> EngineTrack {
     let name = |map: &HashMap<u32, String>, id: u32| {
         map.get(&id)
@@ -583,11 +626,9 @@ fn engine_track(
         ..EngineTrack::default()
     };
 
-    let Some(dat_path) = resolve_usb_side_path(usb_root, &row.anlz_path) else {
+    let Some((dat, ext)) = read_analysis(usb_root, row, local) else {
         return track;
     };
-    let dat = std::fs::read(&dat_path).unwrap_or_default();
-    let ext = std::fs::read(dat_path.with_extension("EXT")).unwrap_or_default();
     if let Some(count) = sample_rate.and_then(|rate| detail_sample_count(&ext, rate)) {
         track.sample_count = Some(count);
     }
@@ -632,6 +673,27 @@ fn engine_track(
                 .map(|(_, _, ms)| to_samples(ms))
         });
     track
+}
+
+/// The track's ANLZ bundle: the local library copy when it has one, else
+/// the stick's. Local bytes are used only when the `.DAT` is present; a
+/// missing local copy falls back to the USB.
+fn read_analysis(
+    usb_root: &Path,
+    row: &PdbTrackRow,
+    local: Option<&LocalEngineSource>,
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    if let Some(files) = local.and_then(|source| source.analysis.as_ref()) {
+        let dat = std::fs::read(&files.dat).unwrap_or_default();
+        if !dat.is_empty() {
+            let ext = std::fs::read(&files.ext).unwrap_or_default();
+            return Some((dat, ext));
+        }
+    }
+    let dat_path = resolve_usb_side_path(usb_root, &row.anlz_path)?;
+    let dat = std::fs::read(&dat_path).unwrap_or_default();
+    let ext = std::fs::read(dat_path.with_extension("EXT")).unwrap_or_default();
+    Some((dat, ext))
 }
 
 /// The track's length in samples from the `.EXT`'s `PWV3` detail waveform,
@@ -822,17 +884,23 @@ impl<'a> ArtCollector<'a> {
         }
     }
 
-    fn id_for(&mut self, pdb: &ParsedPdb, artwork_id: u32) -> i64 {
+    fn id_for(&mut self, pdb: &ParsedPdb, artwork_id: u32, local_art: Option<&Path>) -> i64 {
         if artwork_id == 0 {
             return NO_ART_ID;
         }
         if let Some(id) = self.by_artwork.get(&artwork_id) {
             return *id;
         }
-        let image = pdb
-            .artworks
-            .get(&artwork_id)
-            .and_then(|path| load_art(self.usb_root, path));
+        let usb_path = pdb.artworks.get(&artwork_id);
+        let image = local_art
+            .and_then(load_local_art)
+            .map(|bytes| {
+                let hash = usb_path
+                    .cloned()
+                    .unwrap_or_else(|| local_art.unwrap().to_string_lossy().to_string());
+                (hash, bytes)
+            })
+            .or_else(|| usb_path.and_then(|path| load_art(self.usb_root, path)));
         let id = match image {
             Some((hash, image)) => {
                 let id = self.rows.len() as i64 + 1;
@@ -852,6 +920,12 @@ impl<'a> ArtCollector<'a> {
     fn into_rows(self) -> Vec<EngineAlbumArt> {
         self.rows
     }
+}
+
+fn load_local_art(path: &Path) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok()?;
+    image::guess_format(&bytes).ok()?;
+    Some(bytes)
 }
 
 /// The medium (`_m`) artwork when present, else the small one, as stored
@@ -951,6 +1025,36 @@ mod tests {
     #[test]
     fn empty_beats_give_no_grid() {
         assert!(engine_grid(&[], 44100.0, 1000).is_empty());
+    }
+
+    #[test]
+    fn local_analysis_is_preferred_over_the_usb_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let dat = dir.path().join("a.DAT");
+        let ext = dir.path().join("a.EXT");
+        std::fs::write(&dat, b"LOCAL-DAT").unwrap();
+        std::fs::write(&ext, b"LOCAL-EXT").unwrap();
+        let local = LocalEngineSource {
+            analysis: Some(super::super::engine_local_sources::AnalysisFiles { dat, ext }),
+            artwork: None,
+        };
+        let row = PdbTrackRow {
+            id: 1,
+            anlz_path: "/PIONEER/a.DAT".to_string(),
+            ..Default::default()
+        };
+        let usb = tempfile::tempdir().unwrap();
+        let (bytes_dat, bytes_ext) = read_analysis(usb.path(), &row, Some(&local)).unwrap();
+        assert_eq!(bytes_dat, b"LOCAL-DAT");
+        assert_eq!(bytes_ext, b"LOCAL-EXT");
+
+        let usb_dat = usb.path().join("PIONEER/a.DAT");
+        std::fs::create_dir_all(usb_dat.parent().unwrap()).unwrap();
+        std::fs::write(&usb_dat, b"USB-DAT").unwrap();
+        std::fs::write(usb.path().join("PIONEER/a.EXT"), b"USB-EXT").unwrap();
+        let (bytes_dat, bytes_ext) = read_analysis(usb.path(), &row, None).unwrap();
+        assert_eq!(bytes_dat, b"USB-DAT");
+        assert_eq!(bytes_ext, b"USB-EXT");
     }
 
     #[test]

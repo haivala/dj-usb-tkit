@@ -63,7 +63,7 @@ impl BackendService {
         req: WriteUsbEngineLibraryRequest,
     ) -> BackendResult<WriteUsbEngineLibraryData> {
         let usb_root = resolve_usb_root(Some(&req.usb_root))?;
-        let summary = crate::service::rebuild_engine_library(&usb_root)?;
+        let summary = self.rebuild_engine_library_with_local_sources(&usb_root)?;
         let text =
             tr::export_engine_written(summary.tracks, summary.analyzed_tracks, summary.playlists);
         let mut warnings = summary.warnings;
