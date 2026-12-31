@@ -623,6 +623,21 @@
             <button type="button" class="track-detail-tool" id="trackDetailFollowGrid" aria-pressed="false" data-text-aria-label="ui-track-detail-follow-grid-aria-label" data-text-tooltip="ui-track-detail-follow-grid-tooltip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.55"></path><path d="M12 4h6l-2 2.5 2 2.5h-6z" fill="currentColor"></path><path d="M3 15h6M7 13l2 2-2 2M21 15h-6M17 13l-2 2 2 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg></button>
             <button type="button" class="track-detail-tool" id="trackDetailMetronome" aria-pressed="false" data-text-aria-label="ui-track-detail-metronome-aria-label" data-text-tooltip="ui-track-detail-metronome-tooltip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l4 18H5zM12 17l5-10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"></path></svg></button>
             <label class="track-detail-grid-level track-detail-metronome-mix" hidden data-text-tooltip="ui-track-detail-metronome-mix-tooltip"><span data-text="ui-track-detail-metronome-mix"></span> <input type="range" id="trackDetailMetronomeMix" min="0" max="100" step="1" /></label>
+            <div class="track-detail-jump">
+              <span class="track-detail-jump-label" data-text="ui-track-detail-jump"></span>
+              <button type="button" id="trackDetailJumpStart" data-text-aria-label="ui-track-detail-jump-start" data-text-tooltip="ui-track-detail-jump-start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path><path d="M18 5v14l-10-7z" fill="currentColor"></path></svg></button>
+              <button type="button" id="trackDetailJumpBack" data-text-aria-label="ui-track-detail-jump-back" data-text-tooltip="ui-track-detail-jump-back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5v14L6 12z" fill="currentColor"></path></svg></button>
+              <select id="trackDetailJumpAmount" data-text-aria-label="ui-track-detail-jump-amount-aria-label">
+                <option value="1" data-text="ui-track-detail-jump-1-bar"></option>
+                <option value="2" data-text="ui-track-detail-jump-2-bars"></option>
+                <option value="4" data-text="ui-track-detail-jump-4-bars"></option>
+                <option value="8" selected data-text="ui-track-detail-jump-8-bars"></option>
+                <option value="16" data-text="ui-track-detail-jump-16-bars"></option>
+                <option value="32" data-text="ui-track-detail-jump-32-bars"></option>
+              </select>
+              <button type="button" id="trackDetailJumpForward" data-text-aria-label="ui-track-detail-jump-forward" data-text-tooltip="ui-track-detail-jump-forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l10-7z" fill="currentColor"></path></svg></button>
+              <button type="button" id="trackDetailJumpEnd" data-text-aria-label="ui-track-detail-jump-end" data-text-tooltip="ui-track-detail-jump-end"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14l10-7z" fill="currentColor"></path><path d="M18 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg></button>
+            </div>
             <label class="track-detail-grid-level" data-text-tooltip="ui-track-detail-grid-level-tooltip"><span data-text="ui-track-detail-beat-grid"></span> <input type="range" id="trackDetailGridLevel" min="0" max="100" step="1" /></label>
             <div class="track-detail-zoom-btns">
               <button type="button" class="track-detail-zoom-icon" id="trackDetailZoomOut" data-text-aria-label="ui-track-detail-zoom-out" data-text-tooltip="ui-track-detail-zoom-out"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M15.5 15.5L21 21M7.5 10.5h6"></path></svg></button>

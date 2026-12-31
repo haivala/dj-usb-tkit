@@ -6216,8 +6216,35 @@ td button[data-action]:disabled,
   color: var(--muted);
   white-space: nowrap;
 }
-/* Beat grid slider, zoom and Fit sit at the right end of the toolbar. */
-.track-detail-grid-level:not(.track-detail-metronome-mix) { margin-left: auto; }
+/* Playhead navigation: centred between the left tools and the right controls. */
+.track-detail-jump {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.track-detail-jump-label {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.track-detail-jump button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.track-detail-jump button svg { width: 16px; height: 16px; }
+.track-detail-jump select {
+  height: 28px;
+  padding: 0 24px 0 8px;
+  font-size: 12px;
+  border-radius: calc(5px * var(--corner));
+}
 /* A plain slider: drop the text-input box (padding, border, focus glow,
    transition) it would inherit, so the thumb tracks the pointer 1:1. Styled
    like .accent-hue-slider; the track runs faint → strong. */

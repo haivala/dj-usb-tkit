@@ -8,8 +8,6 @@ const plain = (event) => !event.ctrlKey && !event.metaKey && !event.altKey;
 const withMod = (event, key) =>
   (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === key;
 
-const BARS_BY_ARROW = { ArrowLeft: -8, ArrowRight: 8, ArrowUp: 16, ArrowDown: -16 };
-
 export const SHORTCUT_GROUPS = [
   {
     titleKey: "ui-track-detail-shortcuts-group-waveform",
@@ -107,26 +105,26 @@ export const SHORTCUT_GROUPS = [
       },
       {
         keys: ["Alt+←", "Alt+→"],
-        labelKey: "ui-track-detail-shortcuts-seek-bars",
+        labelKey: "ui-track-detail-shortcuts-seek-jump",
         match: (event) =>
           event.altKey &&
           !event.ctrlKey &&
           !event.metaKey &&
           (event.key === "ArrowLeft" || event.key === "ArrowRight"),
         run: (actions, event) => {
-          if (!event.repeat) actions.seekBars(BARS_BY_ARROW[event.key]);
+          if (!event.repeat) actions.jumpBy(event.key === "ArrowRight" ? 1 : -1);
         },
       },
       {
-        keys: ["Alt+↓", "Alt+↑"],
-        labelKey: "ui-track-detail-shortcuts-seek-bars-large",
+        keys: ["Alt+↑", "Alt+↓"],
+        labelKey: "ui-track-detail-shortcuts-jump-amount",
         match: (event) =>
           event.altKey &&
           !event.ctrlKey &&
           !event.metaKey &&
           (event.key === "ArrowUp" || event.key === "ArrowDown"),
         run: (actions, event) => {
-          if (!event.repeat) actions.seekBars(BARS_BY_ARROW[event.key]);
+          if (!event.repeat) actions.adjustJump(event.key === "ArrowUp" ? 1 : -1);
         },
       },
       {

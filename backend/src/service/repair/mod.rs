@@ -82,7 +82,7 @@ pub use write_gate::{pdb_shape_problems, pdb_write_problems};
 
 /// The database the stick lacks while it has the other one, if any. The
 /// repair rebuilds it from the one that is there.
-pub fn missing_database(usb_root: &Path) -> Option<DbKind> {
+pub(super) fn missing_database(usb_root: &Path) -> Option<DbKind> {
     strict_parity::missing_database(usb_root)
 }
 #[cfg(test)]

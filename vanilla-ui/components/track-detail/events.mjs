@@ -200,6 +200,14 @@ export function bindTrackDetailEvents(ctx) {
       deckSeeking = false;
     }
   };
+  const jumpBars = () => Number(el.trackDetailJumpAmount.value) || 8;
+  const stepJumpAmount = (step) => {
+    const select = el.trackDetailJumpAmount;
+    const options = [...select.options];
+    const index = options.findIndex((option) => option.value === select.value);
+    const next = options[Math.max(0, Math.min(options.length - 1, (index < 0 ? 0 : index) + step))];
+    if (next) select.value = next.value;
+  };
   const playFromCue = (cue) => {
     const dur = trackDetailDialog.getWorking().durationMs;
     if (cue && dur) playFromRatio(cue.positionMs / dur);
@@ -450,6 +458,10 @@ export function bindTrackDetailEvents(ctx) {
   el.trackDetailZoomIn.addEventListener("click", () => trackDetailDialog.zoomAt(0.5, 0.5));
   el.trackDetailZoomOut.addEventListener("click", () => trackDetailDialog.zoomAt(0.5, 2));
   el.trackDetailZoomFit.addEventListener("click", () => trackDetailDialog.fitView());
+  el.trackDetailJumpStart.addEventListener("click", () => void deckSeek(0, "start"));
+  el.trackDetailJumpBack.addEventListener("click", () => void deckSeek(-jumpBars()));
+  el.trackDetailJumpForward.addEventListener("click", () => void deckSeek(jumpBars()));
+  el.trackDetailJumpEnd.addEventListener("click", () => void deckSeek(0, "end"));
 
   // Click a marker → scroll its row into view and play from that cue
   // (not when the click ends a marker drag).
@@ -523,7 +535,8 @@ export function bindTrackDetailEvents(ctx) {
     redo: () => trackDetailDialog.redo(),
     save: () => void deckSave(),
     saveAndStep: (direction) => void deckSave(direction),
-    seekBars: (bars) => void deckSeek(bars),
+    jumpBy: (direction) => void deckSeek(direction * jumpBars()),
+    adjustJump: (step) => stepJumpAmount(step),
     seekEdge: (edge) => void deckSeek(0, edge),
     pressPad,
     addCue: addCueAtPlayhead,

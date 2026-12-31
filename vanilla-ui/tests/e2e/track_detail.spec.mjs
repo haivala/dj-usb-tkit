@@ -1009,7 +1009,8 @@ test("deck keyboard: pads, seeking, delete, save and stepping between tracks", a
     .evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
   expect(new Set(colours).size).toBe(2);
 
-  // Alt+←/→ move the playhead by bars, never the selected cue (B stays selected).
+  // Alt+←/→ move the playhead by the Jump amount (8 bars by default), never
+  // the selected cue (B stays selected).
   await page.keyboard.press("Alt+ArrowRight");
   await expect.poll(lastRatio).toBeCloseTo((8 * 4 * BEAT_MS) / 180000, 3);
   await page.keyboard.press("Alt+ArrowLeft");
@@ -1017,14 +1018,31 @@ test("deck keyboard: pads, seeking, delete, save and stepping between tracks", a
   await expect.poll(lastRatio).toBeCloseTo(0, 3);
   await expect(rows.nth(1)).toHaveClass(/is-selected/);
 
-  // Alt+↑/↓ are 16 bars a step (twice the ←/→ step); Home and End are the track's edges.
+  // Alt+↓/↑ change the Jump amount; Home and End are the track's edges.
+  const jump = page.locator("#trackDetailJumpAmount");
+  await expect(jump).toHaveValue("8");
   await page.keyboard.press("Alt+ArrowDown");
-  await expect.poll(lastRatio).toBeCloseTo(0, 3);
+  await expect(jump).toHaveValue("4");
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect.poll(lastRatio).toBeCloseTo((4 * 4 * BEAT_MS) / 180000, 3);
   await page.keyboard.press("Alt+ArrowUp");
-  await expect.poll(lastRatio).toBeCloseTo((16 * 4 * BEAT_MS) / 180000, 3);
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(jump).toHaveValue("16");
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect.poll(lastRatio).toBeCloseTo((20 * 4 * BEAT_MS) / 180000, 3);
   await page.keyboard.press("End");
   await expect.poll(lastRatio).toBeCloseTo(179999 / 180000, 4);
   await page.keyboard.press("Home");
+  await expect.poll(lastRatio).toBeCloseTo(0, 3);
+
+  // Jump buttons: start/end and back/forward by the selected amount.
+  await page.locator("#trackDetailJumpForward").click();
+  await expect.poll(lastRatio).toBeCloseTo((16 * 4 * BEAT_MS) / 180000, 3);
+  await page.locator("#trackDetailJumpBack").click();
+  await expect.poll(lastRatio).toBeCloseTo(0, 3);
+  await page.locator("#trackDetailJumpEnd").click();
+  await expect.poll(lastRatio).toBeCloseTo(179999 / 180000, 4);
+  await page.locator("#trackDetailJumpStart").click();
   await expect.poll(lastRatio).toBeCloseTo(0, 3);
 
   // Delete removes the selected cue; 1 selected A, so B stays.
