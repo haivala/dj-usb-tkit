@@ -982,7 +982,6 @@ impl BackendService {
 /// preview: the same collect, merge and writers, with the eDB transaction
 /// rolled back and the PDB bytes dropped, so a preview's counts are what an
 /// apply writes.
-///
 /// All or nothing: the eDB is written in one transaction, the PDB built in
 /// memory, then the staged PDB written and the transaction committed. Any
 /// failure before the commit rolls the eDB back and leaves the staged PDB
@@ -1122,9 +1121,9 @@ fn collect_merge_write(
 ) -> BackendResult<StrictParityUpgradeApplyResult> {
     let mut result = StrictParityUpgradeApplyResult::default();
     let pdb_path = staging::required_pdb(usb_root)?;
+    let pdb_bytes = std::fs::read(&pdb_path)?;
 
     // ── Collect ───────────────────────────────────────────────────────
-    let parsed = parse_pdb(&pdb_path)?;
     let Some(mut handle) = EdbRw::shared_or_open(edb_conn, usb_root) else {
         return Err(BackendError::Internal(
             "strict parity upgrade: unable to open the eDB".to_string(),
@@ -1144,6 +1143,8 @@ fn collect_merge_write(
     .map(|library| library.playlists)
     .filter(|playlists| !playlists.is_empty());
     let edb_rows = read_edb_content_fields(conn)?;
+    let normalized_pdb_bytes = normalize_pdb_track_rows(&pdb_bytes, &edb_rows)?;
+    let parsed = crate::pdb::reader::parse_pdb_bytes(&normalized_pdb_bytes)?;
     let edb_tree = crate::edb::read_edb_playlist_tree(conn)?;
     // Without a parent column the eDB has no folders to have flattened.
     let flattened = if crate::edb::has_playlist_folders(conn)? {
@@ -1276,8 +1277,14 @@ fn collect_merge_write(
         .filter(|row| row.is_folder)
         .map(|folder| edb_tree_index.folder_path(folder))
         .collect::<Vec<_>>();
-    let mut build =
-        build_pdb_for_playlists(usb_root, &pdb_writes, t19_property, true, &edb_folder_paths)?;
+    let mut build = build_pdb_for_playlists_with_existing(
+        usb_root,
+        &pdb_writes,
+        t19_property,
+        true,
+        &edb_folder_paths,
+        Some(&normalized_pdb_bytes),
+    )?;
     let absorbed_pdb = merged
         .iter()
         .flat_map(|m| m.absorbed_pdb.iter().copied())

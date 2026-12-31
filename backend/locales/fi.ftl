@@ -2443,6 +2443,7 @@ ui-common-cancel = Peruuta
 # The confirm dialog's title and button when the asker names none.
 ui-common-confirm = Vahvista
 ui-common-save = Tallenna
+ui-common-close = Sulje
 
 ## ui-convert
 
@@ -3025,25 +3026,14 @@ ui-track-detail-cues = Cue-pisteet
 ui-track-detail-delete-cue-aria-label = Poista cue-piste
 ui-track-detail-delete-memory-cue-aria-label = Poista memory cue
 ui-track-detail-first-beat = Ensimmäinen isku
+ui-track-detail-first-beat-at-playhead-aria-label = Aseta ensimmäinen isku toistokohtaan
+ui-track-detail-first-beat-at-playhead-tooltip = Aseta ensimmäinen isku toistokohtaan (B)
 ui-track-detail-first-beat-minus-tooltip = Yksi isku taaksepäin
 ui-track-detail-first-beat-plus-tooltip = Yksi isku eteenpäin
 ui-track-detail-follow-grid-aria-label = Cue-pisteet seuraavat beatgridiä
 ui-track-detail-follow-grid-tooltip = Cue-pisteet seuraavat beatgridiä: BPM:n tai ensimmäisen iskun muutos siirtää kaikkia cue-pisteitä niin, että ne pysyvät samoilla iskuilla. Kun asetus on pois päältä, cue-pisteet pysyvät samoissa kohdissa ääntä kuten rekordboxissa.
 ui-track-detail-genre-tooltip = Genre: kirjoita tai valitse kirjastossa jo oleva genre
 ui-track-detail-grid-level-tooltip = Kuinka voimakkaasti beatgrid näkyy aaltomuodon päällä
-ui-track-detail-hint-aria-label = Aaltomuodon käyttöohje
-ui-track-detail-hint-cue-markers = Cue-merkit
-ui-track-detail-hint-cue-markers-drag = siirrä raahaamalla ·
-ui-track-detail-hint-cue-markers-free = sijoittaa vapaasti · toista cue-pisteestä klikkaamalla ·
-ui-track-detail-hint-cue-markers-memory = lisää memory cuen (▼)
-ui-track-detail-hint-cue-markers-quantize = päällä: kohdistaa iskuihin,
-ui-track-detail-hint-keys = Näppäimet
-ui-track-detail-hint-keys-hotcue = siirry hot cue -pisteeseen ·
-ui-track-detail-hint-keys-seek = siirrä toistokohtaa tahdeittain
-ui-track-detail-hint-shift-key = Shift
-ui-track-detail-hint-tooltip = Aaltomuoto: siirrä toistokohtaa klikkaamalla, kuuntele raahaamalla toistokohtaa, lisää cue-piste kaksoisklikkaamalla, zoomaa vierittämällä ja siirrä näkymää raahaamalla. Cue-merkit: siirrä raahaamalla, toista cue-pisteestä klikkaamalla. Kun Q on päällä, cue-pisteet kohdistuvat iskuihin. Pidä Shift pohjassa sijoittaaksesi vapaasti. Näppäimet: välilyönti toista/tauko · C lisää cue-piste · M lisää memory cue · F1–F8 siirry hot cue -pisteeseen (tyhjä painike luo uuden) · 1–8 siirry cue-pisteeseen · ←/→ siirrä valittua cue-pistettä yhden iskun verran (Shift: 10 ms) · Alt+←/→ siirrä toistokohtaa 8 tai 16 tahtia · Home/End siirry alkuun tai loppuun · PageUp/PageDown tallenna ja avaa edellinen tai seuraava kappale · Delete poista valittu cue-piste · Ctrl+S tallenna · Ctrl+Z kumoa · Ctrl+Shift+Z tee uudelleen.
-ui-track-detail-hint-waveform = Aaltomuoto
-ui-track-detail-hint-waveform-text = siirrä toistokohtaa klikkaamalla · kuuntele raahaamalla toistokohtaa · lisää cue-piste kaksoisklikkaamalla · zoomaa vierittämällä · siirrä näkymää raahaamalla
 ui-track-detail-key = Sävel
 ui-track-detail-key-minus-tooltip = Edellinen sävel
 ui-track-detail-key-plus-tooltip = Seuraava sävel
@@ -3054,7 +3044,7 @@ ui-track-detail-memory-cues = Memory cuet:
 ui-track-detail-metronome-aria-label = Metronomi
 ui-track-detail-metronome-mix = Miksaus
 ui-track-detail-metronome-mix-tooltip = Metronomin miksaus: vasemmalla korostuu musiikki, oikealla klikkaukset. Keskellä molemmat soivat täydellä tasolla.
-ui-track-detail-metronome-tooltip = Metronomi: klikkaus jokaisella iskulla toiston aikana auttaa kuulemaan, onko beatgrid kohdallaan
+ui-track-detail-metronome-tooltip = Metronomi: klikkaus jokaisella iskulla toiston aikana auttaa kuulemaan, onko beatgrid kohdallaan (T)
 ui-track-detail-ms = ms
 ui-track-detail-name-placeholder = Nimi
 ui-track-detail-next-memory-cue = Seuraava memory cue
@@ -3064,11 +3054,39 @@ ui-track-detail-play-from-memory-cue-aria-label = Toista tästä memory cuesta
 ui-track-detail-playback-start = Toiston alku
 ui-track-detail-previous-memory-cue = Edellinen memory cue
 ui-track-detail-quantize = Q
-ui-track-detail-quantize-tooltip = Kvantisointi: uudet ja siirretyt cue-pisteet kohdistuvat lähimpään iskuun (pidä Shift pohjassa sijoittaaksesi vapaasti). Toiston aikana lisätty cue-piste kohdistuu, vaikka Q ei ole päällä
+ui-track-detail-quantize-tooltip = Kvantisointi: uudet ja siirretyt cue-pisteet kohdistuvat lähimpään iskuun (pidä Shift pohjassa sijoittaaksesi vapaasti). Toiston aikana lisätty cue-piste kohdistuu, vaikka Q ei ole päällä (Q)
 ui-track-detail-redo = Tee uudelleen
-ui-track-detail-redo-tooltip = Tee uudelleen (Ctrl+Shift+Z)
+ui-track-detail-redo-tooltip = Tee uudelleen (Ctrl+Shift+Z tai Ctrl+Y)
 ui-track-detail-release-date-tooltip = Julkaisupäivä: VVVV-KK-PP, VVVV-KK tai VVVV (pelkkä kuukausi tai vuosi täydennetään tikulle kopioitaessa). Jätä tyhjäksi, jos päivää ei ole.
 ui-track-detail-reveal-aria-label = Näytä kansiossa
+ui-track-detail-shortcuts-tooltip = Pikanäppäimet ja eleet
+ui-track-detail-shortcuts-button = Pikanäppäimet
+ui-track-detail-shortcuts-title = Cue-editorin pikanäppäimet
+ui-track-detail-shortcuts-group-waveform = Aaltomuoto ja eleet
+ui-track-detail-shortcuts-group-playback = Toisto
+ui-track-detail-shortcuts-group-editing = Muokkaus
+ui-track-detail-shortcuts-waveform-click = Klikkaus: siirrä toistokohta siihen
+ui-track-detail-shortcuts-waveform-drag = Raahaa toistokohtaa tai aaltomuotoa: selaa kappaletta
+ui-track-detail-shortcuts-waveform-double-click = Kaksoisklikkaus: lisää cue-piste siihen
+ui-track-detail-shortcuts-waveform-scroll = Vieritys: zoomaus
+ui-track-detail-shortcuts-overview-drag = Raahaa yleisnäkymän nauhaa: siirry
+ui-track-detail-shortcuts-cue-marker-drag = Raahaa cue-merkkiä: siirrä cue-pistettä (Shift: vapaa)
+ui-track-detail-shortcuts-cue-marker-click = Klikkaa cue-merkkiä: toista cue-pisteestä
+ui-track-detail-shortcuts-add-cue = Lisää hot cue toistokohtaan (Shift: vapaa)
+ui-track-detail-shortcuts-add-memory-cue = Lisää memory cue toistokohtaan (Shift: vapaa)
+ui-track-detail-shortcuts-play-hot-cue-number = Toista hot cue 1–8
+ui-track-detail-shortcuts-play-hot-cue-pad = Toista hot cue F1–F8 (tyhjä painike: lisää cue)
+ui-track-detail-shortcuts-nudge-cue = Siirrä valittua cue-pistettä yksi isku
+ui-track-detail-shortcuts-nudge-cue-fine = Siirrä valittua cue-pistettä 10 ms
+ui-track-detail-shortcuts-delete-cue = Poista valittu cue-piste
+ui-track-detail-shortcuts-play-pause = Toista / tauko
+ui-track-detail-shortcuts-seek-bars = Siirrä toistokohtaa 8 tahtia
+ui-track-detail-shortcuts-seek-bars-large = Siirrä toistokohtaa 16 tahtia
+ui-track-detail-shortcuts-seek-edge = Siirry alkuun tai loppuun
+ui-track-detail-shortcuts-quantize = Kvantisointi päälle tai pois
+ui-track-detail-shortcuts-metronome = Metronomi päälle tai pois
+ui-track-detail-shortcuts-first-beat = Ensimmäinen isku toistokohtaan
+ui-track-detail-shortcuts-save-next-track = Tallenna ja avaa edellinen / seuraava kappale
 ui-track-detail-start = Toisto alkaa kohdasta
 ui-track-detail-start-first-cue = Ensimmäinen cue-piste
 ui-track-detail-start-first-cue-tooltip = CDJ avaa kappaleen ensimmäisestä cue-pisteestä: cue A:sta tai sitä edeltävästä memory cuesta
@@ -3308,3 +3326,17 @@ ui-usb-disconnected = Irrotettu
 usb-autoconnect-other-drive = Toinen USB-levy yhdistettiin.
 usb-autoconnect-failed = Valittua USB-levyä ei voitu yhdistää.
 usb-autoconnect-disconnected = Valittu USB-levy irrotettiin.
+
+repair-issue-pdb-track-rows = { $count ->
+    [one] { $count } PDB-kappalerivillä
+   *[other] { $count } PDB-kappalerivillä
+} on kaksoisrivi, jaettu tunniste tai rivi orpoutuneella sivulla
+repair-fix-pdb-track-rows = Korjaa PDB-kappalerivit
+repair-fix-pdb-track-rows-description = { $count ->
+    [one] { $count } kappalerivi
+   *[other] { $count } kappaleriviä
+} pitää normalisoida ennen tietokantojen yhdistämistä: saman polun kaksoisrivit poistetaan, jaetut kappaletunnisteet tehdään yksilöllisiksi (käyttäen eDB:n content_id:tä kun mahdollista) ja orpoutuneille sivuille jääneet rivit siirretään aktiiviseen kappaletauluun.
+repair-outcome-detail-pdb-track-rows = normalisoitu { $count ->
+    [one] { $count } kappalerivi
+   *[other] { $count } kappaleriviä
+}

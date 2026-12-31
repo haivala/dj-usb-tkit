@@ -5259,6 +5259,57 @@ td button[data-action]:disabled,
   margin-top: 12px;
 }
 
+/* The track detail editor's shortcuts dialog: a scrollable list of groups. */
+.track-shortcuts-dialog {
+  width: min(640px, 100%);
+  max-height: min(80vh, 720px);
+  display: flex;
+  flex-direction: column;
+}
+.track-shortcuts-body {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.track-shortcuts-group h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.track-shortcuts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.track-shortcuts-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 16px;
+  font-size: 13px;
+}
+.track-shortcuts-label { min-width: 0; overflow-wrap: anywhere; }
+.track-shortcuts-keys {
+  justify-self: end;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.track-shortcuts-keys kbd {
+  font: inherit;
+  font-size: 12px;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: calc(4px * var(--corner));
+  background: var(--card-hover);
+  color: var(--ink-secondary);
+}
+
 /* Selection bar "Edit…": label / field pairs. */
 .group-edit-fields {
   display: grid;
@@ -5857,6 +5908,13 @@ td button[data-action]:disabled,
 .number-stepper-btns button:active { transform: none; filter: brightness(0.9); }
 .number-stepper input:disabled + .number-stepper-btns { opacity: 0.4; pointer-events: none; }
 .track-detail-unit { font-size: 12px; color: var(--muted); }
+#trackDetailFirstBeatAtPlayhead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+}
+#trackDetailFirstBeatAtPlayhead svg { width: 16px; height: 16px; }
 /* Beats the global `input { min-width }`. */
 .track-detail-meta .track-detail-genre { min-width: 0; width: 180px; }
 .track-detail-meta .track-detail-release-date { min-width: 0; width: 13ch; font-variant-numeric: tabular-nums; }
@@ -5995,7 +6053,7 @@ td button[data-action]:disabled,
 .track-detail-zoom {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   padding: 5px 6px;
   border-bottom: 1px solid var(--line);
@@ -6122,23 +6180,16 @@ td button[data-action]:disabled,
 .track-detail-playpause.is-playing { color: var(--accent); }
 .track-detail-zoom .track-detail-hint { margin-right: auto; }
 .track-detail-zoom .track-detail-hint[hidden] { display: none; }
-/* Once the track has cues, the hints fold into this "?". */
-.track-detail-hint-btn {
+/* Opens the shortcuts dialog; centered in the bottom Cancel/Save row. */
+.track-detail-shortcuts-btn {
+  margin-left: auto;
   margin-right: auto;
-  width: 20px;
-  height: 20px;
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  font-size: 12px;
-  font-weight: 700;
+  white-space: nowrap;
   color: var(--muted);
-  cursor: help;
 }
-.track-detail-hint-btn[hidden] { display: none; }
+.track-detail-shortcuts-btn:hover { color: var(--ink-secondary); }
+.track-detail-shortcuts-btn[hidden] { display: none; }
 /* Toolbar on/off tools (Q, metronome): accent-filled while on. */
 .track-detail-zoom .track-detail-tool {
   flex: none;
@@ -6165,6 +6216,8 @@ td button[data-action]:disabled,
   color: var(--muted);
   white-space: nowrap;
 }
+/* Beat grid slider, zoom and Fit sit at the right end of the toolbar. */
+.track-detail-grid-level:not(.track-detail-metronome-mix) { margin-left: auto; }
 /* A plain slider: drop the text-input box (padding, border, focus glow,
    transition) it would inherit, so the thumb tracks the pointer 1:1. Styled
    like .accent-hue-slider; the track runs faint → strong. */
@@ -6423,8 +6476,8 @@ html.is-ui-dragging * {
   -webkit-user-select: none !important;
   user-select: none !important;
 }
-/* Undo/Redo sit at the left of the Cancel/Save row. */
-.track-detail-history { display: flex; gap: 6px; margin-right: auto; }
+/* Undo/Redo sit at the left of the Cancel/Save row; Shortcuts is centered between them. */
+.track-detail-history { display: flex; gap: 6px; }
 /* Outside click with unsaved edits: the modal stays, Save pulses. */
 #trackDetailSaveBtn.is-attention { animation: track-detail-save-pulse 600ms ease-out; }
 @keyframes track-detail-save-pulse {

@@ -143,6 +143,39 @@ pub(crate) fn remove_rows_inplace(
     removed
 }
 
+/// Tombstone specific live row slots of a table, addressed as
+/// `(page_index, slot_index)`. Used when duplicate rows share the same row
+/// id, so [`remove_rows_inplace`]'s id filter would remove every copy.
+pub(crate) fn remove_row_slots_inplace(
+    bytes: &mut [u8],
+    table_type: u32,
+    slots: &[(usize, usize)],
+) -> usize {
+    if slots.is_empty() {
+        return 0;
+    }
+    let Some(len_page) = inplace_page_size(bytes) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for data_page in inplace_data_pages(bytes, len_page, table_type) {
+        let page = &mut bytes[data_page.range.clone()];
+        let doomed: Vec<_> = pdb::page::row_slots(page)
+            .into_iter()
+            .filter(|slot| slot.present && slots.contains(&(data_page.idx, slot.footer.index)))
+            .map(|slot| slot.footer)
+            .collect();
+        removed += doomed.len();
+        tombstone_slots(
+            page,
+            &data_page,
+            &doomed,
+            table_uses_tombstone_footer_convention(table_type),
+        );
+    }
+    removed
+}
+
 /// One playlist-tree (t07) row as it sits on its page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlaylistTreeSlot {

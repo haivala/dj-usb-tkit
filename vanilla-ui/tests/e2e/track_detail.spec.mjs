@@ -1396,15 +1396,27 @@ test("adding, editing and saving cues", async ({ page }) => {
 
   await reopen(page);
   {
-    const hint = page.locator("#trackDetailHint");
-    const hintBtn = page.locator("#trackDetailHintBtn");
-    await expect(hint).toBeVisible();
-    await expect(hintBtn).toBeHidden();
+    const shortcutsBtn = page.locator("#trackDetailHintBtn");
+    const overlay = page.locator("#trackDetailShortcutsOverlay");
+    await expect(shortcutsBtn).toBeVisible();
+    await expect(shortcutsBtn).toHaveText("Shortcuts");
+    await expect(shortcutsBtn).toHaveAttribute("data-tooltip", "Keyboard shortcuts and gestures");
+    await expect(overlay).toBeHidden();
+
+    await shortcutsBtn.click();
+    await expect(overlay).toBeVisible();
+    await expect(overlay.locator("h3")).toHaveText("Cue editor shortcuts");
+    await expect(overlay.locator(".track-shortcuts-row")).not.toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(overlay).toBeHidden();
+    await expect(page.locator("#trackDetailView")).toBeVisible();
+
+    await shortcutsBtn.click();
+    await expect(overlay).toBeVisible();
+    await overlay.locator("#trackDetailShortcutsClose").click();
+    await expect(overlay).toBeHidden();
 
     await page.locator("#trackDetailWaveform").dblclick({ position: { x: 300, y: 100 } });
-    await expect(hint).toBeHidden();
-    await expect(hintBtn).toBeVisible();
-    await expect(hintBtn).toHaveAttribute("data-tooltip", /double-click to add a cue/);
 
     // Saved with its cue, the row's button is lit; saved without, no longer.
     const cueButton = page.locator('#libraryTableBody [data-action="edit-track-detail"]').first();
@@ -1414,7 +1426,6 @@ test("adding, editing and saving cues", async ({ page }) => {
     await cueButton.click();
 
     await page.locator("#trackDetailCueList .cue-row-delete").click();
-    await expect(hint).toBeVisible();
     await page.locator("#trackDetailSaveBtn").click();
     await expect(cueButton).not.toHaveClass(/is-marked/);
     await expect(cueButton.locator(".cue-count")).toHaveText("");

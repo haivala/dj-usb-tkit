@@ -1,6 +1,7 @@
 // DOM event wiring for the track-detail (cues + beat grid) editor.
 
 import { HOTCUE_PALETTE } from "./cue_model.mjs";
+import { handleShortcutKey, renderShortcuts } from "./shortcuts.mjs";
 import { cloneTemplate, listenPointerDrag, openPopover } from "../../ui_utils.mjs";
 import { t } from "../../ui_texts.mjs";
 import { scrubRatioFromPointer } from "../../waveform.mjs";
@@ -54,6 +55,7 @@ export function bindTrackDetailEvents(ctx) {
   const close = () => {
     if (deckBusy) return;
     stopIfOwned();
+    el.trackDetailShortcutsOverlay.hidden = true;
     trackDetailDialog.close(null);
   };
 
@@ -74,10 +76,32 @@ export function bindTrackDetailEvents(ctx) {
   el.trackDetailSaveBtn.addEventListener("animationend", (event) =>
     event.currentTarget.classList.remove("is-attention")
   );
+  // --- Shortcuts dialog ("?") ---
+  const closeShortcuts = () => {
+    if (el.trackDetailShortcutsOverlay.hidden) return;
+    el.trackDetailShortcutsOverlay.hidden = true;
+    el.trackDetailHintBtn.focus();
+  };
+  const openShortcuts = () => {
+    renderShortcuts(el.trackDetailShortcutsBody);
+    el.trackDetailShortcutsOverlay.hidden = false;
+    el.trackDetailShortcutsClose.focus();
+  };
+  el.trackDetailHintBtn.addEventListener("click", openShortcuts);
+  el.trackDetailShortcutsClose.addEventListener("click", closeShortcuts);
+  el.trackDetailShortcutsOverlay.addEventListener("click", (event) => {
+    if (event.target === el.trackDetailShortcutsOverlay) closeShortcuts();
+  });
+
   // On the document, like the shell's dialogs: deleting a cue removes the
   // focused button, leaving focus on <body>, outside the editor.
   view.ownerDocument.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !trackDetailDialog.isOpen()) return;
+    if (!el.trackDetailShortcutsOverlay.hidden) {
+      event.preventDefault();
+      closeShortcuts();
+      return;
+    }
     if (!el.confirmOverlay.hidden) return; // its own Escape
     event.preventDefault();
     closeIfClean();
@@ -492,55 +516,34 @@ export function bindTrackDetailEvents(ctx) {
     trackDetailDialog.selectCue(cue.tempId);
     playFromCue(cue);
   };
+  const setFirstBeatAtPlayhead = () =>
+    trackDetailDialog.setFirstBeatMs(Math.round(trackDetailDialog.currentPositionMs()));
+  const shortcutActions = {
+    undo: () => trackDetailDialog.undo(),
+    redo: () => trackDetailDialog.redo(),
+    save: () => void deckSave(),
+    saveAndStep: (direction) => void deckSave(direction),
+    seekBars: (bars) => void deckSeek(bars),
+    seekEdge: (edge) => void deckSeek(0, edge),
+    pressPad,
+    addCue: addCueAtPlayhead,
+    addMemoryCue: addMemoryCueAtPlayhead,
+    jumpToCue,
+    nudgeCue: (direction, options) => trackDetailDialog.nudgeSelectedCue(direction, options),
+    deleteSelected: () => {
+      const selected = trackDetailDialog.getWorking().selectedTempId;
+      if (selected) trackDetailDialog.deleteCue(selected);
+    },
+    playPause: () => el.trackDetailPlayPause.click(),
+    toggleQuantize: () => trackDetailDialog.toggleQuantize(),
+    toggleMetronome: () => trackDetailDialog.toggleMetronome(),
+    setFirstBeatAtPlayhead,
+  };
   doc.addEventListener("keydown", (event) => {
     if (!trackDetailDialog.isOpen()) return;
-    if (!el.confirmOverlay.hidden) return;
+    if (!el.confirmOverlay.hidden || !el.trackDetailShortcutsOverlay.hidden) return;
     if (isTypingTarget(event.target)) return;
-    const mod = event.ctrlKey || event.metaKey;
-    const key = event.key;
-    let handled = true;
-    if (mod && !event.altKey && (key === "z" || key === "Z")) {
-      if (event.shiftKey) trackDetailDialog.redo();
-      else trackDetailDialog.undo();
-    } else if (mod && !event.altKey && (key === "y" || key === "Y")) {
-      trackDetailDialog.redo();
-    } else if (mod && !event.altKey && (key === "s" || key === "S")) {
-      if (!event.repeat) void deckSave();
-    } else if (event.altKey && !mod && key.startsWith("Arrow")) {
-      // Alt+arrows move the playhead by bars, not the selected cue.
-      const bars = { ArrowLeft: -8, ArrowRight: 8, ArrowUp: 16, ArrowDown: -16 }[key];
-      if (!event.repeat && bars) void deckSeek(bars);
-    } else if (mod || event.altKey) {
-      handled = false;
-    } else if (/^F[1-8]$/.test(key)) {
-      // The deck's pad row: F1 is pad A, F8 pad H.
-      if (!event.repeat) pressPad(Number(key.slice(1)) - 1, event.shiftKey);
-    } else if (key === "Home" || key === "End") {
-      if (!event.repeat) void deckSeek(0, key === "Home" ? "start" : "end");
-    } else if (key === "PageUp" || key === "PageDown") {
-      // Save and move on to the previous / next track.
-      if (!event.repeat) void deckSave(key === "PageUp" ? -1 : 1);
-    } else if (key === "Delete") {
-      const selected = trackDetailDialog.getWorking().selectedTempId;
-      if (!event.repeat && selected) trackDetailDialog.deleteCue(selected);
-    } else if (key === " ") {
-      // Also keeps Space from pressing the focused button (Save has focus on open).
-      if (!event.repeat) el.trackDetailPlayPause.click();
-    } else if (key === "c" || key === "C") {
-      if (!event.repeat) addCueAtPlayhead(event.shiftKey);
-    } else if (key === "m" || key === "M") {
-      if (!event.repeat) addMemoryCueAtPlayhead(event.shiftKey);
-    } else if (/^[1-8]$/.test(key)) {
-      if (!event.repeat) jumpToCue(Number(key) - 1);
-    } else if (key === "ArrowLeft" || key === "ArrowRight") {
-      handled = trackDetailDialog.nudgeSelectedCue(key === "ArrowRight" ? 1 : -1, {
-        fine: event.shiftKey,
-        repeat: event.repeat,
-      });
-    } else {
-      handled = false;
-    }
-    if (handled) event.preventDefault();
+    if (handleShortcutKey(event, shortcutActions)) event.preventDefault();
   });
 
   bindNumberSteppers(el.trackDetailBpm.closest(".track-detail-fields"));
@@ -551,6 +554,7 @@ export function bindTrackDetailEvents(ctx) {
   el.trackDetailFirstBeatPlus.addEventListener("click", () =>
     trackDetailDialog.nudgeFirstBeat(1)
   );
+  el.trackDetailFirstBeatAtPlayhead.addEventListener("click", setFirstBeatAtPlayhead);
   el.trackDetailFirstBeatMs.addEventListener("change", (event) => {
     trackDetailDialog.setFirstBeatMs(Number(event.target.value) || 0);
   });

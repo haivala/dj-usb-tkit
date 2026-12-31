@@ -46,8 +46,11 @@
 
 ## Unreleased
 
+- **New feature:** The track detail editor's shortcut hints moved into a Shortcuts dialog, opened from the Shortcuts button above the waveform, listing every keyboard shortcut and waveform gesture. The editor also gained Q (quantize), T (metronome) and B (set the first beat at the playhead) keys, and a button to set the first beat at the playhead.
 - **Improvement:** Writing the Engine DJ library is much faster for tracks in the media library: their beat grid, waveform, cues and artwork are read from the app's local analysis cache instead of from the USB, falling back to the stick only for tracks or files the library does not have.
 - **Fix:** Repair USB could not finish when the PDB had two active rows for one file, such as a row with a trailing space before the extension and a ` - Kopya` title. Strict parity paired playlist entries with one row in the PDB and the other in the eDB, so the mismatch returned after every repair. Both now resolve to the canonical row, while repeated playlist entries are kept.
+- **Fix:** Repair USB now collapses duplicate PDB track rows and resolves colliding track IDs against the eDB before strict parity, so sticks whose playlists reference several tracks sharing one PDB id are repaired instead of failing with missing track rows.
+- **Fix:** Repair USB now runs a visible PDB track-row repair before strict parity: it collapses duplicate rows for the same file, gives colliding track IDs unique IDs (preferring the eDB content ID), and moves rows left on orphaned pages onto the live track table using the existing append writer.
 
 ## 0.9.3
 

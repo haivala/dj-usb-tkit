@@ -226,7 +226,6 @@ export function createTrackDetailController(el, prefs = {}) {
     view.renderView();
     panel.renderCueList();
     panel.renderStartChoice();
-    panel.renderHint();
     panel.renderTools();
     renderUndo();
     syncMetronome();

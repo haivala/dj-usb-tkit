@@ -13,7 +13,7 @@ use super::diagnostics::{
 use super::export::APP_CONTENT_LINK_ID;
 use super::export_helpers::{
     EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData, PdbPlaylistWrite,
-    PdbTrackRemoval, PlaylistPlacement, build_pdb_for_playlists, load_table_columns,
+    PdbTrackRemoval, PlaylistPlacement, build_pdb_for_playlists_with_existing, load_table_columns,
     remove_tracks_from_pdb, t19_property_from_conn, table_exists, usb_relative_path,
     write_edb_playlists_in_tx,
 };
@@ -55,7 +55,7 @@ use crate::service::anlz_bundles::analysis_bundle_paths_for_track;
 use crate::service::anlz_bundles::seek_index_for_audio_reporting;
 use crate::service::usb::edb_library::{EdbRead, ExportDbPlaylist, read_edb};
 use crate::service::usb::root::{resolve_usb_root, resolve_usb_side_path};
-use crate::service::usb::staging::open_edb_from_usb_root;
+use crate::service::usb::staging::{DbKind, open_edb_from_usb_root};
 use crate::service::usb::stick_files::{sanitize_warning_path, scan_anlz};
 use crate::service::usb::text::canonicalize_playlist_name;
 use crate::utils::counted;
@@ -71,6 +71,7 @@ mod damaged_tracks;
 mod history;
 mod overview;
 mod pdb_fixes;
+mod pdb_track_rows;
 mod player_menu;
 mod rebuild_tracks;
 mod run;
@@ -78,6 +79,12 @@ mod stray_tracks;
 mod strict_parity;
 mod write_gate;
 pub use write_gate::{pdb_shape_problems, pdb_write_problems};
+
+/// The database the stick lacks while it has the other one, if any. The
+/// repair rebuilds it from the one that is there.
+pub fn missing_database(usb_root: &Path) -> Option<DbKind> {
+    strict_parity::missing_database(usb_root)
+}
 #[cfg(test)]
 mod tests;
 
@@ -88,6 +95,7 @@ use damaged_tracks::*;
 use history::*;
 use overview::*;
 pub(super) use pdb_fixes::*;
+use pdb_track_rows::*;
 pub(crate) use player_menu::{shown_player_menu_kinds, write_player_menu_kinds_in};
 use rebuild_tracks::*;
 use stray_tracks::*;
@@ -114,6 +122,7 @@ const PDB_EC_CONFLICT_FIX_ID: &str = "repair_pdb_ec_data_page_conflict";
 const PDB_TORN_GROWTH_PAGES_FIX_ID: &str = "repair_pdb_torn_growth_pages";
 const PDB_TRUNCATED_TABLE_CHAIN_FIX_ID: &str = "repair_pdb_truncated_table_chain";
 const PDB_EMPTY_DUPLICATE_PLAYLISTS_FIX_ID: &str = "remove_pdb_empty_duplicate_playlists";
+const PDB_TRACK_ROWS_FIX_ID: &str = "repair_pdb_track_rows";
 const PDB_T19_TEMPLATE_STATE_FIX_ID: &str = "repair_pdb_t19_template_state";
 const DAMAGED_TRACK_ROWS_FIX_ID: &str = "merge_damaged_track_rows";
 const REBUILD_DAMAGED_TRACK_ROWS_FIX_ID: &str = "rebuild_damaged_track_rows";

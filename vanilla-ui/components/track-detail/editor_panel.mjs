@@ -30,13 +30,6 @@ export function createEditorPanel({ el, working, model, metronome, prefs }) {
     }
   }
 
-  /// The usage hints show until the track has a cue; then they fold into "?".
-  function renderHint() {
-    const hasCues = hotCues().length > 0;
-    el.trackDetailHint.hidden = hasCues;
-    el.trackDetailHintBtn.hidden = !hasCues;
-  }
-
   /// The memory-cue slot in the cues header: the selected memory cue (step,
   /// play, time, colour, name, delete, n/N, add), or with none selected the
   /// count with step and add.
@@ -232,7 +225,6 @@ export function createEditorPanel({ el, working, model, metronome, prefs }) {
 
   return {
     renderTools,
-    renderHint,
     renderMemorySlot,
     renderCueList,
     renderStartChoice,

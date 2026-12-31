@@ -2718,6 +2718,7 @@ ui-common-cancel = Cancel
 # The confirm dialog's title and button when the asker names none.
 ui-common-confirm = Confirm
 ui-common-save = Save
+ui-common-close = Close
 
 ## ui-convert
 
@@ -3321,25 +3322,14 @@ ui-track-detail-cues = Cues
 ui-track-detail-delete-cue-aria-label = Delete cue
 ui-track-detail-delete-memory-cue-aria-label = Delete memory cue
 ui-track-detail-first-beat = First beat
+ui-track-detail-first-beat-at-playhead-aria-label = Set the first beat at the playhead
+ui-track-detail-first-beat-at-playhead-tooltip = Set the first beat at the playhead (B)
 ui-track-detail-first-beat-minus-tooltip = Back one beat
 ui-track-detail-first-beat-plus-tooltip = Forward one beat
 ui-track-detail-follow-grid-aria-label = Cues follow grid
 ui-track-detail-follow-grid-tooltip = Cues follow grid: changing BPM or the first beat moves every cue so it stays on its beat. Off, cues keep their place in the audio, as in rekordbox
 ui-track-detail-genre-tooltip = Genre: type one or pick one the library already has
 ui-track-detail-grid-level-tooltip = How strongly the beat grid shows over the waveform
-ui-track-detail-hint-aria-label = How to use the waveform
-ui-track-detail-hint-cue-markers = Cue markers
-ui-track-detail-hint-cue-markers-drag = drag to move ·
-ui-track-detail-hint-cue-markers-free = places freely · click to play from the cue ·
-ui-track-detail-hint-cue-markers-memory = adds a memory cue (▼)
-ui-track-detail-hint-cue-markers-quantize = on: snaps to beats,
-ui-track-detail-hint-keys = Keys
-ui-track-detail-hint-keys-hotcue = jump to a hot cue ·
-ui-track-detail-hint-keys-seek = move the playhead by bars
-ui-track-detail-hint-shift-key = Shift
-ui-track-detail-hint-tooltip = Waveform: click to move the playhead, drag the playhead to listen, double-click to add a cue, scroll to zoom, drag to pan. Cue markers: drag to move, click to play from the cue. With Q on, cues snap to beats; hold Shift to place freely. Keys: Space play/pause · C add cue · M add memory cue · F1–F8 jump to a hot cue (an empty pad sets one) · 1–8 jump to cue · ←/→ move the selected cue a beat (Shift: 10 ms) · Alt+←/→ move the playhead by 8 or 16 bars · Home/End jump to the start or end · PageUp/PageDown save and open the previous or next track · Delete remove the selected cue · Ctrl+S save · Ctrl+Z undo · Ctrl+Shift+Z redo.
-ui-track-detail-hint-waveform = Waveform
-ui-track-detail-hint-waveform-text = click to move the playhead · drag the playhead to listen · double-click to add a cue · scroll to zoom · drag to pan
 ui-track-detail-key = Key
 ui-track-detail-key-minus-tooltip = Previous key
 ui-track-detail-key-plus-tooltip = Next key
@@ -3350,7 +3340,7 @@ ui-track-detail-memory-cues = Memory cues:
 ui-track-detail-metronome-aria-label = Metronome
 ui-track-detail-metronome-mix = Mix
 ui-track-detail-metronome-mix-tooltip = Metronome mix: left favours the music, right the clicks; in the middle both play at full level
-ui-track-detail-metronome-tooltip = Metronome: click on every beat while playing, to hear whether the grid lines up
+ui-track-detail-metronome-tooltip = Metronome: click on every beat while playing, to hear whether the grid lines up (T)
 ui-track-detail-ms = ms
 ui-track-detail-name-placeholder = Name
 ui-track-detail-next-memory-cue = Next memory cue
@@ -3360,11 +3350,39 @@ ui-track-detail-play-from-memory-cue-aria-label = Play from this memory cue
 ui-track-detail-playback-start = Playback start
 ui-track-detail-previous-memory-cue = Previous memory cue
 ui-track-detail-quantize = Q
-ui-track-detail-quantize-tooltip = Quantize: new and dragged cues snap to the nearest beat (hold Shift to place freely). With Q off, a cue added while the track plays still snaps
+ui-track-detail-quantize-tooltip = Quantize: new and dragged cues snap to the nearest beat (hold Shift to place freely). With Q off, a cue added while the track plays still snaps (Q)
 ui-track-detail-redo = Redo
-ui-track-detail-redo-tooltip = Redo (Ctrl+Shift+Z)
+ui-track-detail-redo-tooltip = Redo (Ctrl+Shift+Z or Ctrl+Y)
 ui-track-detail-release-date-tooltip = Release date: YYYY-MM-DD, or just YYYY-MM or YYYY (export completes a month or year); empty for none
 ui-track-detail-reveal-aria-label = Show in folder
+ui-track-detail-shortcuts-tooltip = Keyboard shortcuts and gestures
+ui-track-detail-shortcuts-button = Shortcuts
+ui-track-detail-shortcuts-title = Cue editor shortcuts
+ui-track-detail-shortcuts-group-waveform = Waveform and gestures
+ui-track-detail-shortcuts-group-playback = Playback
+ui-track-detail-shortcuts-group-editing = Editing
+ui-track-detail-shortcuts-waveform-click = Click: move the playhead there
+ui-track-detail-shortcuts-waveform-drag = Drag the playhead or waveform: scrub the track
+ui-track-detail-shortcuts-waveform-double-click = Double-click: add a cue there
+ui-track-detail-shortcuts-waveform-scroll = Scroll: zoom
+ui-track-detail-shortcuts-overview-drag = Drag the overview strip: jump
+ui-track-detail-shortcuts-cue-marker-drag = Drag a cue marker: move the cue (Shift: free)
+ui-track-detail-shortcuts-cue-marker-click = Click a cue marker: play from the cue
+ui-track-detail-shortcuts-add-cue = Add a hot cue at the playhead (Shift: free)
+ui-track-detail-shortcuts-add-memory-cue = Add a memory cue at the playhead (Shift: free)
+ui-track-detail-shortcuts-play-hot-cue-number = Play hot cue 1–8
+ui-track-detail-shortcuts-play-hot-cue-pad = Play hot cue F1–F8 (empty pad: add a cue)
+ui-track-detail-shortcuts-nudge-cue = Move the selected cue one beat
+ui-track-detail-shortcuts-nudge-cue-fine = Move the selected cue 10 ms
+ui-track-detail-shortcuts-delete-cue = Delete the selected cue
+ui-track-detail-shortcuts-play-pause = Play / pause
+ui-track-detail-shortcuts-seek-bars = Move the playhead 8 bars
+ui-track-detail-shortcuts-seek-bars-large = Move the playhead 16 bars
+ui-track-detail-shortcuts-seek-edge = Jump to the start or end
+ui-track-detail-shortcuts-quantize = Toggle quantize
+ui-track-detail-shortcuts-metronome = Toggle the metronome
+ui-track-detail-shortcuts-first-beat = First beat at the playhead
+ui-track-detail-shortcuts-save-next-track = Save and open the previous / next track
 ui-track-detail-start = Playback starts at
 ui-track-detail-start-first-cue = First cue
 ui-track-detail-start-first-cue-tooltip = The CDJ loads on its first cue: cue A, or a memory cue before it
@@ -3605,3 +3623,17 @@ ui-usb-disconnected = Disconnected
 usb-autoconnect-other-drive = Another USB drive was connected.
 usb-autoconnect-failed = The selected USB could not be connected.
 usb-autoconnect-disconnected = The selected USB was disconnected.
+
+repair-issue-pdb-track-rows = { $count ->
+    [one] { $count } PDB track row
+   *[other] { $count } PDB track rows
+} has duplicate rows, a shared id, or sits on an orphaned page
+repair-fix-pdb-track-rows = Repair PDB Track Rows
+repair-fix-pdb-track-rows-description = { $count ->
+    [one] { $count } track row
+   *[other] { $count } track rows
+} need normalization before the databases are merged: duplicate rows for the same path are collapsed, shared track ids are made unique (using the eDB content id where possible), and rows left on orphaned pages are moved onto the live track table.
+repair-outcome-detail-pdb-track-rows = normalized { $count ->
+    [one] { $count } track row
+   *[other] { $count } track rows
+}

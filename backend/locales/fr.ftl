@@ -1890,6 +1890,7 @@ ui-common-loading-playlists = Chargement des playlists...
 ui-common-cancel = Annuler
 ui-common-confirm = Confirmer
 ui-common-save = Enregistrer
+ui-common-close = Fermer
 
 ## ui-convert
 
@@ -2391,25 +2392,14 @@ ui-track-detail-cues = Cues
 ui-track-detail-delete-cue-aria-label = Supprimer le cue
 ui-track-detail-delete-memory-cue-aria-label = Supprimer le memory cue
 ui-track-detail-first-beat = Premier temps
+ui-track-detail-first-beat-at-playhead-aria-label = Placer le premier temps sur la tête de lecture
+ui-track-detail-first-beat-at-playhead-tooltip = Placer le premier temps sur la tête de lecture (B)
 ui-track-detail-first-beat-minus-tooltip = Reculer d'un temps
 ui-track-detail-first-beat-plus-tooltip = Avancer d'un temps
 ui-track-detail-follow-grid-aria-label = Les cues suivent la grille
 ui-track-detail-follow-grid-tooltip = Les cues suivent la grille : changer le BPM ou le premier temps déplace chaque cue pour qu'il reste sur son temps. Désactivé, les cues gardent leur place dans l'audio, comme dans rekordbox
 ui-track-detail-genre-tooltip = Genre : saisissez-en un ou choisissez-en un déjà présent dans la bibliothèque
 ui-track-detail-grid-level-tooltip = Intensité d'affichage de la beatgrid sur la forme d'onde
-ui-track-detail-hint-aria-label = Comment utiliser la forme d'onde
-ui-track-detail-hint-cue-markers = Marqueurs de cue
-ui-track-detail-hint-cue-markers-drag = glisser pour déplacer ·
-ui-track-detail-hint-cue-markers-free = place librement · cliquer pour lire depuis le cue ·
-ui-track-detail-hint-cue-markers-memory = ajoute un memory cue (▼)
-ui-track-detail-hint-cue-markers-quantize = activé : aimante aux temps,
-ui-track-detail-hint-keys = Touches
-ui-track-detail-hint-keys-hotcue = aller au hot cue ·
-ui-track-detail-hint-keys-seek = déplacer la tête de lecture par mesures
-ui-track-detail-hint-shift-key = Maj
-ui-track-detail-hint-tooltip = Forme d'onde : cliquer pour déplacer la tête de lecture, glisser la tête de lecture pour écouter, double-cliquer pour ajouter un cue, faire défiler pour zoomer, glisser pour se déplacer. Marqueurs de cue : glisser pour déplacer, cliquer pour lire depuis le cue. Avec Q activé, les cues s'aimantent aux temps ; maintenir Maj pour placer librement. Touches : Espace lecture/pause · C ajouter un cue · M ajouter un memory cue · F1–F8 aller au hot cue (une touche vide en pose un) · 1–8 aller au cue · ←/→ déplacer le cue sélectionné d'un temps (Maj : 10 ms) · Alt+←/→ déplacer la tête de lecture de 8 ou 16 mesures · Début/Fin aller au début ou à la fin · Page préc./Page suiv. enregistrer et ouvrir la piste précédente ou suivante · Suppr supprimer le cue sélectionné · Ctrl+S enregistrer · Ctrl+Z annuler · Ctrl+Maj+Z rétablir.
-ui-track-detail-hint-waveform = Forme d'onde
-ui-track-detail-hint-waveform-text = cliquer pour déplacer la tête de lecture · glisser la tête de lecture pour écouter · double-cliquer pour ajouter un cue · faire défiler pour zoomer · glisser pour se déplacer
 ui-track-detail-key = Tonalité
 ui-track-detail-key-minus-tooltip = Tonalité précédente
 ui-track-detail-key-plus-tooltip = Tonalité suivante
@@ -2420,7 +2410,7 @@ ui-track-detail-memory-cues = Memory cues :
 ui-track-detail-metronome-aria-label = Métronome
 ui-track-detail-metronome-mix = Mix
 ui-track-detail-metronome-mix-tooltip = Mix du métronome : à gauche la musique domine, à droite les clics ; au milieu les deux jouent à plein niveau
-ui-track-detail-metronome-tooltip = Métronome : un clic sur chaque temps pendant la lecture, pour entendre si la grille tombe juste
+ui-track-detail-metronome-tooltip = Métronome : un clic sur chaque temps pendant la lecture, pour entendre si la grille tombe juste (T)
 ui-track-detail-ms = ms
 ui-track-detail-name-placeholder = Nom
 ui-track-detail-next-memory-cue = Memory cue suivant
@@ -2430,11 +2420,39 @@ ui-track-detail-play-from-memory-cue-aria-label = Lire depuis ce memory cue
 ui-track-detail-playback-start = Début de lecture
 ui-track-detail-previous-memory-cue = Memory cue précédent
 ui-track-detail-quantize = Q
-ui-track-detail-quantize-tooltip = Quantize : les cues nouveaux et déplacés s'aimantent au temps le plus proche (maintenir Maj pour placer librement). Avec Q désactivé, un cue ajouté pendant la lecture s'aimante quand même
+ui-track-detail-quantize-tooltip = Quantize : les cues nouveaux et déplacés s'aimantent au temps le plus proche (maintenir Maj pour placer librement). Avec Q désactivé, un cue ajouté pendant la lecture s'aimante quand même (Q)
 ui-track-detail-redo = Rétablir
-ui-track-detail-redo-tooltip = Rétablir (Ctrl+Maj+Z)
+ui-track-detail-redo-tooltip = Rétablir (Ctrl+Maj+Z ou Ctrl+Y)
 ui-track-detail-release-date-tooltip = Date de sortie : AAAA-MM-JJ, ou simplement AAAA-MM ou AAAA (l'export complète le mois ou l'année) ; vide pour aucune
 ui-track-detail-reveal-aria-label = Afficher dans le dossier
+ui-track-detail-shortcuts-tooltip = Raccourcis clavier et gestes
+ui-track-detail-shortcuts-button = Raccourcis
+ui-track-detail-shortcuts-title = Raccourcis de l'éditeur de cues
+ui-track-detail-shortcuts-group-waveform = Forme d'onde et gestes
+ui-track-detail-shortcuts-group-playback = Lecture
+ui-track-detail-shortcuts-group-editing = Édition
+ui-track-detail-shortcuts-waveform-click = Clic : déplacer la tête de lecture à cet endroit
+ui-track-detail-shortcuts-waveform-drag = Glisser la tête de lecture ou la forme d'onde : parcourir le morceau
+ui-track-detail-shortcuts-waveform-double-click = Double-clic : ajouter un cue à cet endroit
+ui-track-detail-shortcuts-waveform-scroll = Molette : zoomer
+ui-track-detail-shortcuts-overview-drag = Glisser la bande d'aperçu : sauter
+ui-track-detail-shortcuts-cue-marker-drag = Glisser un marqueur de cue : déplacer le cue (Maj : libre)
+ui-track-detail-shortcuts-cue-marker-click = Cliquer un marqueur de cue : lire depuis le cue
+ui-track-detail-shortcuts-add-cue = Ajouter un hot cue sur la tête de lecture (Maj : libre)
+ui-track-detail-shortcuts-add-memory-cue = Ajouter un memory cue sur la tête de lecture (Maj : libre)
+ui-track-detail-shortcuts-play-hot-cue-number = Lire le hot cue 1–8
+ui-track-detail-shortcuts-play-hot-cue-pad = Lire le hot cue F1–F8 (touche vide : ajouter un cue)
+ui-track-detail-shortcuts-nudge-cue = Déplacer le cue sélectionné d'un temps
+ui-track-detail-shortcuts-nudge-cue-fine = Déplacer le cue sélectionné de 10 ms
+ui-track-detail-shortcuts-delete-cue = Supprimer le cue sélectionné
+ui-track-detail-shortcuts-play-pause = Lecture / pause
+ui-track-detail-shortcuts-seek-bars = Déplacer la tête de lecture de 8 mesures
+ui-track-detail-shortcuts-seek-bars-large = Déplacer la tête de lecture de 16 mesures
+ui-track-detail-shortcuts-seek-edge = Aller au début ou à la fin
+ui-track-detail-shortcuts-quantize = Activer ou désactiver le quantize
+ui-track-detail-shortcuts-metronome = Activer ou désactiver le métronome
+ui-track-detail-shortcuts-first-beat = Premier temps sur la tête de lecture
+ui-track-detail-shortcuts-save-next-track = Enregistrer et ouvrir la piste précédente / suivante
 ui-track-detail-start = La lecture commence à
 ui-track-detail-start-first-cue = Premier cue
 ui-track-detail-start-first-cue-tooltip = Le CDJ charge le morceau sur son premier cue : le cue A, ou un memory cue placé avant
@@ -2624,3 +2642,17 @@ ui-usb-disconnected = Déconnecté
 usb-autoconnect-other-drive = Une autre clé USB a été connectée.
 usb-autoconnect-failed = La clé USB sélectionnée n’a pas pu être connectée.
 usb-autoconnect-disconnected = Le lecteur USB sélectionné a été déconnecté.
+
+repair-issue-pdb-track-rows = { $count ->
+    [one] { $count } ligne de piste PDB
+   *[other] { $count } lignes de piste PDB
+} a des doublons, un identifiant partagé ou se trouve sur une page orpheline
+repair-fix-pdb-track-rows = Réparer les lignes de piste PDB
+repair-fix-pdb-track-rows-description = { $count ->
+    [one] { $count } ligne de piste
+   *[other] { $count } lignes de piste
+} doivent être normalisées avant la fusion des bases : les doublons de même chemin sont supprimés, les identifiants partagés sont rendus uniques (en utilisant le content_id de l'eDB si possible) et les lignes restées sur des pages orphelines sont déplacées dans la table des pistes active.
+repair-outcome-detail-pdb-track-rows = normalisé { $count ->
+    [one] { $count } ligne de piste
+   *[other] { $count } lignes de piste
+}

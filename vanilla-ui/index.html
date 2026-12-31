@@ -601,6 +601,7 @@
               <span class="number-stepper"><input type="number" id="trackDetailFirstBeatMs" min="0" step="1" /><span class="number-stepper-btns" aria-hidden="true"><button type="button" tabindex="-1" data-step="1">&#9652;</button><button type="button" tabindex="-1" data-step="-1">&#9662;</button></span></span>
               <button type="button" id="trackDetailFirstBeatPlus" data-text-tooltip="ui-track-detail-first-beat-plus-tooltip">+</button>
               <span class="track-detail-unit" data-text="ui-track-detail-ms"></span>
+              <button type="button" id="trackDetailFirstBeatAtPlayhead" data-text-aria-label="ui-track-detail-first-beat-at-playhead-aria-label" data-text-tooltip="ui-track-detail-first-beat-at-playhead-tooltip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8v12M12 8v12M19 8v12" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.55"></path><path d="M12 7L8 2h8z" fill="currentColor"></path></svg></button>
             </div>
           </div>
           <div class="track-detail-field-group">
@@ -618,12 +619,6 @@
         <div class="track-detail-waveform-wrap">
           <div class="track-detail-zoom">
             <button type="button" class="track-detail-playpause" id="trackDetailPlayPause" data-text-aria-label="ui-common-play" data-text-tooltip="ui-common-play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12l10-6z"></path></svg></button>
-            <div class="track-detail-hint" id="trackDetailHint">
-              <span><b data-text="ui-track-detail-hint-waveform"></b> <span data-text="ui-track-detail-hint-waveform-text"></span></span>
-              <span><b data-text="ui-track-detail-hint-cue-markers"></b> <span data-text="ui-track-detail-hint-cue-markers-drag"></span> <kbd translate="no">Q</kbd> <span data-text="ui-track-detail-hint-cue-markers-quantize"></span> <kbd data-text="ui-track-detail-hint-shift-key"></kbd> <span data-text="ui-track-detail-hint-cue-markers-free"></span> <kbd translate="no">M</kbd> <span data-text="ui-track-detail-hint-cue-markers-memory"></span></span>
-              <span><b data-text="ui-track-detail-hint-keys"></b> <kbd translate="no">F1–F8</kbd> <span data-text="ui-track-detail-hint-keys-hotcue"></span> <kbd translate="no">Alt</kbd> <kbd translate="no">←</kbd>/<kbd translate="no">→</kbd> <span data-text="ui-track-detail-hint-keys-seek"></span></span>
-            </div>
-            <span class="track-detail-hint-btn" id="trackDetailHintBtn" tabindex="0" role="note" data-text-aria-label="ui-track-detail-hint-aria-label" data-text-tooltip="ui-track-detail-hint-tooltip" hidden>?</span>
             <button type="button" class="track-detail-tool" id="trackDetailQuantize" aria-pressed="true" data-text-tooltip="ui-track-detail-quantize-tooltip" data-text="ui-track-detail-quantize"></button>
             <button type="button" class="track-detail-tool" id="trackDetailFollowGrid" aria-pressed="false" data-text-aria-label="ui-track-detail-follow-grid-aria-label" data-text-tooltip="ui-track-detail-follow-grid-tooltip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.55"></path><path d="M12 4h6l-2 2.5 2 2.5h-6z" fill="currentColor"></path><path d="M3 15h6M7 13l2 2-2 2M21 15h-6M17 13l-2 2 2 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg></button>
             <button type="button" class="track-detail-tool" id="trackDetailMetronome" aria-pressed="false" data-text-aria-label="ui-track-detail-metronome-aria-label" data-text-tooltip="ui-track-detail-metronome-tooltip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l4 18H5zM12 17l5-10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"></path></svg></button>
@@ -669,6 +664,7 @@
             <button type="button" id="trackDetailUndo" data-text-tooltip="ui-track-detail-undo-tooltip" disabled data-text="ui-track-detail-undo"></button>
             <button type="button" id="trackDetailRedo" data-text-tooltip="ui-track-detail-redo-tooltip" disabled data-text="ui-track-detail-redo"></button>
           </div>
+          <button type="button" class="track-detail-shortcuts-btn" id="trackDetailHintBtn" data-text="ui-track-detail-shortcuts-button" data-text-tooltip="ui-track-detail-shortcuts-tooltip"></button>
           <button id="trackDetailCancelBtn" data-text="ui-common-cancel"></button>
           <button data-action-group="track-edit" id="trackDetailSaveBtn" data-primary data-text="ui-common-save"></button>
         </div>
@@ -866,6 +862,17 @@
       <div class="row confirm-actions">
         <button id="repairNameCancelBtn" data-text="ui-common-cancel"></button>
         <button id="repairNameOkBtn" data-primary data-text="ui-usb-repair-usb"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- The track detail editor's shortcuts and gestures: opened from its Shortcuts button -->
+  <div class="confirm-overlay" id="trackDetailShortcutsOverlay" hidden>
+    <div class="confirm-dialog track-shortcuts-dialog" role="dialog" aria-modal="true" aria-labelledby="trackDetailShortcutsTitle">
+      <h3 id="trackDetailShortcutsTitle" data-text="ui-track-detail-shortcuts-title"></h3>
+      <div class="track-shortcuts-body" id="trackDetailShortcutsBody"></div>
+      <div class="row confirm-actions">
+        <button type="button" id="trackDetailShortcutsClose" data-primary data-text="ui-common-close"></button>
       </div>
     </div>
   </div>

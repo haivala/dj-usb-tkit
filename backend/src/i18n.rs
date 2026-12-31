@@ -700,6 +700,8 @@ usb-not-for-ui = Not sent
         &["ui-common-genre", "ui-track-table-genre"],
         &["ui-common-rating", "ui-track-table-rating"],
         &["ui-common-colour", "ui-track-table-color"],
+        // The editor's × aria-label vs the shortcuts dialog's close button.
+        &["ui-common-close", "ui-track-detail-close-aria-label"],
         // A status word vs a button.
         &["ui-job-done", "ui-track-columns-done"],
         // A library's history lists vs the USB History page.

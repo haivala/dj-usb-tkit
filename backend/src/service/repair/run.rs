@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::i18n::{Arg, IntoArg as _, Text, tr};
+use crate::service::export_helpers::read_edb_content_fields;
 use crate::service::usb::export_stamps::ExportedPlaylistStamp;
 
 /// A proposal that writes one file -- the shape most fixes
@@ -67,6 +68,7 @@ pub(super) struct DetectedRepairs {
     pub(super) pdb_torn_growth: PdbTornGrowthReport,
     pdb_t19_template_state: bool,
     pub(super) pdb_empty_duplicate_playlists: Vec<EmptyDuplicatePlaylist>,
+    pub(super) pdb_track_row_repair: PdbTrackRowRepair,
     pub(super) pdb_misaligned: MisalignedRows,
     pub(super) pdb_header_compatibility_repair: Option<PdbHeaderCompatibilityRepair>,
     pub(super) missing_audio_paths: Vec<String>,
@@ -1116,6 +1118,7 @@ impl BackendService {
             pdb_torn_growth: pages.torn_growth,
             pdb_t19_template_state: pages.t19_template_state,
             pdb_empty_duplicate_playlists: pages.empty_duplicate_playlists,
+            pdb_track_row_repair: pages.track_row_repair,
             pdb_misaligned: pages.misaligned,
             pdb_header_compatibility_repair: pages.header_compatibility_repair,
             missing_audio_paths: audio.missing_audio_paths,
@@ -1346,6 +1349,10 @@ impl BackendService {
                 }
             })
             .unwrap_or_default();
+        let track_row_repair = edb_conn
+            .and_then(|conn| read_edb_content_fields(conn).ok())
+            .map(|rows| detect_pdb_track_row_repair(&bytes, &rows))
+            .unwrap_or_default();
         let misaligned = MisalignedRows::of(&detect_pdb_string_misalignment(&bytes));
         let header_compatibility_repair = detect_pdb_header_compatibility_repair(&bytes);
         // rekordbox transaction bookkeeping (no symptom line of its own): no
@@ -1450,6 +1457,16 @@ impl BackendService {
                 );
             }
         }
+        if !track_row_repair.is_empty() {
+            p.pdb_fix(
+                tr::repair_issue_pdb_track_rows(track_row_repair.affected_tracks),
+                fix_proposal(
+                    PDB_TRACK_ROWS_FIX_ID,
+                    tr::repair_fix_pdb_track_rows(),
+                    tr::repair_fix_pdb_track_rows_description(track_row_repair.affected_tracks),
+                ),
+            );
+        }
         if !truncated_chains.is_empty() {
             p.pdb_fix(
                 tr::repair_issue_truncated_tables(truncated_chains.len()),
@@ -1534,6 +1551,7 @@ impl BackendService {
             torn_growth,
             t19_template_state,
             empty_duplicate_playlists,
+            track_row_repair,
             misaligned,
             header_compatibility_repair,
             playlist_name_sources,
@@ -1845,6 +1863,30 @@ impl Apply<'_, '_, '_> {
                             })
                         })
                     })
+            },
+        );
+
+        // Last before strict parity: the mirror write resolves tracks by id
+        // on the live t00 chain. Collapse duplicate path rows, give each
+        // track a unique id, and move canonical rows left on orphaned pages
+        // onto the chain so the writer can find and update them.
+        self.outcomes.record_with_progress(
+            self.progress,
+            tr::repair_fix_pdb_track_rows(),
+            !found.pdb_track_row_repair.is_empty(),
+            |_| {
+                let edb_rows = match self.session.edb_conn() {
+                    Some(conn) => read_edb_content_fields(conn)?,
+                    None => HashMap::new(),
+                };
+                let repair = self.pdb.patch(|bytes| {
+                    let (normalized, repair) = apply_pdb_track_row_repair(bytes, &edb_rows)?;
+                    *bytes = normalized;
+                    Ok(repair)
+                })?;
+                Ok(Detail::Text(tr::repair_outcome_detail_pdb_track_rows(
+                    repair.affected_tracks,
+                )))
             },
         );
     }
@@ -2368,6 +2410,7 @@ struct PdbPageFindings {
     torn_growth: PdbTornGrowthReport,
     t19_template_state: bool,
     empty_duplicate_playlists: Vec<EmptyDuplicatePlaylist>,
+    track_row_repair: PdbTrackRowRepair,
     misaligned: MisalignedRows,
     header_compatibility_repair: Option<PdbHeaderCompatibilityRepair>,
     playlist_name_sources: PlaylistNameSources,
