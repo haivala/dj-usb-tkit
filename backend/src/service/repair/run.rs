@@ -1879,11 +1879,16 @@ impl Apply<'_, '_, '_> {
                     Some(conn) => read_edb_content_fields(conn)?,
                     None => HashMap::new(),
                 };
-                let repair = self.pdb.patch(|bytes| {
+                let mut repair = self.pdb.patch(|bytes| {
                     let (normalized, repair) = apply_pdb_track_row_repair(bytes, &edb_rows)?;
                     *bytes = normalized;
                     Ok(repair)
                 })?;
+                repair.normalized_edb_dates =
+                    normalize_edb_release_dates(usb_root, self.session.edb_conn())?;
+                if repair.affected_tracks == 0 {
+                    repair.affected_tracks = repair.normalized_edb_dates;
+                }
                 Ok(Detail::Text(tr::repair_outcome_detail_pdb_track_rows(
                     repair.affected_tracks,
                 )))

@@ -13,7 +13,7 @@ use super::diagnostics::{
 use super::export::APP_CONTENT_LINK_ID;
 use super::export_helpers::{
     EdbPlaylistWrite, ExportManifest, ExportManifestTrack, ExportPlaylistData, PdbPlaylistWrite,
-    PdbTrackRemoval, PlaylistPlacement, build_pdb_for_playlists_with_existing, load_table_columns,
+    PdbTrackRemoval, PlaylistPlacement, build_pdb_for_playlists, load_table_columns,
     remove_tracks_from_pdb, t19_property_from_conn, table_exists, usb_relative_path,
     write_edb_playlists_in_tx,
 };

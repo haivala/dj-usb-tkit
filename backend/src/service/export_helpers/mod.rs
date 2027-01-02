@@ -64,6 +64,7 @@ pub use playlist_ops::{
 use crate::error::{BackendError, BackendResult};
 use crate::models::{ExportToUsbOptions, WarningEntry};
 use crate::pdb::file::{collect_chain as collect_chain_pages, table_ptr_fields};
+use crate::pdb::reader::parse_pdb;
 #[cfg(test)]
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};

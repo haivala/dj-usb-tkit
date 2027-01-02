@@ -46,6 +46,8 @@
 
 ## Unreleased
 
+## 0.9.4
+
 **Severity:** feature
 
 - **New feature:** The cue editor toolbar gained a Jump control: start/end and back/forward buttons around a Jump amount selector (1, 2, 4, 8, 16 and 32 bars). Alt+←/→ jump by the selected amount, Alt+↑/↓ change it, and Home/End jump to the track's edges.

@@ -670,47 +670,8 @@ pub(super) fn merge_strict_parity_playlists(
             .unwrap_or("")
     };
     let pdb_identity = |t: &crate::pdb::reader::PdbTrackRow| pdb_track_identity_key(parsed, t);
-    // One file can have several active PDB rows (rekordbox writes a second
-    // row when a file is imported again, e.g. with a trailing space before
-    // the extension, or a ` - Kopya` duplicate).  Playlist entries must all
-    // resolve to the same canonical row: the spelling without the trailing
-    // space alias wins, else the newest row.
-    let pdb_row_preference = |t: &crate::pdb::reader::PdbTrackRow| {
-        let raw = crate::service::diagnostics::normalize_contents_path(&t.track_file_path);
-        let canonical = crate::service::diagnostics::normalize_path_for_strict_presence_match(
-            &t.track_file_path,
-        );
-        (raw == canonical, t.id)
-    };
-    let mut pdb_track_by_key: HashMap<String, &crate::pdb::reader::PdbTrackRow> = HashMap::new();
-    for t in &parsed.tracks {
-        let key = pdb_identity(t);
-        match pdb_track_by_key.get(&key).copied() {
-            Some(best) if pdb_row_preference(best) >= pdb_row_preference(t) => {}
-            _ => {
-                pdb_track_by_key.insert(key, t);
-            }
-        }
-    }
-    fn canonical_pdb_row<'p>(
-        map: &HashMap<String, &'p crate::pdb::reader::PdbTrackRow>,
-        key: &str,
-        fallback: &'p crate::pdb::reader::PdbTrackRow,
-    ) -> &'p crate::pdb::reader::PdbTrackRow {
-        // Rows with the same exact path are kept apart: a stick exported
-        // from several rekordbox libraries has one row per library, each
-        // with its own analysis file.  Only the trailing-space filename
-        // alias is folded into the spelling without it.
-        let raw = crate::service::diagnostics::normalize_contents_path(&fallback.track_file_path);
-        let canonical = crate::service::diagnostics::normalize_path_for_strict_presence_match(
-            &fallback.track_file_path,
-        );
-        if raw == canonical {
-            fallback
-        } else {
-            map.get(key).copied().unwrap_or(fallback)
-        }
-    }
+    let pdb_track_by_key: HashMap<String, &crate::pdb::reader::PdbTrackRow> =
+        parsed.tracks.iter().map(|t| (pdb_identity(t), t)).collect();
     let pdb_track_by_analysis: HashMap<String, &crate::pdb::reader::PdbTrackRow> = parsed
         .tracks
         .iter()
@@ -889,8 +850,7 @@ pub(super) fn merge_strict_parity_playlists(
                     pdb_track_by_meta
                         .get(&build_meta_key(&edb_track.title, &edb_track.artist))
                         .copied()
-                })
-                .map(|t| canonical_pdb_row(&pdb_track_by_key, &pdb_identity(t), t));
+                });
             if let Some(pt) = pdb_track {
                 *paired.entry(pdb_identity(pt)).or_default() += 1;
             }
@@ -918,8 +878,6 @@ pub(super) fn merge_strict_parity_playlists(
             let Some(pdb_track) = pdb_track_by_id.get(&entry.track_id).copied() else {
                 continue;
             };
-            let pdb_track =
-                canonical_pdb_row(&pdb_track_by_key, &pdb_identity(pdb_track), pdb_track);
             // The eDB lists the track: its occurrences are the intent, and
             // extra PDB rows for it are the stale duplicates the repair drops.
             let ident = pdb_identity(pdb_track);
@@ -982,6 +940,7 @@ impl BackendService {
 /// preview: the same collect, merge and writers, with the eDB transaction
 /// rolled back and the PDB bytes dropped, so a preview's counts are what an
 /// apply writes.
+///
 /// All or nothing: the eDB is written in one transaction, the PDB built in
 /// memory, then the staged PDB written and the transaction committed. Any
 /// failure before the commit rolls the eDB back and leaves the staged PDB
@@ -1121,9 +1080,9 @@ fn collect_merge_write(
 ) -> BackendResult<StrictParityUpgradeApplyResult> {
     let mut result = StrictParityUpgradeApplyResult::default();
     let pdb_path = staging::required_pdb(usb_root)?;
-    let pdb_bytes = std::fs::read(&pdb_path)?;
 
     // ── Collect ───────────────────────────────────────────────────────
+    let parsed = parse_pdb(&pdb_path)?;
     let Some(mut handle) = EdbRw::shared_or_open(edb_conn, usb_root) else {
         return Err(BackendError::Internal(
             "strict parity upgrade: unable to open the eDB".to_string(),
@@ -1143,8 +1102,6 @@ fn collect_merge_write(
     .map(|library| library.playlists)
     .filter(|playlists| !playlists.is_empty());
     let edb_rows = read_edb_content_fields(conn)?;
-    let normalized_pdb_bytes = normalize_pdb_track_rows(&pdb_bytes, &edb_rows)?;
-    let parsed = crate::pdb::reader::parse_pdb_bytes(&normalized_pdb_bytes)?;
     let edb_tree = crate::edb::read_edb_playlist_tree(conn)?;
     // Without a parent column the eDB has no folders to have flattened.
     let flattened = if crate::edb::has_playlist_folders(conn)? {
@@ -1277,14 +1234,8 @@ fn collect_merge_write(
         .filter(|row| row.is_folder)
         .map(|folder| edb_tree_index.folder_path(folder))
         .collect::<Vec<_>>();
-    let mut build = build_pdb_for_playlists_with_existing(
-        usb_root,
-        &pdb_writes,
-        t19_property,
-        true,
-        &edb_folder_paths,
-        Some(&normalized_pdb_bytes),
-    )?;
+    let mut build =
+        build_pdb_for_playlists(usb_root, &pdb_writes, t19_property, true, &edb_folder_paths)?;
     let absorbed_pdb = merged
         .iter()
         .flat_map(|m| m.absorbed_pdb.iter().copied())

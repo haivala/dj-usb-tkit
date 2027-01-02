@@ -1190,40 +1190,19 @@ pub(crate) fn build_pdb_for_playlists(
     remove_duplicate_entries: bool,
     folder_paths: &[Vec<crate::pdb::reader::PdbPlaylistTreeRow>],
 ) -> BackendResult<PdbBuild> {
-    build_pdb_for_playlists_with_existing(
-        usb_root,
-        writes,
-        t19_property,
-        remove_duplicate_entries,
-        folder_paths,
-        None,
-    )
-}
-
-pub(crate) fn build_pdb_for_playlists_with_existing(
-    usb_root: &Path,
-    writes: &[PdbPlaylistWrite<'_>],
-    t19_property: Option<crate::pdb::t19::T19Property>,
-    remove_duplicate_entries: bool,
-    folder_paths: &[Vec<crate::pdb::reader::PdbPlaylistTreeRow>],
-    existing_bytes: Option<&[u8]>,
-) -> BackendResult<PdbBuild> {
     use crate::pdb::writer::{PdbData, PdbPlaylistEntryRow};
 
     let databases = crate::service::usb::staging::UsbDatabases::present(usb_root)?;
     let pdb_path = databases.as_ref().and_then(|dbs| dbs.pdb());
+    let existing = pdb_path.map(parse_pdb).transpose()?;
     // No existing PDB: initialize_usb was skipped. The topology-locked
     // additive writer is the only supported path.
-    let Some(before) = existing_bytes
-        .map(ToOwned::to_owned)
-        .or_else(|| pdb_path.and_then(|path| std::fs::read(path).ok()))
-    else {
+    let Some(before) = pdb_path.and_then(|path| std::fs::read(path).ok()) else {
         return Err(BackendError::Internal(
             "PDB export requires an initialized USB: call initialize_usb before export_to_usb"
                 .into(),
         ));
     };
-    let existing = Some(crate::pdb::reader::parse_pdb_bytes(&before)?);
     // rekordbox keeps two dates on a track row: the day the track joined its
     // collection (slot 10, the eDB's dateCreated) and the day it reached the
     // USB (slot 15, the eDB's dateAdded). The app writes the USB date to
